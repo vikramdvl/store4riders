@@ -351,7 +351,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   // -------------------------------------------------------------
   return (
     <div 
-      className="relative flex items-center group w-32 sm:w-36 md:w-40 lg:w-28 xl:w-36 2xl:w-44 transition-all duration-200" 
+      className="relative flex items-center group w-28 sm:w-32 md:w-36 lg:w-28 xl:w-36 2xl:w-40 focus-within:w-36 sm:focus-within:w-44 md:focus-within:w-48 lg:focus-within:w-36 xl:focus-within:w-44 2xl:focus-within:w-52 transition-all duration-300 ease-out" 
       ref={containerRef}
     >
       <form onSubmit={(e) => handleSubmit(e)} className="w-full">
