@@ -454,5 +454,49 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       };
       expect(getPreferredInStockColor(product)).toBe("Black");
     });
+
+    it("prioritizes an in-stock color supporting the requested preferredSize", () => {
+      const product = {
+        name: "Axor Apex Helmet",
+        thumbnail: "https://store4riders.s3.ap-south-2.amazonaws.com/apex-red.jpg",
+        images: [
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/apex-red.jpg", altText: "Apex - Red" },
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/apex-black.jpg", altText: "Apex - Black" },
+        ],
+        variants: [
+          { sku: "RD-S", stock: 5, attributes: { color: "Red", size: "S" } },
+          { sku: "RD-M", stock: 0, attributes: { color: "Red", size: "M" } },
+          { sku: "BK-M", stock: 3, attributes: { color: "Black", size: "M" } },
+        ],
+      };
+      expect(getPreferredInStockColor(product, "M")).toBe("Black");
+    });
+
+    it("handles uppercase Color attributes and selects in-stock variant when default thumbnail variant is out of stock", () => {
+      const product = {
+        name: "SMK Stellar Unicolour Matt Helmet",
+        thumbnail: "https://store4riders.s3.ap-south-2.amazonaws.com/smk-stellar-matt-black.jpg",
+        images: [
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/smk-stellar-matt-black.jpg", altText: "SMK Stellar - Matt Black" },
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/smk-stellar-matt-blue.jpg", altText: "SMK Stellar - Matt Blue" },
+        ],
+        variants: [
+          { sku: "STELL-BLK-M", stock: 0, attributes: { Color: "Matt Black", Size: "M" } },
+          { sku: "STELL-BLU-M", stock: 4, attributes: { Color: "Matt Blue", Size: "M" } },
+        ],
+      };
+      // Primary thumbnail represents Matt Black (stock: 0). Preferred in-stock color MUST be Matt Blue!
+      expect(getPreferredInStockColor(product)).toBe("Matt Blue");
+    });
+
+    it("does not false-positive on 'matt' in product name when detecting image colors", () => {
+      const helmetColors = ["Matt Black", "Matt Blue", "Gloss White"];
+      const blueImg = {
+        url: "https://store4riders.s3.ap-south-2.amazonaws.com/smk-stellar-blue-1.jpg",
+        altText: "SMK Stellar Unicolour Matt Helmet",
+      };
+      // Should detect Matt Blue because URL contains blue, and NOT falsely detect Matt Black just because alt text says 'Matt'
+      expect(detectImageColor(blueImg, helmetColors)).toBe("Matt Blue");
+    });
   });
 });

@@ -49,6 +49,12 @@ export const ProductsPageModule = ({
   const maxPrice = searchParams.has("maxPrice") ? parseFloat(searchParams.get("maxPrice")!) : undefined;
   const sort = searchParams.get("sort") || undefined;
   const activeColorParam = searchParams.get("colour") || searchParams.get("color");
+  const activeSizeParam = searchParams.get("size");
+  const filterSizes = activeSizeParam
+    ? activeSizeParam.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  // Only carry size into PDP / Quick Add when the user narrowed down to one exact size
+  const singleFilterSize = filterSizes.length === 1 ? filterSizes[0] : undefined;
 
   // Dynamic attribute filters
   const dynamicParams: Record<string, string> = {};
@@ -276,10 +282,15 @@ export const ProductsPageModule = ({
       productUrl: (() => {
         const targetColor = activeColorParam 
           ? activeColorParam.split(',')[0].trim() 
-          : getPreferredInStockColor(p);
-        return `/${p.slug}${targetColor ? `?color=${encodeURIComponent(targetColor)}` : ''}`;
+          : getPreferredInStockColor(p, singleFilterSize);
+        const urlParams = new URLSearchParams();
+        if (targetColor) urlParams.set("color", targetColor);
+        if (singleFilterSize) urlParams.set("size", singleFilterSize);
+        const queryStr = urlParams.toString();
+        return `/${p.slug}${queryStr ? `?${queryStr}` : ""}`;
       })(),
       rawSlug: p.slug,
+      selectedFilterSize: singleFilterSize,
       rawProduct: p,
       colors: (() => {
         const colorNames = new Set<string>();
@@ -424,7 +435,7 @@ export const ProductsPageModule = ({
       })(),
     };
   });
-  }, [data?.items, activeColorParam]);
+  }, [data?.items, activeColorParam, singleFilterSize]);
 
   if (error) return <div className="text-center py-32 text-red-500 font-bold">Failed to load products</div>;
 

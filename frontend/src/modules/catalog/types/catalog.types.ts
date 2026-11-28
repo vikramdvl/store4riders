@@ -8,6 +8,7 @@ export interface CatalogProduct {
   productUrl: string;
   colors?: { name: string; imageUrl?: string; background?: string }[];
   rawSlug?: string;
+  selectedFilterSize?: string;
   isFeatured?: boolean;
   showFeaturedBadge?: boolean;
   rawProduct?: any;
@@ -21,4 +22,3 @@ export interface CatalogProps {
   categoryNode?: any;
   onPrefetchPage?: (page: number) => void;
 }
-

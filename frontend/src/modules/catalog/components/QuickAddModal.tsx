@@ -29,6 +29,7 @@ export interface QuickAddModalProps {
   onClose: () => void;
   product: CatalogProduct;
   initialSelectedColor?: string | null;
+  initialSelectedSize?: string | null;
 }
 
 const isJunkVariantVal = (val?: string) =>
@@ -39,6 +40,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   onClose,
   product,
   initialSelectedColor = null,
+  initialSelectedSize = null,
 }) => {
   const [mounted, setMounted] = useState(false);
   const addItem = useCartStore((state) => state.addItem);
@@ -143,6 +145,26 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     return sortSizes(Array.from(set));
   }, [rawVariants, activeProduct?.configurableVariations]);
 
+  // Helper to check if a color+size combo has stock
+  const isComboAvailable = React.useCallback((targetColor: string, targetSize: string): boolean => {
+    if (!targetSize) return false;
+    if (rawVariants.length === 0 || activeProduct?.allowBackorders) {
+      return activeProduct?.stockStatus !== 0 || Boolean(activeProduct?.allowBackorders);
+    }
+    const normSize = targetSize.trim().toLowerCase();
+    const normCol = targetColor.trim().toLowerCase();
+    const matching = rawVariants.filter((v: any) => {
+      const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
+      const vSize = attrs.size || attrs.eu_size || attrs.eu_size_for_boots;
+      if (!vSize || String(vSize).trim().toLowerCase() !== normSize) return false;
+      if (!normCol) return true;
+      const vColor = attrs.color || attrs.colour;
+      return !vColor || isJunkVariantVal(String(vColor)) || String(vColor).trim().toLowerCase() === normCol;
+    });
+    if (matching.length === 0) return false;
+    return matching.some((v: any) => (typeof v.stock === "number" ? v.stock > 0 : true));
+  }, [rawVariants, activeProduct?.allowBackorders, activeProduct?.stockStatus]);
+
   // Initialize or reset selections whenever modal opens or product changes
   useEffect(() => {
     if (isOpen) {
@@ -150,23 +172,37 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       setQuantity(1);
       setIsAddedSuccess(false);
 
-      // Initialize color
-      if (initialSelectedColor && colors.some((c) => c.name.toLowerCase() === initialSelectedColor.toLowerCase())) {
-        setSelectedColor(initialSelectedColor);
-      } else if (colors.length > 0) {
-        setSelectedColor(colors[0].name);
-      } else {
-        setSelectedColor("");
-      }
+      const candidateSize = initialSelectedSize
+        ? sizes.find((s) => s.trim().toLowerCase() === initialSelectedSize.trim().toLowerCase()) || ""
+        : "";
 
-      // Initialize size: If only 1 size option, auto-select it; otherwise leave empty to prompt user
-      if (sizes.length === 1) {
+      // Initialize color (if initialSelectedSize exists and no color was explicitly picked, prefer a color with that size in stock)
+      let resolvedColor = "";
+      if (initialSelectedColor && colors.some((c) => c.name.toLowerCase() === initialSelectedColor.toLowerCase())) {
+        resolvedColor = colors.find((c) => c.name.toLowerCase() === initialSelectedColor.toLowerCase())!.name;
+      } else if (colors.length > 0) {
+        if (candidateSize) {
+          const colorWithSize = colors.find((c) => isComboAvailable(c.name, candidateSize));
+          resolvedColor = colorWithSize ? colorWithSize.name : colors[0].name;
+        } else {
+          resolvedColor = colors[0].name;
+        }
+      }
+      setSelectedColor(resolvedColor);
+
+      // Initialize size:
+      // 1) Pre-select explicit filtered size if available in stock for the resolved color
+      // 2) Else if only 1 size option exists, auto-select it
+      // 3) Otherwise leave empty so user explicitly chooses their size (Flipkart style)
+      if (candidateSize && isComboAvailable(resolvedColor, candidateSize)) {
+        setSelectedSize(candidateSize);
+      } else if (sizes.length === 1) {
         setSelectedSize(sizes[0]);
       } else {
         setSelectedSize("");
       }
     }
-  }, [isOpen, product.id, initialSelectedColor, colors.length, sizes.length]);
+  }, [isOpen, product.id, initialSelectedColor, initialSelectedSize, colors.length, sizes.length, isComboAvailable]);
 
   // 3. Size availability for the selected color
   const sizeAvailability = useMemo(() => {
@@ -438,6 +474,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       type="button"
                       onClick={() => {
                         setSelectedColor(colorObj.name);
+                        if (selectedSize && sizes.length > 1 && !isComboAvailable(colorObj.name, selectedSize)) {
+                          setSelectedSize("");
+                        }
                       }}
                       className={`group relative flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all ${
                         isSelected

@@ -258,15 +258,38 @@ export function detectImageColor(
   }
 
   // 2. Exact or substring match in altText or URL
+  const FINISH_AND_PRODUCT_WORDS = new Set([
+    "matt", "matte", "gloss", "glossy", "pearl", "metallic", "satin", "fluro", "fluo",
+    "graphic", "graphics", "helmet", "jacket", "gloves", "boots", "pants", "suit", "armor"
+  ]);
+
   for (const c of knownColors) {
     const cNorm = normalizeForCompare(c);
-    if (normalizeForCompare(alt).includes(cNorm)) return c;
+    // If specific color segment in altText includes the full color name
+    if (altParts.length > 1 && normalizeForCompare(altParts[altParts.length - 1]).includes(cNorm)) {
+      return c;
+    }
+    // If URL contains the full normalized color name (e.g. black-red, matte-black)
+    const urlSlug = c.toLowerCase().replace(/[\/\s_]+/g, "-");
+    const urlUnderscore = c.toLowerCase().replace(/[\/\s-]+/g, "_");
+    if (url.includes(urlSlug) || url.includes(urlUnderscore)) {
+      return c;
+    }
 
     // Multi-color tokens (e.g. 'orange', 'green', 'red', 'yellow')
     const tokens = c.toLowerCase().split(/[\/\\&\-_+ ]/).filter((t) => t.length > 2);
-    const nonBlackTokens = tokens.filter((t) => t !== "black");
-    if (nonBlackTokens.length > 0) {
-      if (nonBlackTokens.every((t) => alt.includes(t) || url.includes(t))) {
+    // Distinctive accent colors (excluding neutral black and generic finish/product words)
+    const accentTokens = tokens.filter((t) => t !== "black" && !FINISH_AND_PRODUCT_WORDS.has(t));
+    const targetText = altParts.length > 1 ? `${url} ${altParts[altParts.length - 1]}` : url;
+
+    if (accentTokens.length > 0) {
+      if (accentTokens.every((t) => targetText.includes(t))) {
+        return c;
+      }
+    } else {
+      // Solid/monochrome colors (e.g. "Matt Black", "Gloss White")
+      const solidTokens = tokens.filter((t) => !FINISH_AND_PRODUCT_WORDS.has(t));
+      if (solidTokens.length > 0 && solidTokens.every((t) => targetText.includes(t))) {
         return c;
       }
     }
@@ -441,24 +464,96 @@ export function getCartItemImage(item: any, fallback: string = "/no-image.svg"):
  * Determines the preferred in-stock color for a product:
  * If the default thumbnail's color is out of stock (stock === 0),
  * finds and returns the first variant color that is actually in stock.
+ * When `preferredSize` is supplied (e.g. from an active catalog size filter),
+ * prioritizes colors that have stock available in that requested size.
  */
-export function getPreferredInStockColor(product: any): string | null {
+export function getPreferredInStockColor(product: any, preferredSize?: string): string | null {
   if (!product) return null;
   const variants = Array.isArray(product.variants) && product.variants.length > 0
     ? product.variants
     : (Array.isArray(product.rawVariants) && product.rawVariants.length > 0 ? product.rawVariants : []);
 
-  // Collect total stock per color
+  const normPreferredSize = preferredSize ? preferredSize.trim().toLowerCase() : "";
+
+  // Collect total stock per color (and per color matching preferredSize when provided)
   const colorStockMap = new Map<string, number>();
+  const sizeColorStockMap = new Map<string, number>();
+
   if (variants.length > 0) {
     for (const v of variants) {
       if (!v) continue;
       const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-      const col = attrs.color || attrs.colour || v.color || v.colour;
+
+      // Robustly extract color attribute (handles color, colour, Color, Colour, helmet_color, etc.)
+      let col: string | undefined = v.color || v.colour;
+      if (!col && attrs) {
+        if (attrs.color) col = String(attrs.color);
+        else if (attrs.colour) col = String(attrs.colour);
+        else if (attrs.Color) col = String(attrs.Color);
+        else if (attrs.Colour) col = String(attrs.Colour);
+        else {
+          for (const [k, val] of Object.entries(attrs)) {
+            const kl = k.toLowerCase();
+            if (kl.includes("color") || kl.includes("colour")) {
+              col = String(val);
+              break;
+            }
+          }
+        }
+      }
+
       if (col && typeof col === "string") {
         const cName = col.trim();
-        const current = colorStockMap.get(cName) || 0;
-        colorStockMap.set(cName, current + (Number(v.stock) || 0));
+        const stockQty = Number(v.stock) || 0;
+        colorStockMap.set(cName, (colorStockMap.get(cName) || 0) + stockQty);
+
+        if (normPreferredSize) {
+          let vSize: string | undefined = v.size;
+          if (!vSize && attrs) {
+            if (attrs.size) vSize = String(attrs.size);
+            else if (attrs.Size) vSize = String(attrs.Size);
+            else if (attrs.eu_size) vSize = String(attrs.eu_size);
+            else if (attrs.eu_size_for_boots) vSize = String(attrs.eu_size_for_boots);
+            else {
+              for (const [k, val] of Object.entries(attrs)) {
+                const kl = k.toLowerCase();
+                if (kl === "size" || kl.includes("size") || kl.startsWith("eu_")) {
+                  vSize = String(val);
+                  break;
+                }
+              }
+            }
+          }
+          if (vSize && String(vSize).trim().toLowerCase() === normPreferredSize) {
+            sizeColorStockMap.set(cName, (sizeColorStockMap.get(cName) || 0) + stockQty);
+          }
+        }
+      }
+    }
+  }
+
+  // If variants had no color attributes, check configurableVariations string
+  if (colorStockMap.size === 0 && product.configurableVariations) {
+    const rawVariations = String(product.configurableVariations).split("|");
+    for (const variation of rawVariations) {
+      const parts = variation.split(",");
+      let varColor = "";
+      let varSize = "";
+      let varStock = product.stockStatus !== 0 ? 1 : 0;
+      for (const p of parts) {
+        const [k, val] = p.split("=");
+        if (!k || !val) continue;
+        const kl = k.trim().toLowerCase();
+        const vl = val.trim();
+        if (kl.includes("color") || kl.includes("colour")) varColor = vl;
+        else if (kl === "size" || kl.includes("size")) varSize = vl;
+        else if (kl === "qty" || kl === "stock") varStock = Number(vl) || 0;
+      }
+      if (varColor) {
+        colorStockMap.set(varColor, (colorStockMap.get(varColor) || 0) + varStock);
+        if (normPreferredSize && varSize && varSize.toLowerCase() === normPreferredSize) {
+          sizeColorStockMap.set(varColor, (sizeColorStockMap.get(varColor) || 0) + varStock);
+        }
       }
     }
   }
@@ -468,12 +563,12 @@ export function getPreferredInStockColor(product: any): string | null {
     if (Array.isArray(product.colors) && product.colors.length > 0) {
       for (const c of product.colors) {
         const name = typeof c === "string" ? c : c?.name;
-        if (name && typeof name === "string") colorStockMap.set(name.trim(), 1);
+        if (name && typeof name === "string") colorStockMap.set(name.trim(), product.stockStatus !== 0 ? 1 : 0);
       }
     } else if (product.colorImages) {
       const cMap = product.colorImages instanceof Map ? Object.fromEntries(product.colorImages) : product.colorImages;
       for (const k of Object.keys(cMap)) {
-        if (k) colorStockMap.set(k.trim(), 1);
+        if (k) colorStockMap.set(k.trim(), product.stockStatus !== 0 ? 1 : 0);
       }
     }
   }
@@ -491,17 +586,26 @@ export function getPreferredInStockColor(product: any): string | null {
   const primaryImgObj = typeof primaryImg === "string" ? { url: primaryImg } : primaryImg;
   const primaryColor = primaryImgObj ? detectImageColor(primaryImgObj, knownColors) : null;
 
-  // If backorders are allowed, prefer primary color if valid, otherwise first known color
-  if (product.allowBackorders) {
-    return primaryColor || knownColors[0] || null;
+  // When a specific size filter is active and variants match that size, prefer a color in stock for that size
+  if (normPreferredSize && sizeColorStockMap.size > 0) {
+    if (primaryColor && (sizeColorStockMap.get(primaryColor) || 0) > 0) {
+      return primaryColor;
+    }
+    for (const [col, stock] of sizeColorStockMap.entries()) {
+      if (stock > 0) {
+        return col;
+      }
+    }
+    const firstForSize = Array.from(sizeColorStockMap.keys())[0];
+    if (firstForSize) return firstForSize;
   }
 
-  // If primary color has stock > 0, keep it
+  // If primary color has stock > 0, keep it (preserves alignment with product card thumbnail)
   if (primaryColor && (colorStockMap.get(primaryColor) || 0) > 0) {
     return primaryColor;
   }
 
-  // Otherwise, find the first color with stock > 0
+  // Otherwise, find the first color with actual stock > 0
   for (const [col, stock] of colorStockMap.entries()) {
     if (stock > 0) {
       return col;

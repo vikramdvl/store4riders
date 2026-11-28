@@ -68,6 +68,28 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
     }, 1500);
   };
 
+  const searchParams = useSearchParams();
+  const activeColorParam = searchParams?.get("colour") || searchParams?.get("color");
+  const explicitColor = activeColorParam 
+    ? activeColorParam.split(",")[0]?.trim() 
+    : undefined;
+  const activeSizeParam = searchParams?.get("size");
+  const filterSizes = activeSizeParam
+    ? activeSizeParam.split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+  const singleFilterSize = filterSizes.length === 1 ? filterSizes[0] : undefined;
+  const preferredColor = explicitColor || getPreferredInStockColor(product, singleFilterSize) || undefined;
+
+  const buildProductHref = (colorOverride?: string) => {
+    const base = `/${product.slug || product.id || product._id}`;
+    const qs = new URLSearchParams();
+    const targetColor = colorOverride || preferredColor;
+    if (targetColor) qs.set("color", targetColor);
+    if (singleFilterSize) qs.set("size", singleFilterSize);
+    const queryStr = qs.toString();
+    return `${base}${queryStr ? `?${queryStr}` : ""}`;
+  };
+
   const handleBuyNow = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
@@ -78,7 +100,7 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
       (product.colors && product.colors.length > 0) ||
       ((product as any).sizes && (product as any).sizes.length > 0)
     ) {
-      router.push(product.slug ? `/${product.slug}` : `/products/${product.id || product._id}`);
+      router.push(product.slug ? buildProductHref() : `/products/${product.id || product._id}`);
       return;
     }
 
@@ -91,13 +113,6 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
 
     router.push("/checkout");
   };
-
-  const searchParams = useSearchParams();
-  const activeColorParam = searchParams?.get("colour") || searchParams?.get("color");
-  const explicitColor = activeColorParam 
-    ? activeColorParam.split(",")[0]?.trim() 
-    : undefined;
-  const preferredColor = explicitColor;
 
   const imageUrl = getProductThumbnailUrl(product, explicitColor);
 
@@ -192,7 +207,7 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
     (product.reviewCount === undefined || Number(product.reviewCount) > 0);
 
   return (
-    <Link prefetch={true} href={`/${product.slug || product.id}${preferredColor ? `?color=${encodeURIComponent(preferredColor)}` : ''}`}>
+    <Link prefetch={true} href={buildProductHref()}>
       <div
         className="group relative flex flex-col rounded-2xl bg-white shadow-sm hover:shadow-xl hover:-translate-y-1 transition-all duration-300 border border-slate-200 overflow-hidden h-full"
       >
@@ -282,7 +297,7 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      router.push(`/${product.slug || product.id}?color=${encodeURIComponent(color)}`);
+                      router.push(buildProductHref(color));
                     }}
                     className="w-5 h-5 rounded-[4px] border border-black/15 shadow-2xs transition-transform hover:scale-115"
                     style={{ background: parseColorToBackground(color) }}
@@ -349,6 +364,8 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
         <QuickAddModal
           isOpen={isQuickAddOpen}
           onClose={() => setIsQuickAddOpen(false)}
+          initialSelectedColor={preferredColor}
+          initialSelectedSize={singleFilterSize}
           product={{
             id: product.id || product._id,
             name: product.name,
@@ -356,8 +373,9 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
             priceFormatted: formatPrice(price),
             imageUrl,
             rating: hasProductRating ? rawRating : 0,
-            productUrl: `/${product.slug || product.id || product._id}${preferredColor ? `?color=${encodeURIComponent(preferredColor)}` : ""}`,
+            productUrl: buildProductHref(),
             rawSlug: product.slug,
+            selectedFilterSize: singleFilterSize,
             rawProduct: product,
             colors: uniqueColors.map((c) => ({ name: c })),
           }}

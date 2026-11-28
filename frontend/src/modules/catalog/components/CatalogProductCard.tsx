@@ -86,9 +86,14 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
     setIsQuickAddOpen(true);
   };
 
-  const dynamicHref = selectedColorName 
-    ? `/${product.rawSlug || product.productUrl.split("?")[0].split("/").pop()}?color=${encodeURIComponent(selectedColorName)}`
-    : product.productUrl;
+  const dynamicHref = React.useMemo(() => {
+    if (!selectedColorName) return product.productUrl;
+    const [rawPath, rawQuery = ""] = product.productUrl.split("?");
+    const basePath = product.rawSlug ? `/${product.rawSlug}` : rawPath;
+    const urlParams = new URLSearchParams(rawQuery);
+    urlParams.set("color", selectedColorName);
+    return `${basePath}?${urlParams.toString()}`;
+  }, [selectedColorName, product.productUrl, product.rawSlug]);
 
   return (
     <div className="group w-full relative select-none">
@@ -281,8 +286,10 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
               {product.category}
             </span>
           )}
-          <h3 className="product-title text-[13px] md:text-[14px] font-heading font-medium text-neutral-900 line-clamp-1 leading-tight group-hover:text-brand transition-colors pointer-events-auto m-0 no-underline">
-            {product.name}
+          <h3 className="product-title text-[13px] md:text-[14px] font-heading font-medium text-neutral-900 line-clamp-1 leading-tight m-0 no-underline">
+            <Link href={dynamicHref} className="pointer-events-auto block group-hover:text-brand transition-colors">
+              {product.name}
+            </Link>
           </h3>
           <span className="text-xs md:text-[13px] font-extrabold text-neutral-900 mt-0.5">
             {product.priceFormatted}
@@ -295,6 +302,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
         onClose={() => setIsQuickAddOpen(false)}
         product={product}
         initialSelectedColor={selectedColorName}
+        initialSelectedSize={product.selectedFilterSize}
       />
     </div>
   );

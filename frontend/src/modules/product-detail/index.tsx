@@ -28,7 +28,122 @@ const DetailAndReviews = dynamic(() => import("./components/DetailAndReviews").t
 const CustomerReviews = dynamic(() => import("./components/DetailAndReviews").then(m => ({ default: m.CustomerReviews })), { ssr: false });
 const UpSellProducts = dynamic(() => import("./components/UpSellProducts").then(m => ({ default: m.UpSellProducts })), { ssr: false });
 
-const resolveProductInitialColor = (product: any, colorQuery?: string | null): string => {
+const isStandardAttrVal = (val?: string) =>
+  !val || ["standard", "default", "none", "n/a", "na", "-", "--"].includes(val.trim().toLowerCase());
+
+// Robust helpers to extract size and color from variant attributes
+const extractSizeFromAttrs = (attrs: Record<string, any>): string => {
+  if (!attrs) return "";
+  if (attrs.size) return String(attrs.size).trim();
+  if (attrs.eu_size_for_boots) return String(attrs.eu_size_for_boots).trim();
+  if (attrs.Size) return String(attrs.Size).trim();
+  for (const [k, v] of Object.entries(attrs)) {
+    const kl = k.toLowerCase();
+    if (kl === "size" || kl.includes("size") || kl.startsWith("eu_")) {
+      return String(v).trim();
+    }
+  }
+  for (const [k, v] of Object.entries(attrs)) {
+    const kl = k.toLowerCase();
+    if (kl !== "sku" && kl !== "price" && kl !== "stock" && kl !== "qty" && !kl.includes("color") && !kl.includes("colour")) {
+      return String(v).trim();
+    }
+  }
+  return "";
+};
+
+const extractColorFromAttrs = (attrs: Record<string, any>): string => {
+  if (!attrs) return "";
+  if (attrs.color) return String(attrs.color).trim();
+  if (attrs.colour) return String(attrs.colour).trim();
+  if (attrs.Color) return String(attrs.Color).trim();
+  for (const [k, v] of Object.entries(attrs)) {
+    const kl = k.toLowerCase();
+    if (kl.includes("color") || kl.includes("colour")) {
+      return String(v).trim();
+    }
+  }
+  return "";
+};
+
+const getDisabledSizesForColor = (product: any, color: string): string[] => {
+  if (!product?.rawVariants || product.rawVariants.length === 0) return [];
+  if (product.allowBackorders) return [];
+  const validSizesForColor = new Set<string>();
+
+  product.rawVariants.forEach((v: any) => {
+    const attrs = v.attributes || {};
+    const colStr = extractColorFromAttrs(attrs);
+    const isColStandard = isStandardAttrVal(colStr);
+
+    if (!color || isColStandard || normalizeColorKey(colStr) === normalizeColorKey(color)) {
+      if (v.stock > 0 || product.allowBackorders) {
+        const sz = extractSizeFromAttrs(attrs);
+        if (sz) validSizesForColor.add(sz.toLowerCase());
+      }
+    }
+  });
+
+  if (validSizesForColor.size === 0) {
+    const hasAnyStock = product.rawVariants.some((v: any) => v.stock > 0 || product.allowBackorders);
+    if (!hasAnyStock) return product.sizes || [];
+    return [];
+  }
+
+  return (product.sizes || []).filter((s: string) => !validSizesForColor.has(s.trim().toLowerCase()));
+};
+
+const resolveProductImageForSelection = (product: any, color?: string, variant?: any): string | undefined => {
+  let variantImageUrl: string | undefined = variant?.imageUrl || variant?.images?.[0]?.url;
+
+  if (!variantImageUrl && color) {
+    const colorObj = product.colors?.find(
+      (c: any) => c.name.trim().toLowerCase() === color.trim().toLowerCase()
+    );
+    if (colorObj?.imageUrl) {
+      variantImageUrl = colorObj.imageUrl;
+    }
+
+    if (!variantImageUrl && product.colorImages) {
+      const cMap = product.colorImages instanceof Map
+        ? Object.fromEntries(product.colorImages)
+        : product.colorImages;
+      const matchKey = Object.keys(cMap).find(
+        (k) => k.trim().toLowerCase() === color.trim().toLowerCase()
+      );
+      if (matchKey && cMap[matchKey]) {
+        variantImageUrl = cMap[matchKey];
+      }
+    }
+
+    if (!variantImageUrl && product.images && product.images.length > 0) {
+      const normColor = color.trim().toLowerCase();
+      const knownColors = (product.colors || []).map((c: any) => c.name);
+      const matchingImg = product.images.find((img: any) => {
+        const detected = img.detectedColor || detectImageColor(img, knownColors);
+        if (detected && detected.trim().toLowerCase() === normColor) return true;
+        const alt = (img.altText || "").toLowerCase();
+        const url = (img.url || "").toLowerCase();
+        return (
+          alt.split(/[-_/\s]+/).includes(normColor) ||
+          alt.includes(normColor) ||
+          url.includes(normColor)
+        );
+      });
+      if (matchingImg?.url) {
+        variantImageUrl = matchingImg.url;
+      }
+    }
+  }
+
+  if (!variantImageUrl && product.images && product.images.length > 0) {
+    variantImageUrl = product.images[0]?.url;
+  }
+
+  return variantImageUrl;
+};
+
+export const resolveProductInitialColor = (product: any, colorQuery?: string | null, sizeQuery?: string | null): string => {
   if (colorQuery && product.colors?.length > 0) {
     const normQuery = normalizeColorKey(colorQuery);
     const exactMatch = product.colors.find((c: any) => normalizeColorKey(c.name) === normQuery);
@@ -38,10 +153,27 @@ const resolveProductInitialColor = (product: any, colorQuery?: string | null): s
       return normC.includes(normQuery) || normQuery.includes(normC);
     });
     if (partialMatch) return partialMatch.name;
+
+    // Fuzzy token match (e.g. "Gloss Red" vs "Red", "Black/Red" vs "Red/Black")
+    const queryTokens = normQuery.split(/[\/\s-]+/).filter((t: string) => t.length > 2);
+    if (queryTokens.length > 0) {
+      const allTokensMatch = product.colors.find((c: any) => {
+        const normC = normalizeColorKey(c.name);
+        return queryTokens.every((qt: string) => normC.includes(qt));
+      });
+      if (allTokensMatch) return allTokensMatch.name;
+
+      const anyTokenMatch = product.colors.find((c: any) => {
+        const normC = normalizeColorKey(c.name);
+        return queryTokens.some((qt: string) => normC.includes(qt));
+      });
+      if (anyTokenMatch) return anyTokenMatch.name;
+    }
   }
 
   if (product.colors?.length > 0) {
-    const inStockColorName = getPreferredInStockColor(product);
+    // 1. First priority: Use in-stock color resolved by getPreferredInStockColor
+    const inStockColorName = getPreferredInStockColor(product, sizeQuery || undefined);
     if (inStockColorName) {
       const normStock = normalizeColorKey(inStockColorName);
       const match = product.colors.find((c: any) => {
@@ -51,6 +183,23 @@ const resolveProductInitialColor = (product: any, colorQuery?: string | null): s
       if (match) return match.name;
     }
 
+    // 2. Next: If product has variants, find first color that is actually in stock
+    if (Array.isArray(product.rawVariants) && product.rawVariants.length > 0) {
+      for (const c of product.colors) {
+        const normC = normalizeColorKey(c.name);
+        const inStockVariant = product.rawVariants.find((v: any) => {
+          const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
+          const col = extractColorFromAttrs(attrs) || v.color || v.colour;
+          return (
+            (normalizeColorKey(col) === normC || isStandardAttrVal(col)) &&
+            (Number(v.stock) > 0 || product.allowBackorders)
+          );
+        });
+        if (inStockVariant) return c.name;
+      }
+    }
+
+    // 3. Fallback: Genuine photo detection
     if (product.images?.length > 0) {
       const knownNames = product.colors.map((c: any) => c.name);
       const genuineImg = product.images.find((img: any) => !isUtilityOrInfographicImage(img)) || product.images[0];
@@ -64,31 +213,36 @@ const resolveProductInitialColor = (product: any, colorQuery?: string | null): s
         if (match) return match.name;
       }
     }
+
+    // 4. Default to first color
     if (product.colors[0]) return product.colors[0].name;
   }
   return "";
 };
 
-const resolveProductInitialSize = (product: any, color: string): string => {
+export const resolveProductInitialSize = (product: any, color: string, sizeQuery?: string | null): string => {
   if (!product.sizes || product.sizes.length === 0) return "";
-  if (product.rawVariants && product.rawVariants.length > 0) {
-    const colorVariants = product.rawVariants.filter((v: any) => {
-      const attrs = v.attributes || {};
-      const vColor = attrs.color || attrs.colour || "";
-      return !color || !vColor || normalizeColorKey(vColor) === normalizeColorKey(color);
-    });
-    const inStockVar = colorVariants.find((v: any) => (Number(v.stock) || 0) > 0);
-    if (inStockVar) {
-      const vSize = inStockVar.attributes?.size || inStockVar.attributes?.eu_size_for_boots;
-      if (vSize && product.sizes.includes(vSize)) return vSize;
-    }
-    if (colorVariants.length > 0) {
-      const firstVar = colorVariants[0];
-      const vSize = firstVar.attributes?.size || firstVar.attributes?.eu_size_for_boots;
-      if (vSize && product.sizes.includes(vSize)) return vSize;
+  const disabled = getDisabledSizesForColor(product, color);
+  const isDisabled = (sz: string) =>
+    disabled.some((d) => d.trim().toLowerCase() === sz.trim().toLowerCase());
+
+  // 1. Honor explicit single-size filter selection from URL (?size=M) if in stock for this color
+  if (sizeQuery && sizeQuery.trim()) {
+    const normQuery = sizeQuery.trim().toLowerCase();
+    const matched = product.sizes.find((s: string) => s.trim().toLowerCase() === normQuery);
+    if (matched && !isDisabled(matched)) {
+      return matched;
     }
   }
-  return product.sizes[0] || "";
+
+  // 2. Auto-select only when the product strictly has 1 size option
+  if (product.sizes.length === 1) {
+    const onlySize = product.sizes[0];
+    return onlySize && !isDisabled(onlySize) ? onlySize : "";
+  }
+
+  // 3. Multi-size products never auto-select a default size (prevents accidental wrong-size orders)
+  return "";
 };
 
 export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) => {
@@ -96,9 +250,12 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
   const searchParams = useSearchParams();
   const { data: publicSettings } = usePublicSettings();
   const colorQuery = searchParams.get("color");
-  const [selectedColor, setSelectedColor] = useState<string>(() => resolveProductInitialColor(product, colorQuery));
-  const [selectedSize, setSelectedSize] = useState<string>(() => resolveProductInitialSize(product, resolveProductInitialColor(product, colorQuery)));
-  const [availableSizes, setAvailableSizes] = useState<string[]>(product.sizes || []);
+  const sizeQuery = searchParams.get("size");
+  const [selectedColor, setSelectedColor] = useState<string>(() => resolveProductInitialColor(product, colorQuery, sizeQuery));
+  const [selectedSize, setSelectedSize] = useState<string>(() => {
+    const initialColor = resolveProductInitialColor(product, colorQuery, sizeQuery);
+    return resolveProductInitialSize(product, initialColor, sizeQuery);
+  });
   const addItem = useCartStore((state) => state.addItem);
   const recentViews = useRecentViewsStore((state) => state.items);
   const setCurrentProductName = useUIStore((state) => state.setCurrentProductName);
@@ -113,47 +270,12 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
     };
   }, [product?.name, setCurrentProductName]);
 
-  // Sync defaults when product or color query changes
+  // Sync defaults when product, color query, or size query changes
   useEffect(() => {
-    const targetColor = resolveProductInitialColor(product, colorQuery);
+    const targetColor = resolveProductInitialColor(product, colorQuery, sizeQuery);
     setSelectedColor(targetColor);
-    setSelectedSize(resolveProductInitialSize(product, targetColor));
-  }, [product.slug, colorQuery]);
-
-  // Robust helpers to extract size and color from variant attributes
-  const extractSizeFromAttrs = (attrs: Record<string, any>): string => {
-    if (!attrs) return "";
-    if (attrs.size) return String(attrs.size).trim();
-    if (attrs.eu_size_for_boots) return String(attrs.eu_size_for_boots).trim();
-    if (attrs.Size) return String(attrs.Size).trim();
-    for (const [k, v] of Object.entries(attrs)) {
-      const kl = k.toLowerCase();
-      if (kl === 'size' || kl.includes('size') || kl.startsWith('eu_')) {
-        return String(v).trim();
-      }
-    }
-    for (const [k, v] of Object.entries(attrs)) {
-      const kl = k.toLowerCase();
-      if (kl !== 'sku' && kl !== 'price' && kl !== 'stock' && kl !== 'qty' && !kl.includes('color') && !kl.includes('colour')) {
-        return String(v).trim();
-      }
-    }
-    return "";
-  };
-
-  const extractColorFromAttrs = (attrs: Record<string, any>): string => {
-    if (!attrs) return "";
-    if (attrs.color) return String(attrs.color).trim();
-    if (attrs.colour) return String(attrs.colour).trim();
-    if (attrs.Color) return String(attrs.Color).trim();
-    for (const [k, v] of Object.entries(attrs)) {
-      const kl = k.toLowerCase();
-      if (kl.includes('color') || kl.includes('colour')) {
-        return String(v).trim();
-      }
-    }
-    return "";
-  };
+    setSelectedSize(resolveProductInitialSize(product, targetColor, sizeQuery));
+  }, [product.slug, colorQuery, sizeQuery]);
 
   // Calculate disabled colors based on variant stock
   const disabledColors = React.useMemo(() => {
@@ -175,39 +297,24 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
   }, [product.colors, product.rawVariants, product.allowBackorders]);
 
   // Calculate disabled sizes for the CURRENTLY selected color based on variant existence AND stock
-  const disabledSizes = React.useMemo(() => {
-    if (!product.rawVariants || product.rawVariants.length === 0) return [];
-    if (product.allowBackorders) return [];
-    const validSizesForColor = new Set<string>();
-    
-    product.rawVariants.forEach(v => {
-      const attrs = v.attributes || {};
-      const colStr = extractColorFromAttrs(attrs);
-      const isColStandard = !colStr || ["standard", "default", "none", "n/a", "na", "-", "--"].includes(colStr.toLowerCase());
+  const disabledSizes = React.useMemo(
+    () => getDisabledSizesForColor(product, selectedColor),
+    [selectedColor, product]
+  );
 
-      if (!selectedColor || isColStandard || normalizeColorKey(colStr) === normalizeColorKey(selectedColor)) {
-        // Only mark size as valid if stock is strictly > 0 OR backorders are allowed
-        if (v.stock > 0 || product.allowBackorders) {
-          const sz = extractSizeFromAttrs(attrs);
-          if (sz) validSizesForColor.add(sz.toLowerCase());
-        }
-      }
-    });
-
-    if (validSizesForColor.size === 0) {
-      const hasAnyStock = product.rawVariants.some(v => v.stock > 0 || product.allowBackorders);
-      if (!hasAnyStock) return product.sizes || [];
-      return [];
-    }
-
-    return (product.sizes || []).filter(s => !validSizesForColor.has(s.trim().toLowerCase()));
-  }, [selectedColor, product.sizes, product.rawVariants, product.allowBackorders]);
-
-  // Auto-select the first valid size if the current one becomes disabled
+  // Keep size valid when user switches color; for multi-size products, clear instead of silently switching sizes
   useEffect(() => {
-    if (disabledSizes.some(d => d.trim().toLowerCase() === selectedSize?.trim().toLowerCase()) && product.sizes.length > 0) {
-      const firstValid = product.sizes.find(s => !disabledSizes.some(d => d.trim().toLowerCase() === s.trim().toLowerCase()));
-      if (firstValid) setSelectedSize(firstValid);
+    if (
+      selectedSize &&
+      disabledSizes.some(d => d.trim().toLowerCase() === selectedSize.trim().toLowerCase()) &&
+      product.sizes.length > 0
+    ) {
+      if (product.sizes.length === 1) {
+        const onlyValid = product.sizes.find(s => !disabledSizes.some(d => d.trim().toLowerCase() === s.trim().toLowerCase()));
+        setSelectedSize(onlyValid || "");
+      } else {
+        setSelectedSize("");
+      }
     }
   }, [selectedColor, disabledSizes, selectedSize, product.sizes]);
 
@@ -257,63 +364,46 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
       }).format(activePrice)
     : product.priceFormatted;
 
+  const activeProductImage = React.useMemo(
+    () => resolveProductImageForSelection(product, selectedColor, activeVariant),
+    [product, selectedColor, activeVariant]
+  );
+
   // Real-time Free Shipping evaluation strictly based on Admin Settings and active variant price
   const adminFreeThreshold = publicSettings?.freeShippingThreshold != null ? Number(publicSettings.freeShippingThreshold) : 0;
   const isFreeShipping = Boolean(product.isFreeShipping) || (adminFreeThreshold > 0 && activePrice >= adminFreeThreshold);
 
-  const handleAddToCart = (color: string, size: string) => {
+  const handleAddToCart = (color: string, size: string): boolean => {
+    if (product.colors && product.colors.length > 0 && !color) {
+      toast.error("Please select a color to continue");
+      return false;
+    }
+    if (product.sizes && product.sizes.length > 0 && !size) {
+      toast.error(`Please select a ${product.sizeLabel?.toLowerCase() || "size"} to continue`);
+      return false;
+    }
+
     const hasColor = Boolean(product.colors && product.colors.length > 0 && color);
     const hasSize = Boolean(product.sizes && product.sizes.length > 0 && size);
 
-    // 1. Resolve variant image for the selected color & size
-    let variantImageUrl: string | undefined = activeVariant?.imageUrl || (activeVariant as any)?.images?.[0]?.url;
+    const matchingVariant = product.rawVariants?.find(v => {
+      const attrs = v.attributes || {};
+      const colorMatch = !color || Object.entries(attrs).some(([k, val]) => {
+        const kl = k.toLowerCase();
+        const valStr = String(val).trim().toLowerCase();
+        return (kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour')) &&
+          (normalizeColorKey(valStr) === normalizeColorKey(color) || isStandardAttrVal(valStr));
+      });
+      const sizeMatch = !size || Object.entries(attrs).some(([k, val]) => {
+        const kl = k.toLowerCase();
+        const isColor = kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour');
+        const valStr = String(val).trim().toLowerCase();
+        return !isColor && (valStr === size.trim().toLowerCase() || isStandardAttrVal(valStr));
+      });
+      return colorMatch && sizeMatch;
+    }) || activeVariant;
 
-    if (!variantImageUrl && color) {
-      // Check product.colors array
-      const colorObj = product.colors?.find(
-        (c) => c.name.trim().toLowerCase() === color.trim().toLowerCase()
-      );
-      if (colorObj?.imageUrl) {
-        variantImageUrl = colorObj.imageUrl;
-      }
-
-      // Check product.colorImages map
-      if (!variantImageUrl && product.colorImages) {
-        const cMap = product.colorImages instanceof Map
-          ? Object.fromEntries(product.colorImages)
-          : product.colorImages;
-        const matchKey = Object.keys(cMap).find(
-          (k) => k.trim().toLowerCase() === color.trim().toLowerCase()
-        );
-        if (matchKey && cMap[matchKey]) {
-          variantImageUrl = cMap[matchKey];
-        }
-      }
-
-      // Check product.images matching color
-      if (!variantImageUrl && product.images && product.images.length > 0) {
-        const normColor = color.trim().toLowerCase();
-        const knownColors = (product.colors || []).map((c) => c.name);
-        const matchingImg = product.images.find((img) => {
-          const detected = img.detectedColor || detectImageColor(img, knownColors);
-          if (detected && detected.trim().toLowerCase() === normColor) return true;
-          const alt = (img.altText || "").toLowerCase();
-          const url = (img.url || "").toLowerCase();
-          return (
-            alt.split(/[-_/\s]+/).includes(normColor) ||
-            alt.includes(normColor) ||
-            url.includes(normColor)
-          );
-        });
-        if (matchingImg?.url) {
-          variantImageUrl = matchingImg.url;
-        }
-      }
-    }
-
-    if (!variantImageUrl && product.images && product.images.length > 0) {
-      variantImageUrl = product.images[0]?.url;
-    }
+    const variantImageUrl = resolveProductImageForSelection(product, color, matchingVariant);
 
     const reorderedImages = variantImageUrl
       ? [
@@ -321,25 +411,6 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
           ...(product.images || []).filter((img) => img.url !== variantImageUrl),
         ]
       : product.images;
-
-    const matchingVariant = product.rawVariants?.find(v => {
-      const attrs = v.attributes || {};
-      const colorMatch = !color || Object.entries(attrs).some(([k, val]) => {
-        const kl = k.toLowerCase();
-        const valStr = String(val).trim().toLowerCase();
-        const isColStandard = ["standard", "default", "none", "n/a", "na", "-", "--"].includes(valStr);
-        return (kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour')) &&
-          (valStr === color.toLowerCase() || isColStandard);
-      });
-      const sizeMatch = !size || Object.entries(attrs).some(([k, val]) => {
-        const kl = k.toLowerCase();
-        const isColor = kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour');
-        const valStr = String(val).trim().toLowerCase();
-        const isSzStandard = ["standard", "default", "none", "n/a", "na", "-", "--"].includes(valStr);
-        return !isColor && (String(val).trim() === size || isSzStandard);
-      });
-      return colorMatch && sizeMatch;
-    }) || activeVariant;
 
     const resolvedVariantId = matchingVariant?.sku?.trim() || (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : product.id);
 
@@ -365,6 +436,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         weight: product.weight,
       } as any,
     });
+    toast.success(`Added ${product.name} to cart!`);
+    return true;
   };
 
   return (
@@ -511,7 +584,10 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
       {/* 5. Sticky Add to Cart Bar */}
       <StickyFooterBar 
         productName={product.name}
+        productImage={activeProductImage}
         priceFormatted={activePriceFormatted}
+        originalPriceFormatted={activeOriginalPriceFormatted}
+        discountBadge={activeDiscountBadge}
         colors={product.colors}
         sizes={product.sizes}
         sizeLabel={product.sizeLabel}

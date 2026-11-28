@@ -2,17 +2,23 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import Image from "next/image";
 import { ShoppingCartIcon, ShoppingBagIcon, ArrowRightIcon, CheckIcon, ChevronDownIcon, XMarkIcon } from "@heroicons/react/24/solid";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { ColorOption } from "../types/product-detail.types";
 import { useCartStore } from "@/stores/useCartStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { SizeChartModal } from "./SizeChartModal";
 
 interface StickyFooterBarProps {
   productName: string;
+  productImage?: string;
   priceFormatted: string;
+  originalPriceFormatted?: string;
+  discountBadge?: string;
   colors: ColorOption[];
   sizes: string[];
   sizeLabel?: string;
@@ -25,14 +31,17 @@ interface StickyFooterBarProps {
   googleRating?: number;
   googleReviewCount?: string | number;
   sizeChart?: string;
-  onAddToCart: (color: string, size: string) => void;
+  onAddToCart: (color: string, size: string) => boolean | void;
   stockStatus?: number;
   allowBackorders?: boolean;
 }
 
 export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   productName,
+  productImage,
   priceFormatted,
+  originalPriceFormatted,
+  discountBadge,
   colors,
   sizes,
   sizeLabel = "SIZE",
@@ -56,6 +65,9 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const [hasAdded, setHasAdded] = useState(false);
   const [showSizeChart, setShowSizeChart] = useState(false);
   const [openDropdown, setOpenDropdown] = useState<"color" | "size" | null>(null);
+  const [isSizePromptModal, setIsSizePromptModal] = useState(false);
+  const [sizeError, setSizeError] = useState(false);
+  const [modalImgError, setModalImgError] = useState(false);
   
   const cartItems = useCartStore((state) => state.items);
   const cartCount = cartItems.reduce((acc, item) => acc + (item.quantity || 1), 0);
@@ -69,36 +81,75 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
     return () => setIsBottomModalOpen(false);
   }, [openDropdown, showSizeChart, setIsBottomModalOpen]);
 
+  const closeDropdown = React.useCallback(() => {
+    setOpenDropdown(null);
+    setIsSizePromptModal(false);
+  }, []);
+
+  useEffect(() => {
+    if (!openDropdown) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeDropdown();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [openDropdown, closeDropdown]);
+
+  useEffect(() => {
+    setModalImgError(false);
+  }, [productImage]);
+
   const hasColors = Boolean(colors && colors.length > 0);
   const hasSizes = Boolean(sizes && sizes.length > 0);
 
   const activeColor = selectedColor || colors[0]?.name || "";
-  const activeSize = selectedSize || sizes[0] || "";
+  const activeSize = selectedSize || "";
 
   const handleColorClick = React.useCallback((colorName: string) => {
     if (disabledColors.includes(colorName)) return;
+    setHasAdded(false);
     if (onColorChange) onColorChange(colorName);
-    setOpenDropdown(null);
-  }, [disabledColors, onColorChange]);
+    if (!isSizePromptModal) {
+      setOpenDropdown(null);
+    }
+  }, [disabledColors, onColorChange, isSizePromptModal]);
 
   const handleSizeClick = React.useCallback((sizeName: string) => {
     if (disabledSizes.includes(sizeName)) return;
+    setSizeError(false);
+    setHasAdded(false);
     if (onSizeChange) onSizeChange(sizeName);
-    setOpenDropdown(null);
-  }, [disabledSizes, onSizeChange]);
+    if (!isSizePromptModal) {
+      setOpenDropdown(null);
+    }
+  }, [disabledSizes, onSizeChange, isSizePromptModal]);
 
   const handleAddToCartClick = React.useCallback(() => {
-    onAddToCart(activeColor, activeSize);
+    if (hasSizes && !activeSize) {
+      setSizeError(true);
+      toast.error(`Please select a ${sizeLabel.toLowerCase()} to add to cart`);
+      setIsSizePromptModal(true);
+      setOpenDropdown("size");
+      return;
+    }
+    const result = onAddToCart(activeColor, activeSize);
+    if (result === false) return;
+    setSizeError(false);
+    setIsSizePromptModal(false);
+    setOpenDropdown(null);
     setHasAdded(true);
-  }, [onAddToCart, activeColor, activeSize]);
+  }, [hasSizes, activeSize, sizeLabel, onAddToCart, activeColor]);
+
+  const isAllSizesOutOfStock = hasSizes && sizes.length > 0 && disabledSizes.length >= sizes.length;
 
   const isOutOfStock = React.useMemo(() => {
     if (allowBackorders) return false;
     if (hasColors && activeColor && disabledColors.includes(activeColor)) return true;
+    if (isAllSizesOutOfStock) return true;
     if (hasSizes && activeSize && disabledSizes.includes(activeSize)) return true;
     if (!hasColors && !hasSizes) return stockStatus === 0;
     return false;
-  }, [allowBackorders, hasColors, hasSizes, activeColor, activeSize, disabledColors, disabledSizes, stockStatus]);
+  }, [allowBackorders, hasColors, hasSizes, activeColor, activeSize, disabledColors, disabledSizes, isAllSizesOutOfStock, stockStatus]);
 
   const setIsPDP = useUIStore((state) => state.setIsPDP);
   const setCurrentProductName = useUIStore((state) => state.setCurrentProductName);
@@ -212,141 +263,6 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
 
           {/* Bottom Row: Size/Color Dropdowns & Add to Cart */}
           <div className="flex items-center justify-between w-full gap-2 relative">
-            
-            {/* Clean Solid Mobile Bottom Sheet Modal for Variant Selection */}
-            {openDropdown && typeof document !== "undefined" && createPortal(
-              <div className="fixed inset-0 z-[100] flex items-end">
-                {/* Dark Backdrop Overlay */}
-                <div 
-                  className="fixed inset-0 bg-black/60 animate-in fade-in duration-200"
-                  onClick={() => setOpenDropdown(null)}
-                />
-
-                {/* Solid Bottom Sheet Drawer */}
-                <div 
-                  className="relative w-full z-[110] bg-white rounded-t-3xl shadow-[0_-12px_50px_rgba(0,0,0,0.3)] p-5 pb-8 animate-in slide-in-from-bottom duration-300 max-h-[85vh] overflow-y-auto mt-auto"
-                >
-                  {/* Pull indicator */}
-                  <div className="w-12 h-1.5 bg-neutral-200 rounded-full mx-auto mb-4" />
-
-                  {/* Header */}
-                  <div className="flex items-center justify-between pb-3 mb-4 border-b border-neutral-100">
-                    <div>
-                      <h4 className="font-sans font-extrabold text-xs uppercase tracking-wider text-neutral-900">
-                        {openDropdown === "color" ? "Select Color" : `Select ${sizeLabel}`}
-                      </h4>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <span className="text-xs text-neutral-500 font-medium line-clamp-1 max-w-[200px]">{productName}</span>
-                        <span className="text-xs font-bold text-neutral-900 shrink-0">{priceFormatted}</span>
-                      </div>
-                    </div>
-                    <button 
-                      onClick={() => setOpenDropdown(null)} 
-                      className="w-8 h-8 rounded-full bg-neutral-100 flex items-center justify-center text-neutral-500 hover:text-neutral-900 active:bg-neutral-200 transition-colors"
-                      aria-label="Close"
-                    >
-                      <XMarkIcon className="w-4 h-4 stroke-2" />
-                    </button>
-                  </div>
-
-                  {/* Color Swatches - ONLY shown when openDropdown === 'color' */}
-                  {openDropdown === "color" && colors && colors.length > 0 && (
-                    <div className="flex flex-col gap-2.5 mb-5">
-                      <div className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-neutral-500">
-                        <span>SELECTED COLOR:</span>
-                        <span className="text-neutral-900 font-black">{activeColor}</span>
-                      </div>
-                    <div className="flex items-center gap-3 flex-wrap py-1">
-                        {colors.map((colorObj, idx) => {
-                          const isSelected = activeColor === colorObj.name;
-                          const isDisabled = disabledColors.includes(colorObj.name);
-                          return (
-                            <button
-                              key={`sheet-color-${idx}-${colorObj.name}`}
-                              type="button"
-                              onClick={() => handleColorClick(colorObj.name)}
-                              disabled={isDisabled}
-                              className={`w-11 h-11 rounded-full border-2 transition-transform duration-75 active:scale-90 relative flex items-center justify-center select-none ${
-                                isSelected
-                                  ? "border-brand scale-110 ring-3 ring-brand/25 ring-offset-2 z-10 shadow-sm"
-                                  : "border-neutral-300 hover:border-neutral-500 opacity-90 hover:opacity-100"
-                              } ${isDisabled ? "opacity-30 cursor-not-allowed hover:border-neutral-300" : ""}`}
-                              style={{ background: colorObj.background }}
-                              title={isDisabled ? `${colorObj.name} - Out of Stock` : colorObj.name}
-                            >
-                              {isSelected && (
-                                <CheckIcon className={`w-4 h-4 ${colorObj.name.toLowerCase() === 'white' ? 'text-black' : 'text-white'} drop-shadow-xs`} />
-                              )}
-                              {isDisabled && (
-                                <div className="absolute inset-0 flex items-center justify-center">
-                                  <div className="w-full h-0.5 bg-neutral-400 rotate-45 transform origin-center" />
-                                </div>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Size Swatches - ONLY shown when openDropdown === 'size' */}
-                  {openDropdown === "size" && sizes && sizes.length > 0 && (
-                    <div className="flex flex-col gap-2.5 mb-5">
-                      <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
-                        <div className="flex items-center gap-1.5 text-neutral-500">
-                          <span>SELECTED {sizeLabel}:</span>
-                          <span className="text-neutral-900 font-black">{activeSize}</span>
-                        </div>
-                        {sizeChart && (
-                          <button 
-                            type="button"
-                            onClick={() => {
-                              setOpenDropdown(null);
-                              setShowSizeChart(true);
-                            }}
-                            className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 font-bold uppercase tracking-wider cursor-pointer hover:underline text-[10px] whitespace-nowrap active:opacity-75"
-                          >
-                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-700 shrink-0">
-                              <rect x="2" y="8" width="20" height="8" rx="1" />
-                              <line x1="6" y1="16" x2="6" y2="12" />
-                              <line x1="10" y1="16" x2="10" y2="12" />
-                              <line x1="14" y1="16" x2="14" y2="12" />
-                              <line x1="18" y1="16" x2="18" y2="12" />
-                            </svg>
-                            <span className="whitespace-nowrap">Size Chart</span>
-                          </button>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-4 gap-2.5 py-1">
-                        {sizes.map((size) => {
-                          const isSelected = activeSize === size;
-                          const isDisabled = disabledSizes.includes(size);
-                          return (
-                            <button
-                              key={`sheet-size-${size}`}
-                              type="button"
-                              onClick={() => handleSizeClick(size)}
-                              disabled={isDisabled}
-                              className={`h-11 px-2 text-xs font-extrabold rounded-xl border transition-all duration-75 active:scale-95 select-none flex items-center justify-center ${
-                                isDisabled
-                                  ? "border-neutral-200 text-neutral-400 bg-neutral-100/50 cursor-not-allowed line-through"
-                                  : isSelected
-                                  ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
-                                  : "border-neutral-200 text-neutral-800 bg-white hover:bg-neutral-50 active:bg-neutral-100"
-                              }`}
-                            >
-                              {size}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>,
-              document.body
-            )}
-
             {/* Triggers in bottom bar */}
             {(hasSizes || hasColors) && (
               <div className="flex flex-1 items-center gap-2 h-[40px] sm:h-[44px]">
@@ -354,9 +270,16 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 {hasSizes && (
                   <button 
                     type="button"
-                    onClick={() => setOpenDropdown(openDropdown === "size" ? null : "size")}
+                    onClick={() => {
+                      setIsSizePromptModal(false);
+                      setOpenDropdown(openDropdown === "size" ? null : "size");
+                    }}
                     className={`border rounded-md px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
-                      openDropdown === "size" ? "border-brand bg-orange-50/50 ring-1 ring-brand" : "border-neutral-300 bg-white active:bg-neutral-50"
+                      sizeError && !activeSize
+                        ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
+                        : openDropdown === "size"
+                        ? "border-brand bg-orange-50/50 ring-1 ring-brand"
+                        : "border-neutral-300 bg-white active:bg-neutral-50"
                     }`}
                   >
                     <div className="flex items-center justify-between w-full text-[8.5px] sm:text-[9px] font-bold text-neutral-500 uppercase leading-none mb-1">
@@ -364,7 +287,11 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                       <ChevronDownIcon className="w-2.5 h-2.5 text-neutral-400 shrink-0" />
                     </div>
                     <div className="w-full flex justify-center items-center leading-none">
-                      <span className="text-[12px] sm:text-[13px] font-black text-neutral-900 leading-none">{activeSize || "--"}</span>
+                      <span className={`text-[12px] sm:text-[13px] font-black leading-none ${
+                        activeSize ? "text-neutral-900" : sizeError ? "text-red-600" : "text-banner"
+                      }`}>
+                        {activeSize || "Select"}
+                      </span>
                     </div>
                   </button>
                 )}
@@ -373,7 +300,10 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 {hasColors && (
                   <button 
                     type="button"
-                    onClick={() => setOpenDropdown(openDropdown === "color" ? null : "color")}
+                    onClick={() => {
+                      setIsSizePromptModal(false);
+                      setOpenDropdown(openDropdown === "color" ? null : "color");
+                    }}
                     className={`border rounded-md px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
                       openDropdown === "color" ? "border-brand bg-orange-50/50 ring-1 ring-brand" : "border-neutral-300 bg-white active:bg-neutral-50"
                     }`}
@@ -477,8 +407,17 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
             {/* Desktop: Full Size Selector */}
             {hasSizes && (
               <div className={`flex flex-col gap-1 ${hasColors ? "border-l border-neutral-200/80 pl-4" : ""} min-w-[150px]`}>
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] uppercase font-bold tracking-wider text-neutral-500">{sizeLabel}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-[9px] uppercase font-bold tracking-wider ${sizeError && !activeSize ? "text-red-600" : "text-neutral-500"}`}>
+                      {sizeLabel}
+                    </span>
+                    {!activeSize && (
+                      <span className={`text-[9px] font-extrabold uppercase tracking-wider ${sizeError ? "text-red-600 animate-pulse" : "text-amber-600"}`}>
+                        {sizeError ? "• Required" : "• Select"}
+                      </span>
+                    )}
+                  </div>
                   {sizeChart && (
                     <button 
                       type="button"
@@ -513,6 +452,8 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                             ? "border-neutral-200 text-neutral-400 bg-neutral-100/50 cursor-not-allowed line-through" 
                             : isSelected 
                             ? "border-neutral-900 bg-neutral-900 text-white shadow-xs" 
+                            : sizeError && !activeSize
+                            ? "border-amber-400 bg-amber-50/40 text-neutral-800 hover:border-neutral-900"
                             : "border-neutral-200/90 text-neutral-700 bg-white/70 hover:bg-white hover:border-neutral-400"
                         }`}
                       >
@@ -558,6 +499,227 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
         </div>
 
       </div>
+
+      {/* Unified Responsive Variant & Size Validation Popup (Mobile Bottom Sheet / Desktop Modal) */}
+      {openDropdown && typeof document !== "undefined" && createPortal(
+        <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4">
+          {/* Dark Backdrop Overlay */}
+          <div
+            className="fixed inset-0 bg-neutral-950/65 backdrop-blur-xs animate-in fade-in duration-200"
+            onClick={closeDropdown}
+          />
+
+          {/* Solid Modal / Bottom Sheet */}
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={openDropdown === "color" ? "Select Color" : `Select ${sizeLabel}`}
+            className="relative w-full sm:max-w-md md:max-w-lg z-[110] bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-neutral-100 overflow-hidden flex flex-col max-h-[88vh] animate-in slide-in-from-bottom sm:zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Mobile Pull Indicator */}
+            <div className="w-12 h-1.5 bg-neutral-200 rounded-full mx-auto mt-2.5 mb-1 sm:hidden" />
+
+            {/* Header with Product Preview */}
+            <div className="relative p-4 sm:p-5 border-b border-neutral-100 flex items-start gap-3 sm:gap-4 bg-neutral-50/70">
+              {productImage && (
+                <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-xl border border-neutral-200/80 p-1 shrink-0 overflow-hidden shadow-2xs">
+                  <Image
+                    src={modalImgError ? "/no-image.svg" : (normalizeExternalImageUrl(productImage) || "/no-image.svg")}
+                    alt={productName}
+                    fill
+                    sizes="80px"
+                    unoptimized
+                    onError={() => setModalImgError(true)}
+                    className="object-contain mix-blend-multiply p-0.5"
+                  />
+                </div>
+              )}
+
+              <div className="flex-1 min-w-0 pr-7">
+                <h4 className="font-sans font-extrabold text-[11px] uppercase tracking-wider text-neutral-500">
+                  {openDropdown === "color" ? "Select Color" : `Select ${sizeLabel}`}
+                </h4>
+                <p className="text-xs sm:text-sm font-bold text-neutral-900 line-clamp-2 leading-snug mt-0.5">
+                  {productName}
+                </p>
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <span className="text-sm sm:text-base font-black text-neutral-900 tracking-tight">
+                    {priceFormatted}
+                  </span>
+                  {originalPriceFormatted && discountBadge && (
+                    <>
+                      <span className="text-xs text-neutral-400 line-through font-semibold">
+                        {originalPriceFormatted}
+                      </span>
+                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-sm bg-emerald-100 text-emerald-800">
+                        {discountBadge} OFF
+                      </span>
+                    </>
+                  )}
+                </div>
+                {openDropdown === "size" && hasColors && activeColor && (
+                  <div className="inline-flex items-center gap-1.5 mt-1.5 text-[11px] font-semibold text-neutral-600">
+                    <span
+                      className="w-3 h-3 rounded-full border border-neutral-300 shrink-0"
+                      style={{ background: colors.find((c) => c.name === activeColor)?.background || "#111" }}
+                    />
+                    <span className="truncate">Color: <strong className="text-neutral-900">{activeColor}</strong></span>
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={closeDropdown}
+                className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-white border border-neutral-200/80 flex items-center justify-center text-neutral-500 hover:text-neutral-900 active:bg-neutral-100 transition-colors cursor-pointer"
+                aria-label="Close"
+              >
+                <XMarkIcon className="w-4 h-4 stroke-2" />
+              </button>
+            </div>
+
+            {/* Body */}
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-4">
+              {/* Validation alert banner when triggered from Add to Cart without size */}
+              {openDropdown === "size" && sizeError && !activeSize && (
+                <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold">
+                  <span>Please select a {sizeLabel.toLowerCase()} to add this item to your cart.</span>
+                </div>
+              )}
+
+              {/* Color Swatches */}
+              {openDropdown === "color" && colors && colors.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] uppercase font-bold tracking-wider text-neutral-500">
+                    <span>SELECTED COLOR:</span>
+                    <span className="text-neutral-900 font-black">{activeColor}</span>
+                  </div>
+                  <div className="flex items-center gap-3 flex-wrap py-1">
+                    {colors.map((colorObj, idx) => {
+                      const isSelected = activeColor === colorObj.name;
+                      const isDisabled = disabledColors.includes(colorObj.name);
+                      return (
+                        <button
+                          key={`sheet-color-${idx}-${colorObj.name}`}
+                          type="button"
+                          onClick={() => handleColorClick(colorObj.name)}
+                          disabled={isDisabled}
+                          className={`w-11 h-11 rounded-full border-2 transition-transform duration-75 active:scale-90 relative flex items-center justify-center select-none cursor-pointer ${
+                            isSelected
+                              ? "border-brand scale-110 ring-3 ring-brand/25 ring-offset-2 z-10 shadow-sm"
+                              : "border-neutral-300 hover:border-neutral-500 opacity-90 hover:opacity-100"
+                          } ${isDisabled ? "opacity-30 cursor-not-allowed hover:border-neutral-300" : ""}`}
+                          style={{ background: colorObj.background }}
+                          title={isDisabled ? `${colorObj.name} - Out of Stock` : colorObj.name}
+                        >
+                          {isSelected && (
+                            <CheckIcon className={`w-4 h-4 ${colorObj.name.toLowerCase() === "white" ? "text-black" : "text-white"} drop-shadow-xs`} />
+                          )}
+                          {isDisabled && (
+                            <div className="absolute inset-0 flex items-center justify-center">
+                              <div className="w-full h-0.5 bg-neutral-400 rotate-45 transform origin-center" />
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Size Swatches */}
+              {openDropdown === "size" && sizes && sizes.length > 0 && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-center justify-between text-[11px] uppercase font-bold tracking-wider">
+                    <div className="flex items-center gap-1.5 text-neutral-500">
+                      <span>{sizeLabel}:</span>
+                      <span className={`font-black ${sizeError && !activeSize ? "text-red-600" : "text-neutral-900"}`}>
+                        {activeSize || "Please Select"}
+                      </span>
+                    </div>
+                    {sizeChart && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeDropdown();
+                          setShowSizeChart(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-blue-700 hover:text-blue-900 font-bold uppercase tracking-wider cursor-pointer hover:underline text-[10px] whitespace-nowrap active:opacity-75"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-700 shrink-0">
+                          <rect x="2" y="8" width="20" height="8" rx="1" />
+                          <line x1="6" y1="16" x2="6" y2="12" />
+                          <line x1="10" y1="16" x2="10" y2="12" />
+                          <line x1="14" y1="16" x2="14" y2="12" />
+                          <line x1="18" y1="16" x2="18" y2="12" />
+                        </svg>
+                        <span className="whitespace-nowrap">Size Chart</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-4 sm:grid-cols-5 gap-2.5 py-1">
+                    {sizes.map((size) => {
+                      const isSelected = activeSize === size;
+                      const isDisabled = disabledSizes.includes(size);
+                      return (
+                        <button
+                          key={`sheet-size-${size}`}
+                          type="button"
+                          onClick={() => handleSizeClick(size)}
+                          disabled={isDisabled}
+                          className={`min-h-[44px] py-1.5 px-2 text-xs font-extrabold rounded-xl border transition-all duration-75 active:scale-95 select-none flex flex-col items-center justify-center cursor-pointer ${
+                            isDisabled
+                              ? "border-dashed border-neutral-200 text-neutral-400 bg-neutral-100/60 cursor-not-allowed line-through"
+                              : isSelected
+                              ? "border-neutral-900 bg-neutral-900 text-white shadow-md ring-2 ring-neutral-900 ring-offset-1"
+                              : sizeError
+                              ? "border-amber-400 bg-amber-50/50 text-neutral-900 hover:border-neutral-900"
+                              : "border-neutral-200 text-neutral-800 bg-white hover:border-neutral-400 hover:bg-neutral-50 active:bg-neutral-100"
+                          }`}
+                        >
+                          <span>{size}</span>
+                          {isDisabled && (
+                            <span className="text-[8px] font-semibold tracking-tighter text-neutral-400 uppercase leading-none mt-0.5 no-underline">
+                              Sold Out
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer CTA inside Validation Popup */}
+            {openDropdown === "size" && isSizePromptModal && (
+              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/70">
+                <button
+                  type="button"
+                  onClick={handleAddToCartClick}
+                  disabled={isOutOfStock || priceFormatted === "Contact for Price"}
+                  className={`w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-[0.15em] flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.98] cursor-pointer ${
+                    isOutOfStock || priceFormatted === "Contact for Price"
+                      ? "bg-neutral-200 text-neutral-500 cursor-not-allowed shadow-none"
+                      : !activeSize
+                      ? "bg-neutral-900 hover:bg-neutral-800 text-white"
+                      : "bg-[#d9480f] hover:bg-[#b83b0a] text-white shadow-orange-500/25"
+                  }`}
+                >
+                  <ShoppingBagIcon className="w-4 h-4" />
+                  <span>
+                    {!activeSize
+                      ? `CHOOSE ${sizeLabel} TO ADD`
+                      : `ADD TO CART • ${priceFormatted}`}
+                  </span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* Responsive Size Chart Modal */}
       <SizeChartModal
