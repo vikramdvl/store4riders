@@ -251,8 +251,9 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
                       key={brandName}
                       type="button"
                       onClick={() => handleSubmit(undefined, debouncedQuery, undefined, brandName)}
-                      className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-900 hover:bg-black text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/60 transition-colors cursor-pointer"
                     >
+                      <span className="text-[10px] text-slate-400 font-semibold mr-1">Brand:</span>
                       <span>{brandName}</span>
                     </button>
                   ))}
@@ -350,7 +351,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   // -------------------------------------------------------------
   return (
     <div 
-      className="relative flex items-center group w-36 sm:w-40 md:w-44 lg:w-28 xl:w-36 2xl:w-48 focus-within:lg:w-40 focus-within:xl:w-48 focus-within:2xl:w-56 transition-all duration-200" 
+      className="relative flex items-center group w-36 sm:w-44 md:w-52 lg:w-36 xl:w-48 2xl:w-60 focus-within:w-52 focus-within:sm:w-64 focus-within:md:w-72 focus-within:lg:w-56 focus-within:xl:w-72 focus-within:2xl:w-80 transition-all duration-200" 
       ref={containerRef}
     >
       <form onSubmit={(e) => handleSubmit(e)} className="w-full">
@@ -409,7 +410,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
 
       {/* Sleek, proportionate desktop autocomplete dropdown (Slate / Black neutral theme) */}
       {showDesktopDropdown && (
-        <div className="absolute top-full mt-2 right-0 w-[420px] sm:w-[460px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl border border-slate-200/90 overflow-hidden z-50 animate-in fade-in slide-in-from-top-1 duration-150 font-sans">
+        <div className="absolute top-full mt-2 right-0 w-[380px] sm:w-[420px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200/90 overflow-hidden z-50 animate-in fade-in slide-in-from-top-1 duration-150 font-sans">
           {isLoading ? (
             /* Loading State */
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-500">
@@ -455,27 +456,28 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
                 </div>
               )}
 
-              {/* Quick Category & Brand Badges (1 compact row with actual category URLs) */}
+              {/* Quick Category & Brand Badges (Enterprise wrap without any horizontal scrollbar) */}
               {(categories.length > 0 || brands.length > 0) && (
-                <div className="px-3 py-2 bg-slate-50/90 border-b border-slate-100 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                <div className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center gap-1.5 scrollbar-none">
                   {categories.slice(0, 2).map((cat) => (
                     <Link
                       key={cat.id || cat.slug}
                       href={cat.url || `/search?q=${encodeURIComponent(cat.name)}`}
                       onClick={handleProductClick}
-                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg bg-white text-slate-800 hover:bg-slate-100 hover:text-black border border-slate-200/80 transition-colors shadow-2xs"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-full bg-white text-slate-700 hover:text-brand hover:border-brand/40 border border-slate-200/90 shadow-2xs transition-all hover:bg-slate-50"
                     >
                       <TagIcon className="w-3 h-3 text-slate-400" />
                       <span>{cat.name}</span>
                     </Link>
                   ))}
-                  {brands.slice(0, 3).map((brandName) => (
+                  {brands.slice(0, 2).map((brandName) => (
                     <button
                       key={brandName}
                       type="button"
                       onClick={() => handleSubmit(undefined, debouncedQuery, undefined, brandName)}
-                      className="shrink-0 inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-lg bg-slate-900 hover:bg-black text-white transition-colors cursor-pointer"
+                      className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/80 transition-all cursor-pointer shadow-2xs"
                     >
+                      <span className="text-[10px] text-slate-400 font-semibold mr-1">Brand:</span>
                       <span>{brandName}</span>
                     </button>
                   ))}
@@ -483,7 +485,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
               )}
 
               {/* Product Rows List */}
-              <div className="p-2 space-y-1 max-h-[360px] overflow-y-auto">
+              <div className="p-2 space-y-1 max-h-[380px] overflow-y-auto scrollbar-none">
                 {products.slice(0, 5).map((product) => {
                   const base = Number(product.basePrice) || 0;
                   const special = Number(product.specialPrice) || base;
@@ -496,7 +498,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
                       key={product.id || product.slug}
                       href={`/${product.slug}`}
                       onClick={handleProductClick}
-                      className="flex items-center gap-2.5 p-2 rounded-xl hover:bg-slate-50 transition-colors group cursor-pointer"
+                      className="flex items-center gap-3 p-2 rounded-xl hover:bg-slate-50 transition-colors group cursor-pointer"
                     >
                       {/* Product Thumbnail */}
                       <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-50 border border-slate-200/70 shrink-0 p-1 flex items-center justify-center">
@@ -549,7 +551,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
               </div>
 
               {/* Bottom "View All" CTA Button (Sleek Charcoal / Neutral Black) */}
-              <div className="p-2 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
+              <div className="p-2.5 bg-slate-50/90 border-t border-slate-100 flex items-center justify-between">
                 <button
                   type="button"
                   onClick={(e) => handleSubmit(e)}
