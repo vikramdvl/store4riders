@@ -351,7 +351,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   // -------------------------------------------------------------
   return (
     <div 
-      className="relative flex items-center group w-36 sm:w-44 md:w-52 lg:w-36 xl:w-48 2xl:w-60 focus-within:w-52 focus-within:sm:w-64 focus-within:md:w-72 focus-within:lg:w-56 focus-within:xl:w-72 focus-within:2xl:w-80 transition-all duration-200" 
+      className="relative flex items-center group w-32 sm:w-36 md:w-40 lg:w-28 xl:w-36 2xl:w-44 transition-all duration-200" 
       ref={containerRef}
     >
       <form onSubmit={(e) => handleSubmit(e)} className="w-full">
@@ -410,7 +410,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
 
       {/* Sleek, proportionate desktop autocomplete dropdown (Slate / Black neutral theme) */}
       {showDesktopDropdown && (
-        <div className="absolute top-full mt-2 right-0 w-[380px] sm:w-[420px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200/90 overflow-hidden z-50 animate-in fade-in slide-in-from-top-1 duration-150 font-sans">
+        <div className="absolute top-full mt-2 right-0 w-[340px] sm:w-[380px] max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-slate-200/90 overflow-hidden z-50 animate-in fade-in slide-in-from-top-1 duration-150 font-sans">
           {isLoading ? (
             /* Loading State */
             <div className="py-8 flex flex-col items-center justify-center gap-2 text-slate-500">
