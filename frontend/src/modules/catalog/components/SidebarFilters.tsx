@@ -7,7 +7,7 @@ import {
   ChevronRight,
   Check
 } from "lucide-react";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import { useParams, useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useProductAggregations } from "@/core/hooks/useProducts";
 import { slugify, sortSizeEntities } from "@store4riders/shared-utils";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
@@ -91,6 +91,7 @@ export function SidebarFilters({
   const router = useRouter();
   const searchParams = useSearchParams();
   const params = useParams();
+  const pathname = usePathname();
   const [isPending, startTransition] = React.useTransition();
   const isUpdating = isFetching || isPending;
   
@@ -282,9 +283,14 @@ export function SidebarFilters({
       }));
     }
 
-    params.set("page", "1");
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/products';
-    updateQueryUrlShallow(`${pathname}?${params.toString()}`, { replace: true });
+    params.delete("page");
+    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
+    const qs = params.toString();
+    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
+    updateQueryUrlShallow(newUrl, { replace: true });
+    startTransition(() => {
+      router.replace(newUrl, { scroll: false });
+    });
   };
 
   const toggleArrayParam = (paramName: string, value: string) => {
@@ -318,9 +324,14 @@ export function SidebarFilters({
       params.set(paramName, current.join(","));
     }
     
-    params.set("page", "1");
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/products';
-    updateQueryUrlShallow(`${pathname}?${params.toString()}`, { replace: true });
+    params.delete("page");
+    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
+    const qs = params.toString();
+    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
+    updateQueryUrlShallow(newUrl, { replace: true });
+    startTransition(() => {
+      router.replace(newUrl, { scroll: false });
+    });
   };
 
   const handleBrandToggle = (brandName: string) => toggleArrayParam("brand", brandName);
@@ -339,9 +350,14 @@ export function SidebarFilters({
       if (range.max !== undefined) params.set("maxPrice", range.max.toString());
       else params.delete("maxPrice");
     }
-    params.set("page", "1");
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/products';
-    updateQueryUrlShallow(`${pathname}?${params.toString()}`, { replace: true });
+    params.delete("page");
+    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
+    const qs = params.toString();
+    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
+    updateQueryUrlShallow(newUrl, { replace: true });
+    startTransition(() => {
+      router.replace(newUrl, { scroll: false });
+    });
   };
 
   const removeArrayParamItem = (paramName: string, value: string) => {
@@ -362,9 +378,15 @@ export function SidebarFilters({
         params.delete(key);
       }
     });
-    params.set("page", "1");
-    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/products';
-    updateQueryUrlShallow(`${pathname}?${params.toString()}`, { replace: true });
+    params.delete("page");
+    setOptimisticParams({});
+    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
+    const qs = params.toString();
+    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
+    updateQueryUrlShallow(newUrl, { replace: true });
+    startTransition(() => {
+      router.replace(newUrl, { scroll: false });
+    });
   };
 
   // Build active pills list for "Now Shopping By"

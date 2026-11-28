@@ -34,7 +34,11 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
     if (newPage < 1 || newPage > totalPages || newPage === currentPage) return;
     const current = new URLSearchParams(Array.from(searchParams.entries()));
     current.set("page", newPage.toString());
-    updateQueryUrlShallow(`${pathname}?${current.toString()}`);
+    const nextUrl = `${pathname}?${current.toString()}`;
+    updateQueryUrlShallow(nextUrl);
+    if (typeof router?.replace === "function") {
+      router.replace(nextUrl, { scroll: false });
+    }
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 120, behavior: "smooth" });
     }
