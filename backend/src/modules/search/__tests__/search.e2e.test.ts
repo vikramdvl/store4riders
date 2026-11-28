@@ -10,18 +10,16 @@ describe("End-to-End Accuracy Verification: Search Term Redirects Engine", () =>
     vi.restoreAllMocks();
 
     // Mock ProductModel queries to return cleanly without requiring a live remote cluster
-    vi.spyOn(ProductModel, "find").mockReturnValue({
-      select: () => ({
-        limit: () => ({
-          lean: () => ({
-            exec: vi.fn().mockResolvedValue([]),
-          }),
-        }),
-        lean: () => ({
-          exec: vi.fn().mockResolvedValue([]),
-        }),
-      }),
-    } as any);
+    const createQueryMock = () => {
+      const q: any = {};
+      q.select = vi.fn().mockReturnValue(q);
+      q.sort = vi.fn().mockReturnValue(q);
+      q.limit = vi.fn().mockReturnValue(q);
+      q.lean = vi.fn().mockReturnValue(q);
+      q.exec = vi.fn().mockResolvedValue([]);
+      return q;
+    };
+    vi.spyOn(ProductModel, "find").mockImplementation(() => createQueryMock());
 
     vi.spyOn(ProductModel, "distinct").mockResolvedValue(["Axor", "SMK"] as any);
   });

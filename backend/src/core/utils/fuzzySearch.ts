@@ -33,18 +33,30 @@ export function levenshteinDistance(a: string, b: string): number {
 
 export const MOTORCYCLE_VOCABULARY = [
   // Core Categories & Gear
-  "helmet", "helmets", "jacket", "jackets", "glove", "gloves", 
-  "boot", "boots", "shoe", "shoes", "visor", "visors", "pinlock",
-  "luggage", "tankbag", "saddlebag", "tailbag", "backpack", "pouch",
-  "pant", "pants", "trouser", "trousers", "suit", "onepiece",
-  "armour", "armor", "protector", "guard", "chest", "back", "knee", "elbow",
+  "helmet", "helmets", "headgear", "jacket", "jackets", "glove", "gloves", 
+  "boot", "boots", "shoe", "shoes", "visor", "visors", "pinlock", "shield", "shields",
+  "luggage", "bag", "bags", "tankbag", "saddlebag", "tailbag", "backpack", "pouch",
+  "pannier", "panniers", "duffel", "drybag", "topbox", "topcase", "tank", "tail", "saddle",
+  "pant", "pants", "trouser", "trousers", "jeans", "jean", "denim", "suit", "onepiece",
+  "armour", "armor", "protector", "protectors", "guard", "guards", "chest", "back", "knee", "elbow", "shoulder", "hip",
   "balaclava", "balaclavas", "bandana", "bandanas", "mask", "buff", "neckwarmer",
-  "rainwear", "raincoat", "waterproof", "raincover", "sock", "socks",
+  "rainwear", "raincoat", "waterproof", "raincover", "rain", "sock", "socks", "insole", "insoles", "lace", "laces", "slider", "sliders",
   "intercom", "bluetooth", "communicator", "headset",
-  "mount", "holder", "mobile", "charger",
-  "cleaner", "spray", "chain", "clean", "lube", "lubricant", "brush",
-  "thermal", "baselayer", "windcheater", "innerwear",
-  "airbag", "vest",
+  "mount", "holder", "mobile", "charger", "usb", "cable", "battery",
+  "cleaner", "spray", "chain", "clean", "lube", "lubricant", "brush", "oil",
+  "lock", "disc", "alarm", "stand", "cover", "covers", "strap", "straps", "bungee",
+  "fog", "light", "lights", "led", "indicator", "indicators", "horn", "mirror", "mirrors",
+  "exhaust", "filter", "filters", "spark", "plug", "spares", "spare", "part", "parts",
+  "puncture", "kit", "tool", "tools", "tube", "tubeless", "tyre", "tire",
+  "thermal", "baselayer", "windcheater", "innerwear", "airbag", "vest",
+  "biker", "motorcycle", "motorbike", "bike", "scooter",
+
+  // Riding Styles & Common Motorcycle Descriptors
+  "touring", "racing", "urban", "street", "cruiser", "adventure", "adv", "offroad", "motocross", "mx", "enduro", "sport", "sports",
+  "retro", "classic", "vintage", "track", "trail", "leather", "mesh", "textile", "cordura", "carbon", "fiber", "fibre",
+  "solid", "graphic", "matte", "gloss", "neon", "hi-vis", "hivis", "camo", "air",
+  "black", "white", "red", "blue", "yellow", "grey", "gray", "green", "orange", "smoke", "clear", "tinted",
+  "full", "face", "modular", "open", "flip", "gauntlet", "short",
 
   // Major Motorcycle Gear Brands in Store4Riders & Global
   "rynox", "axor", "smk", "raida", "viaterra", "alpinestars",
@@ -53,8 +65,52 @@ export const MOTORCYCLE_VOCABULARY = [
   "motul", "putoline", "wd40", "carbonado", "shoei", "arai", "agv",
   "shark", "hjc", "bell", "mt", "scorpion", "airoh", "revit", "spidi",
   "held", "macna", "ixon", "kyt", "scala", "maddog", "grandpitstop",
-  "shoerella", "rynoxgears", "senabluetooth", "cardo"
+  "shoerella", "rynoxgears", "senabluetooth", "cardo",
+
+  // Popular Models & Series
+  "apex", "typhoon", "stellar", "gullwing", "hummer", "blade", "stealth", "dominator",
+  "breeze", "storm", "thunder", "revenge", "targo", "rapide", "airflite", "qualifier",
+  "vortex", "recon", "hyper", "pro", "elite", "prime", "tech", "plus", "max", "mini"
 ];
+
+export const MOTORCYCLE_VOCABULARY_SET = new Set(MOTORCYCLE_VOCABULARY);
+
+export const COMMON_TYPO_MAP: Record<string, string> = {
+  helmt: "helmet",
+  helmts: "helmets",
+  helemt: "helmet",
+  helemts: "helmets",
+  helment: "helmet",
+  helments: "helmets",
+  hemlet: "helmet",
+  jaket: "jacket",
+  jakets: "jackets",
+  jackt: "jacket",
+  jackts: "jackets",
+  jacet: "jacket",
+  gloevs: "gloves",
+  gloev: "glove",
+  golves: "gloves",
+  glovs: "gloves",
+  botos: "boots",
+  bot: "boots",
+  bootes: "boots",
+  pnts: "pants",
+  luggag: "luggage",
+  lugage: "luggage",
+  tankbag: "tank bag",
+  sadelbag: "saddle bag",
+  viatera: "viaterra",
+  viateraa: "viaterra",
+  alpinestar: "alpinestars",
+  alpinstar: "alpinestars",
+  dainse: "dainese",
+  dianese: "dainese",
+  rynoxe: "rynox",
+  rinox: "rynox",
+  axer: "axor",
+  axo: "axor",
+};
 
 export interface GearAccessoryRule {
   core: RegExp;
@@ -66,27 +122,27 @@ export const GEAR_ACCESSORY_RULES: GearAccessoryRule[] = [
   {
     core: /\b(helmet|helmets)\b/i,
     allowedAccessories: /\b(visor|visors|pinlock|cleaner|spray|balaclava|balaclavas|bandana|bandanas|intercom|communicator|spoiler|pad|pads|screw|lock|deflector|shield|lens|chin\s*curtain)\b/i,
-    excludedNames: /(?!.*\b(helmet|helmets)\b).*\b(visor|visors|pinlock|spoiler|deflector|pad|pads|screw|lock|chin\s*curtain|ratchet|pivot|air\s*vent|mask|balaclava|balaclavas|bandana|bandanas|lens|anti-fog)\b|\b(cleaner|spray)\b/i,
+    excludedNames: /^(?!.*\b(helmet|helmets)\b).*\b(visor|visors|pinlock|spoiler|deflector|pad|pads|screw|lock|chin\s*curtain|ratchet|pivot|air\s*vent|mask|balaclava|balaclavas|bandana|bandanas|lens|anti-fog)\b|\b(cleaner|spray)\b/i,
   },
   {
     core: /\b(jacket|jackets)\b/i,
     allowedAccessories: /\b(armor|armour|protector|insert|pad|pads|liner|layer)\b/i,
-    excludedNames: /\b((hip|knee|elbow|back|shoulder|chest)\s*(protector|armor|armour|insert|pad|pads)|armour\s*insert|armor\s*insert|base\s*layer|liner)\b/i,
+    excludedNames: /^(?!.*\b(jacket|jackets)\b).*\b((hip|knee|elbow|back|shoulder|chest)\s*(protector|armor|armour|insert|pad|pads)|armour\s*insert|armor\s*insert|base\s*layer|liner)\b/i,
   },
   {
     core: /\b(boot|boots|shoe|shoes)\b/i,
     allowedAccessories: /\b(sock|socks|lace|laces|insole|insoles|slider|sliders|cover|covers)\b/i,
-    excludedNames: /\b(socks?|laces?|insole|insoles|covers?|toe\s*slider|sliders?)\b/i,
+    excludedNames: /^(?!.*\b(boot|boots|shoe|shoes)\b).*\b(socks?|laces?|insole|insoles|covers?|toe\s*slider|sliders?)\b/i,
   },
   {
     core: /\b(glove|gloves)\b/i,
     allowedAccessories: /\b(liner|liners|inner|inners)\b/i,
-    excludedNames: /\b(inner\s*glove|glove\s*liner|rain\s*cover)\b/i,
+    excludedNames: /^(?!.*\b(glove|gloves)\b).*\b(inner\s*glove|glove\s*liner|rain\s*cover)\b/i,
   },
   {
-    core: /\b(pant|pants|trouser|trousers)\b/i,
+    core: /\b(pant|pants|trouser|trousers|jeans?)\b/i,
     allowedAccessories: /\b(armor|armour|protector|insert|pad|pads|liner)\b/i,
-    excludedNames: /\b((hip|knee)\s*(protector|armor|armour|insert|pad|pads)|base\s*layer|liner)\b/i,
+    excludedNames: /^(?!.*\b(pant|pants|trouser|trousers|jeans?)\b).*\b((hip|knee)\s*(protector|armor|armour|insert|pad|pads)|base\s*layer|liner)\b/i,
   },
 ];
 
@@ -106,21 +162,30 @@ export function getGearAccessoryExclusion(queryTerms: string[]): RegExp | null {
 
 /**
  * Corrects a single token against the vocabulary if it has a typo.
- * - Words of length 3-4: allows 1 typo
+ * - Words of length <= 3: never mutated (avoids bag -> bbg, kit -> kyt, adv -> agv, lock -> sock)
+ * - Known typos: matched directly via COMMON_TYPO_MAP
+ * - Valid words: kept as-is via MOTORCYCLE_VOCABULARY_SET
+ * - Words of length 4: allows 1 typo
  * - Words of length >= 5: allows up to 2 typos
  */
 export function correctTypo(token: string): string {
   const clean = token.toLowerCase().trim();
-  if (clean.length < 3) return clean;
+  if (clean.length <= 3) return clean;
 
-  // Exact match
-  if (MOTORCYCLE_VOCABULARY.includes(clean)) return clean;
+  // Direct hit in curated typo map
+  if (COMMON_TYPO_MAP[clean]) return COMMON_TYPO_MAP[clean];
+
+  // Exact match in vocabulary
+  if (MOTORCYCLE_VOCABULARY_SET.has(clean)) return clean;
 
   let bestMatch = clean;
   let minDistance = Infinity;
   const maxAllowed = clean.length <= 4 ? 1 : 2;
 
   for (const word of MOTORCYCLE_VOCABULARY) {
+    // Never mutate words into 1-3 letter short codes or brands
+    if (word.length <= 3) continue;
+
     const dist = levenshteinDistance(clean, word);
     if (dist < minDistance && dist <= maxAllowed) {
       minDistance = dist;

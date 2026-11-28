@@ -5,7 +5,15 @@ import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageMod
 import { getApiBaseUrl } from "@/core/utils/urlRedirects";
 
 interface SearchPageProps {
-  searchParams: Promise<{ q?: string; search?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    search?: string;
+    category?: string;
+    brand?: string;
+    minPrice?: string;
+    maxPrice?: string;
+    [key: string]: string | string[] | undefined;
+  }>;
 }
 
 export async function generateMetadata({ searchParams }: SearchPageProps): Promise<Metadata> {
@@ -26,11 +34,14 @@ export async function generateMetadata({ searchParams }: SearchPageProps): Promi
 }
 
 export default async function SearchPage({ searchParams }: SearchPageProps) {
-  const { q, search } = await searchParams;
+  const resolvedParams = await searchParams;
+  const { q, search, category, brand, minPrice, maxPrice } = resolvedParams;
   const query = (search || q || "").trim();
+  const hasNarrowingFilters = Boolean(category || brand || minPrice || maxPrice);
 
   // Server-side instant redirect check (Magento-grade Query-to-Category Redirection)
-  if (query) {
+  // Only trigger redirect when user did not apply specific category/brand narrowing filters
+  if (query && !hasNarrowingFilters) {
     try {
       const apiUrl = getApiBaseUrl();
       const res = await fetch(`${apiUrl}/search/redirect?q=${encodeURIComponent(query)}`, {

@@ -355,6 +355,37 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
   return [...new Set(searchSlugs)];
 }
 
+/**
+ * Resolves all category slugs that match a search term (e.g. 'helmet' -> all helmet slugs,
+ * 'pants' -> all pants & riding jeans slugs, 'boots' -> all footwear slugs, 'luggage' -> all luggage slugs).
+ */
+export function resolveSearchTermCategorySlugs(term: string): string[] {
+  const clean = term.toLowerCase().trim();
+  const matchedSlugs: string[] = [];
+
+  if (/^(helmet|helmets|headgear)$/i.test(clean)) {
+    matchedSlugs.push("motorcycle-helmets", "helmets", ...CATEGORY_DOMAIN_GROUPS.HELMETS);
+  } else if (/^(jacket|jackets)$/i.test(clean)) {
+    matchedSlugs.push("riding-jackets", "riding-jacket", ...(CATEGORY_ALIAS_MAP["riding-jackets"] || []));
+  } else if (/^(pant|pants|trouser|trousers|jeans?)$/i.test(clean)) {
+    matchedSlugs.push("riding-pants", "riding-pant", "motorcycle-riding-pants", "touring-pants", "motorcycle-riding-jeans", "riding-jeans");
+  } else if (/^(boot|boots|shoes?|footwear)$/i.test(clean)) {
+    matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.FOOTWEAR);
+  } else if (/^(glove|gloves)$/i.test(clean)) {
+    matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.GLOVES);
+  } else if (/^(luggage|bags?|backpacks?|panniers?|tankbag|saddlebag|tailbag)$/i.test(clean)) {
+    matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.LUGGAGE);
+  } else if (/^(visor|visors)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("helmet-visors"));
+  } else if (/^(intercom|bluetooth|communicator)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("bluetooth-intercoms"));
+  } else if (CATEGORY_ALIAS_MAP[clean]) {
+    matchedSlugs.push(...buildSearchSlugs(clean));
+  }
+
+  return [...new Set(matchedSlugs)];
+}
+
 // ──────────────────────────────────────────────────────────────
 // NAVBAR-TO-DB SLUG MAP — Maps navbar/frontend slugs to the
 // actual slug values stored in DB's categorySlugs arrays.

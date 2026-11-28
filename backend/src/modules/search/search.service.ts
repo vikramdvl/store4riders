@@ -1,6 +1,7 @@
 import { meiliClient } from "../../core/search/meilisearch";
 import { CategoryRepository } from "../category/category.repository";
 import { resolveFuzzySearchTerms, getGearAccessoryExclusion } from "../../core/utils/fuzzySearch";
+import { resolveSearchTermCategorySlugs } from "../product/product.category-constants";
 import { SearchRepository } from "./search.repository";
 import { ISearchRedirect, ISearchRedirectCheckResult } from "@store4riders/shared-types";
 import { NotFoundError } from "../../core/errors/AppError";
@@ -122,45 +123,112 @@ export class SearchService {
       let score = 10;
       const pName = (p.name || "").toLowerCase();
       const pBrand = (p.brand || "").toLowerCase();
-      const lowerQuery = query.toLowerCase().trim();
-      const lowerCorrected = correctedQuery.toLowerCase().trim();
+      const pSku = (p.sku || "").toLowerCase();
+      const lowerQuery = cleanQuery.toLowerCase().trim();
+      const queryTokens = terms.map((t) => t.toLowerCase());
 
-      // Exact phrase match in title
-      if (pName.startsWith(lowerQuery) || pName.startsWith(lowerCorrected)) {
+      // 1. Direct full query phrase matches
+      if (pName.startsWith(lowerQuery)) {
+        score += 100;
+      } else if (pName.includes(lowerQuery)) {
+        score += 60;
+      }
+
+      if (pBrand === lowerQuery) {
+        score += 70;
+      } else if (pBrand.includes(lowerQuery)) {
+        score += 40;
+      }
+
+      if (pSku.includes(lowerQuery)) {
         score += 80;
-      } else if (pName.includes(lowerQuery) || pName.includes(lowerCorrected)) {
+      }
+
+      // 2. Token-level matching across title, brand, and SKU
+      let matchedTokenCount = 0;
+      for (const token of queryTokens) {
+        let tokenMatched = false;
+        // Check brand match
+        if (pBrand.includes(token)) {
+          score += 30;
+          tokenMatched = true;
+        }
+        // Check title word match with word boundary
+        const escapedToken = token.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+        const tokenRegex = new RegExp(`\\b${escapedToken}\\b`, "i");
+        if (tokenRegex.test(pName)) {
+          score += 25;
+          tokenMatched = true;
+        } else if (pName.includes(token)) {
+          score += 15;
+          tokenMatched = true;
+        }
+        if (tokenMatched) matchedTokenCount++;
+      }
+
+      // Massive boost if ALL query words are matched across brand and title
+      if (queryTokens.length > 1 && matchedTokenCount === queryTokens.length) {
+        score += 80;
+      }
+
+      // 3. Category alignment boost
+      // If product belongs to the category implied by search terms (e.g. searching 'helmet' and product is in full-face-helmets)
+      const pSlugs: string[] = Array.isArray(p.categorySlugs) ? [...p.categorySlugs] : [p.categoryId || ""];
+      if (p.categoryHierarchy && Array.isArray(p.categoryHierarchy)) {
+        for (const ch of p.categoryHierarchy) {
+          if (ch?.slug) pSlugs.push(ch.slug);
+        }
+      }
+      let hasCategoryAlignment = false;
+      for (const t of queryTokens) {
+        const catSlugs = resolveSearchTermCategorySlugs(t);
+        if (catSlugs.some((s) => pSlugs.includes(s))) {
+          hasCategoryAlignment = true;
+          break;
+        }
+      }
+      if (hasCategoryAlignment) {
         score += 50;
       }
 
-      // Brand match boost
-      if (pBrand.includes(lowerQuery) || pBrand.includes(lowerCorrected)) {
-        score += 35;
+      // 4. Core Gear vs Accessory Logic
+      const isCoreSearch = queryTokens.some((t) =>
+        /^(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans)$/i.test(t)
+      );
+      if (isCoreSearch) {
+        // Boost if product title contains the core gear word as a primary item
+        const coreWordRegex = /\b(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans)\b/i;
+        if (coreWordRegex.test(pName)) {
+          score += 35;
+        }
+
+        // Strongly penalize small replacement parts, cleaners, locks, and accessories when user is searching for primary gear
+        const isAccessory = /^(replacement|pinlock\s*\d+|spoiler|liner|deflector|air\s*vent|chin\s*curtain|ratchet|pivot|screw|pad|lock|cable|cleaner|spray|wash|deodorizer|strap|slider)\b|\b(cleaner|spray|visor|pinlock|cheeks?\s*pads?)\b/i.test(
+          pName
+        );
+        if (isAccessory && !queryTokens.some((t) => /^(visor|cleaner|spray|lock|pinlock|cheeks?|pads?|screw|strap|slider)/i.test(t))) {
+          score -= 60;
+        }
       }
 
-      // Prioritize in-stock items
+      // 5. Prioritize in-stock items
       const hasStock = Boolean(
         p.allowBackorders === true ||
         (Array.isArray(p.variants) && p.variants.some((v: any) => Number(v.stock) > 0)) ||
         (!p.variants?.length && p.stockStatus !== 0 && (p.qty === undefined || Number(p.qty) > 0))
       );
       if (hasStock) {
-        score += 25;
+        score += 30;
       }
 
-      // Configurable / Parent products preferred over standalone orphan items
+      // 6. Configurable / Parent products preferred over standalone orphan items
       if (p.productType === "configurable") {
-        score += 15;
+        score += 20;
       }
 
-      // Sales count boost
+      // 7. Sales count boost
       if (p.salesCount && p.salesCount > 0) {
         score += Math.min(p.salesCount, 15);
-      }
-
-      // Deprioritize small replacement parts/accessories if user searched for core gear
-      const isCoreSearch = effectiveTerms.some((t) => /^(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves)$/i.test(t));
-      if (isCoreSearch && /^(replacement|pinlock\s*\d+|spoiler|liner|deflector|air\s*vent|chin\s*curtain|ratchet|pivot|screw|pad)/i.test(pName)) {
-        score -= 25;
       }
 
       return score;
@@ -186,7 +254,7 @@ export class SearchService {
             status: { $nin: ["draft", "archived"] },
             ...inStockCondition,
           })
-            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders")
+            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory")
             .lean()
             .exec();
 
@@ -214,9 +282,8 @@ export class SearchService {
           const existingIds = new Set(productHits.map((h) => h.id));
           const conditions: any[] = terms.map((w, idx) => {
             const corrected = correctedTerms[idx] || w;
-            const regexList = [
-              new RegExp(w.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&"), "i"),
-            ];
+            const escapedWord = w.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+            const regexList = [new RegExp(escapedWord, "i")];
 
             if (corrected.toLowerCase() !== w.toLowerCase()) {
               regexList.push(
@@ -224,15 +291,38 @@ export class SearchService {
               );
             }
 
-            return {
-              $or: regexList.flatMap((rx) => [
-                { name: { $regex: rx } },
-                { brand: { $regex: rx } },
-                { sku: { $regex: rx } },
-                { "variants.sku": { $regex: rx } },
-                { magentoCategories: { $regex: rx } },
-              ]),
-            };
+            const termCatSlugs = resolveSearchTermCategorySlugs(w);
+            if (corrected.toLowerCase() !== w.toLowerCase()) {
+              termCatSlugs.push(...resolveSearchTermCategorySlugs(corrected));
+            }
+            const uniqueCatSlugs = [...new Set(termCatSlugs)];
+
+            const orConditions: any[] = regexList.flatMap((rx) => [
+              { name: { $regex: rx } },
+              { brand: { $regex: rx } },
+              { sku: { $regex: rx } },
+              { "variants.sku": { $regex: rx } },
+              { "categoryHierarchy.name": { $regex: rx } },
+              { displayCategory: { $regex: rx } },
+            ]);
+
+            if (uniqueCatSlugs.length > 0) {
+              orConditions.push(
+                { categorySlugs: { $in: uniqueCatSlugs } },
+                { categoryId: { $in: uniqueCatSlugs } },
+                { "categoryHierarchy.slug": { $in: uniqueCatSlugs } }
+              );
+            }
+
+            // Exclude matching generic parent category strings like "Riding" or "Gear"
+            const isGenericCategoryWord = /^(riding|gear)$/i.test(w);
+            if (!isGenericCategoryWord) {
+              for (const rx of regexList) {
+                orConditions.push({ magentoCategories: { $regex: rx } });
+              }
+            }
+
+            return { $or: orConditions };
           });
 
           const mongoProducts = await ProductModel.find({
@@ -243,8 +333,9 @@ export class SearchService {
               { status: { $nin: ["draft", "archived"] } },
             ],
           })
-            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders")
-            .limit(40)
+            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory")
+            .sort({ inStock: -1, salesCount: -1, isFeatured: -1, createdAt: -1 })
+            .limit(50)
             .lean()
             .exec();
 
@@ -269,9 +360,21 @@ export class SearchService {
       const lowerCorrected = correctedQuery.toLowerCase().trim();
 
       matchedCategories = STOREFRONT_CANONICAL_CATEGORIES.filter((cat) => {
-        const nameMatch = cat.name.toLowerCase().includes(lowerQuery) || cat.name.toLowerCase().includes(lowerCorrected);
-        const slugMatch = cat.slug.toLowerCase().includes(lowerQuery) || cat.slug.toLowerCase().includes(lowerCorrected);
-        const keywordMatch = cat.keywords.some((kw) => kw.includes(lowerQuery) || lowerQuery.includes(kw));
+        const lowerCatName = cat.name.toLowerCase();
+        const nameMatch = lowerCatName.includes(lowerQuery) || (isCorrected && lowerCatName.includes(lowerCorrected));
+        const slugMatch = cat.slug.toLowerCase().includes(lowerQuery);
+
+        const keywordMatch = cat.keywords.some((kw) => {
+          const lkw = kw.toLowerCase();
+          // Partial query typing prefix match (e.g. "hel" -> "helmet", "boot" -> "boots")
+          if (lowerQuery.length >= 2 && lkw.startsWith(lowerQuery)) return true;
+          if (isCorrected && lowerCorrected.length >= 2 && lkw.startsWith(lowerCorrected)) return true;
+          // Word boundary match in multi-word query (e.g. "shoei helmet" matches kw "helmet", but NOT "shoe")
+          const escapedKw = lkw.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+          const rx = new RegExp(`(^|\\s)${escapedKw}($|\\s)`, "i");
+          return rx.test(lowerQuery) || (isCorrected && rx.test(lowerCorrected));
+        });
+
         return nameMatch || slugMatch || keywordMatch;
       })
         .slice(0, 3)
@@ -292,9 +395,16 @@ export class SearchService {
       const escapedOriginal = query.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
       const escapedCorrected = correctedQuery.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
 
-      const brandRegexes = [new RegExp(escapedOriginal, "i")];
+      const brandRegexes = [new RegExp(`^${escapedOriginal}`, "i")];
       if (isCorrected) {
-        brandRegexes.push(new RegExp(escapedCorrected, "i"));
+        brandRegexes.push(new RegExp(`^${escapedCorrected}`, "i"));
+      }
+      // Also check if any individual search term matches a brand name (e.g. "axor" in "axor apex")
+      for (const t of terms) {
+        if (t.length >= 3) {
+          const escapedToken = t.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+          brandRegexes.push(new RegExp(`^${escapedToken}$`, "i"));
+        }
       }
 
       // Check for direct brand name matches (strictly in-stock products)
@@ -343,8 +453,8 @@ export class SearchService {
     for (const cat of matchedCategories.slice(0, 2)) {
       scopedSuggestions.push({
         type: "category",
-        label: `${effectiveQuery} in ${cat.name}`,
-        query: effectiveQuery,
+        label: `${cleanQuery} in ${cat.name}`,
+        query: cleanQuery,
         categorySlug: cat.slug,
         categoryName: cat.name,
       });
@@ -354,8 +464,8 @@ export class SearchService {
     for (const b of matchedBrands.slice(0, 3)) {
       scopedSuggestions.push({
         type: "brand",
-        label: `${effectiveQuery} by ${b}`,
-        query: effectiveQuery,
+        label: `${cleanQuery} by ${b}`,
+        query: cleanQuery,
         brand: b,
       });
     }
