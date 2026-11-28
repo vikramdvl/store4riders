@@ -35,7 +35,12 @@ export const ProductsPageModule = ({
   let brand = (searchParams.get("brand") || "").replace(/\.html$/i, "") || undefined;
   if (!brand && params?.brandSlug) {
     const slugArr = Array.isArray(params.brandSlug) ? params.brandSlug : [params.brandSlug];
-    brand = (slugArr[slugArr.length - 1] || "").replace(/\.html$/i, "");
+    const rawBrandSlug = (slugArr[slugArr.length - 1] || "").replace(/\.html$/i, "");
+    try {
+      brand = /%[0-9a-f]{2}/i.test(rawBrandSlug) ? decodeURIComponent(rawBrandSlug) : rawBrandSlug;
+    } catch {
+      brand = rawBrandSlug;
+    }
   }
   
   const search = searchParams.get("search") || searchParams.get("q") || undefined;

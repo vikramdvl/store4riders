@@ -74,6 +74,7 @@ export async function generateMetadata(): Promise<Metadata> {
  */
 export default async function Home() {
   let backendProducts = [];
+  let browseGearProducts: any[] = [];
   let storeSettings: any = null;
   let homepageConfig: any = null;
   let storeReviews: any[] = [];
@@ -81,14 +82,19 @@ export default async function Home() {
   try {
     const baseUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
     const fetchUrl = baseUrl.includes('/v1') ? `${baseUrl}/products` : `${baseUrl}/v1/products`;
+    const browseGearUrl = baseUrl.includes('/v1') ? `${baseUrl}/products/browse-riding-gear?limit=8` : `${baseUrl}/v1/products/browse-riding-gear?limit=8`;
     const settingsUrl = baseUrl.includes('/v1') ? `${baseUrl}/settings/public` : `${baseUrl}/v1/settings/public`;
     const homepageUrl = baseUrl.includes('/v1') ? `${baseUrl}/homepage/public` : `${baseUrl}/v1/homepage/public`;
     const reviewsUrl = baseUrl.includes('/v1') ? `${baseUrl}/reviews/store?random=true&limit=10` : `${baseUrl}/v1/reviews/store?random=true&limit=10`;
 
-    const [prodResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
+    const [prodResult, browseGearResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
       fetch(`${fetchUrl}?limit=50`, { 
         next: { revalidate: 3600 },
         signal: AbortSignal.timeout(3500),
+      }),
+      fetch(browseGearUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8000),
       }),
       fetch(settingsUrl, {
         next: { revalidate: 3600 },
@@ -96,7 +102,7 @@ export default async function Home() {
       }),
       getHomepagePublicConfig(homepageUrl),
       fetch(reviewsUrl, {
-        next: { revalidate: 1800 },
+        cache: "no-store",
         signal: AbortSignal.timeout(3500),
       }),
     ]);
@@ -104,6 +110,11 @@ export default async function Home() {
     if (prodResult.status === "fulfilled" && prodResult.value.ok) {
       const data = await prodResult.value.json();
       backendProducts = data?.data?.items || [];
+    }
+
+    if (browseGearResult.status === "fulfilled" && browseGearResult.value.ok) {
+      const browseData = await browseGearResult.value.json();
+      browseGearProducts = Array.isArray(browseData?.data) ? browseData.data : [];
     }
 
     if (settingsResult.status === "fulfilled" && settingsResult.value.ok) {
@@ -182,6 +193,7 @@ export default async function Home() {
       />
       <HomepageModule
         backendProducts={backendProducts}
+        browseGearProducts={browseGearProducts}
         homepageConfig={homepageConfig}
         storeReviews={storeReviews}
       />

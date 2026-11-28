@@ -12,9 +12,22 @@ import { getClientIp } from "../../core/utils/clientIp";
  *   get:
  *     summary: Get saved Store/Google reviews for homepage
  *     tags: [Reviews]
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+ *         description: Number of reviews to return
+ *       - in: query
+ *         name: random
+ *         schema: { type: boolean, default: false }
+ *         description: Shuffle and sample reviews randomly (sets Cache-Control no-store)
+ *       - in: query
+ *         name: exclude
+ *         schema: { type: string }
+ *         description: Comma-separated review IDs or external IDs to exclude
  *     responses:
  *       200:
- *         description: List of latest 10 saved store reviews
+ *         description: List of saved store reviews
  * 
  * /api/v1/reviews/store/stats:
  *   get:

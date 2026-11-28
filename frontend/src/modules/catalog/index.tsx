@@ -66,7 +66,12 @@ const CatalogContent: React.FC<{
   let brandParam = searchParams.get("brand") || "";
   if (!brandParam && params?.brandSlug) {
     const slugArr = Array.isArray(params.brandSlug) ? params.brandSlug : [params.brandSlug];
-    brandParam = slugArr[slugArr.length - 1];
+    const rawBrandSlug = slugArr[slugArr.length - 1] || "";
+    try {
+      brandParam = /%[0-9a-f]{2}/i.test(rawBrandSlug) ? decodeURIComponent(rawBrandSlug) : rawBrandSlug;
+    } catch {
+      brandParam = rawBrandSlug;
+    }
   }
   
   const searchQuery = (searchParams.get("search") || searchParams.get("q") || "").trim();

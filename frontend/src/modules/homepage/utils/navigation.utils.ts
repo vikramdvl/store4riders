@@ -80,11 +80,23 @@ export const generateNavItems = (categories: ICategoryTree[], brands: IBrand[]):
 
     const megaMenuItems = Object.entries(groupedBrands).map(([group, items]) => ({
       group,
-      items: items.map((b) => ({
-        label: b.name,
-        href: `/products?brand=${b.slug}`,
-        logoUrl: b.logo || (b as any).logoUrl || undefined,
-      })),
+      items: [...items]
+        .sort((a, b) => (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" }))
+        .map((b) => {
+          let decodedSlug = b.slug || "";
+          if (/%[0-9a-f]{2}/i.test(decodedSlug)) {
+            try {
+              decodedSlug = decodeURIComponent(decodedSlug);
+            } catch {
+              // keep raw slug if malformed percent-encoding
+            }
+          }
+          return {
+            label: b.name,
+            href: `/products?brand=${encodeURIComponent(decodedSlug)}`,
+            logoUrl: b.logo || (b as any).logoUrl || undefined,
+          };
+        }),
     }));
 
     navItems.push({

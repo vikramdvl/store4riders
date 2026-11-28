@@ -300,4 +300,28 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     expect(camExcludes.some((c: any) => c.name?.$not?.test("Beast T-Shirt"))).toBe(true);
     expect(camExcludes.some((c: any) => c.name?.$not?.test("Qubo Bike Cam Pro"))).toBe(false);
   });
+
+  it("excludes communicators from motorcycle-accessories-online and bike-accessories while keeping mounts and phone holders", async () => {
+    const { resolveCanonicalCategorySlugs } = await import("../product.category-constants");
+    const commSlugs = resolveCanonicalCategorySlugs({
+      name: "Sena 50S Mesh Bluetooth Intercom Communicator",
+      magentoCategories: "Default Category/Motorcycle Accessories | Bike Accessories/Communicators",
+    });
+    expect(commSlugs).toContain("communicators");
+    expect(commSlugs).toContain("bluetooth-intercoms");
+    expect(commSlugs).not.toContain("motorcycle-accessories-online");
+    expect(commSlugs).not.toContain("motorcycle-accessories-bike-accessories");
+    expect(commSlugs).not.toContain("bike-accessories");
+
+    for (const accSlug of ["motorcycle-accessories-online", "bike-accessories"]) {
+      const accReq = createMockReq(`http://localhost/api/products?category=${accSlug}`);
+      const accAnd = (ProductValidator.validateListQuery(accReq).filters as any).$and;
+      const accExcludes = accAnd.filter((c: any) => c.name?.$not || c.magentoCategories?.$not);
+      expect(accExcludes.some((c: any) => c.name?.$not?.test("BluArmor C50 Pro Bluetooth Communicator"))).toBe(true);
+      expect(accExcludes.some((c: any) => c.name?.$not?.test("Parani M10 Intercom"))).toBe(true);
+      expect(accExcludes.some((c: any) => c.magentoCategories?.$not?.test("Bike Accessories > Communicators"))).toBe(true);
+      expect(accExcludes.some((c: any) => c.name?.$not?.test("Bobogear Claw Grip Bike Mobile Holder"))).toBe(false);
+      expect(accExcludes.some((c: any) => c.name?.$not?.test("K&N YA-1518 Air Filter"))).toBe(false);
+    }
+  });
 });

@@ -28,6 +28,7 @@ import { contactRouter } from "./modules/contact/contact.route";
 import { blogRouter } from "./modules/blog/blog.route";
 import { auditLogRouter } from "./modules/audit-log/audit-log.route";
 import { blockedIpRouter } from "./modules/blocked-ip/blocked-ip.route";
+import { newsletterRouter } from "./modules/newsletter/newsletter.route";
 
 export async function centralRouter(req: NextRequest, routePath: string[]) {
   const [module, ...rest] = routePath;
@@ -65,6 +66,7 @@ export async function centralRouter(req: NextRequest, routePath: string[]) {
     case "blogs": return blogRouter(req, rest);
     case "audit-logs": return auditLogRouter(req, rest);
     case "blocked-ips": return blockedIpRouter(req, rest);
+    case "newsletter": return newsletterRouter(req, rest);
     default: return null;
   }
 }

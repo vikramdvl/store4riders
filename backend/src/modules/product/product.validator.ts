@@ -1,6 +1,12 @@
 import { NextRequest } from "next/server";
-import { createProductSchema, updateProductSchema } from "@store4riders/shared-validation";
+import {
+  browseRidingGearQuerySchema,
+  createProductSchema,
+  updateProductSchema,
+} from "@store4riders/shared-validation";
+import { ValidationError } from "../../core/errors/AppError";
 import { resolveFuzzySearchTerms, getGearAccessoryExclusion } from "../../core/utils/fuzzySearch";
+import { buildBrandFilterCondition } from "../../core/utils/brandQuery";
 import { buildCategoryExclusionConditions, buildSearchSlugs } from "./product.category-constants";
 
 /**
@@ -207,33 +213,10 @@ export class ProductValidator {
 
     if (brand) {
       const brandsList = brand.split(",").map(b => b.trim()).filter(Boolean);
-      const makeBrandCondition = (b: string) => {
-        // Strip common suffixes from URLs if present
-        const stripped = b.replace(/-(?:riding-gear|adventure-boots-india|chain-sprocket-kits|lights|for-bike)$/i, '');
-        // Replace hyphens with a regex that allows both hyphen and space, and allow optional plural/singular
-        const flexibleBrand = ProductValidator.escapeRegExp(stripped).replace(/s\b/gi, 's?').replace(/-/g, '[\\s\\-]');
-        
-        const regex = b.toLowerCase() === "mt" 
-          ? /\bmt\b|mt helmets/i 
-          : new RegExp(flexibleBrand, "i");
-          
-        const wordRegex = b.toLowerCase() === "mt"
-          ? /\bmt\b/i
-          : new RegExp(`\\b${flexibleBrand}\\b`, "i");
-          
-        return {
-          $or: [
-            { brand: regex },
-            { "attributes.brand": regex },
-            { name: wordRegex }
-          ]
-        };
-      };
-
       if (brandsList.length === 1) {
-        andConditions.push(makeBrandCondition(brandsList[0]));
+        andConditions.push(buildBrandFilterCondition(brandsList[0]));
       } else if (brandsList.length > 1) {
-        andConditions.push({ $or: brandsList.map(b => makeBrandCondition(b)) });
+        andConditions.push({ $or: brandsList.map(b => buildBrandFilterCondition(b)) });
       }
     }
 
@@ -645,6 +628,31 @@ export class ProductValidator {
     }
 
     return { filters, page, limit, sort, category };
+  }
+
+  /**
+   * Validates query parameters for random hot-category Browse Riding Gear selection.
+   */
+  static validateBrowseRidingGearQuery(req: NextRequest) {
+    const searchParams = req.nextUrl.searchParams;
+    const rawLimit = searchParams.get("limit") || undefined;
+    const parseCsvList = (raw: string | null) =>
+      (raw || "")
+        .split(",")
+        .map((v) => v.replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim())
+        .filter(Boolean);
+
+    const parsed = browseRidingGearQuerySchema.safeParse({
+      limit: rawLimit,
+      excludeIds: parseCsvList(searchParams.get("excludeIds")),
+      excludeSlugs: parseCsvList(searchParams.get("excludeSlugs")),
+    });
+
+    if (!parsed.success) {
+      throw new ValidationError(parsed.error.errors[0]?.message || "Invalid browse riding gear query");
+    }
+
+    return parsed.data;
   }
 
   /**

@@ -1,16 +1,36 @@
 import { NextRequest } from "next/server";
-import { createReviewSchema } from "@store4riders/shared-validation";
+import { createReviewSchema, storeReviewsQuerySchema } from "@store4riders/shared-validation";
 import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { ValidationError } from "../../core/errors/AppError";
+import { randomUUID } from "crypto";
 
 /**
  * @class ReviewValidator
- * @description Extracts and strictly validates incoming JSON payloads for product reviews.
+ * @description Extracts and strictly validates incoming payloads and queries for reviews.
  */
-import { randomUUID } from "crypto";
-
 export class ReviewValidator {
-  
+  static validateStoreReviewsQuery(req: NextRequest) {
+    const searchParams = req.nextUrl.searchParams;
+    const rawLimit = searchParams.get("limit") || undefined;
+    const rawExclude = searchParams.get("exclude") || "";
+    const excludeIds = rawExclude
+      .split(",")
+      .map((s) => s.replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim())
+      .filter(Boolean);
+
+    const parsed = storeReviewsQuerySchema.safeParse({
+      limit: rawLimit,
+      random: searchParams.get("random") === "true",
+      excludeIds,
+    });
+
+    if (!parsed.success) {
+      throw new ValidationError(parsed.error.errors[0]?.message || "Invalid store reviews query");
+    }
+
+    return parsed.data;
+  }
+
   static async validateCreate(req: NextRequest) {
     const body = await req.json();
     const data = createReviewSchema.parse(body);

@@ -16,6 +16,7 @@ export interface IBrand {
   showInMenu?: boolean;
   menuGroup?: string;
   menuGroups?: string[];
+  menuCustomized?: boolean;
   metaTitle?: string;
   metaDescription?: string;
   metaKeywords?: string;

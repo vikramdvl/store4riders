@@ -31,6 +31,7 @@ export interface IBackendProduct {
   stockStatus?: number;        // 0 or 1, NOT "stockQuantity"
   productType?: string;        // "simple" | "configurable"
   magentoCategories?: string;  // e.g. "Root/Riding Gear/Boots"
+  displayCategory?: string;
   configurableVariations?: string; // e.g. "sku=CL-FR-BL-7,color=Black|sku=CL-FR-BR-7,color=Brown"
   brand?: string;
   brandSlug?: string;
@@ -185,6 +186,42 @@ export async function fetchProductsPage(params?: UseProductsParams): Promise<Pag
     limit: response.data.data.limit,
     totalPages: response.data.data.totalPages,
   };
+}
+
+export interface UseBrowseRidingGearOptions {
+  limit?: number;
+  excludeIds?: string[];
+  excludeSlugs?: string[];
+  initialData?: IBackendProduct[];
+  enabled?: boolean;
+}
+
+export function useBrowseRidingGear(options?: UseBrowseRidingGearOptions) {
+  const limit = options?.limit ?? 8;
+  const excludeIds = options?.excludeIds ?? [];
+  const excludeSlugs = options?.excludeSlugs ?? [];
+  const excludeIdsKey = excludeIds.slice().sort().join(",");
+  const excludeSlugsKey = excludeSlugs.slice().sort().join(",");
+
+  return useQuery<IBackendProduct[]>({
+    queryKey: ["products", "browse-riding-gear", limit, excludeIdsKey, excludeSlugsKey],
+    queryFn: async () => {
+      const q = new URLSearchParams({ limit: String(limit) });
+      if (excludeIds.length > 0) q.set("excludeIds", excludeIds.join(","));
+      if (excludeSlugs.length > 0) q.set("excludeSlugs", excludeSlugs.join(","));
+      const response = await apiClient.get<{ data: IBackendProduct[] }>(
+        `/products/browse-riding-gear?${q.toString()}`
+      );
+      return Array.isArray(response.data.data) ? response.data.data : [];
+    },
+    initialData: options?.initialData,
+    initialDataUpdatedAt: 0,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    retry: false,
+    enabled: options?.enabled ?? true,
+  });
 }
 
 export function useProducts(

@@ -83,6 +83,7 @@ export const StoreReviews: React.FC<{ reviews?: ReviewData[]; hideHeader?: boole
     random: true,
     limit: 10,
     excludeIds: homepageReviewIds,
+    refetchOnMount: !(propReviews && propReviews.length > 0),
   });
   const fetchedReviews = data?.pages.flatMap(p => p.data) || [];
   

@@ -114,6 +114,12 @@ describe("BrandService - Metadata and URL Resolution", () => {
     expect(axor?.showInMenu).toBe(true);
     expect(axor?.menuGroup).toBe("Helmet Brands");
 
+    const ls2 = all.find((b) => b.slug === "ls2-helmets");
+    expect(ls2).toBeDefined();
+    expect(ls2?.showInMenu).toBe(true);
+    expect(ls2?.menuGroup).toBe("Helmet Brands");
+    expect(ls2?.menuGroups).toEqual(["Helmet Brands"]);
+
     // Non-navbar brand default showInMenu false
     const agv = all.find((b) => b.slug === "agv");
     expect(agv).toBeDefined();
@@ -326,5 +332,74 @@ describe("BrandService - Metadata and URL Resolution", () => {
     const searchRes = await BrandService.getPaginatedBrands({ search: "Axor" });
     expect(searchRes.items.length).toBeGreaterThanOrEqual(1);
     expect(searchRes.items.some(b => b.name.includes("Axor"))).toBe(true);
+  });
+
+  it("should promote uncustomized auto-seeded ls2-helmets to Helmet Brands submenu while respecting explicit admin hide", async () => {
+    vi.spyOn(BrandRepository, "findAll").mockResolvedValue([
+      {
+        _id: "db-ls2-auto",
+        name: "LS2 Helmets",
+        slug: "ls2-helmets",
+        isActive: true,
+        showInMenu: false,
+        menuGroup: "",
+        menuGroups: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as any,
+    ]);
+
+    const promoted = await BrandService.getAllBrands(true);
+    const ls2Promoted = promoted.find((b) => b.slug === "ls2-helmets");
+    expect(ls2Promoted?.showInMenu).toBe(true);
+    expect(ls2Promoted?.menuGroup).toBe("Helmet Brands");
+    expect(ls2Promoted?.menuGroups).toEqual(["Helmet Brands"]);
+
+    await clearBrandCaches();
+
+    vi.spyOn(BrandRepository, "findAll").mockResolvedValue([
+      {
+        _id: "db-ls2-hidden",
+        name: "LS2 Helmets",
+        slug: "ls2-helmets",
+        isActive: true,
+        showInMenu: false,
+        menuGroup: "",
+        menuGroups: [],
+        menuCustomized: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as any,
+    ]);
+
+    const customizedHidden = await BrandService.getAllBrands(true);
+    const ls2Hidden = customizedHidden.find((b) => b.slug === "ls2-helmets");
+    expect(ls2Hidden?.showInMenu).toBe(false);
+  });
+
+  it("should resolve K&N Bike Air Filter across alias slugs and encoded ampersands while preserving DB visibility", async () => {
+    const dbKnRecord = {
+      _id: "db-kn-1",
+      name: "K&N Bike Air Filter",
+      slug: "k-n-bike-air-filter",
+      aliases: ["kn-bike-air-filter"],
+      isActive: true,
+      showInMenu: false,
+      menuCustomized: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as any;
+
+    vi.spyOn(BrandRepository, "findBySlug").mockImplementation(async (slug: string) => {
+      return slug === "k-n-bike-air-filter" ? dbKnRecord : null;
+    });
+
+    for (const lookupSlug of ["k-n-bike-air-filter", "kn-bike-air-filter", "k-n", "kn", "k&n", "k%26n"]) {
+      const resolved = await BrandService.getBrandById(lookupSlug);
+      expect(resolved).toBeDefined();
+      expect(resolved.slug).toBe("k-n-bike-air-filter");
+      expect(resolved.name).toBe("K&N Bike Air Filter");
+      expect(resolved.showInMenu).toBe(false);
+    }
   });
 });

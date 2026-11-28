@@ -12,17 +12,23 @@ export interface IStoreReview {
   avatarUrl?: string;
 }
 
-export function useStoreReviews(options?: {
+export interface UseStoreReviewsOptions {
   random?: boolean;
   limit?: number;
   excludeIds?: string[];
   enabled?: boolean;
-}) {
+  initialData?: IStoreReview[];
+  staleTime?: number;
+  refetchOnMount?: boolean | "always";
+}
+
+export function useStoreReviews(options?: UseStoreReviewsOptions) {
   const isRandom = options?.random ?? false;
   const limit = options?.limit ?? 10;
   const excludeIds = options?.excludeIds ?? [];
   const excludeKey = excludeIds.slice().sort().join(",");
   const isEnabled = options?.enabled ?? true;
+  const hasInitialData = Array.isArray(options?.initialData) && options.initialData.length > 0;
 
   return useInfiniteQuery({
     queryKey: ["store-reviews", { random: isRandom, limit, exclude: excludeKey }],
@@ -45,7 +51,7 @@ export function useStoreReviews(options?: {
         // Fallback to Next.js route proxy if direct API call fails
         try {
           const proxyUrl = `/api/reviews/store${qs}`;
-          const res = await fetch(proxyUrl);
+          const res = await fetch(proxyUrl, { cache: "no-store" });
           const json = await res.json();
           return {
             data: (json?.data as IStoreReview[]) || [],
@@ -59,9 +65,18 @@ export function useStoreReviews(options?: {
         }
       }
     },
+    initialData: hasInitialData
+      ? {
+          pages: [{ data: options!.initialData!, nextToken: null }],
+          pageParams: [""],
+        }
+      : undefined,
+    initialDataUpdatedAt: hasInitialData ? 0 : undefined,
     enabled: isEnabled,
     getNextPageParam: (lastPage) => lastPage.nextToken || undefined,
     initialPageParam: "",
-    staleTime: isRandom ? 1000 * 60 * 5 : 1000 * 60 * 30, // 5 min cache for random, 30 min for ordered
+    staleTime: options?.staleTime ?? (isRandom ? 0 : 1000 * 60 * 30),
+    refetchOnMount: options?.refetchOnMount ?? true,
+    refetchOnWindowFocus: false,
   });
 }

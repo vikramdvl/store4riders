@@ -50,7 +50,7 @@ const DEFAULT_CARDS: CategoryShowcaseCardData[] = [
     title: "BIKE ACCESSORIES AND SPARES",
     description:
       "Auxiliary lights, spark plugs, performance air filters, chains and chain care. New to chain maintenance? Start with our ",
-    linkUrl: "/bike-accessories",
+    linkUrl: "/motorcycle-accessories-online",
     imageUrl:
       "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg",
     placeholderText: "PHOTO: AUXILIARY LIGHTS AND CHAIN CARE",

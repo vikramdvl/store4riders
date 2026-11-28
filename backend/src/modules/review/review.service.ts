@@ -1,3 +1,4 @@
+import { randomInt } from "crypto";
 import { ReviewRepository } from "./review.repository";
 import { IReview, IStoreReview } from "@store4riders/shared-types";
 import { ConflictError, ValidationError, AppError, NotFoundError } from "../../core/errors/AppError";
@@ -5,8 +6,8 @@ import { logger } from "../../core/utils/logger";
 import { getCache, setCache, deleteCache, clearReviewCaches, clearProductCaches } from "../../core/cache/redis";
 
 const REVIEW_CACHE_TTL = 1800; // 30 minutes (invalidated instantly on review write/sync)
-const STORE_REVIEWS_POOL_KEY = "reviews_store_pool_v1";
-const STORE_REVIEWS_POOL_LIMIT = 50;
+const STORE_REVIEWS_POOL_KEY = "reviews_store_pool_v2";
+const STORE_REVIEWS_POOL_LIMIT = 100;
 
 /**
  * @class ReviewService
@@ -51,7 +52,7 @@ export class ReviewService {
     random: boolean = false,
     excludeIds: string[] = []
   ): Promise<IStoreReview[]> {
-    // Fast-path: serve both random and filtered store review requests from a cached 50-item pool
+    // Fast-path: serve both random and filtered store review requests from a cached 100-item pool
     if (limit <= STORE_REVIEWS_POOL_LIMIT) {
       let pool = (await getCache(STORE_REVIEWS_POOL_KEY)) as IStoreReview[] | null;
       if (!Array.isArray(pool) || pool.length === 0) {
@@ -77,7 +78,7 @@ export class ReviewService {
       if (random && filtered.length > 1) {
         const shuffled = [...filtered];
         for (let i = shuffled.length - 1; i > 0; i--) {
-          const j = Math.floor(Math.random() * (i + 1));
+          const j = randomInt(i + 1);
           [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
         }
         return shuffled.slice(0, limit);

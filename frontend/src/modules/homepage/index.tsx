@@ -14,10 +14,15 @@ import Footer from "./components/Footer";
 import { NavLinkItem, HeroProductCardData, CategoryCardData, BrowseProductData, TestimonialData, RidersFavouritesProductData, CategoryShowcaseCardData } from "./types/homepage.types";
 import { IHomepageConfig } from "@store4riders/shared-types";
 import { useStoreReviews } from "@/core/hooks/useStoreReviews";
-import { useUIStore } from "@/stores/useUIStore";
 import { usePublicHomepageConfig } from "@/core/hooks/useHomepage";
-import { useProducts } from "@/core/hooks/useProducts";
+import { useProducts, useBrowseRidingGear } from "@/core/hooks/useProducts";
 import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
+import {
+  extractPinnedBrowseExclusions,
+  isPinnedBrowseSlot,
+  mergeBrowseRidingGearSlots,
+  resolveBrowseProductRating,
+} from "./utils/browseGearSlots";
 
 /**
  * HomepageModule Component
@@ -28,10 +33,12 @@ import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/m
  */
 export const HomepageModule: React.FC<{
   backendProducts?: any[];
+  browseGearProducts?: any[];
   homepageConfig?: IHomepageConfig;
   storeReviews?: any[];
 }> = ({
   backendProducts = [],
+  browseGearProducts = [],
   homepageConfig: initialHomepageConfig,
   storeReviews = [],
 }) => {
@@ -214,12 +221,7 @@ export const HomepageModule: React.FC<{
     });
   }
 
-  const resolveProductRating = (p: any): number => {
-    const rating = Number(p?.avgRating);
-    if (!rating || rating <= 0) return 0;
-    if (p?.reviewCount !== undefined && Number(p.reviewCount) <= 0) return 0;
-    return Number(rating.toFixed(1));
-  };
+  const resolveProductRating = resolveBrowseProductRating;
 
   const resolveConfiguredItemRating = (configured: any): number => {
     const urlPath = (configured?.productUrl || "").split("?")[0].replace(/^\//, "").trim();
@@ -232,58 +234,34 @@ export const HomepageModule: React.FC<{
     return 0;
   };
 
-  const gridProducts: BrowseProductData[] = diverseProducts.length > 0 
-    ? diverseProducts.map((p: any, idx: number) => {
-        // Resolve price with fallbacks: basePrice → variant prices → specialPrice
-        let effectivePrice = p.basePrice || 0;
-        if (effectivePrice === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
-          const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
-          if (vp.length > 0) effectivePrice = Math.min(...vp);
-        }
-        if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
-        const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-          ? p.specialPrice : effectivePrice;
-
-        const preferredColor = getPreferredInStockColor(p);
-        const imageUrl = getProductThumbnailUrl(p);
-        const productUrl = preferredColor
-          ? `/${p.slug || p._id}?color=${encodeURIComponent(preferredColor)}`
-          : `/${p.slug || p._id}`;
-
-        return {
-          id: p._id || p.id || `grid-${idx}`,
-          category: p.displayCategory || "RIDING GEAR",
-          name: p.name,
-          priceFormatted: `₹ ${Math.round(displayPrice)?.toLocaleString('en-IN') || '0'}`,
-          imageUrl,
-          rating: resolveProductRating(p),
-          productUrl
-        };
-      })
-    : [];
-
-  // 8 slots 1-to-1 mapped: Slot 1 (idx 0) is always Position 1, Slot 8 (idx 7) is Position 8
+  // 8 slots 1-to-1 mapped: manually pinned slots stay fixed; empty slots auto-pick randomly across hot categories
   const configuredItems = homepageConfig?.sections?.browseCategories?.items;
-  const hasAnyConfigured = Array.isArray(configuredItems) && configuredItems.some((it: any) => it?.name && (it?.imageUrl || it?.productUrl));
+  const configuredList = Array.isArray(configuredItems) ? configuredItems : [];
+  const allBrowseSlotsPinned = configuredList.slice(0, 8).filter(isPinnedBrowseSlot).length >= 8;
 
-  const finalBrowseProducts: BrowseProductData[] = hasAnyConfigured
-    ? Array.from({ length: 8 }, (_, idx) => {
-        const configured = configuredItems?.[idx];
-        if (configured && configured.name && (configured.imageUrl || configured.productUrl)) {
-          return {
-            id: configured.id || `custom-browse-${idx + 1}`,
-            category: (configured.category || "RIDING GEAR").toUpperCase(),
-            name: configured.name,
-            priceFormatted: configured.priceFormatted || "₹ 0",
-            imageUrl: configured.imageUrl || "/no-image.svg",
-            rating: resolveConfiguredItemRating(configured),
-            productUrl: configured.productUrl || "/products",
-          };
-        }
-        // Fallback for this slot to the dynamic catalog product at the same index
-        return gridProducts[idx] || gridProducts[0];
-      })
-    : gridProducts;
+  const pinnedExclude = React.useMemo(
+    () => extractPinnedBrowseExclusions(configuredList),
+    [configuredList]
+  );
+
+  const { data: randomBrowseProducts } = useBrowseRidingGear({
+    limit: 8,
+    excludeIds: pinnedExclude.ids,
+    excludeSlugs: pinnedExclude.slugs,
+    initialData: Array.isArray(browseGearProducts) && browseGearProducts.length > 0 ? browseGearProducts : undefined,
+    enabled: !allBrowseSlotsPinned,
+  });
+
+  const autoSourceProducts =
+    Array.isArray(randomBrowseProducts) && randomBrowseProducts.length > 0
+      ? randomBrowseProducts
+      : diverseProducts;
+
+  const finalBrowseProducts: BrowseProductData[] = mergeBrowseRidingGearSlots({
+    configuredItems: configuredList,
+    autoProducts: autoSourceProducts,
+    resolveConfiguredRating: resolveConfiguredItemRating,
+  });
 
   // Filter backend products for touring and adventure riding gear
   const matchedTouring = (backendProductsList || []).filter((p: any) => {
@@ -378,10 +356,18 @@ export const HomepageModule: React.FC<{
       return (/luggage|bag|tail/i.test(cat) || /luggage|bag|tail/i.test(name)) && p.images?.[0]?.url;
     });
 
+    const nonAccessoryMediaRegex =
+      /\b(communicators?|communication\s*systems?|intercoms?|bluetooth|headsets?|earphones?|action\s*cams?|gopro|insta360|osmo|helmets?|jackets?|pants?|gloves?|boots?|jerseys?|t-?shirts?|hoodies?|bags?|luggage)\b/i;
+
     const sparesProd = (backendProductsList || []).find((p: any) => {
       const cat = (p.magentoCategories || "").toLowerCase();
       const name = (p.name || "").toLowerCase();
-      return (/spare|light|chain|filter|spark|lube/i.test(cat) || /spare|light|chain|filter|spark|lube/i.test(name)) && p.images?.[0]?.url;
+      if (nonAccessoryMediaRegex.test(cat) || nonAccessoryMediaRegex.test(name)) {
+        return false;
+      }
+      const accessoryMatch =
+        /\b(spares?|auxiliary\s*lights?|fog\s*lights?|chains?|chain\s*(?:lube|cleaner|wax)|air\s*filters?|oil\s*filters?|spark\s*plugs?|lubricants?|bike\s*accessories)\b/i;
+      return (accessoryMatch.test(cat) || accessoryMatch.test(name)) && p.images?.[0]?.url;
     });
 
     const defaultCards: CategoryShowcaseCardData[] = [
@@ -389,7 +375,7 @@ export const HomepageModule: React.FC<{
         id: "boots",
         title: "RIDING BOOTS",
         description: "Short biking boots, sports riding shoes and off-road boots with ankle and shin protection.",
-        linkUrl: bootProd ? `/${bootProd.slug || bootProd._id}` : "/riding-gear/motorcycle-riding-boots",
+        linkUrl: "/riding-gear/motorcycle-riding-boots",
         imageUrl: bootProd ? getProductThumbnailUrl(bootProd) : "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-viper-urban-motorcycle-riding-boots-black.jpg",
         placeholderText: "PHOTO: RIDING BOOTS",
       },
@@ -397,7 +383,7 @@ export const HomepageModule: React.FC<{
         id: "pants",
         title: "RIDING PANTS",
         description: "Riding pants, riding jeans and touring pants with removable knee and hip armour.",
-        linkUrl: pantProd ? `/${pantProd.slug || pantProd._id}` : "/riding-gear/riding-pants",
+        linkUrl: "/riding-gear/riding-pants",
         imageUrl: pantProd ? getProductThumbnailUrl(pantProd) : "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/r/y/rynox-adventour-s2-riding-pants-black.jpg",
         placeholderText: "PHOTO: RIDING PANTS WITH KNEE ARMOUR",
       },
@@ -405,7 +391,7 @@ export const HomepageModule: React.FC<{
         id: "luggage",
         title: "MOTORCYCLE LUGGAGE",
         description: "Tank bags, saddle bags, tail bags and top boxes for weekend rides and long tours.",
-        linkUrl: luggageProd ? `/${luggageProd.slug || luggageProd._id}` : "/motorcycle-bags-bike-luggage",
+        linkUrl: "/motorcycle-bags-bike-luggage",
         imageUrl: luggageProd ? getProductThumbnailUrl(luggageProd) : "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/b/b/bbg_hybrid_tail_bag.jpg",
         placeholderText: "PHOTO: TAIL BAG ON A TOURING BIKE",
       },
@@ -413,7 +399,7 @@ export const HomepageModule: React.FC<{
         id: "accessories-spares",
         title: "BIKE ACCESSORIES AND SPARES",
         description: "Auxiliary lights, spark plugs, performance air filters, chains and chain care. New to chain maintenance? Start with our ",
-        linkUrl: sparesProd ? `/${sparesProd.slug || sparesProd._id}` : "/bike-accessories",
+        linkUrl: "/motorcycle-accessories-online",
         imageUrl: sparesProd ? getProductThumbnailUrl(sparesProd) : "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg",
         placeholderText: "PHOTO: AUXILIARY LIGHTS AND CHAIN CARE",
         guideLinkText: "chain lubing guide.",
@@ -425,11 +411,15 @@ export const HomepageModule: React.FC<{
       return defaultCards.map((defCard, idx) => {
         const custom = configuredCards[idx];
         if (!custom) return defCard;
+        const normalizedCustomLink =
+          custom.linkUrl && custom.linkUrl.trim().replace(/\/+$/, "") === "/bike-accessories"
+            ? "/motorcycle-accessories-online"
+            : custom.linkUrl;
         return {
           id: custom.id || defCard.id,
           title: custom.title || defCard.title,
           description: custom.description !== undefined ? custom.description : defCard.description,
-          linkUrl: custom.linkUrl || defCard.linkUrl,
+          linkUrl: normalizedCustomLink || defCard.linkUrl,
           imageUrl: custom.imageUrl || defCard.imageUrl,
           placeholderText: custom.placeholderText || defCard.placeholderText,
           guideLinkText: custom.guideLinkText !== undefined ? custom.guideLinkText : defCard.guideLinkText,
@@ -542,16 +532,19 @@ export const HomepageModule: React.FC<{
   const { data: storeReviewsQuery } = useStoreReviews({
     random: true,
     limit: 10,
-    enabled: !hasServerReviews,
+    initialData: hasServerReviews ? storeReviews : undefined,
+    refetchOnMount: "always",
   });
-  const queryReviews = storeReviewsQuery?.pages.flatMap((p) => p.data) || [];
-  const fetchedStoreReviews = hasServerReviews ? storeReviews : (queryReviews.length > 0 ? queryReviews : []);
+  const fetchedStoreReviews = React.useMemo(() => {
+    const queryReviews = storeReviewsQuery?.pages.flatMap((p) => p.data) || [];
+    return queryReviews.length > 0 ? queryReviews : (hasServerReviews ? storeReviews : []);
+  }, [storeReviewsQuery, hasServerReviews, storeReviews]);
 
   const testimonialsData: TestimonialData[] = React.useMemo(() => {
     if (!fetchedStoreReviews || fetchedStoreReviews.length === 0) return [];
 
-    let mappedReviews: TestimonialData[] = fetchedStoreReviews.map((r: any) => ({
-      id: r._id || r.id,
+    return fetchedStoreReviews.slice(0, 20).map((r: any, idx: number) => ({
+      id: r._id || r.id || r.externalId || `store-review-${idx}`,
       authorName: r.author,
       date: r.date,
       rating: r.rating || 5,
@@ -560,10 +553,6 @@ export const HomepageModule: React.FC<{
       link: r.link,
       avatarUrl: r.avatarUrl,
     }));
-
-    mappedReviews = mappedReviews.slice(0, 20);
-
-    return mappedReviews;
   }, [fetchedStoreReviews]);
 
   // Background image using the provided heropic1.jpg from public folder

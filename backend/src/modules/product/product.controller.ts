@@ -110,6 +110,14 @@ export class ProductController {
     return ApiResponse.success(products, "Cross-sell recommendations fetched successfully");
   }
 
+  static async getBrowseRidingGear(req: NextRequest) {
+    const query = ProductValidator.validateBrowseRidingGearQuery(req);
+    const products = await ProductService.getBrowseRidingGear(query);
+    const response = ApiResponse.success(products, "Browse riding gear fetched successfully");
+    response.headers.set("Cache-Control", "no-store, max-age=0");
+    return response;
+  }
+
   static async create(req: NextRequest) {
     const validatedData = await ProductValidator.validateCreate(req);
     const product = await ProductService.createProduct(validatedData as any);

@@ -1,0 +1,389 @@
+/**
+ * Store4Riders Centralized Transactional Email Templates
+ * Premium motorcycle riding gear branding, mobile responsive, clean typography.
+ */
+
+export const EmailSubjects = {
+  orderConfirmed: (orderNumber: string) =>
+    `Order Confirmed: #${orderNumber} — Official Tax Invoice Attached | Store4Riders`,
+  orderConfirmedCod: (orderNumber: string) =>
+    `Order Confirmed (Cash on Delivery): #${orderNumber} — Tax Invoice Attached | Store4Riders`,
+  shipmentDispatched: (orderNumber: string, awb?: string) =>
+    `Your Gear Has Shipped! Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""} | Store4Riders`,
+  orderDelivered: (orderNumber: string) =>
+    `Delivered: Order #${orderNumber} — Welcome to the Road! | Store4Riders`,
+  paymentFailed: (orderNumber: string) =>
+    `Action Required: Payment Incomplete for Order #${orderNumber} | Store4Riders`,
+  refundProcessed: (orderNumber: string) =>
+    `Refund Initiated: Order #${orderNumber} | Store4Riders`,
+  exchangeRequested: (orderNumber: string) =>
+    `Exchange Request Received: Order #${orderNumber} | Store4Riders`,
+  exchangeDispatched: (orderNumber: string, awb?: string) =>
+    `Replacement Gear Dispatched: Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""} | Store4Riders`,
+  resendInvoice: (orderNumber: string) =>
+    `Tax Invoice for Order #${orderNumber} | Store4Riders`,
+  newsletterWelcome: () =>
+    `Welcome to the Inner Circle — Premium Riding Gear & VIP Access 🏍️ | Store4Riders`,
+};
+
+export interface OrderEmailData {
+  orderNumber: string;
+  customerName?: string;
+  items?: Array<{
+    name: string;
+    variantName?: string;
+    sku?: string;
+    quantity: number;
+    price: number;
+  }>;
+  pricing?: {
+    subtotal?: number;
+    shipping?: number;
+    tax?: number;
+    discount?: number;
+    couponCode?: string;
+    total: number;
+    codPartialPaymentAmount?: number;
+    codAmountToCollect?: number;
+  };
+  shippingAddress?: {
+    fullName?: string;
+    addressLine1?: string;
+    addressLine2?: string;
+    city?: string;
+    state?: string;
+    postalCode?: string;
+    phone?: string;
+  };
+  paymentMethod?: string;
+  invoiceUrl?: string;
+  returnWindowDays?: number;
+}
+
+export const emailWrapper = (content: string): string => `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Store4Riders Notification</title>
+</head>
+<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; -webkit-font-smoothing: antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #f1f5f9; padding: 30px 15px;">
+    <tr>
+      <td align="center">
+        <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #ffffff; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0;">
+          <!-- Header with Official Store4Riders Logo -->
+          <tr>
+            <td style="background-color: #ffffff; padding: 24px 30px 18px 30px; text-align: center; border-bottom: 3px solid #AB1509;">
+              <a href="https://store4riders.com" target="_blank" style="text-decoration: none; display: inline-block;">
+                <img 
+                  src="https://store4riders-media.s3.ap-south-1.amazonaws.com/branding/Store4riders-Logo.jpg" 
+                  alt="Store4Riders Logo" 
+                  width="200" 
+                  style="display: block; width: 200px; max-width: 100%; height: auto; margin: 0 auto; border: 0;"
+                />
+              </a>
+              <p style="margin: 8px 0 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #64748b; font-weight: 600;">
+                Premium Motorcycle Riding Gear
+              </p>
+            </td>
+          </tr>
+
+          <!-- Main Content Body -->
+          <tr>
+            <td style="padding: 30px 30px 20px 30px;">
+              ${content}
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="background-color: #f8fafc; border-top: 1px solid #e2e8f0; padding: 20px 30px; text-align: center; font-size: 12px; color: #64748b; line-height: 1.6;">
+              <p style="margin: 0 0 8px 0; font-weight: 600; color: #334155;">
+                Store4Riders Customer Care
+              </p>
+              <p style="margin: 0 0 8px 0;">
+                Questions about your order? Reach us at <a href="mailto:support@store4riders.com" style="color: #AB1509; text-decoration: none; font-weight: 600;">support@store4riders.com</a>
+              </p>
+              <p style="margin: 0; font-size: 11px; color: #94a3b8;">
+                &copy; ${new Date().getFullYear()} Store4Riders. All rights reserved.
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+`;
+
+/**
+ * 1. Order Confirmation & Official Tax Invoice Template (Direct PDF Attachment Notice)
+ */
+export function renderOrderConfirmedEmail(data: OrderEmailData): string {
+  const isCod = String(data.paymentMethod || "").toLowerCase() === "cod";
+  const advancePaid = isCod ? (data.pricing?.codPartialPaymentAmount || 0) : data.pricing?.total;
+  const balanceDue = isCod
+    ? (data.pricing?.codAmountToCollect !== undefined
+        ? data.pricing.codAmountToCollect
+        : Math.max(0, (data.pricing?.total || 0) - (advancePaid || 0)))
+    : 0;
+
+  const returnDays = data.returnWindowDays;
+  const policyNotice = typeof returnDays === "number" && returnDays > 0
+    ? `Store4Riders operates under an official ${returnDays}-Day Size & Gear Exchange Policy. (No monetary returns/refunds).`
+    : typeof returnDays === "number" && returnDays === 0
+      ? `This order is under a Final Sale policy. Size exchanges are not applicable.`
+      : `Store4Riders operates under an official Size & Gear Exchange Policy.`;
+
+  const itemsHtml = (data.items || []).map((item) => `
+    <tr>
+      <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #1e293b;">
+        <strong>${item.name}</strong>
+        ${item.variantName ? `<br><span style="font-size: 11px; color: #64748b;">${item.variantName}</span>` : ""}
+        ${item.sku ? `<br><span style="font-size: 10px; color: #94a3b8;">SKU: ${item.sku}</span>` : ""}
+      </td>
+      <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #64748b; text-align: center;">
+        ${item.quantity}
+      </td>
+      <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; color: #1e293b; text-align: right;">
+        ₹${(item.price * item.quantity).toFixed(2)}
+      </td>
+    </tr>
+  `).join("");
+
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Order Confirmed! 🎉
+    </h2>
+    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
+      Hello <strong>${data.customerName || data.shippingAddress?.fullName || "Rider"}</strong>,<br>
+      Thank you for shopping at Store4Riders. We have received your order <strong>#${data.orderNumber}</strong> and it is being prepared for dispatch.
+    </p>
+
+    <!-- Attached PDF Highlight Banner -->
+    <div style="background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
+      <table width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td width="32" valign="middle">
+            <span style="font-size: 24px;">📎</span>
+          </td>
+          <td valign="middle" style="font-size: 13px; color: #991b1b; line-height: 1.4;">
+            <strong>Official GST Tax Invoice Attached:</strong><br>
+            Your Tax Invoice (PDF) has been attached directly to this email for your accounting and records. You can view or save it directly from your email app.
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- Order Items Table -->
+    <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
+      <thead>
+        <tr style="border-bottom: 2px solid #e2e8f0;">
+          <th style="padding: 8px 0; text-align: left; font-size: 12px; text-transform: uppercase; color: #64748b;">Item</th>
+          <th style="padding: 8px 0; text-align: center; font-size: 12px; text-transform: uppercase; color: #64748b;">Qty</th>
+          <th style="padding: 8px 0; text-align: right; font-size: 12px; text-transform: uppercase; color: #64748b;">Price</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${itemsHtml}
+      </tbody>
+    </table>
+
+    <!-- Pricing Summary Card -->
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="font-size: 13px;">
+        <tr>
+          <td style="padding: 4px 0; color: #64748b;">Order Total:</td>
+          <td style="padding: 4px 0; font-weight: 700; color: #0f172a; text-align: right;">₹${data.pricing?.total?.toFixed(2)}</td>
+        </tr>
+        <tr>
+          <td style="padding: 4px 0; color: #64748b;">Payment Method:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #0f172a; text-align: right;">${isCod ? "Cash on Delivery (COD)" : (data.paymentMethod || "Online Payment").toUpperCase()}</td>
+        </tr>
+        ${isCod ? `
+          <tr>
+            <td style="padding: 4px 0; color: #15803d; font-weight: 600;">Advance Paid Online:</td>
+            <td style="padding: 4px 0; font-weight: 700; color: #15803d; text-align: right;">₹${(advancePaid || 0).toFixed(2)}</td>
+          </tr>
+          <tr style="border-top: 1px dashed #cbd5e1;">
+            <td style="padding: 8px 0 4px 0; color: #b91c1c; font-weight: 700;">Balance Due on Delivery:</td>
+            <td style="padding: 8px 0 4px 0; font-weight: 800; color: #b91c1c; font-size: 14px; text-align: right;">₹${balanceDue.toFixed(2)}</td>
+          </tr>
+        ` : `
+          <tr>
+            <td style="padding: 4px 0; color: #15803d; font-weight: 600;">Payment Status:</td>
+            <td style="padding: 4px 0; font-weight: 700; color: #15803d; text-align: right;">Paid in Full Online</td>
+          </tr>
+        `}
+      </table>
+    </div>
+
+    <!-- Shipping Address Summary -->
+    ${data.shippingAddress ? `
+      <div style="margin-bottom: 24px; font-size: 13px; color: #475569; line-height: 1.5;">
+        <strong style="color: #0f172a;">Shipping To:</strong><br>
+        ${data.shippingAddress.fullName || ""}<br>
+        ${data.shippingAddress.addressLine1 || ""}${data.shippingAddress.addressLine2 ? `, ${data.shippingAddress.addressLine2}` : ""}<br>
+        ${data.shippingAddress.city || ""}, ${data.shippingAddress.state || ""} - ${data.shippingAddress.postalCode || ""}<br>
+        ${data.shippingAddress.phone ? `Phone: ${data.shippingAddress.phone}` : ""}
+      </div>
+    ` : ""}
+
+    <!-- Exchange Policy Notice -->
+    <p style="margin: 0; padding-top: 12px; border-top: 1px solid #f1f5f9; font-size: 11px; color: #64748b; line-height: 1.5;">
+      * ${policyNotice}
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 2. Shipment Dispatched & Live Tracking Email
+ */
+export function renderShipmentDispatchedEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  courierName: string;
+  trackingAwb: string;
+  trackingUrl?: string;
+  itemsCount?: number;
+}): string {
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Your Gear Is On The Way! 🏍️📦
+    </h2>
+    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
+      Hello <strong>${data.customerName || "Rider"}</strong>,<br>
+      Your Store4Riders parcel for Order <strong>#${data.orderNumber}</strong> has been handed over to our courier partner.
+    </p>
+
+    <!-- Tracking Card -->
+    <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 20px; margin-bottom: 24px; text-align: center;">
+      <p style="margin: 0 0 4px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b;">Courier Partner</p>
+      <h3 style="margin: 0 0 12px 0; font-size: 18px; color: #0f172a;">${data.courierName}</h3>
+      
+      <p style="margin: 0 0 4px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #64748b;">Tracking AWB Number</p>
+      <p style="margin: 0 0 20px 0; font-size: 20px; font-weight: 800; color: #AB1509; letter-spacing: 1px; font-family: monospace;">
+        ${data.trackingAwb}
+      </p>
+
+      ${data.trackingUrl ? `
+        <a href="${data.trackingUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; display: inline-block;">
+          Track Parcel Live &rarr;
+        </a>
+      ` : ""}
+    </div>
+
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      Please ensure someone is available at the delivery address to receive the parcel. For Cash on Delivery orders, keep the exact cash amount ready.
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3. Payment Failed Alert (With Direct Retry Link)
+ */
+export function renderPaymentFailedEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  reason?: string;
+  retryUrl: string;
+}): string {
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #b91c1c;">
+      Payment Attempt Incomplete ⚠️
+    </h2>
+    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
+      Hello <strong>${data.customerName || "Rider"}</strong>,<br>
+      Your payment attempt for Order <strong>#${data.orderNumber}</strong> was declined or interrupted at the payment gateway.
+    </p>
+
+    <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 8px; padding: 16px; margin-bottom: 24px; font-size: 13px; color: #9f1239;">
+      <strong>Reason:</strong> ${data.reason || "Payment was not completed by customer or bank server timed out."}
+    </div>
+
+    <div style="text-align: center; margin-bottom: 24px;">
+      <a href="${data.retryUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        Complete Your Payment Now
+      </a>
+    </div>
+
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      Your selected items are temporarily reserved. Please complete payment within 24 hours to secure your riding gear before stock releases back to inventory.
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 4. Refund Processed Confirmation
+ */
+export function renderRefundProcessedEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  amount: number;
+  refundRefId: string;
+}): string {
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #15803d;">
+      Refund Initiated Successfully ✅
+    </h2>
+    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
+      Hello <strong>${data.customerName || "Rider"}</strong>,<br>
+      A refund of <strong>₹${data.amount.toFixed(2)}</strong> has been initiated for Order <strong>#${data.orderNumber}</strong>.
+    </p>
+
+    <div style="background-color: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-size: 13px; color: #166534;">
+      <p style="margin: 0 0 6px 0;"><strong>Refund Reference (Bank ARN):</strong> ${data.refundRefId}</p>
+      <p style="margin: 0;"><strong>Estimated Credit Time:</strong> 1 to 5 business days per RBI TAT guidelines.</p>
+    </div>
+
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      The amount will credit back directly to your original payment source (UPI account, Credit/Debit card, or Net Banking).
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 5. Newsletter Subscription Welcome Email
+ */
+export function renderNewsletterWelcomeEmail(email: string): string {
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Welcome to the Store4Riders Crew! 🏍️🔥
+    </h2>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.5;">
+      Hello Rider,<br>
+      Thank you for subscribing to Store4Riders updates! You're now on the VIP list for:
+    </p>
+
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin-bottom: 24px;">
+      <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #334155; line-height: 1.8;">
+        <li><strong>New Riding Gear Drops:</strong> Premium ECE 22.06 helmets, CE-certified riding jackets, pants, boots & gloves.</li>
+        <li><strong>Exclusive Rider Discounts:</strong> VIP promo coupons and seasonal warehouse sales.</li>
+        <li><strong>Track & Touring Gear Guides:</strong> Expert maintenance and fitting tips from seasoned riders.</li>
+      </ul>
+    </div>
+
+    <div style="text-align: center; margin-bottom: 24px;">
+      <a href="https://store4riders.com" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        Explore Riding Gear &rarr;
+      </a>
+    </div>
+
+    <p style="margin: 0; font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.5;">
+      You received this because you subscribed at store4riders.com with ${email}. If this was a mistake, you can unsubscribe at any time.
+    </p>
+  `;
+
+  return emailWrapper(content);
+}

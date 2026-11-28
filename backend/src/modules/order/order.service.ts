@@ -3353,52 +3353,57 @@ export class OrderService {
         ? `* Note: Store4Riders operates under a strict ${activeReturnDays}-Day Size & Gear Exchange Policy. No monetary returns/refunds.`
         : `* Note: Store4Riders operates under a Final Sale Policy for this item. Size exchanges are not applicable.`;
 
-    const emailSubject = `Tax Invoice for Order #${order.orderNumber} - Store4Riders`;
-    const emailBody = `
-      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
-        <h2 style="color: #AB1509; margin-top: 0;">Store4Riders Tax Invoice</h2>
-        <p>Hello <strong>${order.shippingAddress?.fullName || "Rider"}</strong>,</p>
-        <p>Thank you for choosing Store4Riders for your riding gear. Here is your official tax invoice for Order <strong>#${order.orderNumber}</strong>.</p>
-        
-        <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 15px; margin: 20px 0;">
-          <h3 style="margin-top: 0; font-size: 14px; color: #0f172a;">Order & Payment Summary</h3>
-          <p style="margin: 4px 0; font-size: 13px;"><strong>Order ID:</strong> #${order.orderNumber}</p>
-          <p style="margin: 4px 0; font-size: 13px;"><strong>Grand Total:</strong> Rs. ${order.pricing?.total?.toFixed(2)}</p>
-          ${order.pricing?.couponDiscount && order.pricing.couponDiscount > 0 ? `
-            <p style="margin: 4px 0; font-size: 13px; color: #16a34a;"><strong>Promo Coupon (${order.pricing.couponCode || ""}):</strong> -Rs. ${order.pricing.couponDiscount.toFixed(2)}</p>
-          ` : ""}
-          <p style="margin: 4px 0; font-size: 13px;"><strong>Payment Method:</strong> ${isCod ? "Cash on Delivery" : order.paymentMethod.toUpperCase()}</p>
-          ${isCod ? `
-            <p style="margin: 4px 0; font-size: 13px; color: #15803d;"><strong>Advance Paid Online:</strong> Rs. ${advancePaid.toFixed(2)}</p>
-            <p style="margin: 4px 0; font-size: 14px; color: #b91c1c;"><strong>Balance Cash Due on Delivery:</strong> Rs. ${balanceDue.toFixed(2)}</p>
-          ` : `
-            <p style="margin: 4px 0; font-size: 13px; color: #15803d;"><strong>Payment Status:</strong> Paid in Full Online</p>
-          `}
-        </div>
+    const { renderOrderConfirmedEmail, EmailSubjects } = require("../../core/email/emailTemplates");
+    const emailSubject = EmailSubjects.resendInvoice(order.orderNumber);
+    const emailBody = renderOrderConfirmedEmail({
+      orderNumber: order.orderNumber,
+      customerName: order.shippingAddress?.fullName,
+      items: (order.items || []).map((item: any) => ({
+        name: item.name,
+        variantName: item.variantName,
+        sku: item.sku,
+        quantity: item.quantity,
+        price: item.price,
+      })),
+      pricing: order.pricing,
+      shippingAddress: order.shippingAddress,
+      paymentMethod: order.paymentMethod,
+      invoiceUrl,
+      returnWindowDays: activeReturnDays,
+    });
 
-        <div style="text-align: center; margin: 25px 0;">
-          <a href="${invoiceUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px; display: inline-block;">
-            Download Tax Invoice PDF
-          </a>
-        </div>
-
-        <p style="font-size: 12px; color: #64748b; line-height: 1.5;">
-          ${policyFooterLine}
-        </p>
-        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 20px 0;" />
-        <p style="font-size: 12px; color: #94a3b8; text-align: center;">
-          Store4Riders | Premium Motorcycle Riding Gear | support@store4riders.com
-        </p>
-      </div>
-    `;
+    let queuedAttachments: any[] | undefined = undefined;
+    let rawAttachments: any[] | undefined = undefined;
+    try {
+      const pdfBuffer = await InvoiceGenerator.generateInvoiceBuffer(order);
+      if (pdfBuffer && pdfBuffer.length > 0) {
+        queuedAttachments = [
+          {
+            filename: `Store4Riders_Tax_Invoice_${order.orderNumber}.pdf`,
+            content: pdfBuffer.toString("base64"),
+            encoding: "base64",
+            contentType: "application/pdf",
+          },
+        ];
+        rawAttachments = [
+          {
+            filename: `Store4Riders_Tax_Invoice_${order.orderNumber}.pdf`,
+            content: pdfBuffer,
+            contentType: "application/pdf",
+          },
+        ];
+      }
+    } catch (pdfErr) {
+      logger.warn("[OrderService] Could not generate PDF attachment for invoice email", pdfErr);
+    }
 
     try {
       const { addEmailJob } = require("../../core/queue/email.queue");
-      await addEmailJob(recipientEmail, emailSubject, emailBody);
+      await addEmailJob(recipientEmail, emailSubject, emailBody, queuedAttachments);
     } catch {
       try {
         const { sendEmail } = require("../../core/email/ses");
-        await sendEmail(recipientEmail, emailSubject, emailBody);
+        await sendEmail(recipientEmail, emailSubject, emailBody, rawAttachments);
       } catch (err: any) {
         logger.error("[OrderService] Failed to queue or send invoice email", err);
       }

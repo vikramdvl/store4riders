@@ -52,7 +52,7 @@ export class ReviewRepository {
       return StoreReviewModel.aggregate([
         { $match: matchConditions },
         { $sort: { createdAt: -1 } },
-        { $limit: 50 },
+        { $limit: Math.max(limit, 100) },
         { $sample: { size: limit } },
       ]).exec() as unknown as IStoreReview[];
     }

@@ -175,6 +175,13 @@ export class HomepageService {
           subtitle: "",
           cards: [],
         };
+      } else if (Array.isArray(config.sections.categoryShowcase.cards)) {
+        config.sections.categoryShowcase.cards = config.sections.categoryShowcase.cards.map((card) => {
+          if (card?.linkUrl && card.linkUrl.trim().replace(/\/+$/, "") === "/bike-accessories") {
+            return { ...card, linkUrl: "/motorcycle-accessories-online" };
+          }
+          return card;
+        });
       }
     }
 

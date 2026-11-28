@@ -116,7 +116,7 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   // ── Accessories ──
   "motorcycle-accessories-online": ["motorcycle-accessories-bike-accessories", "motorcycle-accessories-online", "bike-accessories"],
   "motorcycle-accessories-bike-accessories": ["motorcycle-accessories-online", "motorcycle-accessories-bike-accessories", "bike-accessories"],
-  "bike-accessories": ["motorcycle-accessories-bike-accessories", "motorcycle-accessories-online"],
+  "bike-accessories": ["motorcycle-accessories-bike-accessories", "motorcycle-accessories-online", "bike-accessories"],
   "bike-auxiliary-lights-filters-flashers": ["bike-auxiliary-lights-filters-flashers", "bike-auxiliary-lights"],
   "auxiliary-lights": ["bike-auxiliary-lights", "bike-auxiliary-light", "bike-auxiliary-lights-filters-flashers"],
   "bike-auxiliary-lights": ["auxiliary-lights", "bike-auxiliary-lights", "bike-auxiliary-lights-filters-flashers"],
@@ -937,6 +937,12 @@ export function resolveCanonicalCategorySlugs(product: {
     resolved.delete('touring-gear');
     resolved.delete('off-road-motocross-riding-gear');
     resolved.delete('off-road-motocross');
+    resolved.delete('motorcycle-accessories-online');
+    resolved.delete('motorcycle-accessories-bike-accessories');
+    resolved.delete('bike-accessories');
+    resolved.delete('spares');
+    resolved.delete('bike-spare-parts-online');
+    resolved.delete('performance-parts');
   }
 
   if (isPhoneHolder) {
@@ -1324,7 +1330,12 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   } else if (cleanSlug === "motorcycle-accessories-online" || cleanSlug === "motorcycle-accessories-bike-accessories" || cleanSlug === "bike-accessories") {
     excludeConditions.push({ name: { $not: casualApparelPattern } });
     excludeConditions.push({ name: { $not: exhaustNamePattern } });
-    excludeConditions.push({ magentoCategories: { $not: /bike\s*exhausts/i } });
+    excludeConditions.push({
+      name: {
+        $not: /\b(communicators?|communication\s*systems?|intercoms?|headsets?|earphones?|bluetooth)\b/i,
+      },
+    });
+    excludeConditions.push({ magentoCategories: { $not: /\b(bike\s*exhausts|communicators?|bluetooth\s*intercoms?)\b/i } });
   } else if (cleanSlug.includes("full-face")) {
     excludeConditions.push({ name: { $not: /\b(modular|flip\s*up|open\s*face|half\s*face|jet\b|off\s*road|motocross|dirt\s*bike|bluetooth|intercom|headset|earphone|communicator|cleaner|spray|wash|backpack|bag)\b/i } });
   } else if (cleanSlug.includes("modular")) {

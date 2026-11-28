@@ -21,6 +21,16 @@ import {
   parseCsvStockStatus,
 } from "../../core/utils/csvMigrationHelper";
 import { logger } from "../../core/utils/logger";
+import { matchesBrandFilter } from "../../core/utils/brandQuery";
+import {
+  BrowseGearCategoryPool,
+  BrowseGearProduct,
+  buildBrowseGearCategoryDescriptors,
+  buildCategoryPoolFilter,
+  hasValidBrowseProductImage,
+  isExcludedBrowseProduct,
+  pickRandomPerCategory,
+} from "../../core/utils/browseRidingGear";
 
 const PRODUCT_LIST_TTL = 300; // 5 minutes (invalidated immediately on admin mutations)
 const PRODUCT_DETAIL_TTL = 900; // 15 minutes (invalidated immediately on admin mutations)
@@ -84,7 +94,7 @@ export class ProductService {
     };
 
     const filterKey = serializeFilter(filters);
-    const cacheKey = `products_v17_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
+    const cacheKey = `products_v19_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -329,7 +339,13 @@ export class ProductService {
             brandDoc = allBrands.find(
               (b) =>
                 (b.slug && b.slug.toLowerCase() === slugCandidate) ||
-                (b.name && b.name.toLowerCase() === cleanBrandLower)
+                (b.name && b.name.toLowerCase() === cleanBrandLower) ||
+                (Array.isArray(b.aliases) &&
+                  b.aliases.some(
+                    (a: string) =>
+                      a.toLowerCase() === slugCandidate ||
+                      a.toLowerCase() === cleanBrandLower
+                  ))
             );
           }
 
@@ -721,6 +737,74 @@ export class ProductService {
   }
 
   /**
+   * Picks 1 random in-stock non-helmet riding gear product per hot category.
+   * Uses a cached per-category candidate pool in Redis to stay fast while rotating on every request.
+   */
+  static async getBrowseRidingGear(options: {
+    limit?: number;
+    excludeIds?: string[];
+    excludeSlugs?: string[];
+  } = {}): Promise<BrowseGearProduct[]> {
+    const limit = Math.min(16, Math.max(1, options.limit ?? 8));
+    const excludeIds = options.excludeIds || [];
+    const excludeSlugs = options.excludeSlugs || [];
+    const poolCacheKey = "products_browse_gear_pool_v3";
+
+    let pools = (await getCache(poolCacheKey)) as BrowseGearCategoryPool[] | null;
+
+    if (!Array.isArray(pools) || pools.length === 0) {
+      let categories: any[] = [];
+      try {
+        const { CategoryRepository } = await import("../category/category.repository");
+        categories = await CategoryRepository.findAll();
+      } catch {
+        categories = [];
+      }
+
+      const descriptors = buildBrowseGearCategoryDescriptors(categories);
+      const rawPools = await Promise.all(
+        descriptors.map(async (rule) => {
+          try {
+            const filter = buildCategoryPoolFilter(rule);
+            const docs = await ProductRepository.findAll(filter, 0, 24, {
+              salesCount: -1,
+              isFeatured: -1,
+              createdAt: -1,
+            });
+            const candidates = (docs || []).filter((doc) =>
+              rule.explicitAdminHot ? hasValidBrowseProductImage(doc) : !isExcludedBrowseProduct(doc)
+            );
+            return {
+              id: rule.id,
+              label: rule.label,
+              candidates,
+              explicitAdminHot: rule.explicitAdminHot,
+            };
+          } catch (err: any) {
+            logger.warn("Failed fetching Browse Riding Gear pool for category", {
+              category: rule.label,
+              error: err?.message,
+            });
+            return {
+              id: rule.id,
+              label: rule.label,
+              candidates: [],
+              explicitAdminHot: rule.explicitAdminHot,
+            };
+          }
+        })
+      );
+
+      pools = rawPools.filter((p) => p.candidates.length > 0);
+      if (pools.length > 0) {
+        await setCache(poolCacheKey, pools, 900);
+      }
+    }
+
+    return pickRandomPerCategory(pools || [], limit, excludeIds, excludeSlugs);
+  }
+
+  /**
    * Upsell Recommendation Engine — "You May Also Like".
    * 1. Returns upsellSkus products if configured.
    * 2. If fewer than 6 items, recommends alternative products from the same category or brand.
@@ -802,7 +886,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v30_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v32_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -938,14 +1022,7 @@ export class ProductService {
       const pBrand = (p.brand || (p.attributes && (p.attributes.brand || p.attributes.Brand)) || "").toLowerCase();
       let matchesBrand = true;
       if (activeBrands.length > 0) {
-        matchesBrand = activeBrands.some((b: string) => {
-          if (!b) return false;
-          const flexibleB = b.replace(/-/g, '[\\s\\-]');
-          const regex = new RegExp(flexibleB, 'i');
-          if (pBrand && regex.test(pBrand)) return true;
-          const wordRegex = new RegExp(`\\b${flexibleB}\\b`, "i");
-          return wordRegex.test(pName);
-        });
+        matchesBrand = activeBrands.some((b: string) => matchesBrandFilter(b, pBrand, pName));
       }
 
       let matchesColor = true;

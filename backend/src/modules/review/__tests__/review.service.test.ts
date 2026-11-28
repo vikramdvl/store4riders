@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { NextRequest } from 'next/server';
 import { ReviewService } from '../review.service';
 import { ReviewRepository } from '../review.repository';
-import { ConflictError } from '../../../core/errors/AppError';
+import { ReviewController } from '../review.controller';
+import { ConflictError, ValidationError } from '../../../core/errors/AppError';
 import { clearReviewCaches } from '../../../core/cache/redis';
 
 describe('ReviewService', () => {
@@ -90,5 +92,48 @@ describe('ReviewService', () => {
     expect(first.every((r: any) => r._id !== 'rev-1')).toBe(true);
     expect(first).toHaveLength(2);
     expect(second.every((r: any) => r.externalId !== 'ext-2')).toBe(true);
+  });
+
+  it('should produce randomized orderings across repeated random requests from the cached pool', async () => {
+    const mockPool = Array.from({ length: 12 }, (_, idx) => ({
+      _id: `rev-${idx + 1}`,
+      externalId: `ext-${idx + 1}`,
+      author: `Customer ${idx + 1}`,
+      rating: 5,
+      date: '2026',
+      text: `Review ${idx + 1}`,
+    })) as any[];
+
+    vi.spyOn(ReviewRepository, 'getStoreReviews').mockResolvedValue(mockPool);
+
+    const seenSignatures = new Set<string>();
+    for (let i = 0; i < 10; i++) {
+      const sample = await ReviewService.getStoreReviews(10, true, []);
+      expect(sample).toHaveLength(10);
+      seenSignatures.add(sample.map((r: any) => r._id).join(','));
+    }
+
+    expect(seenSignatures.size).toBeGreaterThan(1);
+  });
+
+  it('should set no-store Cache-Control header for random getStoreReviews requests and validate query params', async () => {
+    const mockPool = [
+      { _id: 'rev-1', externalId: 'ext-1', author: 'A', rating: 5, date: '2026', text: 'Great' },
+      { _id: 'rev-2', externalId: 'ext-2', author: 'B', rating: 5, date: '2026', text: 'Awesome' },
+    ] as any[];
+    vi.spyOn(ReviewRepository, 'getStoreReviews').mockResolvedValue(mockPool);
+
+    const randomReq = new NextRequest('http://localhost:4000/api/v1/reviews/store?random=true&limit=2');
+    const randomRes = await ReviewController.getStoreReviews(randomReq);
+    expect(randomRes.status).toBe(200);
+    expect(randomRes.headers.get('Cache-Control')).toBe('no-store, max-age=0');
+
+    const orderedReq = new NextRequest('http://localhost:4000/api/v1/reviews/store?limit=2');
+    const orderedRes = await ReviewController.getStoreReviews(orderedReq);
+    expect(orderedRes.status).toBe(200);
+    expect(orderedRes.headers.get('Cache-Control')).toBeNull();
+
+    const invalidReq = new NextRequest('http://localhost:4000/api/v1/reviews/store?limit=500');
+    await expect(ReviewController.getStoreReviews(invalidReq)).rejects.toThrow(ValidationError);
   });
 });

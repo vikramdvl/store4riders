@@ -19,6 +19,7 @@ const brandSchema = new Schema<IBrand>(
     showInMenu: { type: Boolean, default: false },
     menuGroup: { type: String, default: "" },
     menuGroups: [{ type: String }],
+    menuCustomized: { type: Boolean },
     metaTitle: { type: String, default: "" },
     metaDescription: { type: String, default: "" },
     metaKeywords: { type: String, default: "" },

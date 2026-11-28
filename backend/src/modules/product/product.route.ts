@@ -26,6 +26,26 @@ import { UserService } from "../user/user.service";
  *           text/csv:
  *             schema:
  *               type: string
+ *
+ * /api/v1/products/browse-riding-gear:
+ *   get:
+ *     summary: Pick one random in-stock non-helmet riding gear product from each hot category
+ *     tags: [Products]
+ *     parameters:
+ *       - in: query
+ *         name: limit
+ *         schema: { type: integer, minimum: 1, maximum: 16, default: 8 }
+ *       - in: query
+ *         name: excludeIds
+ *         schema: { type: string }
+ *         description: Comma-separated product IDs already pinned on the homepage
+ *       - in: query
+ *         name: excludeSlugs
+ *         schema: { type: string }
+ *         description: Comma-separated product slugs already pinned on the homepage
+ *     responses:
+ *       200:
+ *         description: Randomized list of non-helmet riding gear items across hot categories
  */
 export async function productRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
@@ -35,6 +55,10 @@ export async function productRouter(req: NextRequest, routePath: string[]): Prom
     return await ProductController.list(req);
   }
 
+
+  if (method === "GET" && pathLen === 1 && routePath[0] === "browse-riding-gear") {
+    return await ProductController.getBrowseRidingGear(req);
+  }
 
   if (method === "GET" && pathLen === 1 && routePath[0] === "aggregations") {
     return await ProductController.getAggregations(req);

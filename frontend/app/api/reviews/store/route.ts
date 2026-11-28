@@ -37,10 +37,17 @@ export async function GET(req: Request) {
 
     if (response.ok) {
       const data = await response.json();
-      return NextResponse.json({
-        success: true,
-        data: data?.data || [],
-      });
+      return NextResponse.json(
+        {
+          success: true,
+          data: data?.data || [],
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store, max-age=0",
+          },
+        }
+      );
     }
 
     return NextResponse.json({

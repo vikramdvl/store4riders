@@ -165,7 +165,7 @@ export const TestimonialsSection: React.FC<TestimonialsSectionProps> = ({
       el.removeEventListener("scroll", updateScrollState);
       window.removeEventListener("resize", updateScrollState);
     };
-  }, [updateScrollState]);
+  }, [updateScrollState, testimonials]);
 
   // Return null when no reviews exist - Zero Mock Compliance
   if (!testimonials || testimonials.length === 0) {

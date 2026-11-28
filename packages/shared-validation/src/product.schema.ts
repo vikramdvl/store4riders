@@ -93,7 +93,14 @@ export const createProductSchema = z.object({
 
 export const updateProductSchema = createProductSchema.partial();
 
+export const browseRidingGearQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(16).optional().default(8),
+  excludeIds: z.array(z.string().trim().min(1).max(100)).max(32).optional().default([]),
+  excludeSlugs: z.array(z.string().trim().min(1).max(200)).max(32).optional().default([]),
+});
+
 export type CreateProductInput = z.infer<typeof createProductSchema>;
 export type UpdateProductInput = z.infer<typeof updateProductSchema>;
 export type ProductImageInput = z.infer<typeof productImageSchema>;
 export type ProductVariantInput = z.infer<typeof productVariantSchema>;
+export type BrowseRidingGearQueryInput = z.infer<typeof browseRidingGearQuerySchema>;

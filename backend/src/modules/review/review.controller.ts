@@ -21,15 +21,13 @@ export class ReviewController {
   }
 
   static async getStoreReviews(req: NextRequest) {
-    const url = new URL(req.url);
-    const limit = Number(url.searchParams.get("limit")) || 30;
-    const isRandom = url.searchParams.get("random") === "true";
-    const excludeParam = url.searchParams.get("exclude");
-    const excludeIds = excludeParam
-      ? excludeParam.split(",").map((s) => s.trim()).filter(Boolean)
-      : [];
-    const reviews = await ReviewService.getStoreReviews(limit, isRandom, excludeIds);
-    return ApiResponse.success(reviews, "Store reviews fetched successfully");
+    const { limit, random, excludeIds } = ReviewValidator.validateStoreReviewsQuery(req);
+    const reviews = await ReviewService.getStoreReviews(limit, random, excludeIds);
+    const response = ApiResponse.success(reviews, "Store reviews fetched successfully");
+    if (random) {
+      response.headers.set("Cache-Control", "no-store, max-age=0");
+    }
+    return response;
   }
 
   static async getStoreRatingStats(req: NextRequest) {

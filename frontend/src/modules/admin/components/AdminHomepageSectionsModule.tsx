@@ -87,7 +87,7 @@ const DEFAULT_SHOWCASE_CARDS: ICategoryShowcaseCardConfig[] = [
     id: "accessories-spares",
     title: "BIKE ACCESSORIES AND SPARES",
     description: "Auxiliary lights, spark plugs, performance air filters, chains and chain care. New to chain maintenance? Start with our ",
-    linkUrl: "/bike-accessories",
+    linkUrl: "/motorcycle-accessories-online",
     imageUrl: "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg",
     placeholderText: "PHOTO: AUXILIARY LIGHTS AND CHAIN CARE",
     guideLinkText: "chain lubing guide.",
@@ -1414,7 +1414,7 @@ export function AdminHomepageSectionsModule() {
                     <span>How Product Slots Work:</span>
                   </div>
                   <p className="text-[11px] text-slate-600 leading-relaxed">
-                    Click <strong>"Select Product from Catalog"</strong> to search any product by SKU or name — this auto-fills the product name, price, photo, and link. You can also click <strong>"Custom Upload / Edit"</strong> to upload custom photos, edit badge text, or alter prices. Empty slots gracefully fall back to trending non-helmet store items.
+                    Click <strong>"Select Product from Catalog"</strong> to search any product by SKU or name — this auto-fills the product name, price, photo, and link. You can also click <strong>"Custom Upload / Edit"</strong> to upload custom photos, edit badge text, or alter prices. Empty slots automatically pick one random in-stock product from each hot non-helmet riding gear category on every visit.
                   </p>
                 </div>
 

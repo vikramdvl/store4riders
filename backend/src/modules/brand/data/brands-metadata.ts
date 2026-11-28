@@ -462,6 +462,7 @@ export const BRANDS_METADATA: BrandMetadataRecord[] = [
     logo: "/brands/ls2.svg",
     h1: "LS2 Helmets",
     productCount: 27,
+    menuGroup: "Helmet Brands",
     description: `<p>Founded in 2007, LS2 is a helmet brand backed by about three decades of manufacturing experience from its parent company, MHR. It is sold in over 125 countries.</p>
 <p>LS2 helmets use a lightweight KPA shell. Ventilation, visor clarity and fit are designed with real-world riding in mind.</p>
 <p>The store carries LS2's full-face touring and daily rider lines in several colourways. Products are genuine, come with manufacturer warranty, and ship free within India.</p>
@@ -605,7 +606,21 @@ export const BRANDS_METADATA: BrandMetadataRecord[] = [
   {
     name: "K&N Bike Air Filter",
     slug: "k-n-bike-air-filter",
-    aliases: ["k&n-bike-air-filter", "kn-bike-air-filter", "k-and-n"],
+    aliases: [
+      "k&n-bike-air-filter",
+      "kn-bike-air-filter",
+      "k-and-n",
+      "k&n",
+      "k & n",
+      "k-n",
+      "kn",
+      "k&n-air-filter",
+      "k-n-air-filter",
+      "kn-air-filter",
+      "k&n-filters",
+      "k-n-filters",
+      "kn-filters",
+    ],
     metaTitle: "K&N Air Filter for Bike | Genuine K&N Filters | Store4Riders",
     metaDescription: "Shop genuine K&N air filter options for your motorcycle. Washable, reusable high-flow air cleaners with Million Mile Limited Warranty.",
     metaKeywords: "Biker helmets, riding jacket, biker gloves, motorcycle helmet, riding boots, kn air filter, k&n bike filter",

@@ -22,6 +22,10 @@ describe("CategoryShowcaseSection Component", () => {
     // Verify guide link and bottom motocross note
     expect(screen.getByRole("link", { name: "chain lubing guide." })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "off-road and motocross gear." })).toBeInTheDocument();
+    const accessoriesCardLink = screen.getByRole("link", { name: "BIKE ACCESSORIES AND SPARES" });
+    expect(accessoriesCardLink).toHaveAttribute("href", "/motorcycle-accessories-online");
+    const allLinks = screen.getAllByRole("link");
+    expect(allLinks.some((link) => link.getAttribute("href") === "/bike-accessories")).toBe(false);
   });
 
   it("renders placeholder text when imageUrl is not provided", () => {

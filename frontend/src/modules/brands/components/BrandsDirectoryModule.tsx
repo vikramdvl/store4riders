@@ -55,6 +55,13 @@ const BRAND_LOGOS: Record<string, string> = {
   "pirelli": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/PIRELLI.jpg",
   "motul": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/Motul-logo.png",
   "k-n-bike-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "kn-bike-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "k&n-bike-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "k-n": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "kn": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "k&n": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "k-n-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
+  "kn-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/K_N-Logo.png",
   "ngk-spark-plugs": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/NGK.png",
   "bmc-air-filter": "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/BMC_Air_filter_logo.png",
   "biking-brotherhood": "https://s3.ap-south-2.amazonaws.com/store4riders/9biking.png",
@@ -191,7 +198,9 @@ export const BrandsDirectoryModule: React.FC<BrandsDirectoryModuleProps> = ({ in
 
     return sortedKeys.map((letter) => ({
       letter,
-      brands: groups[letter].sort((a, b) => a.name.localeCompare(b.name)),
+      brands: groups[letter].sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { sensitivity: "base" })
+      ),
     }));
   }, [filteredBrands]);
 
@@ -214,12 +223,14 @@ export const BrandsDirectoryModule: React.FC<BrandsDirectoryModuleProps> = ({ in
   const popularBrands = useMemo(() => {
     if (!brands || !Array.isArray(brands)) return [];
 
-    return brands.filter((b) =>
-      b.isActive !== false && (
-        (b.menuGroups && b.menuGroups.some((g) => g.toLowerCase().includes("popular"))) ||
-        (b.menuGroup && b.menuGroup.toLowerCase().includes("popular"))
+    return brands
+      .filter((b) =>
+        b.isActive !== false && (
+          (b.menuGroups && b.menuGroups.some((g) => g.toLowerCase().includes("popular"))) ||
+          (b.menuGroup && b.menuGroup.toLowerCase().includes("popular"))
+        )
       )
-    );
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   }, [brands]);
 
   const scrollToLetter = (letter: string) => {

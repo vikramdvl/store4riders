@@ -22,9 +22,20 @@ const API_BASE = rawApiBase.includes("/v1")
   ? `${rawApiBase}/v1`
   : `${rawApiBase}/api/v1`;
 
+function normalizeBrandSlug(slug: string): string {
+  const raw = slug || "";
+  if (!/%[0-9a-f]{2}/i.test(raw)) return raw;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 const getBrand = cache(async (slug: string) => {
   try {
-    const res = await fetch(`${API_BASE}/brands/${encodeURIComponent(slug)}`, {
+    const cleanSlug = normalizeBrandSlug(slug);
+    const res = await fetch(`${API_BASE}/brands/${encodeURIComponent(cleanSlug)}`, {
       next: { revalidate: 1800 },
       signal: AbortSignal.timeout(5000),
     });
@@ -38,7 +49,8 @@ const getBrand = cache(async (slug: string) => {
 
 const getBrandInitialProducts = cache(async (slug: string) => {
   try {
-    const prodUrl = `${API_BASE}/products?brand=${encodeURIComponent(slug)}&limit=12`;
+    const cleanSlug = normalizeBrandSlug(slug);
+    const prodUrl = `${API_BASE}/products?brand=${encodeURIComponent(cleanSlug)}&limit=12`;
     const prodRes = await fetch(prodUrl, {
       next: { revalidate: 3600 },
       signal: AbortSignal.timeout(5000),
@@ -69,9 +81,10 @@ interface BrandPageProps {
 
 export async function generateMetadata({ params }: BrandPageProps): Promise<Metadata> {
   const { brandSlug } = await params;
-  const brand = await getBrand(brandSlug);
+  const decodedBrandSlug = normalizeBrandSlug(brandSlug);
+  const brand = await getBrand(decodedBrandSlug);
 
-  const formattedName = brand?.name || brandSlug.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const formattedName = brand?.name || decodedBrandSlug.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   const title = brand?.metaTitle?.trim() || `${formattedName} Riding Gear & Accessories | Store4Riders`;
   const cleanDescription =
     brand?.metaDescription?.trim() ||
@@ -115,18 +128,19 @@ export async function generateMetadata({ params }: BrandPageProps): Promise<Meta
 
 export default async function BrandPage({ params }: BrandPageProps) {
   const { brandSlug } = await params;
+  const decodedBrandSlug = normalizeBrandSlug(brandSlug);
   const [brand, initialProductsData] = await Promise.all([
-    getBrand(brandSlug),
-    getBrandInitialProducts(brandSlug),
+    getBrand(decodedBrandSlug),
+    getBrandInitialProducts(decodedBrandSlug),
   ]);
 
   if (!brand || brand.isActive === false || (brand as any).isDeleted === true) {
-    await redirectIfMatchedOrNotFound(`/brands/${brandSlug}`);
+    await redirectIfMatchedOrNotFound(`/brands/${decodedBrandSlug}`);
     notFound();
   }
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
-  const formattedName = brand.name || brandSlug.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  const formattedName = brand.name || decodedBrandSlug.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
   const collectionProducts: any[] = initialProductsData?.items || [];
 

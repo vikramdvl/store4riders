@@ -29,11 +29,27 @@ function isExcludedAutoSection(item: NavItem): boolean {
   );
 }
 
+function normalizeCompactBrandKey(value: string): string {
+  return value
+    .replace(/&amp;/gi, "&")
+    .toLowerCase()
+    .replace(/\band\b/g, "&")
+    .replace(/[^a-z0-9]/g, "");
+}
+
 function isMatchingBrand(
   subItem: { href: string; label: string },
   brand: { slug?: string; name?: string; aliases?: string[] }
 ): boolean {
-  const hrefSlug = (subItem.href || "").replace(/^\/brands\/?/, "").split("?")[0].toLowerCase().trim();
+  const rawHrefSlug = (subItem.href || "").replace(/^\/brands\/?/, "").split("?")[0].trim();
+  let hrefSlug = rawHrefSlug.toLowerCase();
+  if (/%[0-9a-f]{2}/i.test(rawHrefSlug)) {
+    try {
+      hrefSlug = decodeURIComponent(rawHrefSlug).toLowerCase().trim();
+    } catch {
+      hrefSlug = rawHrefSlug.toLowerCase().trim();
+    }
+  }
   const labelLower = (subItem.label || "").toLowerCase().trim();
 
   const bSlug = (brand.slug || "").toLowerCase().trim();
@@ -55,10 +71,34 @@ function isMatchingBrand(
     const cleanLabel = labelLower.replace(BRAND_MATCH_SUFFIX_REGEX, "").trim();
     const cleanName = bName.replace(BRAND_MATCH_SUFFIX_REGEX, "").trim();
     if (cleanLabel && cleanName && cleanLabel === cleanName) return true;
+    const compactLabel = normalizeCompactBrandKey(cleanLabel || labelLower);
+    const compactName = normalizeCompactBrandKey(cleanName || bName);
+    if (compactLabel.length >= 2 && compactLabel === compactName) return true;
     if (
       cleanLabel.length >= 3 &&
       cleanName.length >= 3 &&
       (cleanLabel.includes(cleanName) || cleanName.includes(cleanLabel))
+    ) {
+      return true;
+    }
+  }
+
+  if (hrefSlug) {
+    const compactHref = normalizeCompactBrandKey(
+      hrefSlug.replace(/-(?:helmets?|gears?|riding-gears?|bike-air-filter|air-filter|filters?)$/i, "")
+    );
+    const compactSlug = normalizeCompactBrandKey(
+      bSlug.replace(/-(?:helmets?|gears?|riding-gears?|bike-air-filter|air-filter|filters?)$/i, "")
+    );
+    if (compactHref.length >= 2 && compactHref === compactSlug) return true;
+    if (
+      compactHref.length >= 2 &&
+      bAliases.some((a) => {
+        const compactAlias = normalizeCompactBrandKey(
+          a.replace(/-(?:helmets?|gears?|riding-gears?|bike-air-filter|air-filter|filters?)$/i, "")
+        );
+        return compactAlias === compactHref;
+      })
     ) {
       return true;
     }
@@ -399,6 +439,19 @@ export function resolveStorefrontNavItems(
             });
           }
         });
+      }
+
+      if (isBrandNav) {
+        const seenBrandKeys = new Set<string>();
+        visibleItems = visibleItems.filter((sub) => {
+          const key = `${(sub.href || "").toLowerCase().trim()}|${(sub.label || "").toLowerCase().trim()}`;
+          if (seenBrandKeys.has(key)) return false;
+          seenBrandKeys.add(key);
+          return true;
+        });
+        visibleItems.sort((a, b) =>
+          (a.label || "").localeCompare(b.label || "", undefined, { sensitivity: "base" })
+        );
       }
 
       if (!isExcludedAutoSection(item) && sectionCustomCategories.length > 0) {

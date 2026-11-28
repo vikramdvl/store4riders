@@ -102,7 +102,20 @@ export function SidebarFilters({
 
   // Extract brand from either URL search params or dynamic path segment (for Brand Pages)
   const isBrandPage = !!params?.brandSlug;
-  const currentBrandParam = searchParams.get("brand") || (params?.brandSlug as string) || "";
+  const rawRouteBrand = typeof params?.brandSlug === "string"
+    ? params.brandSlug
+    : Array.isArray(params?.brandSlug)
+      ? params.brandSlug[params.brandSlug.length - 1] || ""
+      : "";
+  let decodedRouteBrand = rawRouteBrand;
+  if (/%[0-9a-f]{2}/i.test(rawRouteBrand)) {
+    try {
+      decodedRouteBrand = decodeURIComponent(rawRouteBrand);
+    } catch {
+      decodedRouteBrand = rawRouteBrand;
+    }
+  }
+  const currentBrandParam = searchParams.get("brand") || decodedRouteBrand || "";
   const currentSearch = searchParams.get("search") || searchParams.get("q") || "";
   
   // Scope aggregations to the base context (category, search, or dedicated brand page).
@@ -229,7 +242,7 @@ export function SidebarFilters({
       }
       const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
       startTransition(() => {
-        router.push(`/brands/${currentBrandParam}${qs}`, { scroll: false });
+        router.push(`/brands/${encodeURIComponent(currentBrandParam)}${qs}`, { scroll: false });
       });
       return;
     }

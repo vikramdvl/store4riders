@@ -6,9 +6,16 @@ import { createWorkerRedisConnection } from "./redis-connection";
 export const emailWorker = new Worker(
   "emailQueue",
   async (job: Job) => {
-    const { to, subject, html } = job.data;
+    const { to, subject, html, attachments } = job.data;
     logger.info(`Processing email job for ${to}...`);
-    await sendEmail(to, subject, html);
+    const parsedAttachments = attachments?.map((att: any) => ({
+      filename: att.filename,
+      content: att.encoding === "base64" || typeof att.content === "string"
+        ? Buffer.from(att.content, "base64")
+        : att.content,
+      contentType: att.contentType,
+    }));
+    await sendEmail(to, subject, html, parsedAttachments);
   },
   {
     connection: createWorkerRedisConnection("emailWorker"),

@@ -7,6 +7,7 @@ import { Mail, Phone, MapPin, ArrowRight, Instagram, Facebook, Youtube, ChevronD
 import { toast } from "sonner";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { apiClient } from "@/core/api/client";
 import { IFooterLink } from "@store4riders/shared-types";
 
 const DEFAULT_ABOUT_LINKS: IFooterLink[] = [
@@ -56,6 +57,7 @@ export const Footer: React.FC = () => {
   const { data: settings } = usePublicSettings();
   const { isAuthenticated } = useAuthStore();
   const [email, setEmail] = useState("");
+  const [isSubscribing, setIsSubscribing] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
@@ -160,15 +162,23 @@ export const Footer: React.FC = () => {
     ? footer.bottomLinks 
     : DEFAULT_BOTTOM_LINKS;
 
-  const handleSubscribe = (e: React.FormEvent) => {
+  const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = email.trim();
     if (!trimmed || !trimmed.includes("@")) {
       toast.error("Please enter a valid email address.");
       return;
     }
-    toast.success("Thank you for subscribing to Store4Riders updates!");
-    setEmail("");
+    setIsSubscribing(true);
+    try {
+      const response = await apiClient.post("/newsletter/subscribe", { email: trimmed });
+      toast.success(response.data?.message || "Thank you for subscribing to Store4Riders updates!");
+      setEmail("");
+    } catch (err: any) {
+      toast.error(err.response?.data?.error || err.response?.data?.message || "Subscription failed. Please try again.");
+    } finally {
+      setIsSubscribing(false);
+    }
   };
 
   return (
@@ -459,11 +469,16 @@ export const Footer: React.FC = () => {
               />
               <button
                 type="submit"
+                disabled={isSubscribing}
                 suppressHydrationWarning
                 aria-label="Subscribe to newsletter"
-                className="absolute right-3 text-neutral-200 hover:text-white transition-colors flex items-center justify-center p-1 cursor-pointer"
+                className="absolute right-3 text-neutral-200 hover:text-white disabled:opacity-50 transition-colors flex items-center justify-center p-1 cursor-pointer"
               >
-                <ArrowRight className="w-4 h-4" />
+                {isSubscribing ? (
+                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                ) : (
+                  <ArrowRight className="w-4 h-4" />
+                )}
               </button>
             </form>
           </div>

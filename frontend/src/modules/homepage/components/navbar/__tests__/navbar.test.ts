@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_NAV_ITEMS, NAV_SUBMENU_SECTIONS } from "../nav.constants";
 import { resolveStorefrontNavItems } from "../navOverlay.utils";
+import { generateNavItems } from "../../../utils/navigation.utils";
 import { isLegacyNonMenuCategory } from "@/core/utils/navCategories";
 
 describe("Navbar & Submenu Navigation Integrity Suite", () => {
@@ -141,6 +142,23 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
     expect(groups).toContain("Boots & Protection");
     expect(groups).toContain("Luggage & Accessories");
     expect(groups).toContain("Parts & Performance");
+  });
+
+  it("should include LS2 Helmets under 'Helmet Brands' and keep every 'Shop By Brand' column sorted alphabetically", () => {
+    const brandNav = DEFAULT_NAV_ITEMS.find((item) => item.id === "shop-by-brand");
+    expect(brandNav).toBeDefined();
+
+    const helmetGroup = brandNav!.megaMenuItems!.find((g) => g.group === "Helmet Brands");
+    expect(helmetGroup).toBeDefined();
+    expect(helmetGroup!.items.some((i) => i.href === "/brands/ls2-helmets" && /ls2/i.test(i.label))).toBe(true);
+
+    brandNav!.megaMenuItems!.forEach((group) => {
+      const labels = group.items.map((item) => item.label);
+      const sorted = [...labels].sort((a, b) =>
+        a.localeCompare(b, undefined, { sensitivity: "base" })
+      );
+      expect(labels).toEqual(sorted);
+    });
   });
 
   describe("resolveStorefrontNavItems — DB Overlay & Deduplication", () => {
@@ -337,6 +355,27 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       expect(allMenuHrefs).not.toContain("/brands/parani");
     });
 
+    it("includes LS2 Helmets and keeps Shop By Brand alphabetically sorted after merging unsorted DB brands", () => {
+      const dbBrands: any[] = [
+        { _id: "b_smk", name: "SMK Helmets", slug: "smk-helmets", isActive: true, showInMenu: true, menuGroups: ["Helmet Brands"] },
+        { _id: "b_ls2", name: "LS2 Helmets", slug: "ls2-helmets", isActive: true, showInMenu: true, menuGroups: ["Helmet Brands"] },
+        { _id: "b_axor", name: "Axor Helmets", slug: "axor-helmets", isActive: true, showInMenu: true, menuGroups: ["Helmet Brands"] },
+        { _id: "b_agv", name: "AGV", slug: "agv", isActive: true, showInMenu: true, menuGroups: ["Helmet Brands"] },
+        { _id: "b_mt", name: "MT Helmets", slug: "mt-helmets", isActive: true, showInMenu: true, menuGroups: ["Helmet Brands"] },
+        { _id: "b_rynox", name: "Rynox Gear", slug: "rynox-gear", isActive: true, showInMenu: true, menuGroups: ["Riding Gear"] },
+        { _id: "b_alpinestars", name: "Alpinestars", slug: "alpinestars", isActive: true, showInMenu: true, menuGroups: ["Riding Gear"] },
+      ];
+
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, dbBrands, []);
+      const brandNav = resolved.find((i) => i.id === "shop-by-brand");
+
+      const helmetLabels = brandNav?.megaMenuItems?.find((g) => g.group === "Helmet Brands")?.items.map((x) => x.label) || [];
+      expect(helmetLabels).toEqual(["AGV", "Axor Helmets", "LS2 Helmets", "MT Helmets", "SMK Helmets"]);
+
+      const ridingGearLabels = brandNav?.megaMenuItems?.find((g) => g.group === "Riding Gear")?.items.map((x) => x.label) || [];
+      expect(ridingGearLabels).toEqual(["Alpinestars", "Rynox Gear"]);
+    });
+
     it("hides deleted storefront template categories such as helmet-cleaners from the navbar", () => {
       const dbCategories = [
         {
@@ -517,6 +556,58 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       const helmetsNav = resolved.find((i) => i.id === "helmets");
       const allHelmetHrefs = (helmetsNav?.megaMenuItems || []).flatMap((g) => g.items.map((x) => x.href));
       expect(allHelmetHrefs).not.toContain("/motorcycle-helmets/helmet-accessories");
+    });
+
+    it("matches K&N DB brand variants without promoting hidden brands and URL-encodes generated brand links", () => {
+      const visibleKnBrand = [
+        {
+          _id: "b-kn-visible",
+          name: "K & N",
+          slug: "kn",
+          showInMenu: true,
+          menuGroup: "Parts & Performance",
+        },
+      ];
+      const resolvedVisible = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, visibleKnBrand as any, []);
+      const partsGroup = resolvedVisible
+        .find((i) => i.id === "shop-by-brand")
+        ?.megaMenuItems?.find((g) => g.group === "Parts & Performance");
+      const knItem = partsGroup?.items.find((it) => it.href.includes("k-n-bike-air-filter") || it.label.includes("K"));
+      expect(knItem).toBeDefined();
+
+      const hiddenKnBrand = [
+        {
+          _id: "b-kn-hidden",
+          name: "K&N Bike Air Filter",
+          slug: "kn-bike-air-filter",
+          showInMenu: false,
+          menuGroup: "Parts & Performance",
+        },
+        {
+          _id: "b-motul-visible",
+          name: "Motul",
+          slug: "motul",
+          showInMenu: true,
+          menuGroup: "Parts & Performance",
+        },
+      ];
+      const resolvedHidden = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, hiddenKnBrand as any, []);
+      const hiddenPartsGroup = resolvedHidden
+        .find((i) => i.id === "shop-by-brand")
+        ?.megaMenuItems?.find((g) => g.group === "Parts & Performance");
+      expect(hiddenPartsGroup).toBeDefined();
+      expect((hiddenPartsGroup?.items || []).some((it) => it.label === "Motul")).toBe(true);
+      expect((hiddenPartsGroup?.items || []).some((it) => /k&n|k-n/i.test(`${it.label} ${it.href}`))).toBe(false);
+
+      const generated = generateNavItems([], [
+        { _id: "1", name: "K&N", slug: "k&n", isActive: true, showInMenu: true, menuGroup: "Parts & Performance" } as any,
+        { _id: "2", name: "Axor", slug: "axor-helmets", isActive: true, showInMenu: true, menuGroup: "Helmet Brands" } as any,
+      ]);
+      const generatedBrands = generated
+        .find((i) => i.id === "shop-by-brand")
+        ?.megaMenuItems?.flatMap((g) => g.items) || [];
+      const encodedKn = generatedBrands.find((b) => b.label === "K&N");
+      expect(encodedKn?.href).toBe("/products?brand=k%26n");
     });
   });
 });

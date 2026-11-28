@@ -10,3 +10,12 @@ export const createReviewSchema = z.object({
   title: z.string().max(150, "Title cannot exceed 150 characters").optional(),
   website: z.string().max(0, "Bot detected").optional().or(z.literal("")),
 });
+
+export const storeReviewsQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional().default(30),
+  random: z.boolean().optional().default(false),
+  excludeIds: z.array(z.string().trim().min(1).max(120)).max(100).optional().default([]),
+});
+
+export type StoreReviewsQueryInput = z.infer<typeof storeReviewsQuerySchema>;
+
