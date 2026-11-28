@@ -4,6 +4,8 @@
  * Coordinates database retrieval via Repository and manages Redis caching.
  */
 import { HomepageRepository } from "./homepage.repository";
+import { ProductRepository } from "../product/product.repository";
+import { CategoryRepository } from "../category/category.repository";
 import {
   IHomepageConfig,
   IHeroSectionConfig,
@@ -12,14 +14,53 @@ import {
   IInstagramReel,
   ISocialMediaSectionConfig,
 } from "@store4riders/shared-types";
+import {
+  normalizeHomepageLinkUrl,
+  resolveCategoryShowcaseDefaultUrl,
+} from "@store4riders/shared-utils";
 import { getCache, setCache, deleteCache } from "@/core/cache/redis";
 import { logger } from "@/core/utils/logger";
 import { AppError, ValidationError } from "../../core/errors/AppError";
 
-const HOMEPAGE_CACHE_KEY = "cache:homepage:config";
+const LEGACY_HOMEPAGE_CACHE_KEY = "cache:homepage:config";
+const HOMEPAGE_CACHE_KEY = "cache:homepage:config:v2";
 const HOMEPAGE_CACHE_TTL = 3600; // 1 hour
 const INSTAGRAM_AUTO_SYNC_TTL = 3600; // 1 hour (syncs fresh reels & views automatically every hour with 0% risk of quota or bloat)
 const INSTAGRAM_LAST_SYNC_KEY = "cache:instagram:last_synced_at";
+
+const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
+  "products",
+  "sale",
+  "brands",
+  "guides",
+  "about",
+  "contact",
+  "returns",
+  "support",
+  "warranty",
+  "about-us-store4riders",
+  "contact-store4riders",
+  "returns-replacements-store4riders",
+  "shipping-policies-store4riders",
+  "store4riders-conditions-of-use-and-sale",
+  "privacy-policy-cookie-restriction-mode",
+  "legal-stuff",
+  "store4riders-store-policies",
+  "rider-assist",
+  "cash-on-delivery",
+  "googlepay-phonepay",
+  "collaboration",
+  "motorcycle-helmets",
+  "riding-gear",
+  "motorcycle-bags-bike-luggage",
+  "motorcycle-accessories-online",
+  "bike-spares",
+  "spares",
+  "exhausts",
+  "gadgets",
+  "riding-gear-for-women",
+  "merchandise",
+]);
 
 function formatCompactCount(num: number): string {
   if (num >= 1000000) {
@@ -53,7 +94,8 @@ export class HomepageService {
     try {
       const cached = await getCache(HOMEPAGE_CACHE_KEY);
       if (cached) {
-        return this.normalizeConfig(cached);
+        const normalizedCached = this.normalizeConfig(cached);
+        return await this.healBrokenShowcaseAndBannerLinks(normalizedCached);
       }
     } catch (err) {
       logger.warn("Redis error on homepage config getCache:", err);
@@ -61,6 +103,7 @@ export class HomepageService {
 
     const config = await HomepageRepository.getConfig();
     let normalized = this.normalizeConfig(config);
+    normalized = await this.healBrokenShowcaseAndBannerLinks(normalized);
 
     // Auto-sync Instagram:
     // 1. First-time boot if empty
@@ -116,6 +159,8 @@ export class HomepageService {
     if (config.hero) {
       const isHeroOverlayEnabled = config.hero.showOverlay !== false;
       config.hero.showOverlay = isHeroOverlayEnabled;
+      const normalizedHeroCtaLink = normalizeHomepageLinkUrl(config.hero.ctaLink, "/products");
+      config.hero.ctaLink = normalizedHeroCtaLink;
 
       if (!config.hero.slides || config.hero.slides.length === 0) {
         const bgImgs = config.hero.bgImages && config.hero.bgImages.length > 0
@@ -128,18 +173,18 @@ export class HomepageService {
           title: config.hero.title || "RIDING GEAR THAT KEEPS YOU SAFE",
           subtitle: config.hero.subtitle || "BROWSE THE COLLECTION",
           ctaText: config.hero.ctaText || "Shop Now",
-          ctaLink: config.hero.ctaLink || "/products",
+          ctaLink: normalizedHeroCtaLink,
           showOverlay: isHeroOverlayEnabled,
         }));
       } else {
-        // Ensure every slide has defaults and respects overlay toggle
+        // Ensure every slide has defaults and respects overlay toggle without altering admin images
         config.hero.slides = config.hero.slides.map((s, idx) => ({
           id: s.id || `slide-${idx + 1}`,
           imageUrl: s.imageUrl,
           title: s.title ?? config.hero.title ?? "RIDING GEAR THAT KEEPS YOU SAFE",
           subtitle: s.subtitle ?? config.hero.subtitle ?? "BROWSE THE COLLECTION",
           ctaText: s.ctaText ?? config.hero.ctaText ?? "Shop Now",
-          ctaLink: s.ctaLink ?? config.hero.ctaLink ?? "/products",
+          ctaLink: normalizeHomepageLinkUrl(s.ctaLink, normalizedHeroCtaLink),
           showOverlay: isHeroOverlayEnabled ? (s.showOverlay !== false) : false,
         }));
       }
@@ -149,15 +194,16 @@ export class HomepageService {
       }
     }
 
-    if (config.sections?.featuredCategories?.gloves) {
-      const glovesUrl = config.sections.featuredCategories.gloves.linkUrl;
-      if (
-        !glovesUrl ||
-        glovesUrl === "/gloves" ||
-        glovesUrl === "/riding-gloves" ||
-        glovesUrl === "/riding-gear/motorcycle-riding-gloves"
-      ) {
-        config.sections.featuredCategories.gloves.linkUrl = "/riding-gear/riding-gloves";
+    if (config.sections?.featuredCategories) {
+      const fc = config.sections.featuredCategories;
+      if (fc.helmets) {
+        fc.helmets.linkUrl = normalizeHomepageLinkUrl(fc.helmets.linkUrl, "/motorcycle-helmets");
+      }
+      if (fc.gloves) {
+        fc.gloves.linkUrl = normalizeHomepageLinkUrl(fc.gloves.linkUrl, "/riding-gear/riding-gloves");
+      }
+      if (fc.jackets) {
+        fc.jackets.linkUrl = normalizeHomepageLinkUrl(fc.jackets.linkUrl, "/riding-gear/riding-jackets");
       }
     }
 
@@ -175,14 +221,168 @@ export class HomepageService {
           subtitle: "",
           cards: [],
         };
-      } else if (Array.isArray(config.sections.categoryShowcase.cards)) {
+      } else {
+        if (Array.isArray(config.sections.categoryShowcase.cards)) {
+          config.sections.categoryShowcase.cards = config.sections.categoryShowcase.cards.map((card) => {
+            if (!card) return card;
+            const defaultUrl = resolveCategoryShowcaseDefaultUrl(card) || "/products";
+            const normalizedLinkUrl = normalizeHomepageLinkUrl(card.linkUrl, defaultUrl);
+            const normalizedGuideLinkUrl = card.guideLinkUrl
+              ? normalizeHomepageLinkUrl(card.guideLinkUrl, card.guideLinkUrl)
+              : card.guideLinkUrl;
+            return {
+              ...card,
+              linkUrl: normalizedLinkUrl,
+              ...(normalizedGuideLinkUrl !== undefined ? { guideLinkUrl: normalizedGuideLinkUrl } : {}),
+            };
+          });
+        }
+        if (config.sections.categoryShowcase.bottomNoteLinkUrl) {
+          config.sections.categoryShowcase.bottomNoteLinkUrl = normalizeHomepageLinkUrl(
+            config.sections.categoryShowcase.bottomNoteLinkUrl,
+            "/products?q=motocross"
+          );
+        }
+      }
+
+      if (config.sections.touringGear?.seeMoreLink) {
+        config.sections.touringGear = {
+          ...config.sections.touringGear,
+          seeMoreLink: normalizeHomepageLinkUrl(
+            config.sections.touringGear.seeMoreLink,
+            "/products?q=touring"
+          ),
+        };
+      }
+
+      if (config.sections.socialMedia) {
+        if (config.sections.socialMedia.bannerTop) {
+          config.sections.socialMedia.bannerTop = {
+            ...config.sections.socialMedia.bannerTop,
+            linkUrl: normalizeHomepageLinkUrl(
+              config.sections.socialMedia.bannerTop.linkUrl,
+              resolveCategoryShowcaseDefaultUrl(config.sections.socialMedia.bannerTop) ||
+                "/riding-gear/motorcycle-riding-boots"
+            ),
+          };
+        }
+        if (config.sections.socialMedia.bannerBottom) {
+          config.sections.socialMedia.bannerBottom = {
+            ...config.sections.socialMedia.bannerBottom,
+            linkUrl: normalizeHomepageLinkUrl(
+              config.sections.socialMedia.bannerBottom.linkUrl,
+              resolveCategoryShowcaseDefaultUrl(config.sections.socialMedia.bannerBottom) ||
+                "/motorcycle-bags-bike-luggage"
+            ),
+          };
+        }
+      }
+    }
+
+    return config;
+  }
+
+  /**
+   * Validates single-product or single-segment showcase/banner links against active
+   * products and categories so deleted or unpublished slugs fall back to canonical
+   * category routes instead of serving broken 404 links on the homepage.
+   */
+  private static async healBrokenShowcaseAndBannerLinks(config: IHomepageConfig): Promise<IHomepageConfig> {
+    type CandidateCheck = {
+      type: "product-only" | "category-or-product";
+      slug: string;
+    };
+
+    const parseCandidate = (rawUrl?: string): CandidateCheck | null => {
+      if (!rawUrl || typeof rawUrl !== "string") return null;
+      const trimmed = rawUrl.trim();
+      if (!trimmed || /^https?:\/\//i.test(trimmed) || trimmed.includes("?") || trimmed.includes("#")) {
+        return null;
+      }
+      const cleanPath = trimmed.replace(/^\/+|\/+$/g, "");
+      if (!cleanPath) return null;
+      const segments = cleanPath.split("/");
+      if (segments.length === 2 && segments[0].toLowerCase() === "products") {
+        const slug = segments[1].toLowerCase().trim();
+        return slug ? { type: "product-only", slug } : null;
+      }
+      if (segments.length === 1) {
+        const slug = segments[0].toLowerCase().trim();
+        if (!slug || KNOWN_SINGLE_SEGMENT_ROUTES.has(slug)) return null;
+        return { type: "category-or-product", slug };
+      }
+      return null;
+    };
+
+    const cards = config.sections?.categoryShowcase?.cards || [];
+    const bannerTop = config.sections?.socialMedia?.bannerTop;
+    const bannerBottom = config.sections?.socialMedia?.bannerBottom;
+
+    const productSlugsToCheck = new Set<string>();
+    const categoryOrProductSlugsToCheck = new Set<string>();
+
+    const registerCandidate = (candidate: CandidateCheck | null) => {
+      if (!candidate) return;
+      productSlugsToCheck.add(candidate.slug);
+      if (candidate.type === "category-or-product") {
+        categoryOrProductSlugsToCheck.add(candidate.slug);
+      }
+    };
+
+    for (const card of cards) {
+      registerCandidate(parseCandidate(card?.linkUrl));
+    }
+    registerCandidate(parseCandidate(bannerTop?.linkUrl));
+    registerCandidate(parseCandidate(bannerBottom?.linkUrl));
+
+    if (productSlugsToCheck.size === 0) {
+      return config;
+    }
+
+    try {
+      const [activeProductSlugs, allCategories] = await Promise.all([
+        ProductRepository.findActiveSlugs([...productSlugsToCheck]),
+        categoryOrProductSlugsToCheck.size > 0 ? CategoryRepository.findAll() : Promise.resolve([]),
+      ]);
+
+      const activeCategorySlugs = new Set(
+        (allCategories || [])
+          .filter((cat) => !cat.isDeleted && typeof cat.slug === "string")
+          .map((cat) => cat.slug.toLowerCase().trim())
+      );
+
+      const isLinkAlive = (rawUrl?: string): boolean => {
+        const candidate = parseCandidate(rawUrl);
+        if (!candidate) return true;
+        if (candidate.type === "product-only") {
+          return activeProductSlugs.has(candidate.slug);
+        }
+        return activeCategorySlugs.has(candidate.slug) || activeProductSlugs.has(candidate.slug);
+      };
+
+      if (config.sections?.categoryShowcase?.cards) {
         config.sections.categoryShowcase.cards = config.sections.categoryShowcase.cards.map((card) => {
-          if (card?.linkUrl && card.linkUrl.trim().replace(/\/+$/, "") === "/bike-accessories") {
-            return { ...card, linkUrl: "/motorcycle-accessories-online" };
-          }
-          return card;
+          if (!card || isLinkAlive(card.linkUrl)) return card;
+          const fallbackUrl = resolveCategoryShowcaseDefaultUrl(card) || "/products";
+          return { ...card, linkUrl: fallbackUrl };
         });
       }
+
+      if (bannerTop && !isLinkAlive(bannerTop.linkUrl)) {
+        config.sections!.socialMedia!.bannerTop = {
+          ...bannerTop,
+          linkUrl: resolveCategoryShowcaseDefaultUrl(bannerTop) || "/riding-gear/motorcycle-riding-boots",
+        };
+      }
+
+      if (bannerBottom && !isLinkAlive(bannerBottom.linkUrl)) {
+        config.sections!.socialMedia!.bannerBottom = {
+          ...bannerBottom,
+          linkUrl: resolveCategoryShowcaseDefaultUrl(bannerBottom) || "/motorcycle-bags-bike-luggage",
+        };
+      }
+    } catch (err) {
+      logger.warn("Failed to heal showcase/banner homepage links:", err);
     }
 
     return config;
@@ -765,7 +965,10 @@ export class HomepageService {
    */
   static async invalidateCache(): Promise<void> {
     try {
-      await deleteCache(HOMEPAGE_CACHE_KEY);
+      await Promise.all([
+        deleteCache(HOMEPAGE_CACHE_KEY),
+        deleteCache(LEGACY_HOMEPAGE_CACHE_KEY),
+      ]);
     } catch (err) {
       logger.warn("Failed to delete homepage cache:", err);
     }

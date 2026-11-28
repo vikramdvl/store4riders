@@ -192,6 +192,80 @@ describe('Product Filter & Query Validation Suite', () => {
     });
   });
 
+  describe('7. Riding Pants & Luggage Category Expansion', () => {
+    const collectFilterTokens = (node: unknown, out: string[] = []): string[] => {
+      if (!node) return out;
+      if (node instanceof RegExp) {
+        out.push(node.source);
+        return out;
+      }
+      if (typeof node === 'string') {
+        out.push(node);
+        return out;
+      }
+      if (Array.isArray(node)) {
+        for (const item of node) collectFilterTokens(item, out);
+        return out;
+      }
+      if (typeof node === 'object') {
+        for (const val of Object.values(node as Record<string, unknown>)) {
+          collectFilterTokens(val, out);
+        }
+      }
+      return out;
+    };
+
+    it('should expand riding-pants query to include touring pants and riding jeans', () => {
+      const req = createMockReq('http://localhost/api/products?category=riding-pants');
+      const result = ProductValidator.validateListQuery(req);
+      const tokens = collectFilterTokens(result.filters).join(' ');
+
+      expect(tokens).toContain('riding-pants');
+      expect(tokens).toContain('touring-pants');
+      expect(tokens).toContain('motorcycle-riding-jeans');
+      expect(tokens).toContain('riding-jeans');
+    });
+
+    it('should expand luggage and motorcycle-bags-bike-luggage queries to include luggage subcategories', () => {
+      for (const slug of ['luggage', 'bike-luggage', 'motorcycle-bags', 'motorcycle-bags-bike-luggage']) {
+        const req = createMockReq(`http://localhost/api/products?category=${slug}`);
+        const result = ProductValidator.validateListQuery(req);
+        const tokens = collectFilterTokens(result.filters).join(' ');
+
+        expect(tokens).toContain('tank-bags-bikes');
+        expect(tokens).toContain('saddle-bags-bikes');
+        expect(tokens).toContain('motorcycle-tail-bags');
+        expect(tokens).toContain('bike-top-box');
+      }
+    });
+
+    it('should expand boots, gloves, helmets, and riding-gear parents without regressing kneepads exclusion', () => {
+      const bootsTokens = collectFilterTokens(
+        ProductValidator.validateListQuery(createMockReq('http://localhost/api/products?category=motorcycle-riding-boots')).filters
+      ).join(' ');
+      expect(bootsTokens).toContain('short-biking-boots');
+      expect(bootsTokens).toContain('sports-riding-shoes');
+      expect(bootsTokens).toContain('off-road-riding-boots');
+
+      const glovesTokens = collectFilterTokens(
+        ProductValidator.validateListQuery(createMockReq('http://localhost/api/products?category=riding-gloves')).filters
+      ).join(' ');
+      expect(glovesTokens).toContain('full-gauntlet-gloves');
+      expect(glovesTokens).toContain('semi-gauntlet-gloves');
+
+      const helmetsTokens = collectFilterTokens(
+        ProductValidator.validateListQuery(createMockReq('http://localhost/api/products?category=motorcycle-helmets')).filters
+      ).join(' ');
+      expect(helmetsTokens).toContain('full-face-helmets');
+      expect(helmetsTokens).not.toContain('helmet-accessories');
+
+      const pantsAnd = (ProductValidator.validateListQuery(createMockReq('http://localhost/api/products?category=riding-pants')).filters as any).$and;
+      const pantsExcludes = pantsAnd.filter((c: any) => c.name?.$not);
+      expect(pantsExcludes.some((c: any) => c.name.$not.test('Scala Kneepads'))).toBe(true);
+      expect(pantsExcludes.some((c: any) => c.name.$not.test('Rynox Downtown Pro Motorcycle Jeans with D3O Protectors'))).toBe(false);
+    });
+  });
+
   describe('5. Sorting Variations', () => {
     it('should parse sort=price-desc correctly', () => {
       const req = createMockReq('http://localhost/api/products?sort=price-desc');

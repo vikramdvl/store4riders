@@ -20,6 +20,7 @@ import {
   resolveProductBreadcrumbs,
   isCanonicalCategoryPath,
   isKnownCategorySlug,
+  getStoreNavbarCategoryTree,
 } from "@/core/utils/navCategories";
 import { resolveProductSpecificationsFromTree } from "@store4riders/shared-utils";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
@@ -66,19 +67,30 @@ const getCategoryTree = cache(async (): Promise<any[]> => {
 
 const getCategoryNode = cache(async (categorySlug: string) => {
   try {
+    const cleanTarget = categorySlug.toLowerCase().trim();
+    const targetAliases = CATEGORY_SLUG_ALIASES[cleanTarget] || [];
+    const matchesTarget = (slugValue?: string) => {
+      const nSlug = (slugValue || "").toLowerCase().trim();
+      if (!nSlug) return false;
+      return (
+        nSlug === cleanTarget ||
+        nSlug.replace(/s$/, "") === cleanTarget.replace(/s$/, "") ||
+        targetAliases.includes(nSlug)
+      );
+    };
+
     const tree = await getCategoryTree();
+    let explicitlySoftDeleted = false;
     if (tree.length > 0) {
-      const cleanTarget = categorySlug.toLowerCase().trim();
-      const targetAliases = CATEGORY_SLUG_ALIASES[cleanTarget] || [];
       const findCategory = (nodes: any[]): any => {
         for (const n of nodes) {
-          if (n?.isDeleted) continue;
-          const nSlug = (n.slug || "").toLowerCase().trim();
-          if (
-            nSlug === cleanTarget ||
-            nSlug.replace(/s$/, "") === cleanTarget.replace(/s$/, "") ||
-            targetAliases.includes(nSlug)
-          ) {
+          if (n?.isDeleted) {
+            if ((n.slug || "").toLowerCase().trim() === cleanTarget) {
+              explicitlySoftDeleted = true;
+            }
+            continue;
+          }
+          if (matchesTarget(n.slug)) {
             return n;
           }
           if (n.children) {
@@ -92,6 +104,10 @@ const getCategoryNode = cache(async (categorySlug: string) => {
       if (node) return node;
     }
 
+    if (explicitlySoftDeleted) {
+      return null;
+    }
+
     const singleRes = await fetch(`${API_BASE}/categories/${encodeURIComponent(categorySlug)}`, {
       next: { revalidate: 1800 },
       signal: AbortSignal.timeout(5000),
@@ -100,6 +116,25 @@ const getCategoryNode = cache(async (categorySlug: string) => {
       const singleData = await singleRes.json();
       if (singleData?.data) return singleData.data;
     }
+
+    // Fallback to the canonical storefront navbar tree when a curated parent group
+    // (such as riding-pants or motorcycle-bags-bike-luggage) lacks a raw DB row.
+    const navbarTree = getStoreNavbarCategoryTree(tree);
+    const findCanonicalNode = (nodes: any[]): any => {
+      for (const n of nodes) {
+        if (matchesTarget(n.slug)) {
+          return n;
+        }
+        if (n.children) {
+          const found = findCanonicalNode(n.children);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const canonicalNode = findCanonicalNode(navbarTree);
+    if (canonicalNode) return canonicalNode;
+
     return null;
   } catch {
     return null;

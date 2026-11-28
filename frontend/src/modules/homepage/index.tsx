@@ -18,6 +18,10 @@ import { usePublicHomepageConfig } from "@/core/hooks/useHomepage";
 import { useProducts, useBrowseRidingGear } from "@/core/hooks/useProducts";
 import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
 import {
+  normalizeHomepageLinkUrl,
+  resolveCategoryShowcaseDefaultUrl,
+} from "@store4riders/shared-utils";
+import {
   extractPinnedBrowseExclusions,
   isPinnedBrowseSlot,
   mergeBrowseRidingGearSlots,
@@ -96,32 +100,29 @@ export const HomepageModule: React.FC<{
       id: "cat-helmets",
       title: homepageConfig?.sections?.featuredCategories?.helmets?.title || "HELMETS",
       imageUrl: homepageConfig?.sections?.featuredCategories?.helmets?.imageUrl || "/helmetcat.jpg",
-      linkUrl: homepageConfig?.sections?.featuredCategories?.helmets?.linkUrl || "/motorcycle-helmets"
+      linkUrl: normalizeHomepageLinkUrl(
+        homepageConfig?.sections?.featuredCategories?.helmets?.linkUrl,
+        "/motorcycle-helmets"
+      ),
     },
     gloves: {
       id: "cat-gloves",
       title: homepageConfig?.sections?.featuredCategories?.gloves?.title || "GLOVES",
       imageUrl: homepageConfig?.sections?.featuredCategories?.gloves?.imageUrl || "/glovescat.jpg",
-      linkUrl:
-        !homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl ||
-        homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl === "/gloves" ||
-        homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl === "/riding-gloves" ||
-        homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl === "/riding-gear/motorcycle-riding-gloves"
-          ? "/riding-gear/riding-gloves"
-          : homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl
+      linkUrl: normalizeHomepageLinkUrl(
+        homepageConfig?.sections?.featuredCategories?.gloves?.linkUrl,
+        "/riding-gear/riding-gloves"
+      ),
     },
     jackets: {
       id: "cat-jackets",
       title: homepageConfig?.sections?.featuredCategories?.jackets?.title || "JACKETS",
       imageUrl: homepageConfig?.sections?.featuredCategories?.jackets?.imageUrl || "/jacketcat.jpg",
-      linkUrl:
-        !homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl ||
-        homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl === "/jackets" ||
-        homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl === "/riding-jackets" ||
-        homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl === "/riding-gear/riding-jacket"
-          ? "/riding-gear/riding-jackets"
-          : homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl
-    }
+      linkUrl: normalizeHomepageLinkUrl(
+        homepageConfig?.sections?.featuredCategories?.jackets?.linkUrl,
+        "/riding-gear/riding-jackets"
+      ),
+    },
   };
 
   // Define diverse riding gear categories to represent in BROWSE RIDING GEAR
@@ -411,10 +412,14 @@ export const HomepageModule: React.FC<{
       return defaultCards.map((defCard, idx) => {
         const custom = configuredCards[idx];
         if (!custom) return defCard;
-        const normalizedCustomLink =
-          custom.linkUrl && custom.linkUrl.trim().replace(/\/+$/, "") === "/bike-accessories"
-            ? "/motorcycle-accessories-online"
-            : custom.linkUrl;
+        const normalizedCustomLink = normalizeHomepageLinkUrl(
+          custom.linkUrl,
+          resolveCategoryShowcaseDefaultUrl(custom) || defCard.linkUrl
+        );
+        const normalizedGuideLinkUrl =
+          custom.guideLinkUrl !== undefined
+            ? normalizeHomepageLinkUrl(custom.guideLinkUrl, defCard.guideLinkUrl || "")
+            : defCard.guideLinkUrl;
         return {
           id: custom.id || defCard.id,
           title: custom.title || defCard.title,
@@ -423,7 +428,7 @@ export const HomepageModule: React.FC<{
           imageUrl: custom.imageUrl || defCard.imageUrl,
           placeholderText: custom.placeholderText || defCard.placeholderText,
           guideLinkText: custom.guideLinkText !== undefined ? custom.guideLinkText : defCard.guideLinkText,
-          guideLinkUrl: custom.guideLinkUrl !== undefined ? custom.guideLinkUrl : defCard.guideLinkUrl,
+          guideLinkUrl: normalizedGuideLinkUrl,
           badgeText: custom.badgeText !== undefined ? custom.badgeText : (defCard.badgeText || "TOP"),
         };
       });
@@ -587,11 +592,21 @@ export const HomepageModule: React.FC<{
             title={homepageConfig?.hero?.title || "RIDING GEAR THAT KEEPS YOU SAFE"}
             bgImageUrl={homepageConfig?.hero?.bgImages?.[0] || heroBgImage}
             bgImageUrls={homepageConfig?.hero?.bgImages?.length ? homepageConfig.hero.bgImages : ["/heropic1.jpg", "/heropic2.jpg"]}
-            slides={homepageConfig?.hero?.slides}
+            slides={
+              Array.isArray(homepageConfig?.hero?.slides)
+                ? homepageConfig.hero.slides.map((s) => ({
+                    ...s,
+                    ctaLink: normalizeHomepageLinkUrl(
+                      s?.ctaLink,
+                      normalizeHomepageLinkUrl(homepageConfig?.hero?.ctaLink, "/products")
+                    ),
+                  }))
+                : homepageConfig?.hero?.slides
+            }
             showOverlay={homepageConfig?.hero?.showOverlay}
             featuredProducts={featuredProducts}
             ctaText={homepageConfig?.hero?.ctaText || "Shop Now"}
-            ctaLink={homepageConfig?.hero?.ctaLink || "/products"}
+            ctaLink={normalizeHomepageLinkUrl(homepageConfig?.hero?.ctaLink, "/products")}
           />
         </div>
 
@@ -619,7 +634,7 @@ export const HomepageModule: React.FC<{
           products={finalTouringProducts}
           showSeeMore={true}
           seeMoreText={homepageConfig?.sections?.touringGear?.seeMoreText || "SEE MORE"}
-          seeMoreLink={homepageConfig?.sections?.touringGear?.seeMoreLink || "/products?q=touring"}
+          seeMoreLink={normalizeHomepageLinkUrl(homepageConfig?.sections?.touringGear?.seeMoreLink, "/products?q=touring")}
           mobileLayout="grid"
         />
 
@@ -643,8 +658,28 @@ export const HomepageModule: React.FC<{
           profileAvatarUrl={homepageConfig?.sections?.socialMedia?.profileAvatarUrl}
           reels={homepageConfig?.sections?.socialMedia?.reels}
           reelImages={homepageConfig?.sections?.socialMedia?.reelImages}
-          bannerTop={homepageConfig?.sections?.socialMedia?.bannerTop}
-          bannerBottom={homepageConfig?.sections?.socialMedia?.bannerBottom}
+          bannerTop={
+            homepageConfig?.sections?.socialMedia?.bannerTop
+              ? {
+                  ...homepageConfig.sections.socialMedia.bannerTop,
+                  linkUrl: normalizeHomepageLinkUrl(
+                    homepageConfig.sections.socialMedia.bannerTop.linkUrl,
+                    "/riding-gear/motorcycle-riding-boots"
+                  ),
+                }
+              : undefined
+          }
+          bannerBottom={
+            homepageConfig?.sections?.socialMedia?.bannerBottom
+              ? {
+                  ...homepageConfig.sections.socialMedia.bannerBottom,
+                  linkUrl: normalizeHomepageLinkUrl(
+                    homepageConfig.sections.socialMedia.bannerBottom.linkUrl,
+                    "/motorcycle-bags-bike-luggage"
+                  ),
+                }
+              : undefined
+          }
         />
 
         {/* 8. Testimonials Section */}
@@ -660,7 +695,10 @@ export const HomepageModule: React.FC<{
           cards={categoryShowcaseCards}
           bottomNoteText={homepageConfig?.sections?.categoryShowcase?.bottomNoteText ?? "Looking for motocross kit? Browse "}
           bottomNoteLinkText={homepageConfig?.sections?.categoryShowcase?.bottomNoteLinkText ?? "off-road and motocross gear."}
-          bottomNoteLinkUrl={homepageConfig?.sections?.categoryShowcase?.bottomNoteLinkUrl ?? "/products?q=motocross"}
+          bottomNoteLinkUrl={normalizeHomepageLinkUrl(
+            homepageConfig?.sections?.categoryShowcase?.bottomNoteLinkUrl,
+            "/products?q=motocross"
+          )}
         />
 
         {/* 10. Riders' Favourites Section (4 Real Best Sellers across Helmets, Jackets, Gloves, Gadgets) */}

@@ -2,9 +2,10 @@ import { describe, it, expect } from "vitest";
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import { CategoryShowcaseSection } from "../CategoryShowcaseSection";
+import { normalizeHomepageLinkUrl, resolveCategoryShowcaseDefaultUrl } from "@store4riders/shared-utils";
 
 describe("CategoryShowcaseSection Component", () => {
-  it("renders all 4 showcase categories correctly with default props", () => {
+  it("renders all 4 showcase categories correctly with canonical destination URLs", () => {
     render(<CategoryShowcaseSection />);
 
     // Verify all 4 category titles are displayed
@@ -22,10 +23,43 @@ describe("CategoryShowcaseSection Component", () => {
     // Verify guide link and bottom motocross note
     expect(screen.getByRole("link", { name: "chain lubing guide." })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "off-road and motocross gear." })).toBeInTheDocument();
+
+    expect(screen.getByRole("link", { name: "RIDING BOOTS" })).toHaveAttribute(
+      "href",
+      "/riding-gear/motorcycle-riding-boots"
+    );
+    expect(screen.getByRole("link", { name: "RIDING PANTS" })).toHaveAttribute(
+      "href",
+      "/riding-gear/riding-pants"
+    );
+    expect(screen.getByRole("link", { name: "MOTORCYCLE LUGGAGE" })).toHaveAttribute(
+      "href",
+      "/motorcycle-bags-bike-luggage"
+    );
     const accessoriesCardLink = screen.getByRole("link", { name: "BIKE ACCESSORIES AND SPARES" });
     expect(accessoriesCardLink).toHaveAttribute("href", "/motorcycle-accessories-online");
     const allLinks = screen.getAllByRole("link");
     expect(allLinks.some((link) => link.getAttribute("href") === "/bike-accessories")).toBe(false);
+  });
+
+  it("normalizes legacy showcase URLs for riding pants, luggage, boots, and accessories", () => {
+    expect(normalizeHomepageLinkUrl("/riding-pants", "/riding-gear/riding-pants")).toBe(
+      "/riding-gear/riding-pants"
+    );
+    expect(normalizeHomepageLinkUrl("/riding-pants.html")).toBe("/riding-gear/riding-pants");
+    expect(normalizeHomepageLinkUrl("/luggage")).toBe("/motorcycle-bags-bike-luggage");
+    expect(normalizeHomepageLinkUrl("/bike-luggage/")).toBe("/motorcycle-bags-bike-luggage");
+    expect(normalizeHomepageLinkUrl("/motorcycle-bags")).toBe("/motorcycle-bags-bike-luggage");
+    expect(normalizeHomepageLinkUrl("/riding-gear/riding-boots")).toBe(
+      "/riding-gear/motorcycle-riding-boots"
+    );
+    expect(normalizeHomepageLinkUrl("/bike-accessories")).toBe("/motorcycle-accessories-online");
+    expect(normalizeHomepageLinkUrl("", resolveCategoryShowcaseDefaultUrl({ id: "luggage" }))).toBe(
+      "/motorcycle-bags-bike-luggage"
+    );
+    expect(resolveCategoryShowcaseDefaultUrl({ title: "RIDING PANTS" })).toBe(
+      "/riding-gear/riding-pants"
+    );
   });
 
   it("renders placeholder text when imageUrl is not provided", () => {

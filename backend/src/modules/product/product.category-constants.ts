@@ -16,6 +16,8 @@
 // ──────────────────────────────────────────────────────────────
 export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   // ── Helmets ──
+  "motorcycle-helmets": ["motorcycle-helmets", "helmets"],
+  "helmets": ["motorcycle-helmets", "helmets"],
   "full-face-helmets": ["full-face-helmets", "full-face-helmet", "full-face", "premium-full-face-helmets"],
   "modular-helmets": ["modular-helmets-flip-up-helmets", "modular-flip-up", "modular-helmet", "smk-glide-modular-helmet"],
   "modular-helmets-flip-up-helmets": ["modular-helmets", "modular-flip-up", "modular-helmet"],
@@ -50,7 +52,10 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "motorcycle-rain-gear-for-bikers": ["monsoon-gear-for-riders", "monsoon-gear", "rain-gear", "rain-wear"],
 
   // ── Riding Pants ──
-  "riding-pants": ["riding-pants", "touring-pants", "touring-pant"],
+  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
   "riding-jeans": ["riding-jeans", "motorcycle-riding-jeans", "riding-jean"],
   "motorcycle-riding-jeans": ["motorcycle-riding-jeans", "riding-jeans", "riding-jean"],
   "touring-pants": ["touring-pants", "touring-pant", "riding-pants"],
@@ -83,6 +88,11 @@ export const CATEGORY_ALIAS_MAP: Record<string, string[]> = {
   "adventure-off-road-riding-boots": ["off-road-riding-boots", "off-road-boots", "off-road-riding-boots-motocross-boots", "motocross-boots"],
 
   // ── Luggage ──
+  "motorcycle-bags-bike-luggage": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
+  "luggage": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
+  "bike-luggage": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
+  "motorcycle-bags": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
+  "luggage-bags": ["motorcycle-bags-bike-luggage", "luggage", "bike-luggage", "motorcycle-bags", "luggage-bags"],
   "tank-bags": ["tank-bags-for-bike", "rynox-tank-bags", "tank-bags"],
   "tank-bags-bikes": ["tank-bags-for-bike", "tank-bags", "rynox-tank-bags", "tank-bags-bikes"],
   "tank-bags-for-bike": ["tank-bags", "rynox-tank-bags"],
@@ -280,6 +290,66 @@ export function buildSearchSlugs(cleanSlug: string): string[] {
   if (CATEGORY_ALIAS_MAP[cleanSlug]) searchSlugs.push(...CATEGORY_ALIAS_MAP[cleanSlug]);
   if (CATEGORY_ALIAS_MAP[singularSlug]) searchSlugs.push(...CATEGORY_ALIAS_MAP[singularSlug]);
   if (CATEGORY_ALIAS_MAP[pluralSlug]) searchSlugs.push(...CATEGORY_ALIAS_MAP[pluralSlug]);
+
+  // Expand parent curated groups to include all child subcategories when querying products,
+  // while keeping CATEGORY_ALIAS_MAP parent-only so CategoryRepository bidirectional lookups never conflate leaf categories.
+  if (
+    cleanSlug === "riding-pants" ||
+    cleanSlug === "riding-pant" ||
+    cleanSlug === "motorcycle-riding-pants" ||
+    cleanSlug === "biker-pants"
+  ) {
+    searchSlugs.push("motorcycle-riding-jeans", "riding-jeans", "riding-jean", "touring-pants", "touring-pant");
+  }
+
+  if (
+    cleanSlug === "motorcycle-bags-bike-luggage" ||
+    cleanSlug === "luggage" ||
+    cleanSlug === "bike-luggage" ||
+    cleanSlug === "motorcycle-bags" ||
+    cleanSlug === "luggage-bags"
+  ) {
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.LUGGAGE);
+  }
+
+  if (
+    cleanSlug === "motorcycle-riding-boots" ||
+    cleanSlug === "riding-boots" ||
+    cleanSlug === "riding-boot"
+  ) {
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.FOOTWEAR);
+  }
+
+  if (
+    cleanSlug === "riding-gloves" ||
+    cleanSlug === "riding-glove" ||
+    cleanSlug === "motorcycle-riding-gloves" ||
+    cleanSlug === "riding-gloves-biker-gloves" ||
+    cleanSlug === "gloves" ||
+    cleanSlug === "biker-gloves"
+  ) {
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.GLOVES);
+  }
+
+  if (cleanSlug === "motorcycle-helmets" || cleanSlug === "helmets") {
+    searchSlugs.push(...CATEGORY_DOMAIN_GROUPS.HELMETS);
+  }
+
+  if (cleanSlug === "riding-gear") {
+    searchSlugs.push(
+      "riding-jackets",
+      "riding-jackets-bike-jackets",
+      "riding-jackets-motorcycle-jackets",
+      "racing-suits",
+      "riding-pants",
+      "touring-pants",
+      "motorcycle-riding-jeans",
+      "riding-jeans",
+      ...CATEGORY_DOMAIN_GROUPS.FOOTWEAR,
+      ...CATEGORY_DOMAIN_GROUPS.GLOVES,
+      ...CATEGORY_DOMAIN_GROUPS.DISCIPLINE
+    );
+  }
 
   // Deduplicate while preserving order
   return [...new Set(searchSlugs)];
@@ -1183,8 +1253,12 @@ export function resolveCanonicalCategorySlugs(product: {
     resolved.delete('saddle-bags-bikes');
   }
 
-  // Armour Inserts (Chest/Back/Shoulder/Elbow/Hip inserts) vs Jackets/Pants
-  const isArmourInsert = /\b(back\s*protector|chest\s*protector|armour\s*insert|armor\s*insert|armour\s*pair|shoulder\s*armour|elbow\s*armour|hip\s*armour|hip\s*protector)\b/i.test(n) && !/\b(jacket|jacket-pair)\b/i.test(n);
+  // Armour Inserts (Chest/Back/Shoulder/Elbow/Hip inserts and standalone elbow/knee protector inserts) vs Jackets/Pants
+  const isNotGarment = !/\b(jacket|jacket-pair|pant|pants|jean|jeans|cargo|trouser|trousers|suit)\b/i.test(n);
+  const isArmourInsert =
+    (/\b(back\s*protector|chest\s*protector|armour\s*insert|armor\s*insert|armour\s*pair|shoulder\s*armour|elbow\s*armour|hip\s*armour|hip\s*protector)\b/i.test(n) &&
+      !/\b(jacket|jacket-pair)\b/i.test(n)) ||
+    (isNotGarment && /\b(?:elbow\s*\/\s*)?knee\s*protector\b|\belbow\s*protector\b/i.test(n));
   if (isArmourInsert) {
     resolved.delete('riding-jackets');
     resolved.delete('riding-jackets-bike-jackets');
@@ -1195,7 +1269,9 @@ export function resolveCanonicalCategorySlugs(product: {
   }
 
   // Knee Guards vs Riding Pants
-  const isKneeGuard = /\b(knee\s*guard|shin\s*guard|bionic\s*action\s*knee)\b/i.test(n);
+  const isKneeGuard =
+    /\b(knee\s*guard|shin\s*guard|bionic\s*action\s*knee)\b/i.test(n) ||
+    (isNotGarment && /\bknee\s*pads?\b|\bkneepads?\b/i.test(n));
   if (isKneeGuard) {
     resolved.delete('riding-pants');
     resolved.delete('motorcycle-riding-jeans');
@@ -1368,7 +1444,7 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   } else if ((cleanSlug.includes("jacket") || cleanSlug.includes("suit")) && !cleanSlug.includes("armor") && !cleanSlug.includes("armour") && !cleanSlug.includes("protector") && !cleanSlug.includes("guard") && !cleanSlug.includes("pad") && !cleanSlug.includes("insert") && !cleanSlug.includes("layer") && !cleanSlug.includes("liner")) {
     excludeConditions.push({ name: { $not: /\b((hip|knee|elbow|back|shoulder|chest)\s*(protector|armor|armour|insert|pad|pads)|armour\s*insert|armor\s*insert|knee\s*guard|base\s*layer|liner)\b/i } });
   } else if ((cleanSlug.includes("pant") || cleanSlug.includes("jeans")) && !cleanSlug.includes("armor") && !cleanSlug.includes("armour") && !cleanSlug.includes("protector") && !cleanSlug.includes("guard") && !cleanSlug.includes("pad") && !cleanSlug.includes("insert")) {
-    excludeConditions.push({ name: { $not: /\b(knee\s*guards?|shin\s*guards?|(hip|knee)\s*(protector|armor|armour|insert|pad|pads)|armour\s*insert|armor\s*insert)\b/i } });
+    excludeConditions.push({ name: { $not: /\b(knee\s*guards?|shin\s*guards?|knee\s*pads?|kneepads?|(hip|knee)\s*(protector|armor|armour|insert|pad|pads)|armour\s*insert|armor\s*insert)\b/i } });
   } else if ((cleanSlug.includes("communicator") || cleanSlug.includes("intercom")) && !cleanSlug.includes("mount") && !cleanSlug.includes("cable") && !cleanSlug.includes("wire") && !cleanSlug.includes("battery") && !cleanSlug.includes("clamp") && !cleanSlug.includes("pad")) {
     excludeConditions.push({ name: { $not: /\b(cable|wire|battery|clamp|mount|pad|t[-_\s]?shirts?|hoodies?)\b/i } });
   } else if (cleanSlug.includes("knee-guard") || cleanSlug.includes("knee-guards")) {

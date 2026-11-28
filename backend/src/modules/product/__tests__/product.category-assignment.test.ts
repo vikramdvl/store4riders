@@ -324,4 +324,29 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
       expect(accExcludes.some((c: any) => c.name?.$not?.test("K&N YA-1518 Air Filter"))).toBe(false);
     }
   });
+
+  it("keeps Scala Kneepads and standalone knee protectors out of riding-pants while keeping D3O riding jeans in riding-pants", async () => {
+    const { resolveCanonicalCategorySlugs } = await import("../product.category-constants");
+
+    const kneepadsSlugs = resolveCanonicalCategorySlugs({
+      name: "Scala Kneepads",
+      magentoCategories: "Root Test 01/Riding Gear/Riding Pants/Knee Guards for bikers ,Root Test 01/Riding Gear/Riding Pants/Premium Riding Pants",
+    });
+    expect(kneepadsSlugs).toContain("knee-guards-bikers");
+    expect(kneepadsSlugs).not.toContain("riding-pants");
+
+    const kneeProtectorSlugs = resolveCanonicalCategorySlugs({
+      name: "RS Taichi Stealth CE Lv2 Knee Protector",
+      magentoCategories: "Root Test 01/Riding Gear/Riding Pants,Root Test 01/Riding Gear/Riding Pants/Knee Guards for bikers",
+    });
+    expect(kneeProtectorSlugs).toContain("protectors-armour");
+    expect(kneeProtectorSlugs).not.toContain("riding-pants");
+
+    const jeansSlugs = resolveCanonicalCategorySlugs({
+      name: "Rynox Downtown Pro Motorcycle Jeans with D3O Protectors",
+      magentoCategories: "Root Test 01/Riding Gear,Root Test 01/Riding Gear/Riding Pants,Root Test 01/Riding Gear/Riding Pants/Riding Jeans",
+    });
+    expect(jeansSlugs).toContain("riding-pants");
+    expect(jeansSlugs).toContain("motorcycle-riding-jeans");
+  });
 });

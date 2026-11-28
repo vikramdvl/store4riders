@@ -61,6 +61,25 @@ export class ProductRepository {
   }
 
   /**
+   * Returns the subset of given slugs belonging to visible, non-draft, non-archived products.
+   */
+  static async findActiveSlugs(slugs: string[]): Promise<Set<string>> {
+    const cleanSlugs = Array.from(new Set(slugs.map((s) => s.trim()).filter(Boolean)));
+    if (cleanSlugs.length === 0) return new Set();
+
+    const docs = await ProductModel.find({
+      slug: { $in: cleanSlugs },
+      status: { $nin: ["draft", "archived"] },
+      visibility: { $nin: ["1", "Not Visible Individually"] },
+    })
+      .select("slug")
+      .lean()
+      .exec();
+
+    return new Set(docs.map((d: any) => String(d.slug)));
+  }
+
+  /**
    * Finds a product by its ID, SKU, or slug.
    */
   static async findById(id: string): Promise<IProduct | null> {

@@ -48,6 +48,10 @@ import {
   ICategoryShowcaseCardConfig,
   IRidersFavouritesItem,
 } from "@store4riders/shared-types";
+import {
+  normalizeHomepageLinkUrl,
+  resolveCategoryShowcaseDefaultUrl,
+} from "@store4riders/shared-utils";
 import { ImageUploadWebP } from "./ImageUploadWebP";
 import { MultiImageUploadWebP } from "./MultiImageUploadWebP";
 import { LinkSelectorInput } from "./LinkSelectorInput";
@@ -228,25 +232,48 @@ export function AdminHomepageSectionsModule() {
   useEffect(() => {
     if (config?.sections) {
       setSectionsState((prev) => {
+        const loadedHelmets = config.sections?.featuredCategories?.helmets;
+        const normalizedHelmetsUrl = normalizeHomepageLinkUrl(
+          loadedHelmets?.linkUrl,
+          "/motorcycle-helmets"
+        );
+
         const loadedGloves = config.sections?.featuredCategories?.gloves;
-        const normalizedGlovesUrl =
-          !loadedGloves?.linkUrl ||
-          loadedGloves.linkUrl === "/riding-gear/motorcycle-riding-gloves" ||
-          loadedGloves.linkUrl === "/riding-gloves" ||
-          loadedGloves.linkUrl === "/gloves"
-            ? "/riding-gear/riding-gloves"
-            : loadedGloves.linkUrl;
+        const normalizedGlovesUrl = normalizeHomepageLinkUrl(
+          loadedGloves?.linkUrl,
+          "/riding-gear/riding-gloves"
+        );
 
         const loadedJackets = config.sections?.featuredCategories?.jackets;
-        const normalizedJacketsUrl =
-          !loadedJackets?.linkUrl ||
-          loadedJackets.linkUrl === "/riding-gear/riding-jacket" ||
-          loadedJackets.linkUrl === "/riding-jackets" ||
-          loadedJackets.linkUrl === "/jackets"
-            ? "/riding-gear/riding-jackets"
-            : loadedJackets.linkUrl === "/riding-gear/protectors-armour"
-              ? "/riding-gear/riding-jackets/protectors-armour"
-              : loadedJackets.linkUrl;
+        const normalizedJacketsUrl = normalizeHomepageLinkUrl(
+          loadedJackets?.linkUrl,
+          "/riding-gear/riding-jackets"
+        );
+
+        const rawShowcaseCards =
+          config.sections?.categoryShowcase?.cards && config.sections.categoryShowcase.cards.length > 0
+            ? config.sections.categoryShowcase.cards
+            : (prev.categoryShowcase?.cards || DEFAULT_SHOWCASE_CARDS);
+
+        const normalizedShowcaseCards = rawShowcaseCards.map((card, idx) => {
+          const fallbackDefault =
+            resolveCategoryShowcaseDefaultUrl(card) ||
+            DEFAULT_SHOWCASE_CARDS[idx]?.linkUrl ||
+            "/products";
+          return {
+            ...card,
+            linkUrl: normalizeHomepageLinkUrl(card?.linkUrl, fallbackDefault),
+          };
+        });
+
+        const normalizedBannerTopLink = normalizeHomepageLinkUrl(
+          config.sections?.socialMedia?.bannerTop?.linkUrl ?? prev.socialMedia?.bannerTop?.linkUrl,
+          "/riding-gear/motorcycle-riding-boots"
+        );
+        const normalizedBannerBottomLink = normalizeHomepageLinkUrl(
+          config.sections?.socialMedia?.bannerBottom?.linkUrl ?? prev.socialMedia?.bannerBottom?.linkUrl,
+          "/motorcycle-bags-bike-luggage"
+        );
 
         return {
           ...prev,
@@ -254,6 +281,11 @@ export function AdminHomepageSectionsModule() {
           featuredCategories: {
             ...prev.featuredCategories,
             ...config.sections?.featuredCategories,
+            helmets: {
+              ...prev.featuredCategories.helmets,
+              ...loadedHelmets,
+              linkUrl: normalizedHelmetsUrl,
+            },
             gloves: {
               ...prev.featuredCategories.gloves,
               ...loadedGloves,
@@ -280,10 +312,11 @@ export function AdminHomepageSectionsModule() {
             subtitle: config.sections?.categoryShowcase?.subtitle || "",
             bottomNoteText: config.sections?.categoryShowcase?.bottomNoteText ?? "Looking for motocross kit? Browse ",
             bottomNoteLinkText: config.sections?.categoryShowcase?.bottomNoteLinkText ?? "off-road and motocross gear.",
-            bottomNoteLinkUrl: config.sections?.categoryShowcase?.bottomNoteLinkUrl ?? "/products?q=motocross",
-            cards: config.sections?.categoryShowcase?.cards && config.sections.categoryShowcase.cards.length > 0
-              ? config.sections.categoryShowcase.cards
-              : (prev.categoryShowcase?.cards || DEFAULT_SHOWCASE_CARDS),
+            bottomNoteLinkUrl: normalizeHomepageLinkUrl(
+              config.sections?.categoryShowcase?.bottomNoteLinkUrl,
+              "/products?q=motocross"
+            ),
+            cards: normalizedShowcaseCards,
           },
           ridersFavourites: {
             sectionTitle: config.sections?.ridersFavourites?.sectionTitle || "RIDERS' FAVOURITES",
@@ -298,7 +331,7 @@ export function AdminHomepageSectionsModule() {
             lastSyncedAt: config.sections?.socialMedia?.lastSyncedAt ?? prev.socialMedia?.lastSyncedAt ?? "",
             bannerTop: {
               imageUrl: config.sections?.socialMedia?.bannerTop?.imageUrl ?? prev.socialMedia?.bannerTop?.imageUrl ?? "",
-              linkUrl: config.sections?.socialMedia?.bannerTop?.linkUrl ?? prev.socialMedia?.bannerTop?.linkUrl ?? "",
+              linkUrl: normalizedBannerTopLink,
               title: config.sections?.socialMedia?.bannerTop?.title ?? prev.socialMedia?.bannerTop?.title ?? "",
               subtitle: config.sections?.socialMedia?.bannerTop?.subtitle ?? prev.socialMedia?.bannerTop?.subtitle ?? "",
               description: config.sections?.socialMedia?.bannerTop?.description ?? prev.socialMedia?.bannerTop?.description ?? "",
@@ -307,7 +340,7 @@ export function AdminHomepageSectionsModule() {
             },
             bannerBottom: {
               imageUrl: config.sections?.socialMedia?.bannerBottom?.imageUrl ?? prev.socialMedia?.bannerBottom?.imageUrl ?? "",
-              linkUrl: config.sections?.socialMedia?.bannerBottom?.linkUrl ?? prev.socialMedia?.bannerBottom?.linkUrl ?? "",
+              linkUrl: normalizedBannerBottomLink,
               title: config.sections?.socialMedia?.bannerBottom?.title ?? prev.socialMedia?.bannerBottom?.title ?? "",
               subtitle: config.sections?.socialMedia?.bannerBottom?.subtitle ?? prev.socialMedia?.bannerBottom?.subtitle ?? "",
               description: config.sections?.socialMedia?.bannerBottom?.description ?? prev.socialMedia?.bannerBottom?.description ?? "",

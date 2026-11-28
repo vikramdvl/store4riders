@@ -86,6 +86,7 @@ export const CORE_PRODUCT_PARENTS: Record<string, { name: string; slug: string; 
 export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   // Helmets
   "motorcycle-helmets": ["motorcycle-helmets", "helmets"],
+  "helmets": ["motorcycle-helmets", "helmets"],
   "full-face-helmets": [
     "full-face-helmets",
     "full-face-helmet",
@@ -113,6 +114,7 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   "open-face-helmets": ["open-face-helmets", "half-face-helmets", "open-face", "open-face-helmet", "half-face-helmet", "smk-open-face-helmets", "smk-gtj-helmets", "axor-open-face-helmets"],
   "carbon-fibre-helmets": ["carbon-fibre-helmets", "carbon-fibre-helmet", "carbon-fiber-helmets", "carbon-fiber-helmet"],
   "helmet-accessories": ["helmet-accessories", "helmet-accessories-helmet-visors", "helmet-visors", "visors", "visor"],
+  "helmet-visors": ["helmet-accessories", "helmet-accessories-helmet-visors", "helmet-visors", "visors", "visor"],
   "balaclava": ["balaclava", "balaclavas", "face-mask", "head-mask"],
   "bluetooth-intercoms": ["bluetooth-intercoms", "communicators", "communicator", "intercom", "bluetooth", "motorcycle-intercoms"],
   "helmet-cleaners": ["helmet-cleaners", "helmet-cleaner", "motorcycle-care", "cleaner"],
@@ -120,16 +122,27 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   // Riding Gear
   "riding-gear": ["riding-gear"],
   "riding-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
+  "gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
+  "motorcycle-riding-gloves": ["riding-gloves", "riding-gloves-biker-gloves", "motorcycle-riding-gloves", "gloves", "biker-gloves"],
   "full-gauntlet-gloves": ["full-gauntlet-gloves", "premium-full-gauntlet-riding-gloves"],
   "semi-gauntlet-gloves": ["semi-gauntlet-gloves", "semi-gauntlet-bike-riding-gloves", "semi-gauntlet"],
   "short-motorbike-gloves": ["short-motorbike-gloves", "short-cuff-biker-gloves", "short-cuff-biker-glove"],
   "riding-jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
+  "jackets": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
+  "riding-jacket": ["riding-jackets", "riding-jacket", "riding-jackets-bike-jackets", "riding-jackets-motorcycle-jackets", "motorcycle-jackets"],
   "protectors-armour": ["protectors-armour", "protectors", "armour", "armor"],
-  "riding-pants": ["riding-pants", "touring-pants", "touring-pant"],
+  "riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "biker-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "riding-pant": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
+  "motorcycle-riding-pants": ["riding-pants", "riding-pant", "motorcycle-riding-pants", "biker-pants", "touring-pants", "touring-pant"],
   "motorcycle-riding-jeans": ["motorcycle-riding-jeans", "riding-jeans", "riding-jean"],
   "touring-pants": ["touring-pants", "touring-pant"],
+  "touring-pant": ["touring-pants", "touring-pant"],
   "knee-guards-bikers": ["knee-guards-bikers", "knee-guards-for-bikers", "knee-guard", "knee-guards"],
   "motorcycle-riding-boots": ["motorcycle-riding-boots", "riding-boots"],
+  "boots": ["motorcycle-riding-boots", "riding-boots", "short-biking-boots"],
+  "riding-boots": ["motorcycle-riding-boots", "riding-boots", "short-biking-boots"],
   "short-biking-boots": ["short-biking-boots", "short-riding-boots-city-riding-shoes", "short-city-riding-biking-boots", "short-biking-boot"],
   "short-riding-boots-city-riding-shoes": ["short-biking-boots", "short-city-riding-biking-boots", "short-biking-boot", "sports-riding-shoes"],
   "sports-riding-shoes": ["sports-riding-shoes", "sport-riding-shoes", "sport-riding-shoe", "sports-riding-shoe", "short-riding-boots-city-riding-shoes"],
@@ -143,7 +156,10 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   "off-road-motocross-riding-gear": ["off-road-motocross-riding-gear", "off-road-motocross"],
 
   // Luggage
-  "motorcycle-bags-bike-luggage": ["motorcycle-bags-bike-luggage", "motorcycle-bags", "bike-luggage", "luggage"],
+  "motorcycle-bags-bike-luggage": ["motorcycle-bags-bike-luggage", "motorcycle-bags", "bike-luggage", "luggage", "luggage-bags"],
+  "luggage": ["motorcycle-bags-bike-luggage", "motorcycle-bags", "bike-luggage", "luggage", "luggage-bags"],
+  "bike-luggage": ["motorcycle-bags-bike-luggage", "motorcycle-bags", "bike-luggage", "luggage"],
+  "motorcycle-bags": ["motorcycle-bags-bike-luggage", "motorcycle-bags", "bike-luggage", "luggage"],
   "tank-bags-bikes": ["tank-bags-bikes", "tank-bags", "tank-bags-for-bike"],
   "saddle-bags-bikes": ["saddle-bags-bikes", "saddle-bags", "saddle-bags-for-bikes-panniers"],
   "motorcycle-tail-bags": ["motorcycle-tail-bags", "tail-bags"],
@@ -159,6 +175,8 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
 
   // Accessories
   "motorcycle-accessories-online": ["motorcycle-accessories-online", "motorcycle-accessories-bike-accessories", "motorcycle-accessories", "accessories", "bike-accessories"],
+  "accessories": ["motorcycle-accessories-online", "motorcycle-accessories-bike-accessories", "motorcycle-accessories", "accessories", "bike-accessories"],
+  "bike-accessories": ["motorcycle-accessories-online", "motorcycle-accessories-bike-accessories", "bike-accessories"],
   "bike-auxiliary-lights-filters-flashers": ["bike-auxiliary-lights-filters-flashers", "auxiliary-lights-filters-flashers"],
   "bike-auxiliary-lights": ["bike-auxiliary-lights", "auxiliary-lights", "auxiliary-light"],
   "auxiliary-light-filters": ["auxiliary-light-filters", "auxiliary-light-filter"],
@@ -175,7 +193,9 @@ export const CATEGORY_SLUG_ALIASES: Record<string, string[]> = {
   "bike-spares": ["spares", "bike-spares", "bike-spare-parts-online"],
   "chain-sprocket-kits": ["chain-sprocket-kits", "chain-sprockets", "sprockets"],
   "iridium-spark-plug": ["iridium-spark-plug", "spark-plugs", "spark-plug"],
+  "iridium-spark-plugs": ["iridium-spark-plug", "spark-plugs", "spark-plug"],
   "performance-air-filter-bike": ["performance-air-filter-bike", "performance-air-filters-for-bikes", "performance-air-filters", "air-filter", "air-filters"],
+  "performance-air-filters": ["performance-air-filter-bike", "performance-air-filters-for-bikes", "performance-air-filters", "air-filter", "air-filters"],
   "performance-air-filters-for-bikes": ["performance-air-filter-bike", "performance-air-filters"],
   "brake-pads": ["brake-pads", "brake-pad"],
 
