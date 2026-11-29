@@ -196,6 +196,8 @@ export function PolicyPageLayout({
     "contact-store4riders": "contact-us",
     "contact-us": "contact-store4riders",
     "contact": "contact-store4riders",
+    "gpay": "googlepay-phonepay",
+    "google-pay": "googlepay-phonepay",
   };
   const targetSlug = slugAliases[cleanSlug] || cleanSlug;
   const customPage = settings?.policyPages?.find(
@@ -277,8 +279,8 @@ export function PolicyPageLayout({
       (activePath === "/contact-us" || activePath === "/contact" || activePath === "/contact-store4riders")
     ) return true;
     if (
-      (href === "/googlepay-phonepay" || href === "/gpay") &&
-      (activePath === "/gpay" || activePath === "/googlepay-phonepay")
+      (href === "/googlepay-phonepay" || href === "/gpay" || href === "/google-pay") &&
+      (activePath === "/gpay" || activePath === "/googlepay-phonepay" || activePath === "/google-pay")
     ) return true;
     return false;
   };

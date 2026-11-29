@@ -67,6 +67,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const [openDropdown, setOpenDropdown] = useState<"color" | "size" | null>(null);
   const [isSizePromptModal, setIsSizePromptModal] = useState(false);
   const [sizeError, setSizeError] = useState(false);
+  const [colorError, setColorError] = useState(false);
   const [modalImgError, setModalImgError] = useState(false);
   
   const cartItems = useCartStore((state) => state.items);
@@ -102,11 +103,12 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const hasColors = Boolean(colors && colors.length > 0);
   const hasSizes = Boolean(sizes && sizes.length > 0);
 
-  const activeColor = selectedColor || colors[0]?.name || "";
+  const activeColor = selectedColor || (colors.length === 1 ? colors[0]?.name : "") || "";
   const activeSize = selectedSize || "";
 
   const handleColorClick = React.useCallback((colorName: string) => {
     if (disabledColors.includes(colorName)) return;
+    setColorError(false);
     setHasAdded(false);
     if (onColorChange) onColorChange(colorName);
     if (!isSizePromptModal) {
@@ -125,6 +127,12 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   }, [disabledSizes, onSizeChange, isSizePromptModal]);
 
   const handleAddToCartClick = React.useCallback(() => {
+    if (hasColors && colors.length > 1 && !activeColor) {
+      setColorError(true);
+      toast.error("Please select a color to add to cart");
+      setOpenDropdown("color");
+      return;
+    }
     if (hasSizes && !activeSize) {
       setSizeError(true);
       toast.error(`Please select a ${sizeLabel.toLowerCase()} to add to cart`);
@@ -134,11 +142,12 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
     }
     const result = onAddToCart(activeColor, activeSize);
     if (result === false) return;
+    setColorError(false);
     setSizeError(false);
     setIsSizePromptModal(false);
     setOpenDropdown(null);
     setHasAdded(true);
-  }, [hasSizes, activeSize, sizeLabel, onAddToCart, activeColor]);
+  }, [hasColors, colors, activeColor, hasSizes, activeSize, sizeLabel, onAddToCart]);
 
   const isAllSizesOutOfStock = hasSizes && sizes.length > 0 && disabledSizes.length >= sizes.length;
 
@@ -305,17 +314,29 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                       setOpenDropdown(openDropdown === "color" ? null : "color");
                     }}
                     className={`border rounded-md px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
-                      openDropdown === "color" ? "border-brand bg-orange-50/50 ring-1 ring-brand" : "border-neutral-300 bg-white active:bg-neutral-50"
+                      colorError && !activeColor
+                        ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
+                        : openDropdown === "color"
+                        ? "border-brand bg-orange-50/50 ring-1 ring-brand"
+                        : "border-neutral-300 bg-white active:bg-neutral-50"
                     }`}
                   >
                     <div className="flex items-center justify-between w-full text-[8.5px] sm:text-[9px] font-bold text-neutral-500 uppercase leading-none mb-1">
                       <span>COLOR</span>
                       <ChevronDownIcon className="w-2.5 h-2.5 text-neutral-400 shrink-0" />
                     </div>
-                    <div className="flex items-center justify-center gap-1.5 leading-none w-full">
-                      <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-neutral-300 shrink-0" style={{ background: colors.find(c => c.name === activeColor)?.background || '#111' }} />
-                      <span className="text-[12px] sm:text-[13px] font-black text-neutral-900 truncate leading-tight mt-px pb-px">{activeColor || "--"}</span>
-                    </div>
+                    {activeColor ? (
+                      <div className="flex items-center justify-center gap-1.5 leading-none w-full">
+                        <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-neutral-300 shrink-0" style={{ background: colors.find(c => c.name === activeColor)?.background || '#111' }} />
+                        <span className="text-[12px] sm:text-[13px] font-black text-neutral-900 truncate leading-tight mt-px pb-px">{activeColor}</span>
+                      </div>
+                    ) : (
+                      <div className="w-full flex justify-center items-center leading-none">
+                        <span className={`text-[12px] sm:text-[13px] font-black leading-none ${colorError ? "text-red-600" : "text-banner"}`}>
+                          Select
+                        </span>
+                      </div>
+                    )}
                   </button>
                 )}
               </div>
@@ -370,8 +391,13 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
             {hasColors && (
               <div className="flex flex-col gap-1">
                 <div className="flex items-center gap-1.5 text-[9px] uppercase font-bold tracking-wider text-neutral-500">
-                  <span>COLOR:</span>
-                  <span className="text-neutral-900 font-extrabold">{activeColor || "Select"}</span>
+                  <span className={colorError && !activeColor ? "text-red-600" : ""}>COLOR:</span>
+                  <span className={`font-extrabold ${colorError && !activeColor ? "text-red-600" : "text-neutral-900"}`}>{activeColor || "Select"}</span>
+                  {!activeColor && (
+                    <span className={`text-[9px] font-extrabold uppercase tracking-wider ${colorError ? "text-red-600 animate-pulse" : "text-amber-600"}`}>
+                      {colorError ? "• Required" : "• Select"}
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-1.5" suppressHydrationWarning>
                   {colors.map((colorObj, idx) => {

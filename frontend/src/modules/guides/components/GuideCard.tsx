@@ -48,7 +48,7 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
             alt={post.title}
             fill
             priority={priority}
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
             className="object-cover group-hover:scale-105 transition-transform duration-500"
           />
         ) : (

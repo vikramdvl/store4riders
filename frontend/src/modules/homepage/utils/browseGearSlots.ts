@@ -61,11 +61,8 @@ export function mapBackendProductToBrowseCard(p: any, idx: number): BrowseProduc
       ? p.specialPrice
       : effectivePrice;
 
-  const preferredColor = getPreferredInStockColor(p);
   const imageUrl = getProductThumbnailUrl(p);
-  const productUrl = preferredColor
-    ? `/${p.slug || p._id}?color=${encodeURIComponent(preferredColor)}`
-    : `/${p.slug || p._id}`;
+  const productUrl = `/${p.slug || p._id}`;
 
   return {
     id: p._id || p.id || `grid-${idx}`,

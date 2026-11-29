@@ -45,7 +45,7 @@ const Thumbnail = React.memo(
         type="button"
         suppressHydrationWarning
         onClick={onClick}
-        className={`relative w-24 sm:w-28 md:w-32 aspect-square shrink-0 rounded-md overflow-hidden bg-neutral-100 transition-all duration-150 cursor-pointer shadow-2xs ${
+        className={`relative w-24 sm:w-28 md:w-32 aspect-square shrink-0 rounded-md overflow-hidden bg-white transition-all duration-150 cursor-pointer shadow-2xs ${
           isActive ? "border-2 border-neutral-900" : "border border-neutral-200 hover:border-neutral-400"
         }`}
       >
@@ -217,7 +217,7 @@ export const ProductGallery: React.FC<{
   // 120 FPS Smooth Mouse Zoom: Caches rect on enter, updates CSS vars on RAF
   const handleMouseEnter = useCallback(() => {
     if (isVideoActive) return;
-    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
       if (containerRef.current) {
         rectRef.current = containerRef.current.getBoundingClientRect();
       }
@@ -274,10 +274,10 @@ export const ProductGallery: React.FC<{
 
   return (
     <div className="flex flex-col gap-4 relative select-none">
-      {/* Main Large Viewer (Photo / Zoom / Video Player) ÔÇö Exact same container, Flipkart style */}
+      {/* Main Large Viewer (Photo / Zoom / Video Player) — Exact same container, Flipkart style */}
       <div
         ref={containerRef}
-        className={`relative aspect-square md:aspect-[10/11] w-full max-h-[500px] md:max-h-[580px] bg-white rounded-xl border border-neutral-200 overflow-hidden will-change-transform ${
+        className={`relative aspect-square w-full max-w-[500px] md:max-w-[580px] max-h-[500px] md:max-h-[580px] mx-auto lg:mx-0 bg-white rounded-xl border border-neutral-200 overflow-hidden will-change-transform ${
           isVideoActive ? "cursor-default" : "cursor-default lg:cursor-none"
         }`}
         onMouseEnter={handleMouseEnter}
@@ -391,7 +391,7 @@ export const ProductGallery: React.FC<{
       </div>
 
       {/* Thumbnails Row with Arrows & Video Thumbnail */}
-      <div className="relative flex items-center group">
+      <div className="relative flex items-center group w-full max-w-[500px] md:max-w-[580px] mx-auto lg:mx-0">
         <button
           type="button"
           suppressHydrationWarning

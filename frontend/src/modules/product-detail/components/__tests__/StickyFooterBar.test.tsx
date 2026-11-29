@@ -54,6 +54,7 @@ vi.mock("../UpSellProducts", () => ({ UpSellProducts: () => null }));
 
 import { StickyFooterBar } from "../StickyFooterBar";
 import { resolveProductInitialSize, resolveProductInitialColor } from "../../index";
+import { inferRichColorFromUrl } from "../ProductDetailPageModule";
 
 describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
   const sampleProduct = {
@@ -84,6 +85,18 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       expect(resolveProductInitialSize(sampleProduct, "Black", null)).toBe("");
     });
 
+    it("leaves color unselected by default when multiple colors exist and no color or size filter was applied", () => {
+      expect(resolveProductInitialColor(sampleProduct, null, null)).toBe("");
+    });
+
+    it("auto-selects color when product strictly has a single color option", () => {
+      const singleColorProduct = {
+        ...sampleProduct,
+        colors: [{ name: "Matte Black", background: "#111111" }],
+      };
+      expect(resolveProductInitialColor(singleColorProduct, null, null)).toBe("Matte Black");
+    });
+
     it("pre-selects matching filtered size (case-insensitive) when available in stock", () => {
       expect(resolveProductInitialSize(sampleProduct, "Black", "m")).toBe("M");
     });
@@ -108,6 +121,22 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
         rawVariants: [{ sku: "FS", stock: 5, attributes: { color: "Black", size: "Free Size" } }],
       };
       expect(resolveProductInitialSize(singleSizeProduct, "Black", null)).toBe("Free Size");
+    });
+
+    it("preserves multi-word and finish-specific variant color names without corrupting them into generic colors", () => {
+      expect(
+        inferRichColorFromUrl(
+          "https://cdn.example.com/axor-apex-marvel-spider-man-edition-full-face-helmet-with-spoiler-matt-black-white--_1_.jpg",
+          "Matt Black White"
+        )
+      ).toBe("Matt Black White");
+
+      expect(
+        inferRichColorFromUrl(
+          "https://cdn.example.com/axor-apex-marvel-spider-man-edition-full-face-helmet-with-spoiler-black-white-_8__1.jpg",
+          "Black/White"
+        )
+      ).toBe("Black/White");
     });
   });
 
@@ -242,6 +271,30 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       const restockButtons = screen.getAllByRole("button", { name: /restocking soon/i });
       expect(restockButtons.length).toBeGreaterThan(0);
       expect((restockButtons[0] as HTMLButtonElement).disabled).toBe(true);
+    });
+    it("blocks Add to Cart and triggers error toast when color is unselected on a multi-color product", () => {
+      const onAddToCart = vi.fn().mockReturnValue(true);
+
+      render(
+        <StickyFooterBar
+          productName="Axor Apex Hunter Helmet"
+          priceFormatted="₹4,999"
+          colors={[
+            { name: "Black", background: "#111111" },
+            { name: "White", background: "#FFFFFF" },
+          ]}
+          sizes={["M"]}
+          selectedColor=""
+          selectedSize="M"
+          onAddToCart={onAddToCart}
+        />
+      );
+
+      const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
+      fireEvent.click(addButtons[0]);
+
+      expect(onAddToCart).not.toHaveBeenCalled();
+      expect(mockToastError).toHaveBeenCalledWith("Please select a color to add to cart");
     });
   });
 });

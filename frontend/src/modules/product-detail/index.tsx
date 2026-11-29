@@ -16,7 +16,7 @@ import { resolveProductBreadcrumbs } from "@/core/utils/navCategories";
 import { ProductDetailProps } from "./types/product-detail.types";
 import { ProductGallery } from "./components/ProductGallery";
 import { normalizeColorKey } from "./components/ProductDetailPageModule";
-import { detectImageColor, getPreferredInStockColor, isUtilityOrInfographicImage } from "@/core/utils/mediaUrlHelper";
+import { detectImageColor, getPreferredInStockColor, getProductThumbnailUrl, isUtilityOrInfographicImage } from "@/core/utils/mediaUrlHelper";
 import { ProductInfo } from "./components/ProductInfo";
 import { StickyFooterBar } from "./components/StickyFooterBar";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -140,6 +140,11 @@ const resolveProductImageForSelection = (product: any, color?: string, variant?:
     variantImageUrl = product.images[0]?.url;
   }
 
+  // Fallback for edge cases where parent has no images / product.images is missing or empty
+  if (!variantImageUrl) {
+    variantImageUrl = getProductThumbnailUrl(product, color || undefined);
+  }
+
   return variantImageUrl;
 };
 
@@ -171,9 +176,9 @@ export const resolveProductInitialColor = (product: any, colorQuery?: string | n
     }
   }
 
-  if (product.colors?.length > 0) {
-    // 1. First priority: Use in-stock color resolved by getPreferredInStockColor
-    const inStockColorName = getPreferredInStockColor(product, sizeQuery || undefined);
+  // If a size filter was specifically applied (?size=M), find a color that has that size in stock
+  if (sizeQuery && sizeQuery.trim() && product.colors?.length > 0) {
+    const inStockColorName = getPreferredInStockColor(product, sizeQuery.trim());
     if (inStockColorName) {
       const normStock = normalizeColorKey(inStockColorName);
       const match = product.colors.find((c: any) => {
@@ -182,41 +187,15 @@ export const resolveProductInitialColor = (product: any, colorQuery?: string | n
       });
       if (match) return match.name;
     }
-
-    // 2. Next: If product has variants, find first color that is actually in stock
-    if (Array.isArray(product.rawVariants) && product.rawVariants.length > 0) {
-      for (const c of product.colors) {
-        const normC = normalizeColorKey(c.name);
-        const inStockVariant = product.rawVariants.find((v: any) => {
-          const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-          const col = extractColorFromAttrs(attrs) || v.color || v.colour;
-          return (
-            (normalizeColorKey(col) === normC || isStandardAttrVal(col)) &&
-            (Number(v.stock) > 0 || product.allowBackorders)
-          );
-        });
-        if (inStockVariant) return c.name;
-      }
-    }
-
-    // 3. Fallback: Genuine photo detection
-    if (product.images?.length > 0) {
-      const knownNames = product.colors.map((c: any) => c.name);
-      const genuineImg = product.images.find((img: any) => !isUtilityOrInfographicImage(img)) || product.images[0];
-      const detected = genuineImg?.detectedColor || detectImageColor(genuineImg, knownNames);
-      if (detected) {
-        const normDet = normalizeColorKey(detected);
-        const match = product.colors.find((c: any) => {
-          const normC = normalizeColorKey(c.name);
-          return normC === normDet || normC.includes(normDet) || normDet.includes(normC);
-        });
-        if (match) return match.name;
-      }
-    }
-
-    // 4. Default to first color
-    if (product.colors[0]) return product.colors[0].name;
   }
+
+  // Auto-select ONLY when the product strictly has 1 color option
+  if (product.colors?.length === 1) {
+    return product.colors[0]?.name || "";
+  }
+
+  // Multi-color products: Do NOT auto-select a color on initial load.
+  // Display the parent/hero thumbnail and gallery without forced variant selection.
   return "";
 };
 

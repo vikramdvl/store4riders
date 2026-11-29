@@ -115,7 +115,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           priority={priority}
           loading={priority ? "eager" : "lazy"}
           fetchPriority={priority ? "high" : "auto"}
-          sizes="(max-width: 640px) 50vw, (max-width: 1024px) 50vw, 25vw"
+          sizes="(max-width: 640px) 50vw, (max-width: 1280px) 50vw, 25vw"
           className="object-cover group-active:scale-95 transition-opacity duration-200"
           onError={handleImageError}
           unoptimized={true}
@@ -195,7 +195,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             priority={priority}
             loading={priority ? "eager" : "lazy"}
             fetchPriority={priority ? "high" : "auto"}
-            sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+            sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
             className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300 ease-out will-change-transform"
             onError={handleImageError}
             unoptimized={true}

@@ -2,12 +2,9 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
-import Link from "next/link";
 import { toast } from "sonner";
-import { Copy, Check, ChevronRight, Download, Smartphone } from "lucide-react";
-import { TopBanner } from "@/modules/homepage/components/TopBanner";
-import { Navbar } from "@/modules/homepage/components/Navbar";
-import { Footer } from "@/modules/homepage/components/Footer";
+import { Copy, Check, Download, Smartphone } from "lucide-react";
+import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
 
 export const GooglePayPhonePeModule: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -35,221 +32,206 @@ export const GooglePayPhonePeModule: React.FC = () => {
   };
 
   return (
-    <div className="w-full min-h-screen flex flex-col font-sans bg-[#fbfbfb] text-neutral-900">
-      {/* Header */}
-      <header className="w-full">
-        <TopBanner />
-        <div className="w-full bg-[#161616] relative z-40 border-b border-[#2a2a2a] shadow-2xs sticky top-0">
-          <Navbar logoText="Store4Riders" theme="dark-solid" />
-        </div>
-      </header>
+    <PolicyPageLayout
+      title="Store4Riders Gpay/PhonePay"
+      subtitle="Official GooglePay or PhonePe numbers, verified UPI ID, and direct Axis Bank transfer details for Store4Riders (Motohive Media Pvt. Ltd.)."
+      badge="Verified Payment Details"
+      badgeIcon={<Smartphone size={14} className="text-brand shrink-0" />}
+      lastUpdated="October 2026"
+      currentSlug="/googlepay-phonepay"
+      summaryAlert={{
+        type: "success",
+        title: "Official Motohive Media Account",
+        text: (
+          <span>
+            Please verify the beneficiary name displays <strong>Motohive Media Pvt. Ltd.</strong> when transferring via UPI or Net Banking. Once completed, share your payment reference ID or screenshot with our support desk on WhatsApp to expedite order dispatch.
+          </span>
+        ),
+      }}
+    >
+      <section className="space-y-6">
+        <h2>1. UPI &amp; Mobile Payments (Google Pay / PhonePe)</h2>
+        <p>
+          You can transfer payment directly using Google Pay, PhonePe, Paytm, or any BHIM-UPI compatible banking application using the verified credentials below:
+        </p>
 
-      {/* Main Content Area */}
-      <main className="flex-1 w-full py-6 sm:py-8 px-4 sm:px-6">
-        <div className="max-w-2xl mx-auto space-y-4">
-          
-          {/* Breadcrumb Header Bar */}
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-1.5 text-xs text-neutral-500 overflow-x-auto whitespace-nowrap scrollbar-none py-1"
-          >
-            <Link href="/" className="hover:text-neutral-900 transition-colors font-medium">
-              Home
-            </Link>
-            <ChevronRight size={13} className="text-neutral-400 shrink-0" />
-            <span className="text-neutral-900 font-semibold truncate">
-              Gpay / Phone Pay
+        {/* GooglePay or PhonePay number */}
+        <div className="flex items-center justify-between gap-3 p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="space-y-0.5 min-w-0">
+            <span className="text-[11px] font-bold text-slate-500 block uppercase tracking-wider">
+              GooglePay or PhonePay Number
             </span>
-          </nav>
+            <strong className="text-base sm:text-lg font-bold font-mono text-slate-900 block truncate">
+              {paymentData.phone}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyToClipboard(paymentData.phone, "phone", "Mobile number")}
+            title="Copy Mobile Number"
+            aria-label="Copy Mobile Number"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-colors cursor-pointer shrink-0 shadow-2xs"
+          >
+            {copiedKey === "phone" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+            <span>{copiedKey === "phone" ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
 
-          {/* Clean Main Content Card (Standard compact scale, not zoomed) */}
-          <div className="bg-white rounded-xl border border-neutral-200 p-5 sm:p-7 shadow-xs space-y-6">
-            
-            {/* Page Title */}
-            <div className="border-b border-neutral-100 pb-3">
-              <h1 className="text-xl sm:text-2xl font-bold text-neutral-900 tracking-tight">
-                Gpay/Phone Pay
-              </h1>
-            </div>
+        {/* UPI ID */}
+        <div className="flex items-center justify-between gap-3 p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200">
+          <div className="space-y-0.5 min-w-0">
+            <span className="text-[11px] font-bold text-slate-500 block uppercase tracking-wider">
+              Official UPI ID / VPA
+            </span>
+            <strong className="text-sm sm:text-base font-bold font-mono text-slate-900 block truncate">
+              {paymentData.vpa}
+            </strong>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => copyToClipboard(paymentData.vpa, "vpa", "UPI ID")}
+              title="Copy UPI ID"
+              aria-label="Copy UPI ID"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition-colors cursor-pointer shadow-2xs"
+            >
+              {copiedKey === "vpa" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+              <span>{copiedKey === "vpa" ? "Copied" : "Copy"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                window.location.href = paymentData.upiUri;
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 hover:bg-slate-800 text-white transition-colors cursor-pointer shadow-2xs"
+            >
+              <Smartphone size={13} />
+              <span>Pay in App</span>
+            </button>
+          </div>
+        </div>
 
-            {/* UPI & PhonePe Section */}
-            <div className="space-y-4">
-              
-              {/* GooglePay or PhonePay number */}
-              <div className="flex items-center justify-between gap-3 p-3 sm:p-3.5 rounded-lg bg-neutral-50 border border-neutral-200">
-                <div className="space-y-0.5 min-w-0">
-                  <span className="text-[11px] font-semibold text-neutral-500 block uppercase tracking-wider">
-                    GooglePay or PhonePay number
-                  </span>
-                  <strong className="text-base sm:text-lg font-bold font-mono text-neutral-900 block truncate">
-                    {paymentData.phone}
-                  </strong>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => copyToClipboard(paymentData.phone, "phone", "Mobile number")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 transition-colors cursor-pointer shrink-0"
-                >
-                  {copiedKey === "phone" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                  <span>{copiedKey === "phone" ? "Copied" : "Copy"}</span>
-                </button>
-              </div>
+        {/* Brand Logos */}
+        <div className="flex items-center gap-4 sm:gap-6 pt-1">
+          <div className="relative h-7 sm:h-8 w-24 sm:w-28">
+            <Image
+              src="/images/payment/GPay.webp"
+              alt="Google Pay"
+              fill
+              sizes="112px"
+              className="object-contain object-left"
+              priority
+              unoptimized
+            />
+          </div>
+          <div className="h-6 w-px bg-slate-200" />
+          <div className="relative h-8 sm:h-10 w-32 sm:w-40">
+            <Image
+              src="/images/payment/Phonepe.webp"
+              alt="PhonePe"
+              fill
+              sizes="160px"
+              className="object-contain object-left"
+              priority
+              unoptimized
+            />
+          </div>
+        </div>
 
-              {/* UPI ID */}
-              <div className="flex items-center justify-between gap-3 p-3 sm:p-3.5 rounded-lg bg-neutral-50 border border-neutral-200">
-                <div className="space-y-0.5 min-w-0">
-                  <span className="text-[11px] font-semibold text-neutral-500 block uppercase tracking-wider">
-                    UPI ID
-                  </span>
-                  <strong className="text-sm sm:text-base font-bold font-mono text-neutral-900 block truncate">
-                    {paymentData.vpa}
-                  </strong>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(paymentData.vpa, "vpa", "UPI ID")}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-white hover:bg-neutral-100 text-neutral-700 border border-neutral-300 transition-colors cursor-pointer"
-                  >
-                    {copiedKey === "vpa" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    <span>{copiedKey === "vpa" ? "Copied" : "Copy"}</span>
-                  </button>
-                  <a
-                    href={paymentData.upiUri}
-                    className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-medium bg-neutral-900 hover:bg-neutral-800 text-white transition-colors"
-                  >
-                    <Smartphone size={13} />
-                    <span>Pay in App</span>
-                  </a>
-                </div>
-              </div>
+        {/* Official Standee QR Image */}
+        <div className="pt-2 flex flex-col items-center justify-center space-y-3">
+          <div className="relative w-[280px] sm:w-[320px] aspect-[1135/1600] rounded-xl overflow-hidden border border-slate-200 shadow-xs bg-white">
+            <Image
+              src="/images/payment/Store4Riders-UPI-details.webp"
+              alt="Store4Riders UPI QR Code"
+              fill
+              sizes="(max-width: 640px) 280px, 320px"
+              className="object-contain"
+              priority
+              unoptimized
+            />
+          </div>
+          <a
+            href="/images/payment/Store4Riders-UPI-details.webp"
+            download="Store4Riders-UPI-details.webp"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs text-slate-600 hover:text-brand font-semibold inline-flex items-center gap-1.5 transition-colors"
+          >
+            <Download size={14} />
+            <span>Download Standee QR Code</span>
+          </a>
+        </div>
+      </section>
 
-              {/* Brand Logos */}
-              <div className="flex items-center gap-4 sm:gap-6 pt-1">
-                <div className="relative h-7 sm:h-8 w-24 sm:w-28">
-                  <Image
-                    src="/images/payment/GPay.webp"
-                    alt="Google Pay"
-                    fill
-                    sizes="112px"
-                    className="object-contain object-left"
-                    priority
-                    unoptimized
-                  />
-                </div>
-                <div className="h-6 w-px bg-neutral-200" />
-                <div className="relative h-8 sm:h-10 w-32 sm:w-40">
-                  <Image
-                    src="/images/payment/Phonepe.webp"
-                    alt="PhonePe"
-                    fill
-                    sizes="160px"
-                    className="object-contain object-left"
-                    priority
-                    unoptimized
-                  />
-                </div>
-              </div>
+      <section className="space-y-4 pt-4">
+        <h2>2. Direct Axis Bank Account Details (NEFT / RTGS / IMPS)</h2>
+        <p>
+          For direct bank transfers, please use the following official corporate current account credentials:
+        </p>
 
-              {/* Official Standee QR Image (Centered with crisp high-res rendering) */}
-              <div className="pt-2 flex flex-col items-center justify-center space-y-2.5">
-                <div className="relative w-[280px] sm:w-[320px] aspect-[1135/1600] rounded-lg overflow-hidden border border-neutral-200 shadow-xs bg-white">
-                  <Image
-                    src="/images/payment/Store4Riders-UPI-details.webp"
-                    alt="Store4Riders UPI QR Code"
-                    fill
-                    sizes="(max-width: 640px) 280px, 320px"
-                    className="object-contain"
-                    priority
-                    unoptimized
-                  />
-                </div>
-                <a
-                  href="/images/payment/Store4Riders-UPI-details.webp"
-                  download="Store4Riders-UPI-details.webp"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-xs text-neutral-600 hover:text-neutral-900 inline-flex items-center gap-1.5 underline underline-offset-2 transition-colors"
-                >
-                  <Download size={13} />
-                  <span>Download QR Code Image</span>
-                </a>
-              </div>
-
-            </div>
-
-            {/* Divider */}
-            <hr className="border-neutral-200" />
-
-            {/* Bank Details Section */}
-            <div className="space-y-3">
-              <h2 className="text-sm sm:text-base font-bold text-neutral-900">
-                Our Bank details are as follows:
-              </h2>
-
-              <div className="divide-y divide-neutral-100 border border-neutral-200 rounded-lg overflow-hidden text-xs sm:text-sm">
-                
-                <div className="flex items-center justify-between p-3 bg-neutral-50 sm:bg-white gap-2">
-                  <span className="font-semibold text-neutral-600 min-w-[120px]">Account Name</span>
-                  <span className="font-bold text-neutral-900 text-right">{paymentData.accountName}</span>
-                </div>
-
-                <div className="flex items-center justify-between p-3 bg-white gap-2">
-                  <span className="font-semibold text-neutral-600 min-w-[120px]">Type</span>
-                  <span className="text-neutral-900 text-right">{paymentData.accountType}</span>
-                </div>
-
-                <div className="flex items-center justify-between p-3 bg-neutral-50 sm:bg-white gap-2">
-                  <span className="font-semibold text-neutral-600 min-w-[120px]">Account Number</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-neutral-900">
-                      {paymentData.accountNumber}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(paymentData.accountNumber, "accNum", "Account number")}
-                      className="p-1 rounded text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
-                      title="Copy Account Number"
-                      aria-label="Copy Account Number"
-                    >
-                      {copiedKey === "accNum" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between p-3 bg-white gap-2">
-                  <span className="font-semibold text-neutral-600 min-w-[120px]">Bank</span>
-                  <span className="text-neutral-900 text-right">{paymentData.bank}</span>
-                </div>
-
-                <div className="flex items-center justify-between p-3 bg-neutral-50 sm:bg-white gap-2">
-                  <span className="font-semibold text-neutral-600 min-w-[120px]">IFSC</span>
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono font-bold text-neutral-900">
-                      {paymentData.ifsc}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => copyToClipboard(paymentData.ifsc, "ifsc", "IFSC code")}
-                      className="p-1 rounded text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
-                      title="Copy IFSC"
-                      aria-label="Copy IFSC"
-                    >
-                      {copiedKey === "ifsc" ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    </button>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-
+        <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden text-xs sm:text-sm bg-white">
+          <div className="flex items-center justify-between p-3.5 bg-slate-50/60 sm:bg-white gap-2">
+            <span className="font-semibold text-slate-600 min-w-[120px]">Account Name</span>
+            <span className="font-bold text-slate-900 text-right">{paymentData.accountName}</span>
           </div>
 
-        </div>
-      </main>
+          <div className="flex items-center justify-between p-3.5 bg-white gap-2">
+            <span className="font-semibold text-slate-600 min-w-[120px]">Account Type</span>
+            <span className="text-slate-900 text-right">{paymentData.accountType}</span>
+          </div>
 
-      {/* Footer */}
-      <Footer />
-    </div>
+          <div className="flex items-center justify-between p-3.5 bg-slate-50/60 sm:bg-white gap-2">
+            <span className="font-semibold text-slate-600 min-w-[120px]">Account Number</span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-bold text-slate-900">
+                {paymentData.accountNumber}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(paymentData.accountNumber, "accNum", "Account number")}
+                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                title="Copy Account Number"
+                aria-label="Copy Account Number"
+              >
+                {copiedKey === "accNum" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between p-3.5 bg-white gap-2">
+            <span className="font-semibold text-slate-600 min-w-[120px]">Bank Name &amp; Branch</span>
+            <span className="text-slate-900 text-right">{paymentData.bank}</span>
+          </div>
+
+          <div className="flex items-center justify-between p-3.5 bg-slate-50/60 sm:bg-white gap-2">
+            <span className="font-semibold text-slate-600 min-w-[120px]">IFSC Code</span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-bold text-slate-900">
+                {paymentData.ifsc}
+              </span>
+              <button
+                type="button"
+                onClick={() => copyToClipboard(paymentData.ifsc, "ifsc", "IFSC code")}
+                className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+                title="Copy IFSC"
+                aria-label="Copy IFSC"
+              >
+                {copiedKey === "ifsc" ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="space-y-3 pt-4">
+        <h2>3. Important Payment Notes</h2>
+        <ul>
+          <li>Always quote your <strong>Order ID</strong> in the UPI or IMPS transfer remarks.</li>
+          <li>For manual offline payments, please share a screenshot of the successful transaction along with your Order ID via WhatsApp to our support team at <strong>+91 - 7263007788</strong>.</li>
+          <li>Never transfer funds to any personal accounts; Store4Riders only receives payments under <strong>Motohive Media Pvt. Ltd.</strong></li>
+        </ul>
+      </section>
+    </PolicyPageLayout>
   );
 };

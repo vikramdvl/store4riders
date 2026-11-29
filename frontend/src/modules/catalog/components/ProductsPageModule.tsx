@@ -279,16 +279,7 @@ export const ProductsPageModule = ({
           : 0,
       isFeatured: Boolean(p.isFeatured),
       showFeaturedBadge: Boolean(p.isFeatured && ((p as any).showFeaturedBadge || p.attributes?.show_featured_badge === "true" || p.attributes?.showFeaturedBadge === "true")),
-      productUrl: (() => {
-        const targetColor = activeColorParam 
-          ? activeColorParam.split(',')[0].trim() 
-          : getPreferredInStockColor(p, singleFilterSize);
-        const urlParams = new URLSearchParams();
-        if (targetColor) urlParams.set("color", targetColor);
-        if (singleFilterSize) urlParams.set("size", singleFilterSize);
-        const queryStr = urlParams.toString();
-        return `/${p.slug}${queryStr ? `?${queryStr}` : ""}`;
-      })(),
+      productUrl: `/${p.slug}`,
       rawSlug: p.slug,
       selectedFilterSize: singleFilterSize,
       rawProduct: p,

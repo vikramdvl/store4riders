@@ -82,12 +82,10 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
 
   const buildProductHref = (colorOverride?: string) => {
     const base = `/${product.slug || product.id || product._id}`;
-    const qs = new URLSearchParams();
-    const targetColor = colorOverride || preferredColor;
-    if (targetColor) qs.set("color", targetColor);
-    if (singleFilterSize) qs.set("size", singleFilterSize);
-    const queryStr = qs.toString();
-    return `${base}${queryStr ? `?${queryStr}` : ""}`;
+    if (colorOverride) {
+      return `${base}?color=${encodeURIComponent(colorOverride)}`;
+    }
+    return base;
   };
 
   const handleBuyNow = (e: React.MouseEvent) => {
@@ -220,7 +218,7 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
             priority={priority}
             loading={priority ? "eager" : "lazy"}
             fetchPriority={priority ? "high" : "auto"}
-            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+            sizes="(max-width: 640px) 100vw, (max-width: 1280px) 50vw, 33vw"
             placeholder="blur"
             blurDataURL="data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAwIiBoZWlnaHQ9IjMwMCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48cmVjdCB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIiBmaWxsPSIjZjFmNWY5Ii8+PC9zdmc+"
             className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"

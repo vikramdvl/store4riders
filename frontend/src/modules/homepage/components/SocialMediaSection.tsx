@@ -448,7 +448,7 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                         fill
                         loading="lazy"
                         className={`object-cover ${topPositionClass} group-hover:scale-105 transition-transform duration-500`}
-                        sizes="(max-width: 1024px) 100vw, 55vw"
+                        sizes="(max-width: 1280px) 100vw, 55vw"
                       />
                       
                       {/* Bottom Layout: Glassmorphic Text Capsule (Text Only) + Soft Muted Orange CTA */}
@@ -498,7 +498,7 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                         fill
                         loading="lazy"
                         className={`object-cover ${bottomPositionClass} group-hover:scale-105 transition-transform duration-500`}
-                        sizes="(max-width: 1024px) 100vw, 55vw"
+                        sizes="(max-width: 1280px) 100vw, 55vw"
                       />
                 
                       {/* Bottom Layout: Glassmorphic Text Capsule (Text Only) + Soft Muted Orange CTA */}

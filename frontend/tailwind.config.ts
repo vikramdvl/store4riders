@@ -7,6 +7,13 @@ const config: Config = {
     "./app/**/*.{js,ts,jsx,tsx,mdx}",
   ],
   theme: {
+    screens: {
+      sm: "640px",
+      md: "768px",
+      lg: "1280px", // Tablet landscape (1024px-1279px) operates in mobile mode; desktop starts at 1280px
+      xl: "1440px",
+      "2xl": "1536px",
+    },
     extend: {
       colors: {
         brand: {

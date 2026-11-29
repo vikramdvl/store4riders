@@ -113,7 +113,7 @@ export const CategoryShowcaseSection: React.FC<CategoryShowcaseSectionProps> = (
                     alt={card.title}
                     fill
                     className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
-                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 25vw"
+                    sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
                   />
                 ) : (
                   <div

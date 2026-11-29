@@ -358,9 +358,8 @@ const mapToKitProduct = (p: IBackendProduct): KitProduct => {
   if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) effectivePrice = p.specialPrice;
   const price = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
     ? p.specialPrice : effectivePrice;
-  const preferredColor = getPreferredInStockColor(p);
   const imageUrl = getProductThumbnailUrl(p);
-  const productUrl = preferredColor ? `/${p.slug}?color=${encodeURIComponent(preferredColor)}` : `/${p.slug}`;
+  const productUrl = `/${p.slug}`;
 
   return {
     id: p._id,
@@ -374,6 +373,21 @@ const mapToKitProduct = (p: IBackendProduct): KitProduct => {
 
 export const inferRichColorFromUrl = (url: string, fallback: string): string => {
   if (!url) return fallback;
+  if (!fallback) return fallback;
+
+  const cleanFallback = fallback.trim().toLowerCase();
+  // NEVER override existing multi-tone or finish-specific color names
+  // (e.g. "Blue/Grey", "Black/Flu. Yellow", "Matt Black White", "Gloss Black")
+  if (
+    cleanFallback.includes("/") ||
+    cleanFallback.includes("matt") ||
+    cleanFallback.includes("matte") ||
+    cleanFallback.includes("gloss") ||
+    cleanFallback.split(/\s+/).length > 1
+  ) {
+    return fallback;
+  }
+
   const parts = url.toLowerCase().split(/[-_/+.\s]/);
   const colors: string[] = [];
   let finish = "";
@@ -382,8 +396,8 @@ export const inferRichColorFromUrl = (url: string, fallback: string): string => 
   for (const p of parts) {
     if (knownKeys.includes(p) && !colors.includes(p.charAt(0).toUpperCase() + p.slice(1))) {
       colors.push(p.charAt(0).toUpperCase() + p.slice(1));
-    } else if (p === 'gloss' || p === 'matte') {
-      finish = p.charAt(0).toUpperCase() + p.slice(1);
+    } else if (p === 'gloss' || p === 'matte' || p === 'matt') {
+      finish = p === 'gloss' ? 'Gloss' : 'Matt';
     }
   }
   
@@ -522,9 +536,17 @@ const mapProductToPDP = (
 
       if (colorKey && v.imageUrl) {
         const originalColor = String(v.attributes[colorKey]).trim();
-        const richColor = inferRichColorFromUrl(v.imageUrl, originalColor);
-        if (richColor !== originalColor) {
-          v.attributes[colorKey] = richColor; // Upgrade variant attribute
+        // Accurate database attribute is the Single Source of Truth.
+        // Only infer from image URL if original name is a generic placeholder or internal code.
+        const isJunkOrCode =
+          !originalColor ||
+          ["standard", "default", "none", "n/a", "na", "-", "--"].includes(originalColor.toLowerCase()) ||
+          /^[A-Z0-9_-]{2,8}$/i.test(originalColor);
+        if (isJunkOrCode) {
+          const richColor = inferRichColorFromUrl(v.imageUrl, originalColor);
+          if (richColor && richColor !== originalColor) {
+            v.attributes[colorKey] = richColor;
+          }
         }
       }
     });
@@ -993,9 +1015,8 @@ export const ProductDetailPageModule = ({ slug: propSlug, initialProduct }: Prod
       const hasDiscount = special && special > 0 && base > 0 && special < base;
       const finalPrice = (hasDiscount ? special : base) || 0;
 
-      const preferredColor = getPreferredInStockColor(product);
-      const imageUrl = getProductThumbnailUrl(product, preferredColor || undefined);
-      const productUrl = preferredColor ? `/${product.slug}?color=${encodeURIComponent(preferredColor)}` : `/${product.slug}`;
+      const imageUrl = getProductThumbnailUrl(product);
+      const productUrl = `/${product.slug}`;
 
       const recentRating =
         product.avgRating &&

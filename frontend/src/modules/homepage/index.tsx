@@ -80,9 +80,8 @@ export const HomepageModule: React.FC<{
         const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
           ? p.specialPrice : effectivePrice;
 
-        const preferredColor = getPreferredInStockColor(p);
         const imageUrl = getProductThumbnailUrl(p);
-        const ctaUrl = preferredColor ? `/${p.slug || p._id}?color=${encodeURIComponent(preferredColor)}` : `/${p.slug || p._id}`;
+        const ctaUrl = `/${p.slug || p._id}`;
 
         return {
           id: p._id || `feat-${idx}`,
@@ -297,9 +296,8 @@ export const HomepageModule: React.FC<{
           ? p.specialPrice : effectivePrice;
         const catParts = (p.magentoCategories || "").split(",")[0].split("/");
         const catName = catParts.filter((c: string) => !c.toLowerCase().includes("root")).pop()?.trim() || "TOURING GEAR";
-        const preferredColor = getPreferredInStockColor(p);
         const imageUrl = getProductThumbnailUrl(p);
-        const productUrl = preferredColor ? `/${p.slug || p._id}?color=${encodeURIComponent(preferredColor)}` : `/${p.slug || p._id}`;
+        const productUrl = `/${p.slug || p._id}`;
 
         return {
           id: p._id || p.id || `tour-${idx}`,
@@ -517,9 +515,8 @@ export const HomepageModule: React.FC<{
       const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
         ? p.specialPrice : effectivePrice;
 
-      const preferredColor = getPreferredInStockColor(p);
       const imageUrl = getProductThumbnailUrl(p);
-      const productUrl = preferredColor ? `/${p.slug || p._id}?color=${encodeURIComponent(preferredColor)}` : `/${p.slug || p._id}`;
+      const productUrl = `/${p.slug || p._id}`;
 
       return {
         id: p._id || p.id || `fav-${idx}`,
