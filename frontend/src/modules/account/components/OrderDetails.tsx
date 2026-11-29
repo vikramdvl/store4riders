@@ -1554,7 +1554,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
             <div className="grid grid-cols-2 gap-2 text-[11px] font-semibold">
               <Link
-                href="/contact-store4riders"
+                href="/contact-store4riders?from=orders"
                 className="min-h-[40px] px-3 py-2 rounded-lg border border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-700 flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Headphones className="w-3.5 h-3.5 text-slate-500 shrink-0" />

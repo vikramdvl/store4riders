@@ -227,7 +227,7 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
         .filter(Boolean)
     : ["riding gear", "motorcycle", "store4riders", product.name];
   const imageUrl = product.images?.[0]?.url;
-  const canonicalPath = `/${candidateSlug}`;
+  const canonicalPath = `/${candidateSlug.toLowerCase().trim()}`;
 
   return {
     title: {
@@ -261,7 +261,7 @@ function buildCategoryMetadata(categoryNode: any, slugArray: string[]): Metadata
   const description =
     categoryNode.metaDescription ||
     `Explore the best collection of ${categoryNode.name} at Store4Riders. Certified gear, best prices & express delivery across India.`;
-  const canonicalPath = `/${slugArray.join("/")}`;
+  const canonicalPath = `/${slugArray.map((s) => s.toLowerCase().trim()).join("/")}`;
 
   return {
     title: {
@@ -293,7 +293,7 @@ function buildCategoryMetadata(categoryNode: any, slugArray: string[]): Metadata
 function buildPolicyMetadata(policyPage: any, candidateSlug: string): Metadata {
   const title = policyPage.title ? `${policyPage.title} | Store4Riders` : "Store Policy | Store4Riders";
   const description = policyPage.subtitle || "Official Store4Riders policy information.";
-  const canonicalPath = `/${candidateSlug}`;
+  const canonicalPath = `/${candidateSlug.toLowerCase().trim()}`;
 
   return {
     title: {
@@ -361,7 +361,7 @@ async function renderProductPage(
     }
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
   const productSchema = buildProductSchema(product, siteUrl);
 
   const breadcrumbLinks = resolveProductBreadcrumbs(product);
@@ -589,7 +589,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   }
 
   const collectionProducts: any[] = initialProductsData?.items || [];
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
 
   // Schema: CollectionPage with ItemList
   const categoryName =

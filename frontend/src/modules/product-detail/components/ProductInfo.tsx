@@ -26,6 +26,10 @@ interface ProductInfoProps {
   disabledSizes?: string[];
   sizeChart?: string;
   isFreeShipping?: boolean;
+  sku?: string;
+  availableStock?: number | null;
+  stockStatus?: number;
+  allowBackorders?: boolean;
   onColorChange?: (color: string) => void;
   onSizeChange?: (size: string) => void;
 }
@@ -57,6 +61,10 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
   disabledSizes = [],
   sizeChart,
   isFreeShipping = false,
+  sku,
+  availableStock = null,
+  stockStatus = 1,
+  allowBackorders = false,
   onColorChange,
   onSizeChange,
 }) => {
@@ -219,6 +227,31 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
             </svg>
           </button>
         </div>
+
+        {/* Live SKU & Stock Availability Indicator (updates immediately on variant change) */}
+        {(sku || availableStock !== null || stockStatus === 0) && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold mt-0.5">
+            {sku && (
+              <span className="text-neutral-500 font-mono">
+                SKU: <span className="text-neutral-700 font-semibold">{sku}</span>
+              </span>
+            )}
+            {sku && <span className="text-neutral-300">•</span>}
+            {!allowBackorders && (availableStock === 0 || stockStatus === 0) ? (
+              <span className="text-red-600 font-bold uppercase tracking-wide">
+                Out of Stock
+              </span>
+            ) : !allowBackorders && availableStock !== null && availableStock > 0 && availableStock <= 5 ? (
+              <span className="text-amber-700 font-bold">
+                Only {availableStock} left in stock
+              </span>
+            ) : (
+              <span className="text-emerald-700 font-bold">
+                In Stock
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Trust Badges - Modern Tactile Clay Cards (MOBILE ONLY) */}
         <div className={`grid md:hidden ${isFreeShipping ? 'grid-cols-3 gap-2 sm:gap-3.5' : 'grid-cols-2 gap-2 sm:gap-3.5'} w-full my-2.5`}>

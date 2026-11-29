@@ -17,6 +17,7 @@ interface StickyFooterBarProps {
   productName: string;
   productImage?: string;
   priceFormatted: string;
+  unitPrice?: number;
   originalPriceFormatted?: string;
   discountBadge?: string;
   colors: ColorOption[];
@@ -31,7 +32,9 @@ interface StickyFooterBarProps {
   googleRating?: number;
   googleReviewCount?: string | number;
   sizeChart?: string;
-  onAddToCart: (color: string, size: string) => boolean | void;
+  onAddToCart: (color: string, size: string, qty?: number) => boolean | void;
+  onBuyNow?: (color: string, size: string, qty?: number) => boolean | void;
+  maxStock?: number | null;
   stockStatus?: number;
   allowBackorders?: boolean;
 }
@@ -40,6 +43,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   productName,
   productImage,
   priceFormatted,
+  unitPrice,
   originalPriceFormatted,
   discountBadge,
   colors,
@@ -55,6 +59,8 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   googleReviewCount: propGoogleReviewCount,
   sizeChart,
   onAddToCart,
+  onBuyNow,
+  maxStock,
   stockStatus = 1,
   allowBackorders = false,
 }) => {
@@ -69,6 +75,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const [sizeError, setSizeError] = useState(false);
   const [colorError, setColorError] = useState(false);
   const [modalImgError, setModalImgError] = useState(false);
+  const [quantity, setQuantity] = useState<number>(1);
   
   const cartItems = useCartStore((state) => state.items);
   const cartCount = cartItems.reduce((acc, item) => acc + (item.quantity || 1), 0);
@@ -126,6 +133,18 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
     }
   }, [disabledSizes, onSizeChange, isSizePromptModal]);
 
+  const handleDecreaseQuantity = React.useCallback(() => {
+    setQuantity((q) => Math.max(1, q - 1));
+  }, []);
+
+  const handleIncreaseQuantity = React.useCallback(() => {
+    if (typeof maxStock === "number" && quantity >= maxStock) {
+      toast.error(`Only ${maxStock} unit${maxStock === 1 ? "" : "s"} available in stock`);
+      return;
+    }
+    setQuantity((q) => q + 1);
+  }, [maxStock, quantity]);
+
   const handleAddToCartClick = React.useCallback(() => {
     if (hasColors && colors.length > 1 && !activeColor) {
       setColorError(true);
@@ -140,14 +159,33 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
       setOpenDropdown("size");
       return;
     }
-    const result = onAddToCart(activeColor, activeSize);
+    const result = onAddToCart(activeColor, activeSize, quantity);
     if (result === false) return;
     setColorError(false);
     setSizeError(false);
     setIsSizePromptModal(false);
     setOpenDropdown(null);
     setHasAdded(true);
-  }, [hasColors, colors, activeColor, hasSizes, activeSize, sizeLabel, onAddToCart]);
+  }, [hasColors, colors, activeColor, hasSizes, activeSize, sizeLabel, onAddToCart, quantity]);
+
+  // Live dynamic price calculation based on quantity
+  const numericUnitPrice = React.useMemo(() => {
+    if (typeof unitPrice === "number" && unitPrice > 0) return unitPrice;
+    const parsed = Number(priceFormatted.replace(/[^0-9.]/g, ""));
+    return !isNaN(parsed) && parsed > 0 ? parsed : 0;
+  }, [unitPrice, priceFormatted]);
+
+  const displayedPriceFormatted = React.useMemo(() => {
+    if (numericUnitPrice > 0 && quantity > 1) {
+      return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+      }).format(numericUnitPrice * quantity);
+    }
+    return priceFormatted;
+  }, [numericUnitPrice, quantity, priceFormatted]);
 
   const isAllSizesOutOfStock = hasSizes && sizes.length > 0 && disabledSizes.length >= sizes.length;
 
@@ -242,17 +280,52 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                {productName}
              </span>
              <div className="flex flex-col items-end shrink-0">
-               <span className="text-sm font-black text-neutral-900">{priceFormatted}</span>
+               <span className="text-sm font-black text-neutral-900">{displayedPriceFormatted}</span>
+               {quantity > 1 && numericUnitPrice > 0 && (
+                 <span className="text-[10px] font-bold text-neutral-500 leading-none mt-0.5">
+                   ({priceFormatted} × {quantity})
+                 </span>
+               )}
                <span className="text-[8px] font-bold text-neutral-400 uppercase tracking-tight leading-none mt-0.5">MRP inclusive of all taxes</span>
              </div>
           </div>
 
-          {/* Size Chart Row (Mobile) - Measuring tape icon & Size chart text strictly in single line */}
-          {sizeChart && (
-            <div className="flex items-center justify-between w-full -my-0.5">
+          {/* Row 2: Quantity & Size Chart (Mobile) */}
+          <div className="flex items-center justify-between w-full -my-0.5 min-h-[26px]">
+            {/* Compact Mobile Quantity Pill */}
+            {!(isOutOfStock || priceFormatted === "Contact for Price") ? (
+              <div className="inline-flex items-center gap-1.5 bg-neutral-100 rounded-md px-2 py-0.5 border border-neutral-200 shadow-2xs">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider text-neutral-500">Qty:</span>
+                <button
+                  type="button"
+                  onClick={handleDecreaseQuantity}
+                  disabled={quantity <= 1}
+                  className="w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 disabled:opacity-30 disabled:cursor-not-allowed font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95"
+                  aria-label="Decrease quantity"
+                >
+                  -
+                </button>
+                <span className="w-5 text-center text-xs font-black text-neutral-900 select-none">
+                  {quantity}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleIncreaseQuantity}
+                  disabled={typeof maxStock === "number" && quantity >= maxStock}
+                  className="w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 disabled:opacity-30 disabled:cursor-not-allowed font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95"
+                  aria-label="Increase quantity"
+                >
+                  +
+                </button>
+              </div>
+            ) : (
               <span className="text-[9.5px] font-bold uppercase tracking-wider text-neutral-400">
                 {hasSizes ? sizeLabel : "Product Sizing"}
               </span>
+            )}
+
+            {/* Size Chart Link (Mobile) */}
+            {sizeChart && (
               <button 
                 type="button"
                 onClick={() => setShowSizeChart(true)}
@@ -267,14 +340,14 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 </svg>
                 <span className="text-[11px] font-extrabold uppercase tracking-wider whitespace-nowrap">Size Chart</span>
               </button>
-            </div>
-          )}
+            )}
+          </div>
 
-          {/* Bottom Row: Size/Color Dropdowns & Add to Cart */}
-          <div className="flex items-center justify-between w-full gap-2 relative">
+          {/* Bottom Row: Size/Color Dropdowns & Action Buttons */}
+          <div className="flex items-center justify-between w-full gap-1.5 sm:gap-2 relative">
             {/* Triggers in bottom bar */}
             {(hasSizes || hasColors) && (
-              <div className="flex flex-1 items-center gap-2 h-[40px] sm:h-[44px]">
+              <div className="flex flex-1 items-center gap-1.5 sm:gap-2 h-[40px] sm:h-[44px]">
                 {/* SIZE BUTTON */}
                 {hasSizes && (
                   <button 
@@ -283,7 +356,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                       setIsSizePromptModal(false);
                       setOpenDropdown(openDropdown === "size" ? null : "size");
                     }}
-                    className={`border rounded-md px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
+                    className={`border rounded-md px-1.5 sm:px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
                       sizeError && !activeSize
                         ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
                         : openDropdown === "size"
@@ -313,7 +386,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                       setIsSizePromptModal(false);
                       setOpenDropdown(openDropdown === "color" ? null : "color");
                     }}
-                    className={`border rounded-md px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
+                    className={`border rounded-md px-1.5 sm:px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
                       colorError && !activeColor
                         ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
                         : openDropdown === "color"
@@ -342,8 +415,8 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
               </div>
             )}
 
-            {/* ACTION BUTTON */}
-            <div className={`${(hasSizes || hasColors) ? "w-[38%] shrink-0" : "w-full flex-1"} h-[40px] sm:h-[44px]`}>
+            {/* ACTION BUTTONS (MOBILE) - ADD TO CART ONLY */}
+            <div className={`${(hasSizes || hasColors) ? "flex-[1.2] shrink-0" : "w-full flex-1"} flex items-center h-[40px] sm:h-[44px]`}>
               {hasAdded ? (
                 <button 
                   type="button"
@@ -359,13 +432,14 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                   type="button"
                   onClick={handleAddToCartClick}
                   disabled={isOutOfStock || priceFormatted === "Contact for Price"}
-                  className={`w-full h-full flex items-center justify-center gap-1 rounded-md font-black uppercase tracking-tighter sm:tracking-wider text-[11px] sm:text-xs shadow-sm active:scale-95 duration-100 transition-all select-none ${
+                  className={`w-full h-full flex items-center justify-center gap-1.5 rounded-md font-black uppercase tracking-tight sm:tracking-wider text-[11px] sm:text-xs shadow-xs active:scale-95 duration-100 transition-all select-none px-2 ${
                     (isOutOfStock || priceFormatted === "Contact for Price")
                       ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed border border-neutral-300' 
-                      : 'bg-[#d9480f] hover:bg-[#b83b0a] text-white'
+                      : 'bg-[#d9480f] hover:bg-[#b83b0a] text-white shadow-sm'
                   }`}
                 >
-                  {priceFormatted === "Contact for Price" ? "PRICE UNAVAILABLE" : isOutOfStock ? "RESTOCKING SOON" : "ADD TO CART"}
+                  {!(isOutOfStock || priceFormatted === "Contact for Price") && <ShoppingCartIcon className="w-3.5 h-3.5 shrink-0" />}
+                  <span>{priceFormatted === "Contact for Price" ? "UNAVAILABLE" : isOutOfStock ? "RESTOCKING" : "ADD TO CART"}</span>
                 </button>
               )}
             </div>
@@ -380,9 +454,16 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
             <span className="font-heading text-xs md:text-sm font-medium text-neutral-900 truncate leading-tight">
               {productName}
             </span>
-            <span className="text-[#111111] font-extrabold text-base md:text-xl leading-tight mt-0.5">
-              {priceFormatted}
-            </span>
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="text-[#111111] font-extrabold text-base md:text-xl leading-tight">
+                {displayedPriceFormatted}
+              </span>
+              {quantity > 1 && numericUnitPrice > 0 && (
+                <span className="text-xs text-neutral-500 font-semibold">
+                  ({priceFormatted} × {quantity})
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Right: Selectors & CTA */}
@@ -491,8 +572,35 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
               </div>
             )}
 
-            {/* Desktop CTA */}
-            <div className="flex items-center gap-2 ml-4 shrink-0">
+            {/* Desktop CTA & Quantity */}
+            <div className="flex items-center gap-2.5 ml-4 shrink-0">
+              {/* Desktop Quantity Stepper */}
+              {!(isOutOfStock || priceFormatted === "Contact for Price") && !hasAdded && (
+                <div className="flex items-center border border-neutral-300 rounded-lg bg-neutral-50 h-[42px] overflow-hidden shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={handleDecreaseQuantity}
+                    disabled={quantity <= 1}
+                    aria-label="Decrease quantity"
+                    className="w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm font-black"
+                  >
+                    -
+                  </button>
+                  <span className="w-8 text-center text-xs font-black text-neutral-900 select-none">
+                    {quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleIncreaseQuantity}
+                    disabled={typeof maxStock === "number" && quantity >= maxStock}
+                    aria-label="Increase quantity"
+                    className="w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm font-black"
+                  >
+                    +
+                  </button>
+                </div>
+              )}
+
               {hasAdded ? (
                 <button 
                   type="button"
@@ -513,8 +621,8 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                   className={`${
                     (isOutOfStock || priceFormatted === "Contact for Price")
                       ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed border border-neutral-300' 
-                      : 'bg-[#d9480f] hover:bg-[#b83b0a] text-white'
-                  } px-8 py-3 rounded-lg font-extrabold uppercase tracking-wider text-sm flex items-center gap-2 shadow-sm transition-all whitespace-nowrap active:scale-[0.99]`}
+                      : 'bg-[#d9480f] hover:bg-[#b83b0a] text-white shadow-sm'
+                  } px-8 py-3 rounded-lg font-extrabold uppercase tracking-wider text-sm flex items-center gap-2 transition-all whitespace-nowrap active:scale-[0.99]`}
                 >
                   {!(isOutOfStock || priceFormatted === "Contact for Price") && <ShoppingCartIcon className="w-4 h-4" />}
                   <span>{priceFormatted === "Contact for Price" ? "PRICE UNAVAILABLE" : isOutOfStock ? "RESTOCKING SOON" : "ADD TO CART"}</span>
@@ -571,8 +679,13 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 </p>
                 <div className="flex items-center gap-2 mt-1 flex-wrap">
                   <span className="text-sm sm:text-base font-black text-neutral-900 tracking-tight">
-                    {priceFormatted}
+                    {displayedPriceFormatted}
                   </span>
+                  {quantity > 1 && numericUnitPrice > 0 && (
+                    <span className="text-xs text-neutral-500 font-medium">
+                      ({priceFormatted} × {quantity})
+                    </span>
+                  )}
                   {originalPriceFormatted && discountBadge && (
                     <>
                       <span className="text-xs text-neutral-400 line-through font-semibold">
@@ -718,28 +831,69 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
               )}
             </div>
 
-            {/* Footer CTA inside Validation Popup */}
-            {openDropdown === "size" && isSizePromptModal && (
-              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/70">
-                <button
-                  type="button"
-                  onClick={handleAddToCartClick}
-                  disabled={isOutOfStock || priceFormatted === "Contact for Price"}
-                  className={`w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-[0.15em] flex items-center justify-center gap-2 shadow-lg transition-all active:scale-[0.98] cursor-pointer ${
-                    isOutOfStock || priceFormatted === "Contact for Price"
-                      ? "bg-neutral-200 text-neutral-500 cursor-not-allowed shadow-none"
-                      : !activeSize
-                      ? "bg-neutral-900 hover:bg-neutral-800 text-white"
-                      : "bg-[#d9480f] hover:bg-[#b83b0a] text-white shadow-orange-500/25"
-                  }`}
-                >
-                  <ShoppingBagIcon className="w-4 h-4" />
-                  <span>
-                    {!activeSize
-                      ? `CHOOSE ${sizeLabel} TO ADD`
-                      : `ADD TO CART • ${priceFormatted}`}
-                  </span>
-                </button>
+            {/* Footer CTAs inside Modal / Bottom Sheet */}
+            {openDropdown && (
+              <div className="p-4 sm:p-5 border-t border-neutral-100 bg-neutral-50/70 space-y-3">
+                {/* Modal Quantity Stepper */}
+                {!(isOutOfStock || priceFormatted === "Contact for Price") && (
+                  <div className="flex items-center justify-between">
+                    <div className="flex flex-col">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-600">Quantity</span>
+                      {typeof maxStock === "number" && (
+                        <span className="text-[10px] text-neutral-400 font-medium">
+                          {maxStock > 0 ? `${maxStock} available in stock` : "Out of stock"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center border border-neutral-200 rounded-lg overflow-hidden bg-white shadow-2xs">
+                      <button
+                        type="button"
+                        onClick={handleDecreaseQuantity}
+                        disabled={quantity <= 1}
+                        className="w-9 h-8 flex items-center justify-center text-neutral-700 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed font-black text-sm active:scale-95"
+                        aria-label="Decrease quantity"
+                      >
+                        -
+                      </button>
+                      <span className="w-9 text-center font-black text-xs text-neutral-900 select-none">
+                        {quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleIncreaseQuantity}
+                        disabled={typeof maxStock === "number" && quantity >= maxStock}
+                        className="w-9 h-8 flex items-center justify-center text-neutral-700 hover:bg-neutral-100 disabled:opacity-30 disabled:cursor-not-allowed font-black text-sm active:scale-95"
+                        aria-label="Increase quantity"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAddToCartClick}
+                    disabled={isOutOfStock || priceFormatted === "Contact for Price"}
+                    className={`w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition-all active:scale-[0.98] cursor-pointer ${
+                      isOutOfStock || priceFormatted === "Contact for Price"
+                        ? "bg-neutral-200 text-neutral-500 cursor-not-allowed shadow-none"
+                        : "bg-[#d9480f] hover:bg-[#b83b0a] text-white"
+                    }`}
+                  >
+                    <ShoppingBagIcon className="w-4 h-4 shrink-0" />
+                    <span>
+                      {priceFormatted === "Contact for Price"
+                        ? "UNAVAILABLE"
+                        : isOutOfStock
+                        ? "RESTOCKING SOON"
+                        : quantity > 1
+                        ? `ADD TO CART • ${displayedPriceFormatted}`
+                        : "ADD TO CART"}
+                    </span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

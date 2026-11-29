@@ -248,23 +248,51 @@ export const ProductsPageModule = ({
       effectivePrice = p.specialPrice;
     }
 
-    const displayPrice = (p.specialPrice && p.specialPrice > 0 && effectivePrice > 0 && p.specialPrice < effectivePrice)
-      ? p.specialPrice : effectivePrice;
+    let effectiveSpecialPrice = (p.specialPrice && p.specialPrice > 0) ? p.specialPrice : undefined;
+    if (!effectiveSpecialPrice && Array.isArray(p.variants) && p.variants.length > 0) {
+      const variantSpecials = p.variants
+        .map((v: any) => (typeof v === "object" ? Number(v.specialPrice) || 0 : 0))
+        .filter((pr: number) => pr > 0);
+      if (variantSpecials.length > 0) {
+        effectiveSpecialPrice = Math.min(...variantSpecials);
+      }
+    }
 
-    const priceFormatted = displayPrice > 0
-      ? new Intl.NumberFormat('en-IN', {
-          style: 'currency',
-          currency: 'INR',
-          minimumFractionDigits: 0,
-          maximumFractionDigits: 0
-        }).format(displayPrice)
-      : "Select Options";
+    const hasSaleDiscount = Boolean(
+      effectiveSpecialPrice && effectivePrice > 0 && effectiveSpecialPrice < effectivePrice
+    );
+    const displayPrice = hasSaleDiscount ? effectiveSpecialPrice! : effectivePrice;
+
+    const formatInrWhole = (amt: number) =>
+      new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0,
+      }).format(amt);
+
+    const priceFormatted = displayPrice > 0 ? formatInrWhole(displayPrice) : "Select Options";
+    const originalPriceFormatted = hasSaleDiscount ? formatInrWhole(effectivePrice) : undefined;
+    const discountPct = hasSaleDiscount
+      ? Math.round(((effectivePrice - displayPrice) / effectivePrice) * 100)
+      : 0;
+    const discountBadge = discountPct > 0 ? `${discountPct}%` : undefined;
+
+    const hasVariants = Array.isArray(p.variants) && p.variants.length > 0;
+    const isSoldOut = !p.allowBackorders && (
+      hasVariants
+        ? !p.variants!.some((v: any) => (Number(v.stock) || 0) > 0)
+        : p.stockStatus === 0 || (typeof (p as any).qty === "number" && (p as any).qty <= 0)
+    );
 
     return {
       id: p._id,
       name: p.name,
       category: cleanCat,
       priceFormatted,
+      originalPriceFormatted,
+      discountBadge,
+      isSoldOut,
       imageUrl: (() => {
         const explicitColor = activeColorParam 
           ? activeColorParam.split(",")[0]?.trim() 

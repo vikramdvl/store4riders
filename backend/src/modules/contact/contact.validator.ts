@@ -16,11 +16,20 @@ export class ContactValidator {
       throw new AppError("Invalid JSON", 400);
     }
 
-    const result = createContactIssueSchema.safeParse(body);
+    const cleanedBody = {
+      ...body,
+      name: typeof body.name === "string" ? body.name.trim() : body.name,
+      email: typeof body.email === "string" ? body.email.trim().toLowerCase() : body.email,
+      phone: typeof body.phone === "string" ? body.phone.trim() : body.phone,
+      orderNumber: typeof body.orderNumber === "string" ? body.orderNumber.trim() : body.orderNumber,
+      subject: typeof body.subject === "string" ? body.subject.trim() : body.subject,
+      message: typeof body.message === "string" ? body.message.trim() : body.message,
+    };
+
+    const result = createContactIssueSchema.safeParse(cleanedBody);
     if (!result.success) {
-      throw new ValidationError(
-        result.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join(", ")
-      );
+      const errorMsg = result.error.errors.map((e) => e.message).join(", ");
+      throw new ValidationError(errorMsg);
     }
 
     let userId: string | undefined = undefined;

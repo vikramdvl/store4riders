@@ -59,6 +59,13 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
+    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
+    }
+
     if (opts.recipientPhone) {
       const cleanPhone = opts.recipientPhone.replace(/\D/g, "").slice(-10);
       if (cleanPhone.length === 10) {
@@ -202,7 +209,7 @@ export class ShipmentService {
       author: "admin",
       timestamp: new Date(),
     });
-    if (order.status === "confirmed" || order.status === "processing" || order.status === "pending_payment") {
+    if (order.status === "confirmed" || order.status === "processing") {
       order.status = result.awb ? "packed" : "processing";
     }
     await order.save();
@@ -238,6 +245,13 @@ export class ShipmentService {
     const order = await OrderModel.findById(orderId);
     if (!order) {
       throw new NotFoundError("Order");
+    }
+
+    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
     }
 
     if (recipientPhone) {
@@ -383,6 +397,13 @@ export class ShipmentService {
     const order = await OrderModel.findById(orderId);
     if (!order) {
       throw new NotFoundError("Order");
+    }
+
+    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
     }
 
     if (!awb || !courierName) {
@@ -626,6 +647,13 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
+    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
+    }
+
     if (provider === "manual") {
       if (!courierName?.trim() || !awb?.trim()) {
         throw new ValidationError("Reverse courier name and AWB number are required for manual entry");
@@ -782,6 +810,13 @@ export class ShipmentService {
     const order = await OrderModel.findById(orderId);
     if (!order) {
       throw new NotFoundError("Order");
+    }
+
+    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
     }
 
     const effectiveCodAmount = isCodFee && codFeeAmount > 0 ? Number(codFeeAmount) : 0;

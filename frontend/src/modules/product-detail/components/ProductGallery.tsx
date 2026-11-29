@@ -259,6 +259,28 @@ export const ProductGallery: React.FC<{
   }, [isVideoActive]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const touchStartXRef = useRef<number | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (isVideoActive) return;
+    touchStartXRef.current = e.touches[0].clientX;
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (isVideoActive || touchStartXRef.current === null) return;
+    const touchEndX = e.changedTouches[0].clientX;
+    const diff = touchStartXRef.current - touchEndX;
+    if (Math.abs(diff) > 40 && displayedImages.length > 1) {
+      if (diff > 0) {
+        const nextIdx = (activeIndex + 1) % displayedImages.length;
+        handleSelect(nextIdx);
+      } else {
+        const prevIdx = (activeIndex - 1 + displayedImages.length) % displayedImages.length;
+        handleSelect(prevIdx);
+      }
+    }
+    touchStartXRef.current = null;
+  };
 
   const scroll = (direction: "left" | "right") => {
     if (scrollRef.current) {
@@ -283,6 +305,8 @@ export const ProductGallery: React.FC<{
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onMouseMove={handleMouseMove}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
       >
         {isVideoActive && videoEmbed ? (
           /* Active Video Player View ÔÇö Plays inline in the same div, zero modal popup */

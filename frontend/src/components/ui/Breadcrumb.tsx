@@ -36,6 +36,10 @@ const KNOWN_LABELS: Record<string, string> = {
   privacy: "Privacy Policy",
   returns: "Exchange & Replacements",
   shipping: "Shipping Info",
+  "contact-store4riders": "Help & Support",
+  contact: "Help & Support",
+  "contact-us": "Help & Support",
+  support: "Help & Support",
 };
 
 /**
@@ -95,7 +99,7 @@ export const Breadcrumb: React.FC<BreadcrumbProps> = ({
     if (!enableSchemaJsonLd || breadcrumbItems.length <= 1) return null;
 
     // Use deterministic canonical origin to strictly prevent SSR/Client React hydration mismatch
-    const origin = process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+    const origin = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
 
     const itemListElement = breadcrumbItems.map((item, index) => ({
       "@type": "ListItem",

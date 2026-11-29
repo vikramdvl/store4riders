@@ -46,7 +46,7 @@ export function cleanText(input?: string): string {
 /**
  * Builds Schema.org WebSite JSON-LD with Sitelinks Searchbox action.
  */
-export function buildWebSiteSchema(siteUrl: string = "https://store4riders.com") {
+export function buildWebSiteSchema(siteUrl: string = "https://www.store4riders.com") {
   const normalizedUrl = siteUrl.replace(/\/+$/, "");
   return {
     "@context": "https://schema.org",
@@ -86,7 +86,7 @@ export function buildOrganizationSchema(params?: {
     reviewCount: number;
   };
 }) {
-  const siteUrl = (params?.siteUrl || "https://store4riders.com").replace(/\/+$/, "");
+  const siteUrl = (params?.siteUrl || "https://www.store4riders.com").replace(/\/+$/, "");
   const legalName = params?.legalName || "Store4Riders";
   const email = params?.email || "contact@store4riders.com";
   const returnDays = params?.returnWindowDays ?? 7;
@@ -172,7 +172,7 @@ export function buildOrganizationSchema(params?: {
  */
 export function buildBreadcrumbSchema(
   items: SchemaBreadcrumbItem[],
-  siteUrl: string = "https://store4riders.com"
+  siteUrl: string = "https://www.store4riders.com"
 ) {
   const normalizedSiteUrl = siteUrl.replace(/\/+$/, "");
   return {
@@ -199,7 +199,7 @@ export function buildBreadcrumbSchema(
  */
 export function buildProductSchema(
   product: any,
-  siteUrl: string = "https://store4riders.com",
+  siteUrl: string = "https://www.store4riders.com",
   categoryName?: string,
   shippingOpts?: SchemaShippingOption
 ) {
@@ -342,7 +342,7 @@ export function buildCollectionSchema(params: {
   siteUrl?: string;
   products?: any[];
 }) {
-  const siteUrl = (params.siteUrl || "https://store4riders.com").replace(/\/+$/, "");
+  const siteUrl = (params.siteUrl || "https://www.store4riders.com").replace(/\/+$/, "");
   const collection: Record<string, any> = {
     "@context": "https://schema.org",
     "@type": "CollectionPage",

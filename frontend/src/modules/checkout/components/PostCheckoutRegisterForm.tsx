@@ -44,6 +44,7 @@ export function PostCheckoutRegisterForm({
   const [isExistingAccount, setIsExistingAccount] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
   const [resetSent, setResetSent] = useState(false);
+  const [resetCooldownSeconds, setResetCooldownSeconds] = useState(0);
 
   const [step, setStep] = useState<"details" | "otp">("details");
   const [otp, setOtp] = useState("");
@@ -72,14 +73,23 @@ export function PostCheckoutRegisterForm({
     return () => clearInterval(timer);
   }, [cooldownSeconds]);
 
+  useEffect(() => {
+    if (resetCooldownSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setResetCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resetCooldownSeconds]);
+
   const handleForgotPassword = (e: React.MouseEvent) => {
     e.preventDefault();
-    if (!email) return;
+    if (!email || forgotMutation.isPending || resetCooldownSeconds > 0) return;
     forgotMutation.mutate(
       { email },
       {
         onSuccess: () => {
           setResetSent(true);
+          setResetCooldownSeconds(60);
           toast.success(`Password reset link sent to ${email}`);
         },
         onError: (err: any) => {
@@ -353,10 +363,14 @@ export function PostCheckoutRegisterForm({
               <button
                 type="button"
                 onClick={handleForgotPassword}
-                disabled={forgotMutation.isPending}
-                className="font-bold text-brand hover:underline cursor-pointer disabled:opacity-50"
+                disabled={forgotMutation.isPending || resetCooldownSeconds > 0}
+                className="font-bold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {forgotMutation.isPending ? "Sending..." : "Resend Link"}
+                {forgotMutation.isPending
+                  ? "Sending..."
+                  : resetCooldownSeconds > 0
+                  ? `Resend in ${resetCooldownSeconds}s`
+                  : "Resend Link"}
               </button>
             </div>
           </div>
@@ -390,10 +404,14 @@ export function PostCheckoutRegisterForm({
               <button
                 type="button"
                 onClick={handleForgotPassword}
-                disabled={forgotMutation.isPending}
-                className="text-[10px] font-semibold text-brand hover:underline cursor-pointer disabled:opacity-50"
+                disabled={forgotMutation.isPending || resetCooldownSeconds > 0}
+                className="text-[10px] font-semibold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {forgotMutation.isPending ? "Sending link..." : "Forgot password?"}
+                {forgotMutation.isPending
+                  ? "Sending link..."
+                  : resetCooldownSeconds > 0
+                  ? `Link sent (${resetCooldownSeconds}s)`
+                  : "Forgot password?"}
               </button>
             )}
           </div>

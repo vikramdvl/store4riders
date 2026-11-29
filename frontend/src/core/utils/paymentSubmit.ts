@@ -231,3 +231,59 @@ export function submitGatewayPaymentForm(
 
   return false;
 }
+
+export interface ConfirmedOrderItem {
+  id: string;
+  name: string;
+  price: number;
+  quantity: number;
+  image?: string;
+  selectedColor?: string;
+  selectedSize?: string;
+}
+
+export interface ConfirmedOrderAddress {
+  name: string;
+  street: string;
+  city: string;
+  state: string;
+  pincode: string;
+  phone: string;
+  country?: string;
+}
+
+export interface ConfirmedOrderPricing {
+  subtotal: number;
+  shippingCost: number;
+  discount: number;
+  total: number;
+}
+
+export interface ConfirmedOrderSnapshot {
+  orderNumber: string;
+  items: ConfirmedOrderItem[];
+  shippingAddress: ConfirmedOrderAddress;
+  pricing: ConfirmedOrderPricing;
+  paymentMethod: string;
+  createdAt: number;
+}
+
+const CONFIRMED_ORDER_SNAPSHOT_KEY = "s4r_confirmed_order_snapshot";
+
+export function saveConfirmedOrderSnapshot(snapshot: ConfirmedOrderSnapshot): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(CONFIRMED_ORDER_SNAPSHOT_KEY, JSON.stringify(snapshot));
+  } catch {}
+}
+
+export function loadConfirmedOrderSnapshot(): ConfirmedOrderSnapshot | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(CONFIRMED_ORDER_SNAPSHOT_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}

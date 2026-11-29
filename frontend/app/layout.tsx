@@ -4,7 +4,6 @@ import Script from "next/script";
 import "./globals.css";
 import { Providers } from "@/lib/providers";
 import { NavigationProgress } from "@/components/NavigationProgress";
-import { BlinkitFloatingCart } from "@/components/ui/BlinkitFloatingCart";
 import { CartDrawer } from "@/components/ui/CartDrawer";
 import { FloatingWhatsApp } from "@/components/ui/FloatingWhatsApp";
 import { buildWebSiteSchema, buildOrganizationSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
@@ -28,7 +27,7 @@ const inter = Inter({
   variable: "--font-inter",
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
 const gtmId = process.env.NEXT_PUBLIC_GTM_ID;
 const fbPixelId = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
 const gaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
@@ -218,7 +217,6 @@ fbq('track', 'PageView');`,
           <div className="flex-1 w-full">
             {children}
           </div>
-          <BlinkitFloatingCart />
           <CartDrawer />
           <FloatingWhatsApp />
         </Providers>

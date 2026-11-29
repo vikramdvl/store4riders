@@ -236,6 +236,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
     return resolveProductInitialSize(product, initialColor, sizeQuery);
   });
   const addItem = useCartStore((state) => state.addItem);
+  const cartItems = useCartStore((state) => state.items);
   const recentViews = useRecentViewsStore((state) => state.items);
   const setCurrentProductName = useUIStore((state) => state.setCurrentProductName);
 
@@ -352,7 +353,96 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
   const adminFreeThreshold = publicSettings?.freeShippingThreshold != null ? Number(publicSettings.freeShippingThreshold) : 0;
   const isFreeShipping = Boolean(product.isFreeShipping) || (adminFreeThreshold > 0 && activePrice >= adminFreeThreshold);
 
-  const handleAddToCart = (color: string, size: string): boolean => {
+  const findMatchingVariant = (color: string, size: string) => {
+    return (
+      product.rawVariants?.find((v) => {
+        const attrs = v.attributes || {};
+        const colorMatch =
+          !color ||
+          Object.entries(attrs).some(([k, val]) => {
+            const kl = k.toLowerCase();
+            const valStr = String(val).trim().toLowerCase();
+            return (
+              (kl === "color" || kl === "colour" || kl.includes("color") || kl.includes("colour")) &&
+              (normalizeColorKey(valStr) === normalizeColorKey(color) || isStandardAttrVal(valStr))
+            );
+          });
+        const sizeMatch =
+          !size ||
+          Object.entries(attrs).some(([k, val]) => {
+            const kl = k.toLowerCase();
+            const isColor = kl === "color" || kl === "colour" || kl.includes("color") || kl.includes("colour");
+            const valStr = String(val).trim().toLowerCase();
+            return !isColor && (valStr === size.trim().toLowerCase() || isStandardAttrVal(valStr));
+          });
+        return colorMatch && sizeMatch;
+      }) || activeVariant
+    );
+  };
+
+  const resolveVariantMaxStock = (variant: any): number | null => {
+    if (product.allowBackorders) return null;
+    if (variant) return Math.max(0, Number(variant.stock) || 0);
+    if (product.stockStatus === 0) return 0;
+    if (typeof product.qty === "number") return Math.max(0, product.qty);
+    return null;
+  };
+
+  const isSelectionComplete =
+    (!product.colors?.length || Boolean(selectedColor)) &&
+    (!product.sizes?.length || Boolean(selectedSize));
+
+  const hasVariants = Boolean(product.rawVariants && product.rawVariants.length > 0);
+  const displaySku = isSelectionComplete && activeVariant?.sku?.trim() ? activeVariant.sku.trim() : product.sku;
+
+  const availableStock = React.useMemo<number | null>(() => {
+    if (product.allowBackorders) return null;
+    if (hasVariants) {
+      if (isSelectionComplete && activeVariant) {
+        return Math.max(0, Number(activeVariant.stock) || 0);
+      }
+      const matchingPool = (product.rawVariants || []).filter((v) => {
+        const attrs = v.attributes || {};
+        const colStr = extractColorFromAttrs(attrs);
+        const szStr = extractSizeFromAttrs(attrs);
+        const colOk = !selectedColor || isStandardAttrVal(colStr) || normalizeColorKey(colStr) === normalizeColorKey(selectedColor);
+        const szOk = !selectedSize || isStandardAttrVal(szStr) || szStr.toLowerCase() === selectedSize.trim().toLowerCase();
+        return colOk && szOk;
+      });
+      if (matchingPool.length === 0) return 0;
+      return Math.max(...matchingPool.map((v) => Math.max(0, Number(v.stock) || 0)));
+    }
+    if (product.stockStatus === 0) return 0;
+    if (typeof product.qty === "number") return Math.max(0, product.qty);
+    return null;
+  }, [product.allowBackorders, product.rawVariants, product.stockStatus, product.qty, hasVariants, isSelectionComplete, activeVariant, selectedColor, selectedSize]);
+
+  const getCartQuantityForSelection = (color: string, size: string, variantSku?: string): number => {
+    const normColor = color.trim().toLowerCase();
+    const normSize = size.trim().toLowerCase();
+    const normVar = (variantSku || (color || size ? `${color.trim()}-${size.trim()}` : product.id)).trim().toLowerCase();
+    return cartItems.reduce((sum, item) => {
+      const iProdId = String(item.productId || item.product?.id || item.product?._id || "").trim();
+      if (iProdId !== String(product.id)) return sum;
+      if (normColor || normSize) {
+        const iColor = (item.product?.selectedColor || "").trim().toLowerCase();
+        const iSize = (item.product?.selectedSize || "").trim().toLowerCase();
+        if (iColor || iSize) {
+          return iColor === normColor && iSize === normSize ? sum + (item.quantity || 1) : sum;
+        }
+      }
+      const iVar = String(item.variantId || "").trim().toLowerCase();
+      return iVar === normVar ? sum + (item.quantity || 1) : sum;
+    }, 0);
+  };
+
+  const existingInCartQty = isSelectionComplete
+    ? getCartQuantityForSelection(selectedColor, selectedSize, activeVariant?.sku)
+    : 0;
+  const maxAddableStock =
+    availableStock === null ? null : Math.max(0, availableStock - existingInCartQty);
+
+  const handleAddToCart = (color: string, size: string, requestedQty = 1): boolean => {
     if (product.colors && product.colors.length > 0 && !color) {
       toast.error("Please select a color to continue");
       return false;
@@ -362,25 +452,30 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
       return false;
     }
 
+    const safeQty = Math.max(1, Math.floor(Number(requestedQty) || 1));
     const hasColor = Boolean(product.colors && product.colors.length > 0 && color);
     const hasSize = Boolean(product.sizes && product.sizes.length > 0 && size);
 
-    const matchingVariant = product.rawVariants?.find(v => {
-      const attrs = v.attributes || {};
-      const colorMatch = !color || Object.entries(attrs).some(([k, val]) => {
-        const kl = k.toLowerCase();
-        const valStr = String(val).trim().toLowerCase();
-        return (kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour')) &&
-          (normalizeColorKey(valStr) === normalizeColorKey(color) || isStandardAttrVal(valStr));
-      });
-      const sizeMatch = !size || Object.entries(attrs).some(([k, val]) => {
-        const kl = k.toLowerCase();
-        const isColor = kl === 'color' || kl === 'colour' || kl.includes('color') || kl.includes('colour');
-        const valStr = String(val).trim().toLowerCase();
-        return !isColor && (valStr === size.trim().toLowerCase() || isStandardAttrVal(valStr));
-      });
-      return colorMatch && sizeMatch;
-    }) || activeVariant;
+    const matchingVariant = findMatchingVariant(color, size);
+    const variantMaxStock = resolveVariantMaxStock(matchingVariant);
+    const resolvedVariantId = matchingVariant?.sku?.trim() || (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : product.id);
+    const alreadyInCart = getCartQuantityForSelection(color, size, resolvedVariantId);
+
+    if (variantMaxStock !== null) {
+      if (variantMaxStock <= 0) {
+        toast.error("Selected option is currently out of stock");
+        return false;
+      }
+      if (alreadyInCart + safeQty > variantMaxStock) {
+        const remaining = Math.max(0, variantMaxStock - alreadyInCart);
+        toast.error(
+          remaining === 0
+            ? `Maximum available stock (${variantMaxStock}) already in your cart`
+            : `Only ${remaining} more unit${remaining === 1 ? "" : "s"} available in stock`
+        );
+        return false;
+      }
+    }
 
     const variantImageUrl = resolveProductImageForSelection(product, color, matchingVariant);
 
@@ -391,12 +486,10 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         ]
       : product.images;
 
-    const resolvedVariantId = matchingVariant?.sku?.trim() || (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : product.id);
-
     addItem({
       id: crypto.randomUUID(),
       productId: product.id,
-      quantity: 1,
+      quantity: safeQty,
       variantId: resolvedVariantId,
       image: variantImageUrl,
       product: {
@@ -410,12 +503,13 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         slug: product.slug,
         selectedColor: hasColor ? color.trim() : undefined,
         selectedSize: hasSize ? size.trim() : undefined,
+        maxStock: variantMaxStock ?? undefined,
         isFreeShipping: isFreeShipping,
         shippingFee: (product as any).shippingFee || Number(product.attributes?.ship_cost || (product.attributes instanceof Map ? product.attributes.get("ship_cost") : 0)) || undefined,
         weight: product.weight,
       } as any,
     });
-    toast.success(`Added ${product.name} to cart!`);
+    toast.success(`Added ${safeQty > 1 ? `${safeQty} × ` : ""}${product.name} to cart!`);
     return true;
   };
 
@@ -480,6 +574,10 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               disabledSizes={disabledSizes}
               sizeChart={product.sizeChart}
               isFreeShipping={isFreeShipping}
+              sku={displaySku}
+              availableStock={availableStock}
+              stockStatus={product.stockStatus}
+              allowBackorders={product.allowBackorders}
               onColorChange={setSelectedColor}
               onSizeChange={setSelectedSize}
             />
@@ -556,7 +654,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
       </main>
 
       {/* 4. Global Footer with extra bottom padding for sticky bar */}
-      <div className="bg-neutral-950 pb-44 md:pb-32">
+      <div className="bg-neutral-950 pb-56 md:pb-32">
         <Footer />
       </div>
 
@@ -565,6 +663,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         productName={product.name}
         productImage={activeProductImage}
         priceFormatted={activePriceFormatted}
+        unitPrice={activePrice}
         originalPriceFormatted={activeOriginalPriceFormatted}
         discountBadge={activeDiscountBadge}
         colors={product.colors}
@@ -578,6 +677,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         onColorChange={setSelectedColor}
         onSizeChange={setSelectedSize}
         onAddToCart={handleAddToCart}
+        maxStock={maxAddableStock}
         stockStatus={product.stockStatus}
         allowBackorders={product.allowBackorders}
         googleRating={publicSettings?.googleRating}

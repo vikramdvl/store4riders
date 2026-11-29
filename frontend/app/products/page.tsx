@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import ProductsLoading from "./loading";
-import { buildCollectionSchema, buildBreadcrumbSchema } from "@/core/utils/seo-schema";
+import { buildCollectionSchema, buildBreadcrumbSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
 
 export const revalidate = 300;
 
@@ -108,6 +108,10 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
             title: catNode.metaTitle || `${catNode.name} - Motorcycle Gear | Store4Riders`,
             description: catNode.metaDescription || `Explore the best collection of ${catNode.name} at Store4Riders.`,
             keywords: catNode.metaKeywords ? catNode.metaKeywords.split(',') : [],
+            alternates: {
+              canonical: `/${category.toLowerCase()}`,
+            },
+            robots: getRobotsMetadata(),
           };
         }
       }
@@ -118,6 +122,10 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
     return {
       title: `${formatted} - Motorcycle Gear | Store4Riders`,
       description: `Explore the best collection of ${formatted} at Store4Riders. High quality, certified motorcycle safety gear with fast shipping across India.`,
+      alternates: {
+        canonical: `/${category.toLowerCase()}`,
+      },
+      robots: getRobotsMetadata(),
     };
   }
 
@@ -126,6 +134,10 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
     return {
       title: `${formatted} Riding Gear & Accessories | Store4Riders`,
       description: `Shop authentic ${formatted} helmets, jackets, boots and riding gear at Store4Riders. Official warranty and guaranteed best prices.`,
+      alternates: {
+        canonical: `/brands/${brand.toLowerCase()}`,
+      },
+      robots: getRobotsMetadata(),
     };
   }
 
@@ -133,12 +145,17 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
     return {
       title: `Search results for "${search}" | Store4Riders`,
       description: `Explore search results for "${search}" across our motorcycle helmets, jackets, pants, boots and riding gear catalog.`,
+      robots: getRobotsMetadata(false),
     };
   }
 
   return {
     title: "All Products - Motorcycle Riding Gear | Store4Riders",
     description: "Browse our extensive catalog of certified motorcycle riding helmets, jackets, boots, gloves and luggage.",
+    alternates: {
+      canonical: "/products",
+    },
+    robots: getRobotsMetadata(),
   };
 }
 
@@ -150,7 +167,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const initialProductsData = !hasExtraProductsFilters(resolved)
     ? await getProductsPageInitialData(category)
     : undefined;
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
 
   let title = "Motorcycle Riding Gear & Accessories";
   let description = "Browse our extensive catalog of certified motorcycle riding helmets, jackets, boots, gloves and luggage at Store4Riders.";

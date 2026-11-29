@@ -206,7 +206,7 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       expect(dialogAddBtn).toBeTruthy();
       fireEvent.click(dialogAddBtn!);
 
-      expect(onAddToCart).toHaveBeenCalledWith("Black", "M");
+      expect(onAddToCart).toHaveBeenCalledWith("Black", "M", 1);
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
@@ -228,7 +228,7 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
       fireEvent.click(addButtons[0]);
 
-      expect(onAddToCart).toHaveBeenCalledWith("Black", "M");
+      expect(onAddToCart).toHaveBeenCalledWith("Black", "M", 1);
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
@@ -250,7 +250,7 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
       fireEvent.click(addButtons[0]);
 
-      expect(onAddToCart).toHaveBeenCalledWith("", "");
+      expect(onAddToCart).toHaveBeenCalledWith("", "", 1);
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
@@ -295,6 +295,58 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
 
       expect(onAddToCart).not.toHaveBeenCalled();
       expect(mockToastError).toHaveBeenCalledWith("Please select a color to add to cart");
+    });
+
+    it("calculates and displays live total price when quantity is increased and passes quantity to onAddToCart", () => {
+      const onAddToCart = vi.fn().mockReturnValue(true);
+
+      render(
+        <StickyFooterBar
+          productName="Axor Apex Hunter Helmet"
+          priceFormatted="₹4,999"
+          unitPrice={4999}
+          colors={[{ name: "Black", background: "#111111" }]}
+          sizes={["M"]}
+          selectedColor="Black"
+          selectedSize="M"
+          onAddToCart={onAddToCart}
+        />
+      );
+
+      // Initially shows ₹4,999
+      expect(screen.getAllByText("₹4,999").length).toBeGreaterThan(0);
+
+      // Increase quantity to 2
+      const increaseButtons = screen.getAllByRole("button", { name: /increase quantity/i });
+      fireEvent.click(increaseButtons[0]);
+
+      // Total price updates dynamically to ₹9,998 with (₹4,999 × 2) breakdown
+      expect(screen.getAllByText("₹9,998").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("(₹4,999 × 2)").length).toBeGreaterThan(0);
+
+      // Click Add to Cart and verify quantity 2 is passed
+      const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
+      fireEvent.click(addButtons[0]);
+
+      expect(onAddToCart).toHaveBeenCalledWith("Black", "M", 2);
+    });
+
+    it("ensures BUY NOW button is never rendered on PDP sticky footer or modal", () => {
+      render(
+        <StickyFooterBar
+          productName="Axor Apex Hunter Helmet"
+          priceFormatted="₹4,999"
+          unitPrice={4999}
+          colors={[{ name: "Black", background: "#111111" }]}
+          sizes={["S", "M", "L"]}
+          selectedColor="Black"
+          selectedSize=""
+          onAddToCart={vi.fn()}
+        />
+      );
+
+      // No BUY NOW button should exist in the document
+      expect(screen.queryByRole("button", { name: /buy now/i })).toBeNull();
     });
   });
 });

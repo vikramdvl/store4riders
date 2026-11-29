@@ -7,7 +7,7 @@ export async function GET() {
   const siteUrl = (
     process.env.NEXT_PUBLIC_SITE_URL ||
     process.env.NEXT_PUBLIC_APP_URL ||
-    "https://store4riders.com"
+    "https://www.store4riders.com"
   ).replace(/\/+$/, "");
 
   const content = `# Store4Riders — Full Documentation & Catalog Context

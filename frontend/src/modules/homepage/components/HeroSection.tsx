@@ -64,6 +64,32 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   const [hasMounted, setHasMounted] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [prefetchedHrefs, setPrefetchedHrefs] = useState<Record<string, boolean>>({});
+  const touchStartRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    touchStartRef.current = {
+      x: e.touches[0].clientX,
+      y: e.touches[0].clientY,
+    };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStartRef.current || resolvedSlides.length <= 1) {
+      touchStartRef.current = null;
+      return;
+    }
+    const diffX = touchStartRef.current.x - e.changedTouches[0].clientX;
+    const diffY = touchStartRef.current.y - e.changedTouches[0].clientY;
+    // Trigger slide change only on intentional horizontal swipes (not vertical page scrolling)
+    if (Math.abs(diffX) > 40 && Math.abs(diffX) > Math.abs(diffY) * 1.2) {
+      if (diffX > 0) {
+        setCurrentImageIndex((prev) => (prev + 1) % resolvedSlides.length);
+      } else {
+        setCurrentImageIndex((prev) => (prev - 1 + resolvedSlides.length) % resolvedSlides.length);
+      }
+    }
+    touchStartRef.current = null;
+  };
 
   const markPrefetchIntent = (href?: string) => {
     if (!href || href === "#") return;
@@ -104,7 +130,9 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
     <section
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
-      className="relative w-full h-[320px] lg:h-[100svh] lg:min-h-[600px] flex flex-col justify-between overflow-hidden bg-neutral-900"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="relative w-full h-[320px] lg:h-[100svh] lg:min-h-[600px] flex flex-col justify-between overflow-hidden bg-neutral-900 select-none"
     >
       {/* Background Image Slider (mounts only active + next 1 slide so many admin slides never bloat PageSpeed) */}
       <div className="absolute inset-0 z-0">

@@ -960,7 +960,7 @@ function ProfileHubInner() {
           </div>
 
           <Link
-            href="/contact-store4riders"
+            href="/contact-store4riders?from=account"
             className="flex items-center justify-between px-4 py-3.5 min-h-[48px] active:bg-slate-50 transition-colors"
           >
             <span className="flex items-center gap-3 text-sm font-medium text-slate-800">

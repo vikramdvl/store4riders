@@ -3,7 +3,7 @@ import { GUIDE_CATEGORIES, GUIDE_POSTS } from "@/modules/guides";
 import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
   const apiBase = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api/v1";
   const normalizedApi = apiBase.includes("/v1")
     ? apiBase

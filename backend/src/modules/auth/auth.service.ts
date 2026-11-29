@@ -240,7 +240,10 @@ export class AuthService {
     const userId = (user as any)._id?.toString() || user.id;
     const role = user.role || "customer";
     try {
-      await deleteCache(`blacklist:${userId}`);
+      await Promise.all([
+        deleteCache(`blacklist:${userId}`),
+        deleteCache(`auth_user_state:${userId}`),
+      ]);
     } catch {
       // Cache unavailability should not block registration
     }
@@ -297,7 +300,10 @@ export class AuthService {
     }
 
     try {
-      await deleteCache(`blacklist:${userId}`);
+      await Promise.all([
+        deleteCache(`blacklist:${userId}`),
+        deleteCache(`auth_user_state:${userId}`),
+      ]);
     } catch {
       // Cache unavailability should not block login
     }
@@ -409,7 +415,7 @@ export class AuthService {
 
       try {
         await Promise.all([
-          setCache(`grace_rt_${tokenHash}`, result, 15),
+          setCache(`grace_rt_${tokenHash}`, result, 90),
           setCache(`bl_rt_used_${tokenHash}`, String(Date.now()), refreshMaxAgeSeconds),
         ]);
       } catch {
@@ -424,8 +430,15 @@ export class AuthService {
   }
 
   static async logout(userId: string) {
-    // Store logout timestamp and advance tokenVersion so prior access/refresh tokens become invalid across instances
-    await setCache(`blacklist:${userId}`, String(Date.now()), 7 * 24 * 60 * 60);
+    // Store logout timestamp, invalidate cached user state, and advance tokenVersion so prior access/refresh tokens become invalid across instances
+    try {
+      await Promise.all([
+        setCache(`blacklist:${userId}`, String(Date.now()), 7 * 24 * 60 * 60),
+        deleteCache(`auth_user_state:${userId}`),
+      ]);
+    } catch {
+      // Cache unavailability should not block logout progression
+    }
     try {
       if (typeof UserRepository.incrementTokenVersion === "function") {
         await UserRepository.incrementTokenVersion(userId);

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ContactController } from "./contact.controller";
-import { checkRateLimit } from "../../core/middlewares/rateLimiter";
+import { checkContactRateLimit } from "../../core/middlewares/rateLimiter";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 import { UserService } from "../user/user.service";
 import { ForbiddenError } from "../../core/errors/AppError";
@@ -81,7 +81,7 @@ export async function contactRouter(
 
   // POST /contact (Public submission)
   if (method === "POST" && pathLen === 0) {
-    await checkRateLimit(ip);
+    await checkContactRateLimit(ip);
     return await ContactController.submit(req);
   }
 

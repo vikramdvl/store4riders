@@ -62,6 +62,7 @@ export interface ILogisticsOrder {
     country?: string;
   };
   paymentMethod: string;
+  paymentStatus?: string;
   codAmountToCollect?: number;
   totalAmount?: number;
   pricing?: {

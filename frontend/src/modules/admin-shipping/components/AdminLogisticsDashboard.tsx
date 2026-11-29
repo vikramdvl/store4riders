@@ -21,7 +21,8 @@ import {
   Eye,
   Phone,
   MessageCircle,
-  Layers
+  Layers,
+  Clock
 } from "lucide-react";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
@@ -378,11 +379,16 @@ export function AdminLogisticsDashboard() {
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-xs text-slate-700">
                   {orders.map((order) => {
-                    const isNew = order.fulfillmentStatus === "NEW";
+                    const isPendingPayment = order.orderStatus === "pending_payment" || (order as any).paymentStatus === "pending";
+                    const isPaymentFailed = order.orderStatus === "failed" || (order as any).paymentStatus === "failed";
+                    const isCancelled = order.orderStatus === "cancelled" || (order as any).paymentStatus === "cancelled";
+                    const isUnsettled = isPendingPayment || isPaymentFailed || isCancelled;
+
+                    const isNew = order.fulfillmentStatus === "NEW" && !isUnsettled;
                     const isPacked = order.fulfillmentStatus === "PACKED";
                     const isInTransit = order.fulfillmentStatus === "IN_TRANSIT" || order.fulfillmentStatus === "OUT_FOR_DELIVERY";
                     const isDelivered = order.fulfillmentStatus === "DELIVERED";
-                    const isIssue = order.fulfillmentStatus === "ISSUE";
+                    const isIssue = order.fulfillmentStatus === "ISSUE" || isUnsettled;
 
                     const customerPhone = order.customer?.phone || "";
                     const cleanPhone = customerPhone.replace(/[^0-9]/g, "");
@@ -521,7 +527,21 @@ export function AdminLogisticsDashboard() {
                               {formatPrice(order.pricing?.total ?? order.totalAmount ?? 0)}
                             </span>
                             <div className="mt-0.5">
-                              {order.paymentMethod === "cod" ? (
+                              {isPendingPayment ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200 w-fit" title="Customer has not completed payment yet">
+                                  <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                  Payment Pending
+                                </span>
+                              ) : isPaymentFailed ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-rose-50 text-rose-800 border border-rose-200 w-fit" title="Payment failed or was declined">
+                                  <AlertTriangle className="w-2.5 h-2.5 text-rose-600" />
+                                  Failed
+                                </span>
+                              ) : isCancelled ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200 w-fit">
+                                  Cancelled
+                                </span>
+                              ) : order.paymentMethod === "cod" ? (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200 w-fit">
                                   <Banknote className="w-2.5 h-2.5" />
                                   COD
@@ -539,6 +559,24 @@ export function AdminLogisticsDashboard() {
                         {/* Status & Courier Combined */}
                         <td className="py-2.5 px-3 align-top">
                           <div className="flex flex-col gap-1 items-start">
+                            {isPendingPayment && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                                Payment Pending
+                              </span>
+                            )}
+                            {isPaymentFailed && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                                Payment Failed
+                              </span>
+                            )}
+                            {isCancelled && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                Cancelled
+                              </span>
+                            )}
                             {isNew && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
@@ -563,7 +601,7 @@ export function AdminLogisticsDashboard() {
                                 Delivered
                               </span>
                             )}
-                            {isIssue && (
+                            {!isUnsettled && isIssue && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
                                 Issue / NDR
@@ -628,6 +666,14 @@ export function AdminLogisticsDashboard() {
                                 <Package className="w-3 h-3" />
                                 <span>Pack</span>
                               </button>
+                            ) : isUnsettled ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 text-slate-400 font-bold text-xs border border-slate-200 cursor-not-allowed"
+                                title="Cannot pack unpaid or cancelled order"
+                              >
+                                <Package className="w-3 h-3 text-slate-300" />
+                                <span>Unpaid</span>
+                              </span>
                             ) : (
                               <button
                                 type="button"

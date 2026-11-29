@@ -3,7 +3,6 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
-import { useCartStore } from "@/stores/useCartStore";
 import { useUIStore } from "@/stores/useUIStore";
 
 /**
@@ -66,7 +65,6 @@ const ROUTES_WITHOUT_BOTTOM_BAR = [
 export const FloatingWhatsApp: React.FC = () => {
   const pathname = usePathname();
   const { data: settings } = usePublicSettings();
-  const cartItemCount = useCartStore((state) => state.items.length);
   const isPDP = useUIStore((state) => state.isPDP);
   const currentProductName = useUIStore((state) => state.currentProductName);
   const isMobileMenuOpen = useUIStore((state) => state.isMobileMenuOpen);
@@ -163,20 +161,10 @@ export const FloatingWhatsApp: React.FC = () => {
   );
   const hasStickyBottomBar = !isMarketingPage;
 
-  // Check if Blinkit floating cart is active on this page
-  const isProductPage =
-    pathname === "/products" ||
-    pathname?.startsWith("/products/") ||
-    pathname?.startsWith("/search");
-  const hasBlinkitCart = cartItemCount > 0 && isProductPage;
-
   // Calculate mobile bottom position to prevent overlapping with:
-  // 1. "See all reviews" in PDP & Catalog sticky bars (~184px high)
-  // 2. Blinkit floating cart widget when active (~196px high)
+  // "See all reviews" in PDP & Catalog sticky bars (~184px high)
   const mobileBottomClass = hasStickyBottomBar
-    ? hasBlinkitCart
-      ? "bottom-[256px]"
-      : "bottom-[196px]"
+    ? "bottom-[196px]"
     : "bottom-6";
 
   // Calculate desktop/tablet bottom position:

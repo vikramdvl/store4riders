@@ -50,6 +50,9 @@ import {
   savePendingPaymentOrder,
   loadPendingPaymentOrder,
   clearPendingPaymentOrder,
+  saveConfirmedOrderSnapshot,
+  loadConfirmedOrderSnapshot,
+  ConfirmedOrderSnapshot,
 } from "@/core/utils/paymentSubmit";
 import { 
   UserIcon, 
@@ -195,6 +198,17 @@ export const CheckoutPageModule = () => {
   
   // 2-Step Checkout: 1: Details & Shipping (Scrollable), 2: Payment, 3: Success
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(isSuccessParam ? 3 : 1);
+  const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSnapshot | null>(null);
+  const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string) => void) | null>(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedSnapshot = loadConfirmedOrderSnapshot();
+      if (savedSnapshot) {
+        setConfirmedOrder(savedSnapshot);
+      }
+    }
+  }, []);
   
   // Validation error alert
   const [errorMessage, setErrorMessage] = useState("");
@@ -472,6 +486,9 @@ export const CheckoutPageModule = () => {
         setPaymentOption(confirmedMethod as PaymentMethodType);
       }
       setCurrentStep(3);
+      if (buildAndSaveConfirmedOrderRef.current) {
+        buildAndSaveConfirmedOrderRef.current(confirmedOrderNumber, confirmedMethod);
+      }
       clearCart();
       clearPendingPaymentOrder();
       if (typeof window !== "undefined") {
@@ -833,20 +850,6 @@ export const CheckoutPageModule = () => {
     router,
   ]);
 
-  if (!mounted) {
-    return (
-      <div className="w-full min-h-screen bg-white flex flex-col font-sans">
-        <TopBanner message="Helmets, jackets, gloves: 100% genuine, EMI and COD available." />
-        <div className="bg-[#161616] border-b border-[#2a2a2a]">
-          <Navbar logoText="Store4Riders" theme="dark-solid" />
-        </div>
-        <div className="max-w-[1400px] w-full mx-auto px-4 py-16 animate-pulse">
-          <div className="h-12 w-64 bg-neutral-100 rounded mb-8" />
-        </div>
-      </div>
-    );
-  }
-
   const cartWeightKg = items.reduce((total, item) => {
     const itemWeight = item.product?.weight || 0.5; // fallback 0.5kg
     return total + itemWeight * item.quantity;
@@ -892,6 +895,75 @@ export const CheckoutPageModule = () => {
   const advanceAmount = isCodWithAdvance
     ? (settings?.codPartialPaymentType === "fixed" ? Math.min(codAdvanceValue, total) : Math.round((total * codAdvanceValue) / 100))
     : 0;
+
+  const buildAndSaveConfirmedOrder = React.useCallback(
+    (orderNum: string, method?: string) => {
+      const selectedAddr = effectiveAddresses.find(
+        (a) => (a.id || String((a as any)?._id || "")) === selectedAddressId
+      );
+      const resolvedName = formData.name?.trim() || (selectedAddr as any)?.name?.trim() || user?.name || "Valued Customer";
+      const resolvedStreet = formData.address?.trim() || selectedAddr?.street?.trim() || "";
+      const resolvedCity = formData.city?.trim() || selectedAddr?.city?.trim() || "";
+      const resolvedState = formData.state?.trim() || selectedAddr?.state?.trim() || "";
+      const resolvedPincode = formData.pinCode?.trim() || selectedAddr?.pincode?.trim() || "";
+      const resolvedPhone = formData.phone?.trim() || (selectedAddr as any)?.phone?.trim() || user?.phone || "";
+
+      const snapshotItems = items.map((item) => ({
+        id: item.productId,
+        name: item.product?.name || "Product",
+        price: item.price ?? item.product?.price ?? item.product?.specialPrice ?? item.product?.basePrice ?? 0,
+        quantity: item.quantity,
+        image: getCartItemImage(item),
+        selectedColor: (item.product as any)?.selectedColor,
+        selectedSize: (item.product as any)?.selectedSize,
+      }));
+
+      const snapshot: ConfirmedOrderSnapshot = {
+        orderNumber: orderNum,
+        items: snapshotItems,
+        shippingAddress: {
+          name: resolvedName,
+          street: resolvedStreet,
+          city: resolvedCity,
+          state: resolvedState,
+          pincode: resolvedPincode,
+          phone: resolvedPhone,
+          country: formData.country || selectedAddr?.country || "India",
+        },
+        pricing: {
+          subtotal,
+          shippingCost,
+          discount: couponDiscount,
+          total,
+        },
+        paymentMethod: (method || confirmedDisplayMethod || paymentOption || "online").toUpperCase(),
+        createdAt: Date.now(),
+      };
+
+      setConfirmedOrder(snapshot);
+      saveConfirmedOrderSnapshot(snapshot);
+      return snapshot;
+    },
+    [effectiveAddresses, selectedAddressId, formData, user, items, subtotal, shippingCost, couponDiscount, total, confirmedDisplayMethod, paymentOption]
+  );
+
+  useEffect(() => {
+    buildAndSaveConfirmedOrderRef.current = buildAndSaveConfirmedOrder;
+  }, [buildAndSaveConfirmedOrder]);
+
+  if (!mounted) {
+    return (
+      <div className="w-full min-h-screen bg-white flex flex-col font-sans">
+        <TopBanner message="Helmets, jackets, gloves: 100% genuine, EMI and COD available." />
+        <div className="bg-[#161616] border-b border-[#2a2a2a]">
+          <Navbar logoText="Store4Riders" theme="dark-solid" />
+        </div>
+        <div className="max-w-[1400px] w-full mx-auto px-4 py-16 animate-pulse">
+          <div className="h-12 w-64 bg-neutral-100 rounded mb-8" />
+        </div>
+      </div>
+    );
+  }
 
   const handleApplyCoupon = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -1278,6 +1350,8 @@ export const CheckoutPageModule = () => {
             (method === "cod" && Boolean(gatewayOrderId)));
 
         if (hasGatewayRedirect) {
+          const ordId = resData.orderNumber || resData.orderId || generatedOrderNumber;
+          buildAndSaveConfirmedOrder(ordId, method);
           // Keep checkout locked while external payment gateway page opens, with safety auto-unlock if navigation stalls
           setIsRedirectingToGateway(true);
           if (redirectFallbackTimerRef.current) clearTimeout(redirectFallbackTimerRef.current);
@@ -1297,6 +1371,7 @@ export const CheckoutPageModule = () => {
         if ((method === "upi" || method === "gpay") && data?.data?.gatewayResponse) {
           const gw = data.data.gatewayResponse;
           const ordId = gw.orderNumber || data?.data?.orderNumber || data?.data?.orderId || generatedOrderNumber;
+          buildAndSaveConfirmedOrder(ordId, method);
           savePendingPaymentOrder({
             orderNumber: ordId,
             gatewayOrderId: data?.data?.gatewayOrderId ? String(data.data.gatewayOrderId) : undefined,
@@ -1321,6 +1396,7 @@ export const CheckoutPageModule = () => {
           setIsOrderCompleted(true);
           const ordId = data?.data?.orderNumber || data?.data?.orderId || generatedOrderNumber;
           setGeneratedOrderNumber(ordId);
+          buildAndSaveConfirmedOrder(ordId, "cod");
           setCurrentStep(3);
           clearCart();
           if (typeof window !== "undefined") {
@@ -1337,6 +1413,7 @@ export const CheckoutPageModule = () => {
     setUpiModalData((prev) => ({ ...prev, isOpen: false }));
     setIsOrderCompleted(true);
     setGeneratedOrderNumber(confirmedOrderNumber);
+    buildAndSaveConfirmedOrder(confirmedOrderNumber, "upi");
     setCurrentStep(3);
     clearCart();
     if (typeof window !== "undefined") {
@@ -1702,9 +1779,9 @@ export const CheckoutPageModule = () => {
             </button>
           </div>
         ) : currentStep === 3 ? (
-          <div className="max-w-xl mx-auto py-7 sm:py-10 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in zoom-in-95 duration-300 my-4 sm:my-6">
+          <div className="max-w-2xl mx-auto py-7 sm:py-10 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in zoom-in-95 duration-300 my-4 sm:my-6">
             {/* Green Checkmark Badge */}
-            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 text-white flex items-center justify-center mb-4">
+            <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-emerald-600 text-white flex items-center justify-center mb-4 shadow-sm">
               <CheckIcon className="w-6 h-6 sm:w-7 sm:h-7 stroke-[2.5]" />
             </div>
 
@@ -1715,17 +1792,110 @@ export const CheckoutPageModule = () => {
                 : "PAYMENT SUCCESS!"}
             </h1>
 
-            <p className="text-slate-500 text-xs sm:text-sm max-w-md mb-4 leading-relaxed font-sans">
+            <p className="text-slate-500 text-xs sm:text-sm max-w-md mb-3 leading-relaxed font-sans">
               Thank you for shopping with Store4Riders. Your order <strong>#{generatedOrderNumber}</strong> has been confirmed. A receipt and tracking details have been sent to {formData.email || user?.email ? <strong>{formData.email || user?.email}</strong> : "your registered email address"}.
             </p>
 
-            {/* Payment Method Badge on Confirmation */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 my-3 text-xs text-slate-700 flex items-center justify-between w-full max-w-md font-sans">
+            {/* Payment Method Badge */}
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 my-2 text-xs text-slate-700 flex items-center justify-between w-full font-sans">
               <span className="font-semibold text-slate-500">Payment Method:</span>
               <span className="font-black text-slate-900 uppercase">
                 {(confirmedDisplayMethod || (isOrderCompleted ? paymentOption : "ONLINE PAYMENT")).toUpperCase()}
               </span>
             </div>
+
+            {/* Delivery Address Card */}
+            {(confirmedOrder?.shippingAddress?.street || formData.address) && (
+              <div className="w-full bg-slate-50 border border-slate-200/90 rounded-xl p-4 my-2.5 text-left font-sans shadow-2xs">
+                <div className="flex items-center gap-2 mb-2 text-slate-800 font-bold text-xs uppercase tracking-wider">
+                  <TruckIcon className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>Delivery Address</span>
+                </div>
+                <p className="text-sm font-extrabold text-slate-900 leading-snug">
+                  {confirmedOrder?.shippingAddress?.name || formData.name || user?.name || "Customer"}
+                </p>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  {confirmedOrder?.shippingAddress?.street || formData.address}
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {(confirmedOrder?.shippingAddress?.city || formData.city)}, {(confirmedOrder?.shippingAddress?.state || formData.state)} - {(confirmedOrder?.shippingAddress?.pincode || formData.pinCode)}
+                </p>
+                {(confirmedOrder?.shippingAddress?.phone || formData.phone) && (
+                  <p className="text-xs text-slate-600 mt-1.5 font-medium">
+                    Phone: <span className="font-bold text-slate-900">{confirmedOrder?.shippingAddress?.phone || formData.phone}</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Itemized Order Summary */}
+            {confirmedOrder?.items && confirmedOrder.items.length > 0 && (
+              <div className="w-full bg-white border border-slate-200 rounded-xl p-4 my-2.5 text-left font-sans shadow-2xs">
+                <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    Order Items ({confirmedOrder.items.length})
+                  </span>
+                  <span className="text-xs font-black text-slate-900">
+                    {formatPrice(confirmedOrder.pricing.total)}
+                  </span>
+                </div>
+                <div className="divide-y divide-slate-100 max-h-64 overflow-y-auto">
+                  {confirmedOrder.items.map((it, idx) => (
+                    <div key={it.id || idx} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="relative w-12 h-12 bg-slate-50 border border-slate-200 rounded-lg p-1 shrink-0 overflow-hidden">
+                          <Image
+                            src={it.image || "/no-image.svg"}
+                            alt={it.name}
+                            fill
+                            sizes="48px"
+                            className="object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 truncate leading-snug">{it.name}</p>
+                          <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-medium mt-0.5">
+                            {it.selectedColor && <span>Color: <strong>{it.selectedColor}</strong></span>}
+                            {it.selectedColor && it.selectedSize && <span>•</span>}
+                            {it.selectedSize && <span>Size: <strong>{it.selectedSize}</strong></span>}
+                          </div>
+                          <span className="text-[10px] font-semibold text-slate-500">Qty: {it.quantity} × {formatPrice(it.price)}</span>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="text-xs font-black text-slate-900">
+                          {formatPrice(it.price * it.quantity)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Price Breakdown */}
+                <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Subtotal</span>
+                    <span className="font-semibold text-slate-800">{formatPrice(confirmedOrder.pricing.subtotal)}</span>
+                  </div>
+                  {confirmedOrder.pricing.discount > 0 && (
+                    <div className="flex justify-between text-emerald-600 font-semibold">
+                      <span>Discount</span>
+                      <span>-{formatPrice(confirmedOrder.pricing.discount)}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span>Shipping</span>
+                    <span className="font-semibold text-slate-800">
+                      {confirmedOrder.pricing.shippingCost === 0 ? "FREE" : formatPrice(confirmedOrder.pricing.shippingCost)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-100">
+                    <span>Total Paid</span>
+                    <span>{formatPrice(confirmedOrder.pricing.total)}</span>
+                  </div>
+                </div>
+              </div>
+            )}
             
             {showRegisterForm && formData.email && (
               <PostCheckoutRegisterForm
@@ -1744,12 +1914,20 @@ export const CheckoutPageModule = () => {
               />
             )}
             
-            <Link
-              href="/"
-              className="mt-3 bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase px-7 py-3 rounded-lg transition-colors"
-            >
-              BACK TO HOME
-            </Link>
+            <div className="flex flex-col sm:flex-row items-center gap-3 mt-4 w-full">
+              <Link
+                href="/products"
+                className="w-full sm:flex-1 bg-banner hover:bg-[#e8451c] text-white font-bold tracking-wider text-xs uppercase py-3 rounded-lg transition-colors text-center shadow-xs"
+              >
+                CONTINUE SHOPPING
+              </Link>
+              <Link
+                href="/account/orders"
+                className="w-full sm:flex-1 bg-neutral-900 hover:bg-black text-white font-bold tracking-wider text-xs uppercase py-3 rounded-lg transition-colors text-center shadow-xs"
+              >
+                VIEW ORDER HISTORY
+              </Link>
+            </div>
           </div>
         ) : (
           /* ========================================================================= */

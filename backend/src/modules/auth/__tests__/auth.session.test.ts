@@ -205,4 +205,56 @@ describe("AuthService - Session & Blacklist Lifecycle", () => {
       AuthService.login({ email: "rider@store4riders.com", password: "Rider@123", scope: "admin" })
     ).rejects.toThrow("Customer accounts cannot access the Admin Portal");
   });
+
+  it("clears cached auth_user_state on logout and login to prevent 401 on instant re-login", async () => {
+    cacheStore.set("auth_user_state:user_relogin_1", JSON.stringify({ isActive: true, role: "customer", tokenVersion: 0 }));
+    await AuthService.logout("user_relogin_1");
+    expect(cacheStore.has("auth_user_state:user_relogin_1")).toBe(false);
+
+    cacheStore.set("auth_user_state:user_relogin_1", JSON.stringify({ isActive: true, role: "customer", tokenVersion: 0 }));
+    const hashedPassword = await bcrypt.hash("Rider@123", 4);
+    vi.mocked(UserRepository.findByEmailWithPassword).mockResolvedValue({
+      _id: "user_relogin_1",
+      email: "relogin@store4riders.com",
+      password: hashedPassword,
+      role: "customer",
+      isActive: true,
+      tokenVersion: 1,
+    });
+    vi.mocked(UserRepository.findById).mockResolvedValue({
+      _id: "user_relogin_1",
+      email: "relogin@store4riders.com",
+      role: "customer",
+      isActive: true,
+      tokenVersion: 1,
+    } as any);
+
+    await AuthService.login({ email: "relogin@store4riders.com", password: "Rider@123" });
+    expect(cacheStore.has("auth_user_state:user_relogin_1")).toBe(false);
+  });
+
+  it("serves cached grace payload on concurrent token refresh within 90-second window", async () => {
+    const crypto = await import("crypto");
+    vi.mocked(UserRepository.findById).mockResolvedValue({
+      _id: "user_grace_1",
+      email: "grace@store4riders.com",
+      role: "customer",
+      isActive: true,
+      tokenVersion: 0,
+    } as any);
+
+    const token = `user_grace_1|${Math.floor(Date.now() / 1000)}`;
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+
+    // First tab refreshes
+    const firstRefresh = await AuthService.refreshToken(token);
+    expect(firstRefresh.accessToken).toBe("access_user_grace_1");
+    expect(cacheStore.has(`bl_rt_used_${tokenHash}`)).toBe(true);
+    expect(cacheStore.has(`grace_rt_${tokenHash}`)).toBe(true);
+
+    // Second sibling tab sends old token concurrently within grace window
+    const secondRefresh = await AuthService.refreshToken(token);
+    expect(secondRefresh.accessToken).toBe(firstRefresh.accessToken);
+    expect(secondRefresh.refreshToken).toBe(firstRefresh.refreshToken);
+  });
 });

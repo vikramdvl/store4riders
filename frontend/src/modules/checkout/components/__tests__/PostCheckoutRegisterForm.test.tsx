@@ -220,4 +220,31 @@ describe("PostCheckoutRegisterForm — Email OTP & Edge Cases", () => {
     });
     expect(mockSendOtpMutate).not.toHaveBeenCalled();
   });
+
+  it("enforces cooldown timer on forgot password resend link and prevents rapid repeated clicks", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: true } },
+    });
+
+    mockForgotMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.();
+    });
+
+    render(<PostCheckoutRegisterForm email="existing@example.com" name="Aarav Mehta" />);
+
+    const forgotBtn = await screen.findByRole("button", { name: /Forgot password\?/i });
+    fireEvent.click(forgotBtn);
+
+    await waitFor(() => {
+      expect(mockForgotMutate).toHaveBeenCalledWith({ email: "existing@example.com" }, expect.any(Object));
+    });
+
+    // Confirmation rendered with resend button in cooldown
+    const resendBtn = await screen.findByRole("button", { name: /Resend in 60s/i });
+    expect(resendBtn).toBeDisabled();
+
+    // Clicking while in cooldown should not call mutate again
+    fireEvent.click(resendBtn);
+    expect(mockForgotMutate).toHaveBeenCalledTimes(1);
+  });
 });

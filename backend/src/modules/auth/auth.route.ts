@@ -9,6 +9,7 @@ import {
   checkAdminAuthRateLimit,
   checkRegisterOtpRateLimit,
   checkEmailRateLimit,
+  checkForgotPasswordRateLimit,
 } from "../../core/middlewares/rateLimiter";
 import { getClientIp } from "../../core/utils/clientIp";
 
@@ -49,7 +50,7 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
     }
 
     if (action === "forgot-password") {
-      await checkRateLimit(ip);
+      await checkForgotPasswordRateLimit(ip);
       return await AuthController.forgotPassword(req);
     }
 

@@ -266,7 +266,11 @@ export class AuthController {
       const message = error?.message || "Invalid refresh token";
       const res = ApiResponse.error(message, status);
       if (status === 401 || status === 403) {
-        clearCookies(req, res, requestedScope);
+        // Do not wipe valid browser cookies if another tab already refreshed and this is just a concurrent replay
+        const isReplayConflict = typeof message === "string" && message.includes("already been used");
+        if (!isReplayConflict) {
+          clearCookies(req, res, requestedScope);
+        }
       }
       return res;
     }

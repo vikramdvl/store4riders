@@ -161,6 +161,22 @@ export const checkPaymentSyncRateLimit = async (ip: string) => {
 };
 
 /**
+ * 📨 Contact Inquiry Rate Limiter
+ * 10 submissions per 15 minutes per IP in production. Use on /contact (POST)
+ */
+export const checkContactRateLimit = async (ip: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.CONTACT, ip);
+};
+
+/**
+ * 🔑 Forgot Password / Password Reset Link Limiter
+ * 5 requests per 15 minutes per IP in production. Use on /auth/forgot-password (POST)
+ */
+export const checkForgotPasswordRateLimit = async (ip: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.FORGOT_PASSWORD, ip);
+};
+
+/**
  * 🛠️ Dynamic Rate Limit Checker by Tier Name
  * Allows checking any tier dynamically: e.g. checkTierRateLimit("AUTH", ip)
  */

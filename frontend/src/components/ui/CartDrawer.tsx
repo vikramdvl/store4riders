@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { formatPrice } from "@store4riders/shared-utils";
@@ -186,9 +187,16 @@ export const CartDrawer: React.FC = () => {
                       )}
 
                       {/* Price */}
-                      <span className="font-bold text-xs sm:text-sm text-neutral-900 mt-1">
-                        {formatPrice(price)}
-                      </span>
+                      <div className="flex items-baseline gap-1 mt-1">
+                        <span className="font-bold text-xs sm:text-sm text-neutral-900">
+                          {formatPrice(price * (item.quantity || 1))}
+                        </span>
+                        {(item.quantity || 1) > 1 && (
+                          <span className="text-[10px] text-neutral-500 font-normal">
+                            ({formatPrice(price)} each)
+                          </span>
+                        )}
+                      </div>
 
                       {/* Quantity Stepper & Delete */}
                       <div className="flex items-center justify-between mt-2 pt-1">
@@ -204,7 +212,14 @@ export const CartDrawer: React.FC = () => {
                             {item.quantity}
                           </span>
                           <button
-                            onClick={() => updateQuantity(item.productId, item.quantity + 1, item.variantId)}
+                            onClick={() => {
+                              const itemMaxStock = (item.product as any)?.maxStock;
+                              if (typeof itemMaxStock === "number" && item.quantity >= itemMaxStock) {
+                                toast.error(`Only ${itemMaxStock} unit${itemMaxStock === 1 ? "" : "s"} available in stock`);
+                                return;
+                              }
+                              updateQuantity(item.productId, item.quantity + 1, item.variantId);
+                            }}
                             aria-label="Increase quantity"
                             className="w-6 h-6 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors"
                           >

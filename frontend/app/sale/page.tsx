@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getRobotsMetadata } from "@/core/utils/seo-schema";
 
 export const metadata: Metadata = {
   title: "Sale & Special Offers | Store4Riders",
   description: "Exclusive deals and discounts on premium motorcycle helmets, jackets, boots, and riding gear.",
+  alternates: {
+    canonical: "/sale",
+  },
+  robots: getRobotsMetadata(),
 };
 
 export default function SalePage() {

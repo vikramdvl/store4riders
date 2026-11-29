@@ -15,7 +15,7 @@ export default function robots(): MetadataRoute.Robots {
     };
   }
 
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
   const normalizedBase = baseUrl.replace(/\/+$/, "");
 
   return {
@@ -38,14 +38,36 @@ export default function robots(): MetadataRoute.Robots {
         ],
       },
       {
+        // Explicitly allow leading AI search engines and LLM crawlers
         userAgent: [
-          "Bytespider",
           "GPTBot",
-          "CCBot",
+          "ChatGPT-User",
+          "ClaudeBot",
           "Claude-Web",
           "anthropic-ai",
-          "SemrushBot",
-          "AhrefsBot",
+          "PerplexityBot",
+          "Google-Extended",
+          "Applebot-Extended",
+        ],
+        allow: "/",
+        disallow: [
+          "/admin",
+          "/admin/*",
+          "/account",
+          "/account/*",
+          "/cart",
+          "/checkout",
+          "/checkout/*",
+          "/api/*",
+          "/search",
+          "/forgot-password",
+          "/reset-password",
+        ],
+      },
+      {
+        // Disallow bandwidth-draining scraping bots
+        userAgent: [
+          "Bytespider",
           "DotBot",
           "MJ12bot",
         ],

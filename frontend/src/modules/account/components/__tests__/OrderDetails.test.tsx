@@ -111,7 +111,7 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     );
 
     const supportLink = screen.getByRole("link", { name: /rider support/i });
-    expect(supportLink).toHaveAttribute("href", "/contact-store4riders");
+    expect(supportLink).toHaveAttribute("href", "/contact-store4riders?from=orders");
 
     const policyLink = screen.getByRole("link", { name: /exchange policy/i });
     expect(policyLink).toHaveAttribute("href", "/returns-replacements-store4riders");

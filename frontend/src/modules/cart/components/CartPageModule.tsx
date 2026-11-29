@@ -301,9 +301,16 @@ export const CartPageModule = () => {
                                 )}
                               </>
                             )}
-                            <span className="text-sm md:text-base font-bold text-neutral-900">
-                              {formatPrice(price)}
-                            </span>
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="text-sm md:text-base font-bold text-neutral-900">
+                                {formatPrice(price * (item.quantity || 1))}
+                              </span>
+                              {(item.quantity || 1) > 1 && (
+                                <span className="text-xs text-neutral-500 font-normal">
+                                  ({formatPrice(price)} × {item.quantity})
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           <div className="mt-2 inline-flex items-center border border-neutral-300 rounded-sm w-fit bg-white">
@@ -318,9 +325,21 @@ export const CartPageModule = () => {
                               {item.quantity}
                             </span>
                             <button
-                              onClick={() => updateQuantity(item.productId, item.quantity + 1, item.variantId)}
+                              onClick={() => {
+                                const maxStock = (item.product as any)?.maxStock;
+                                if (typeof maxStock === "number" && maxStock > 0 && item.quantity >= maxStock) {
+                                  toast.info(`Maximum available stock (${maxStock}) reached`);
+                                  return;
+                                }
+                                updateQuantity(item.productId, item.quantity + 1, item.variantId);
+                              }}
+                              disabled={
+                                typeof (item.product as any)?.maxStock === "number" &&
+                                (item.product as any).maxStock > 0 &&
+                                item.quantity >= (item.product as any).maxStock
+                              }
                               aria-label="Increase quantity"
-                              className="w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors"
+                              className="w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <PlusIcon className="w-3 h-3 stroke-[2]" />
                             </button>

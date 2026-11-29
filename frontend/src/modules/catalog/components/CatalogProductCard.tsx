@@ -83,6 +83,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (product.isSoldOut) return;
     setIsQuickAddOpen(true);
   };
 
@@ -122,10 +123,23 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           referrerPolicy="no-referrer"
         />
 
-        {/* Optional Featured Badge (Top Left - only if explicitly enabled) */}
-        {product.showFeaturedBadge && (
-          <div className="absolute top-2 left-2 bg-neutral-900/90 backdrop-blur-xs text-amber-400 text-[8px] font-black px-1.5 py-0.5 rounded-sm flex items-center gap-0.5 shadow-xs z-10 tracking-wider uppercase">
-            <span>★ FEATURED</span>
+        {/* Top-Left Badges (Sold Out / Sale / Featured) */}
+        {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
+          <div className="absolute top-2 left-2 z-10 flex flex-col items-start gap-1">
+            {product.isSoldOut ? (
+              <div className="bg-neutral-900/90 backdrop-blur-xs text-white text-[8px] font-black px-1.5 py-0.5 rounded-sm shadow-xs tracking-wider uppercase">
+                SOLD OUT
+              </div>
+            ) : product.discountBadge ? (
+              <div className="bg-[#DC2626] text-white text-[8px] font-black px-1.5 py-0.5 rounded-sm shadow-xs tracking-wider uppercase">
+                SALE • {product.discountBadge} OFF
+              </div>
+            ) : null}
+            {product.showFeaturedBadge && (
+              <div className="bg-neutral-900/90 backdrop-blur-xs text-amber-400 text-[8px] font-black px-1.5 py-0.5 rounded-sm flex items-center gap-0.5 shadow-xs tracking-wider uppercase">
+                <span>★ FEATURED</span>
+              </div>
+            )}
           </div>
         )}
 
@@ -168,15 +182,27 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           <p className="text-[11px] font-bold text-white line-clamp-1 leading-snug drop-shadow-xs">
             {product.name}
           </p>
-          <div className="flex items-center justify-between mt-0.5">
-            <p className="text-xs font-black text-white/95 drop-shadow-xs">
-              {product.priceFormatted}
-            </p>
+          <div className="flex items-center justify-between gap-1.5 mt-0.5">
+            <div className="flex items-baseline gap-1.5 min-w-0 flex-wrap">
+              <p className="text-xs font-black text-white/95 drop-shadow-xs">
+                {product.priceFormatted}
+              </p>
+              {product.originalPriceFormatted && (
+                <p className="text-[10px] font-medium text-white/65 line-through drop-shadow-xs">
+                  {product.originalPriceFormatted}
+                </p>
+              )}
+            </div>
             <button
               type="button"
               onClick={handleQuickAdd}
-              aria-label="Quick add to cart"
-              className="pointer-events-auto p-1.5 rounded-full bg-banner text-white shadow-md active:scale-90 transition-transform flex items-center justify-center shrink-0 hover:bg-orange-600"
+              disabled={product.isSoldOut}
+              aria-label={product.isSoldOut ? "Sold out" : "Quick add to cart"}
+              className={`pointer-events-auto p-1.5 rounded-full text-white shadow-md transition-transform flex items-center justify-center shrink-0 ${
+                product.isSoldOut
+                  ? "bg-neutral-600/80 cursor-not-allowed opacity-70"
+                  : "bg-banner active:scale-90 hover:bg-orange-600"
+              }`}
             >
               <ShoppingBagIcon className="w-3.5 h-3.5" />
             </button>
@@ -202,10 +228,23 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             referrerPolicy="no-referrer"
           />
           
-          {/* Optional Featured Badge (Top Left - only if explicitly enabled) */}
-          {product.showFeaturedBadge && (
-            <div className="absolute top-2.5 left-2.5 bg-neutral-900/90 backdrop-blur-md text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 z-10 shadow-xs tracking-wider uppercase">
-              <span>★ FEATURED</span>
+          {/* Top-Left Badges (Sold Out / Sale / Featured) */}
+          {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
+            <div className="absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1">
+              {product.isSoldOut ? (
+                <div className="bg-neutral-900/90 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs tracking-wider uppercase">
+                  SOLD OUT
+                </div>
+              ) : product.discountBadge ? (
+                <div className="bg-[#DC2626] text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs tracking-wider uppercase">
+                  SALE • {product.discountBadge} OFF
+                </div>
+              ) : null}
+              {product.showFeaturedBadge && (
+                <div className="bg-neutral-900/90 backdrop-blur-md text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs tracking-wider uppercase">
+                  <span>★ FEATURED</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -257,14 +296,19 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
 
             <button
               onClick={handleQuickAdd}
-              aria-label="Quick add to cart"
+              disabled={product.isSoldOut}
+              aria-label={product.isSoldOut ? "Sold out" : "Quick add to cart"}
               className={`w-full py-2.5 rounded-full font-bold text-xs uppercase tracking-[0.15em] flex items-center justify-center gap-2 shadow-lg transition-all active:scale-95 ${
-                isAdded 
+                product.isSoldOut
+                  ? "bg-neutral-800/90 text-neutral-300 cursor-not-allowed"
+                  : isAdded 
                   ? "bg-emerald-600 text-white" 
                   : "bg-banner hover:bg-orange-600 text-white"
               }`}
             >
-              {isAdded ? (
+              {product.isSoldOut ? (
+                <span>SOLD OUT</span>
+              ) : isAdded ? (
                 <>
                   <CheckIcon className="w-3.5 h-3.5 stroke-[3]" />
                   <span>ADDED!</span>
@@ -291,9 +335,21 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
               {product.name}
             </Link>
           </h3>
-          <span className="text-xs md:text-[13px] font-extrabold text-neutral-900 mt-0.5">
-            {product.priceFormatted}
-          </span>
+          <div className="flex items-baseline gap-2 flex-wrap mt-0.5">
+            <span className="text-xs md:text-[13px] font-extrabold text-neutral-900">
+              {product.priceFormatted}
+            </span>
+            {product.originalPriceFormatted && (
+              <span className="text-[11px] font-medium text-neutral-400 line-through">
+                {product.originalPriceFormatted}
+              </span>
+            )}
+            {product.discountBadge && !product.isSoldOut && (
+              <span className="text-[10px] font-bold text-[#DC2626] uppercase">
+                {product.discountBadge} OFF
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

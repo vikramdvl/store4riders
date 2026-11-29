@@ -211,9 +211,23 @@ export const useAuthStore = create<AuthState>()(
         user: state.user, 
         isAuthenticated: state.isAuthenticated,
         lastTokenRefreshAt: state.lastTokenRefreshAt,
+        scope: state.user ? getUserScope(state.user) : (typeof window !== "undefined" ? getPortalScopeFromLocation() : "customer"),
         // SECURITY: NEVER persist `token` or `refreshToken` to localStorage to prevent XSS!
         // The browser uses secure HttpOnly cookies for ongoing authentication.
       }),
+      onRehydrateStorage: () => (state) => {
+        if (!state) return;
+        const tabScope = getPortalScopeFromLocation();
+        const userScope = state.user ? getUserScope(state.user) : tabScope;
+        if (state.user && userScope !== tabScope) {
+          // Cross-portal isolation: do not load admin account in customer storefront (and vice versa)
+          state.user = null;
+          state.isAuthenticated = false;
+          state.token = null;
+          state.refreshToken = null;
+          state.lastTokenRefreshAt = null;
+        }
+      },
     }
   )
 );
@@ -284,9 +298,9 @@ if (typeof window !== "undefined") {
     try {
       const parsed = event.newValue ? JSON.parse(event.newValue) : null;
       const nextUser = parsed?.state?.user as User | null | undefined;
-      const nextScope: AuthPortalScope = nextUser ? getUserScope(nextUser) : tabScope;
+      const payloadScope: AuthPortalScope = parsed?.state?.scope || (nextUser ? getUserScope(nextUser) : tabScope);
       // Ignore customer storefront storage updates in an open admin portal tab (and vice versa)
-      if (nextUser && nextScope !== tabScope) return;
+      if (payloadScope !== tabScope) return;
       useAuthStore.persist.rehydrate();
       const nextIsAuth = Boolean(parsed?.state?.isAuthenticated);
       const nextUserId = nextUser?.id || nextUser?.email;

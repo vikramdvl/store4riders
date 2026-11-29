@@ -85,6 +85,7 @@ export interface PDPData {
   allowBackorders?: boolean;
   weight?: number;
   stockStatus?: number;
+  qty?: number;
   videoUrl?: string;
   attributes?: Record<string, string>;
   categorySpecTemplate?: ISpecFieldDefinition[];

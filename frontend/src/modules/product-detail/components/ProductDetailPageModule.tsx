@@ -908,6 +908,7 @@ const mapProductToPDP = (
     rawVariants,
     isFreeShipping,
     stockStatus: product.stockStatus ?? 1,
+    qty: typeof (product as any).qty === "number" ? (product as any).qty : undefined,
     allowBackorders: product.allowBackorders ?? false,
     weight: product.weight,
     videoUrl: product.videoUrl,

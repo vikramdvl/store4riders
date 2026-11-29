@@ -80,7 +80,8 @@ export class AdminService {
     startOfToday.setHours(0, 0, 0, 0);
 
     // 1. Fetch the last 24 intake orders to compute live 24-order funnel metrics (lightweight projection)
-    const last24Orders = await OrderModel.find()
+    // Exclude abandoned checkouts, failed, or pending payment orders from fulfillment intake metrics
+    const last24Orders = await OrderModel.find({ status: { $nin: ["failed", "pending_payment", "cancelled"] } })
       .sort({ createdAt: -1 })
       .limit(24)
       .select("_id createdAt status paymentMethod")
@@ -139,10 +140,10 @@ export class AdminService {
           fulfillmentStatus = "IN_TRANSIT";
         } else if (ordStatus === "packed") {
           fulfillmentStatus = "PACKED";
-        } else if (["return_requested", "failed", "cancelled"].includes(ordStatus)) {
-          fulfillmentStatus = "ISSUE";
-        } else {
+        } else if (["confirmed", "processing"].includes(ordStatus)) {
           fulfillmentStatus = "NEW";
+        } else {
+          fulfillmentStatus = "ISSUE";
         }
       }
 
@@ -254,7 +255,7 @@ export class AdminService {
     if (options.status && options.status !== "ALL") {
       const filterSt = options.status.toUpperCase();
       if (filterSt === "NEW") {
-        andConditions.push({ status: { $in: ["confirmed", "processing", "pending_payment"] } });
+        andConditions.push({ status: { $in: ["confirmed", "processing"] } });
       } else if (filterSt === "PACKED") {
         const packedShipments = await ShipmentModel.find({
           status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] }
@@ -292,10 +293,15 @@ export class AdminService {
         const issueIds = issueShipments.map((s) => s.orderId);
         andConditions.push({
           $or: [
-            { status: { $in: ["return_requested", "failed", "cancelled"] } },
+            { status: { $in: ["return_requested", "failed", "cancelled", "pending_payment"] } },
             ...(issueIds.length > 0 ? [{ _id: { $in: issueIds } }] : [])
           ]
         });
+      }
+    } else {
+      // Default ALL view in logistics: exclude unpaid abandoned checkouts & failed orders from the active dispatch queue
+      if (!options.search || !options.search.trim()) {
+        andConditions.push({ status: { $nin: ["failed", "pending_payment", "cancelled"] } });
       }
     }
 
@@ -358,10 +364,10 @@ export class AdminService {
           fulfillmentStatus = "IN_TRANSIT";
         } else if (ordStatus === "packed") {
           fulfillmentStatus = "PACKED";
-        } else if (["return_requested", "failed", "cancelled"].includes(ordStatus)) {
-          fulfillmentStatus = "ISSUE";
-        } else {
+        } else if (["confirmed", "processing"].includes(ordStatus)) {
           fulfillmentStatus = "NEW";
+        } else {
+          fulfillmentStatus = "ISSUE";
         }
       }
 
@@ -384,6 +390,7 @@ export class AdminService {
           country: order.shippingAddress?.country || "India",
         },
         paymentMethod: isCod ? "cod" : "prepaid",
+        paymentStatus: order.status === "pending_payment" ? "pending" : (order.status === "failed" ? "failed" : (order.status === "cancelled" ? "cancelled" : (isCod ? "cod" : "paid"))),
         codAmountToCollect: isCod ? (order.pricing?.codAmountToCollect || order.pricing?.total || 0) : 0,
         totalAmount: order.pricing?.total || 0,
         pricing: order.pricing ? {
@@ -450,7 +457,7 @@ export class AdminService {
         deliveredTodayTotal,
         exceptionsTotal
       ] = await Promise.all([
-        OrderModel.countDocuments({ status: { $in: ["confirmed", "processing", "pending_payment"] } }),
+        OrderModel.countDocuments({ status: { $in: ["confirmed", "processing"] } }),
         ShipmentModel.countDocuments({ status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] } }),
         ShipmentModel.countDocuments({ status: { $in: ["PICKED_UP", "IN_TRANSIT"] } }),
         ShipmentModel.countDocuments({ status: "OUT_FOR_DELIVERY" }),

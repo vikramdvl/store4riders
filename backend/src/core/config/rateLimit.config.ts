@@ -23,12 +23,12 @@ export interface RateLimitRule {
 export const RATE_LIMIT_CONFIG = {
   /**
    * 1. Customer Authentication Limiter (OWASP Standard)
-   * Protects: /api/v1/auth/login, /api/v1/auth/register, /api/v1/auth/forgot-password
+   * Protects: /api/v1/auth/login, /api/v1/auth/register
    * Purpose: Prevents credential stuffing, dictionary brute-force, and account enumeration.
    */
   AUTH: {
     keyPrefix: process.env.NODE_ENV === "development" ? "rl_auth_dev" : "rl_auth",
-    points: process.env.NODE_ENV === "development" ? 100 : 5,  // 5 attempts in prod (Strict OWASP standard), 100 in dev
+    points: process.env.NODE_ENV === "development" ? 15 : 5,  // Strict OWASP standard: 5 attempts in prod, 15 in dev
     duration: 15 * 60,       // per 15 minutes
     blockDuration: 15 * 60,  // Block IP for 15 minutes if exceeded
     errorMessage: "Too many login/registration attempts from this IP. Please try again after 15 minutes.",
@@ -41,7 +41,7 @@ export const RATE_LIMIT_CONFIG = {
    */
   ADMIN_AUTH: {
     keyPrefix: process.env.NODE_ENV === "development" ? "rl_admin_auth_dev" : "rl_admin_auth",
-    points: process.env.NODE_ENV === "development" ? 100 : 8,  // 8 attempts for staff/admin in prod
+    points: process.env.NODE_ENV === "development" ? 15 : 8,  // 8 attempts for staff/admin in prod, 15 in dev
     duration: 15 * 60,       // per 15 minutes
     blockDuration: 15 * 60,  // Block IP for 15 minutes if exceeded
     errorMessage: "Too many admin login attempts from this IP. Please try again after 15 minutes.",
@@ -54,7 +54,7 @@ export const RATE_LIMIT_CONFIG = {
    */
   REGISTER_OTP: {
     keyPrefix: process.env.NODE_ENV === "development" ? "rl_reg_otp_dev" : "rl_reg_otp",
-    points: process.env.NODE_ENV === "development" ? 100 : 10, // 10 OTP sends per 15 mins per IP in prod
+    points: process.env.NODE_ENV === "development" ? 20 : 10, // 10 OTP sends per 15 mins per IP in prod, 20 in dev
     duration: 15 * 60,       // per 15 minutes
     blockDuration: 15 * 60,  // Block IP for 15 minutes if exceeded
     errorMessage: "Too many verification code requests from this IP. Please try again after 15 minutes.",
@@ -67,10 +67,23 @@ export const RATE_LIMIT_CONFIG = {
    */
   CHECK_EMAIL: {
     keyPrefix: process.env.NODE_ENV === "development" ? "rl_check_email_dev" : "rl_check_email",
-    points: process.env.NODE_ENV === "development" ? 100 : 20, // 20 checks per 15 mins per IP in prod
+    points: process.env.NODE_ENV === "development" ? 30 : 20, // 20 checks per 15 mins per IP in prod, 30 in dev
     duration: 15 * 60,       // per 15 minutes
     blockDuration: 15 * 60,
     errorMessage: "Too many email verification checks from this IP. Please try again later.",
+  },
+
+  /**
+   * 1.4 Forgot Password / Password Reset Link Limiter
+   * Protects: /api/v1/auth/forgot-password
+   * Purpose: Prevents email bombing and reset token flooding while separating it from regular login/auth limits.
+   */
+  FORGOT_PASSWORD: {
+    keyPrefix: process.env.NODE_ENV === "development" ? "rl_forgot_pwd_dev" : "rl_forgot_pwd",
+    points: process.env.NODE_ENV === "development" ? 10 : 5, // 5 password reset requests per 15 mins per IP in prod, 10 in dev
+    duration: 15 * 60,       // per 15 minutes
+    blockDuration: 15 * 60,  // Block IP for 15 minutes if exceeded
+    errorMessage: "Too many password reset requests from this IP. Please try again after 15 minutes.",
   },
 
   /**
@@ -156,6 +169,19 @@ export const RATE_LIMIT_CONFIG = {
     points: 45,              // generous enough for multi-attempt polling + reconnect retries
     duration: 60,            // per 1 minute
     errorMessage: "Too many payment status checks. Please wait a few seconds before trying again.",
+  },
+
+  /**
+   * 9. Contact Form & Customer Care Inquiry Limiter
+   * Protects: POST /api/v1/contact
+   * Purpose: Prevents bot ticket generation and inbox spamming without blocking user auth or checkout.
+   */
+  CONTACT: {
+    keyPrefix: process.env.NODE_ENV === "development" ? "rl_contact_dev" : "rl_contact",
+    points: process.env.NODE_ENV === "development" ? 20 : 10, // 10 inquiries per 15 minutes in prod, 20 in dev
+    duration: 15 * 60,       // per 15 minutes
+    blockDuration: 15 * 60,  // Block IP for 15 minutes if exceeded
+    errorMessage: "Too many contact form submissions from this IP. Please try again after 15 minutes.",
   },
 } as const;
 

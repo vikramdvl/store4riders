@@ -39,6 +39,19 @@ apiClient.interceptors.request.use(async (config) => {
       const updated = useAuthStore.getState();
       token = updated.token;
       user = updated.user;
+
+      // If still missing in memory (e.g. browser reopen or new tab), proactively renew from HttpOnly cookie
+      if (!token && !config.url?.includes("/auth/")) {
+        try {
+          const freshToken = await refreshAccessToken(portalScope);
+          if (freshToken) {
+            token = freshToken;
+            user = useAuthStore.getState().user;
+          }
+        } catch {
+          // If refresh fails, proceed so request or response interceptor handles 401 cleanly
+        }
+      }
     }
     const storedScope = user?.role && user.role !== "customer" ? "admin" : "customer";
     if (token && (!user || storedScope === portalScope)) {
@@ -88,6 +101,15 @@ const handleSessionExpired = () => {
   }
 };
 
+async function runWithCrossTabLock<T>(name: string, fn: () => Promise<T>): Promise<T> {
+  if (typeof navigator !== "undefined" && navigator.locks && typeof navigator.locks.request === "function") {
+    return navigator.locks.request(name, async () => {
+      return await fn();
+    });
+  }
+  return await fn();
+}
+
 /**
  * Deduplicated access token refresh helper shared by the 401 interceptor and
  * proactive tab-visibility session renewal.
@@ -98,6 +120,9 @@ export async function refreshAccessToken(explicitScope?: "admin" | "customer"): 
   if (!initialState.isAuthenticated) {
     return null;
   }
+
+  const initialToken = initialState.token;
+  const initialRefreshAt = initialState.lastTokenRefreshAt || 0;
 
   // Hydrate in-memory tokens from an open sibling tab before hitting /auth/refresh
   if (!initialState.token && !initialState.refreshToken) {
@@ -126,26 +151,48 @@ export async function refreshAccessToken(explicitScope?: "admin" | "customer"): 
   isRefreshing = true;
 
   try {
-    // Send both HttpOnly cookie and scope header/body fallback for cross-origin support
-    const refreshResponse = await axios.post(
-      `${API_URL}/auth/refresh`,
-      { refreshToken: bodyRefreshToken || undefined },
-      {
-        withCredentials: true,
-        headers: { "x-auth-scope": portalScope },
+    const refreshedToken = await runWithCrossTabLock(`s4r_refresh_${portalScope}`, async () => {
+      // If a sibling tab just refreshed while we awaited the lock, use the newly minted token
+      const current = useAuthStore.getState();
+      const currentScope = current.user?.role && current.user.role !== "customer" ? "admin" : "customer";
+      const hasSiblingRefreshed =
+        Boolean(current.token && current.token !== initialToken) ||
+        Boolean(current.lastTokenRefreshAt && current.lastTokenRefreshAt > initialRefreshAt);
+
+      if (
+        hasSiblingRefreshed &&
+        current.token &&
+        (!current.user || currentScope === portalScope) &&
+        !isTokenExpiringSoon(current.token, current.lastTokenRefreshAt)
+      ) {
+        return current.token;
       }
-    );
 
-    const newAccessToken = refreshResponse.data?.data?.accessToken;
-    const newRefreshToken = refreshResponse.data?.data?.refreshToken;
+      const activeRefreshToken = !current.user || currentScope === portalScope ? current.refreshToken : undefined;
 
-    if (newAccessToken) {
-      useAuthStore.getState().setToken(newAccessToken, newRefreshToken);
-      processQueue(null, newAccessToken);
-      return newAccessToken;
-    }
+      // Send both HttpOnly cookie and scope header/body fallback for cross-origin support
+      const refreshResponse = await axios.post(
+        `${API_URL}/auth/refresh`,
+        { refreshToken: activeRefreshToken || undefined },
+        {
+          withCredentials: true,
+          headers: { "x-auth-scope": portalScope },
+        }
+      );
 
-    throw new Error("No access token returned from refresh endpoint");
+      const newAccessToken = refreshResponse.data?.data?.accessToken;
+      const newRefreshToken = refreshResponse.data?.data?.refreshToken;
+
+      if (newAccessToken) {
+        useAuthStore.getState().setToken(newAccessToken, newRefreshToken);
+        return newAccessToken;
+      }
+
+      throw new Error("No access token returned from refresh endpoint");
+    });
+
+    processQueue(null, refreshedToken);
+    return refreshedToken;
   } catch (refreshError: any) {
     processQueue(refreshError, null);
 
@@ -169,23 +216,27 @@ export async function refreshAccessToken(explicitScope?: "admin" | "customer"): 
 }
 
 export const isTokenExpiringSoon = (jwtToken: string | null, lastTokenRefreshAt: number | null): boolean => {
-  if (jwtToken) {
-    try {
-      const parts = jwtToken.split(".");
-      if (parts.length === 3) {
-        const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-        const payload = JSON.parse(atob(base64));
-        if (typeof payload?.exp === "number") {
-          // Refresh if expired or within 3 minutes of expiry
-          return payload.exp * 1000 - Date.now() < 3 * 60 * 1000;
-        }
-      }
-    } catch {
-      // Fall through to timestamp check if JWT decoding fails
-    }
+  // If in-memory token is absent, the tab cannot authenticate requests.
+  // It MUST be refreshed from HttpOnly cookies immediately!
+  if (!jwtToken) {
+    return true;
   }
 
-  // For tabs hydrated from localStorage (where in-memory token is null), refresh if > 10 mins since last refresh
+  try {
+    const parts = jwtToken.split(".");
+    if (parts.length === 3) {
+      const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      const payload = JSON.parse(atob(base64));
+      if (typeof payload?.exp === "number") {
+        // Refresh if expired or within 3 minutes of expiry
+        return payload.exp * 1000 - Date.now() < 3 * 60 * 1000;
+      }
+    }
+  } catch {
+    // Fall through to timestamp check if JWT decoding fails
+  }
+
+  // Fallback timestamp check if decoding fails
   if (!lastTokenRefreshAt) return true;
   return Date.now() - lastTokenRefreshAt > 10 * 60 * 1000;
 };
@@ -217,13 +268,21 @@ export function initSessionLifecycle(): void {
   // Reconcile expired idle sessions or near-expiry tokens on initial mount
   void checkAndRefreshSession();
 
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const debouncedCheck = () => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      checkAndRefreshSession();
+    }, 200);
+  };
+
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
-      checkAndRefreshSession();
+      debouncedCheck();
     }
   });
 
-  window.addEventListener("focus", checkAndRefreshSession);
+  window.addEventListener("focus", debouncedCheck);
 }
 
 // Auto-refresh token interceptor

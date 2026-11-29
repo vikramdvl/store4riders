@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ContactService } from "../contact.service";
 import { ContactRepository } from "../contact.repository";
 import { NotFoundError, ValidationError } from "../../../core/errors/AppError";
+import { createContactIssueSchema, isValidContactMobileNumber } from "@store4riders/shared-validation";
 
 vi.mock("../contact.repository");
 vi.mock("../../../core/queue/email.queue", () => ({
@@ -27,6 +28,55 @@ vi.mock("../../order/order.model", () => ({
 describe("ContactService - Customer Support Inquiries", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("Contact Issue Schema & Mobile Validation", () => {
+    it("validates legitimate Indian mobile numbers", () => {
+      expect(isValidContactMobileNumber("9876543210")).toBe(true);
+      expect(isValidContactMobileNumber("+91 9876543210")).toBe(true);
+      expect(isValidContactMobileNumber("+91-9876543210")).toBe(true);
+      expect(isValidContactMobileNumber("09876543210")).toBe(true);
+      expect(isValidContactMobileNumber("")).toBe(true);
+      expect(isValidContactMobileNumber(undefined)).toBe(true);
+    });
+
+    it("rejects invalid, short, and dummy mobile numbers", () => {
+      expect(isValidContactMobileNumber("12345")).toBe(false);
+      expect(isValidContactMobileNumber("1111111111")).toBe(false);
+      expect(isValidContactMobileNumber("7777777777")).toBe(false);
+      expect(isValidContactMobileNumber("1234567890")).toBe(false);
+      expect(isValidContactMobileNumber("5555555555")).toBe(false); // Does not start with 6-9
+    });
+
+    it("validates createContactIssueSchema constraints", () => {
+      const valid = createContactIssueSchema.safeParse({
+        name: "Vikram Kumar",
+        email: "rider@store4riders.com",
+        phone: "9876543210",
+        orderNumber: "ORD-9988",
+        subject: "Helmet Visor Query",
+        message: "Need help choosing the right smoke visor for MT Thunder 4.",
+      });
+      expect(valid.success).toBe(true);
+
+      const invalidMessage = createContactIssueSchema.safeParse({
+        name: "Vikram",
+        email: "rider@store4riders.com",
+        phone: "9876543210",
+        subject: "Help",
+        message: "Short", // < 10 characters
+      });
+      expect(invalidMessage.success).toBe(false);
+
+      const invalidPhone = createContactIssueSchema.safeParse({
+        name: "Vikram",
+        email: "rider@store4riders.com",
+        phone: "0000000000",
+        subject: "Helmet Query",
+        message: "Need help choosing the right helmet visor.",
+      });
+      expect(invalidPhone.success).toBe(false);
+    });
   });
 
   describe("submitIssue", () => {

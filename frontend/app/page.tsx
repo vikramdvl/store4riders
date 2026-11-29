@@ -134,7 +134,7 @@ export default async function Home() {
     // Fallback gracefully
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://store4riders.com";
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
   const activePhone = storeSettings?.supportPhone || storeSettings?.whatsappNumber || storeSettings?.storeOriginPhone || process.env.NEXT_PUBLIC_STORE_PHONE;
   const activeEmail = storeSettings?.supportEmail || "contact@store4riders.com";
   const activeReturnDays = storeSettings?.returnWindowDays ?? 7;

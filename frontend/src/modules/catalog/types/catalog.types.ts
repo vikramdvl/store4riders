@@ -3,6 +3,9 @@ export interface CatalogProduct {
   name: string;
   category: string; // The small grey text above the title (e.g. JACKET)
   priceFormatted: string; // e.g. IDR 300.000 or ₹ 300
+  originalPriceFormatted?: string;
+  discountBadge?: string;
+  isSoldOut?: boolean;
   imageUrl: string;
   rating: number; // e.g. 4.95
   productUrl: string;
