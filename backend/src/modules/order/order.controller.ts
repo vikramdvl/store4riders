@@ -389,6 +389,38 @@ export class OrderController {
     return ApiResponse.success(items, "Order suggestions fetched");
   }
 
+  static async adminExportSalesCsv(req: NextRequest) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowed = ["super_admin", "admin", "order_manager"];
+    if (!allowed.includes(role)) {
+      throw new ForbiddenError("Admin or Order Manager access required to export sales invoices");
+    }
+    const query = OrderValidator.validateAdminExportSalesCsvQuery(req);
+    if (query.format === "csv") {
+      const { stream, filename } = await OrderService.exportSalesCsvStream(query);
+      return new NextResponse(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${filename}"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    const { buffer, filename } = await OrderService.exportSalesXlsx(query);
+    return new NextResponse(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        "Content-Type":
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   static async adminGetById(req: NextRequest, id: string) {
     const userId = OrderValidator.extractUserId(req);
     const role = await UserService.getRole(userId);

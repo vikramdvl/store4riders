@@ -15,6 +15,7 @@ import { addEmailJob } from "../../core/queue/email.queue";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
 import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus } from "@store4riders/shared-utils";
+import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
 import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
 
@@ -2159,7 +2160,8 @@ export class OrderService {
       failedCount,
       exchangeCount,
       prepaidCount,
-      codCount
+      codCount,
+      earliestOrder
     ] = await Promise.all([
       OrderModel.countDocuments({ status: { $nin: ["failed", "pending_payment"] } }).exec(),
       OrderModel.countDocuments({ status: { $in: ["failed", "pending_payment"] } }).exec(),
@@ -2172,14 +2174,24 @@ export class OrderService {
       }).exec(),
       OrderModel.countDocuments({ status: { $nin: ["failed", "pending_payment"] }, paymentMethod: { $ne: "cod" } }).exec(),
       OrderModel.countDocuments({ status: { $nin: ["failed", "pending_payment"] }, paymentMethod: "cod" }).exec(),
+      OrderModel.findOne({ status: { $nin: ["failed", "pending_payment"] } })
+        .sort({ createdAt: 1 })
+        .select("createdAt")
+        .lean()
+        .exec(),
     ]);
+
+    const earliestOrderDate = (earliestOrder as any)?.createdAt
+      ? new Date((earliestOrder as any).createdAt).toISOString().slice(0, 10)
+      : null;
 
     const result = {
       activeCount,
       failedCount,
       exchangeCount,
       prepaidCount,
-      codCount
+      codCount,
+      earliestOrderDate,
     };
 
     await setCache(cacheKey, result, 20); // 20s TTL
@@ -3592,5 +3604,432 @@ export class OrderService {
       logger.error("Failed to run daily EOD settlement reconciliation", { error: error.message });
       return metrics;
     }
+  }
+
+  private static readonly TALLY_SALES_HEADERS = [
+    "Voucher Date",
+    "Voucher Type Name",
+    "Voucher Number",
+    "Buyer/Supplier - Address",
+    "Buyer/Supplier - Pincode",
+    "Ledger Name",
+    "Ledger Amount",
+    "party name",
+    "Buyer/Supplier - State",
+    "Buyer/Supplier - GST Registration Type",
+    "Buyer/Supplier - GSTIN/UIN",
+    "Buyer/Supplier - Place of Supply",
+    "Bill Type of Ref",
+    "Bill Name",
+    "Gross Amount",
+    "Postage & Courier",
+    "Discount",
+    "Bill Amount",
+    "Output 18% IGST",
+    "Output CGST 9%",
+    "Output SGST 9%",
+    "Voucher Narration",
+    "round off",
+    "r/o dr cr",
+  ];
+
+  private static escapeTallyCsvCell(val: unknown, isNumeric = false): string {
+    if (val === null || val === undefined) return "";
+    let str = String(val);
+    if (!isNumeric && /^[=+\-@\t\r]/.test(str)) {
+      str = `'${str}`;
+    }
+    if (/[",\r\n]/.test(str)) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  }
+
+  private static buildTallySalesRowValues(
+    order: any,
+    voucherNumber: number,
+    warehouseStateMap: Map<string, string>,
+    defaultOriginState: string
+  ): (string | number | null)[] {
+    const formatIstDate = (dateVal: any): string => {
+      if (!dateVal) return "";
+      const d = new Date(dateVal);
+      if (Number.isNaN(d.getTime())) return "";
+      const parts = new Intl.DateTimeFormat("en-GB", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      }).formatToParts(d);
+      const day = parts.find((p) => p.type === "day")?.value || "01";
+      const month = parts.find((p) => p.type === "month")?.value || "01";
+      const year = parts.find((p) => p.type === "year")?.value || "2026";
+      return `${day}/${month}/${year}`;
+    };
+
+    const resolvePartyName = (ord: any): string => {
+      const method = String(ord.paymentMethod || "").toLowerCase();
+      if (method === "cod") {
+        const partialPaid = Number(ord.pricing?.codPartialPaymentAmount || 0);
+        return partialPaid > 0 ? "Partial-COD-Sales" : "COD-Sales";
+      }
+      if (method === "payu") return "PayU-Sales";
+      if (method === "snapmint") return "Snapmint-Sales";
+      if (method === "ccavenue") return "CCAvenue-Sales";
+      if (method === "upi") return "UPI-Sales";
+      return "Online-Sales";
+    };
+
+    const addr = order.shippingAddress || {};
+    const addressStr = [addr.addressLine1 || addr.street, addr.addressLine2, addr.city]
+      .filter(Boolean)
+      .join(", ");
+    const buyerState = String(addr.state || "").trim();
+    const originState =
+      (order.warehouseId && warehouseStateMap.get(String(order.warehouseId))) ||
+      defaultOriginState;
+    const isInterState =
+      Boolean(buyerState) &&
+      normalizeIndianState(originState) !== normalizeIndianState(buyerState);
+
+    const totalAmount = Number(order.pricing?.total ?? 0);
+    const shippingFee = Number(order.pricing?.shipping ?? 0);
+    const totalDiscount =
+      Number(order.pricing?.discount ?? 0) + Number(order.pricing?.couponDiscount ?? 0);
+    const totalTax = Number(order.pricing?.tax ?? 0);
+    const grossAmount = Number(Math.max(0, totalAmount - shippingFee).toFixed(2));
+    const ledgerAmount = Number(Math.max(0, grossAmount - totalTax).toFixed(2));
+
+    let igst = 0;
+    let cgst = 0;
+    let sgst = 0;
+    if (totalTax > 0) {
+      if (isInterState) {
+        igst = Number(totalTax.toFixed(2));
+      } else {
+        cgst = Number((totalTax / 2).toFixed(2));
+        sgst = Number((totalTax - cgst).toFixed(2));
+      }
+    }
+
+    const computedSum = Number((ledgerAmount + igst + cgst + sgst + shippingFee).toFixed(2));
+    const roundDiff = Number((totalAmount - computedSum).toFixed(2));
+    const hasRoundDiff = Math.abs(roundDiff) >= 0.01;
+    const roundOffVal = hasRoundDiff ? Number(Math.abs(roundDiff).toFixed(2)) : null;
+    const roundDrCr = hasRoundDiff ? (roundDiff > 0 ? "Cr" : "Dr") : "";
+
+    const gstin = String(order.customerGstin || "").trim();
+    const gstRegType = gstin ? "Regular" : "Unregistered/Consumer";
+    const orderNum = String(order.orderNumber || order._id || voucherNumber);
+    const method = String(order.paymentMethod || "").toLowerCase();
+    const partialPaid = Number(order.pricing?.codPartialPaymentAmount || 0);
+    const codBalance = Number(order.pricing?.codAmountToCollect ?? Math.max(0, totalAmount - partialPaid));
+    const narration =
+      method === "cod" && partialPaid > 0
+        ? `Order No.${orderNum} (Partial COD: Adv Rs.${partialPaid}, COD Rs.${codBalance})`
+        : `Order No.${orderNum}`;
+
+    return [
+      formatIstDate(order.createdAt),
+      "Sales",
+      voucherNumber,
+      addressStr,
+      String(addr.pincode || ""),
+      "Cash Sales",
+      ledgerAmount,
+      resolvePartyName(order),
+      buyerState,
+      gstRegType,
+      gstin,
+      buyerState || originState,
+      "New Ref",
+      orderNum,
+      grossAmount,
+      shippingFee > 0 ? shippingFee : null,
+      totalDiscount > 0 ? totalDiscount : null,
+      totalAmount,
+      igst,
+      cgst,
+      sgst,
+      narration,
+      roundOffVal,
+      roundDrCr,
+    ];
+  }
+
+  private static formatTallySalesRow(
+    order: any,
+    voucherNumber: number,
+    warehouseStateMap: Map<string, string>,
+    defaultOriginState: string
+  ): string {
+    const values = this.buildTallySalesRowValues(
+      order,
+      voucherNumber,
+      warehouseStateMap,
+      defaultOriginState
+    );
+    const numericIndices = new Set([2, 6, 14, 15, 16, 17, 18, 19, 20, 22]);
+    const twoDecimalIndices = new Set([6, 14, 15, 16, 17, 18, 19, 20, 22]);
+    return values
+      .map((val, idx) => {
+        if (val === null || val === undefined || val === "") {
+          return this.escapeTallyCsvCell("", numericIndices.has(idx));
+        }
+        if (twoDecimalIndices.has(idx) && typeof val === "number") {
+          return this.escapeTallyCsvCell(val.toFixed(2), true);
+        }
+        return this.escapeTallyCsvCell(val, numericIndices.has(idx));
+      })
+      .join(",");
+  }
+
+  /**
+   * Builds a Tally-compatible 24-column Sales Voucher CSV from order records.
+   */
+  static buildTallySalesCsv(
+    orders: any[],
+    warehouseStateMap: Map<string, string> = new Map(),
+    defaultOriginState = "Maharashtra"
+  ): string {
+    const headerLine = this.TALLY_SALES_HEADERS.map((h) => this.escapeTallyCsvCell(h)).join(",");
+    const rows = orders.map((order: any, idx: number) =>
+      this.formatTallySalesRow(order, idx + 1, warehouseStateMap, defaultOriginState)
+    );
+    const bom = "\uFEFF";
+    return `${bom}${headerLine}\r\n${rows.join("\r\n")}`;
+  }
+
+  private static buildExportSalesFilter(query: {
+    fromDate?: string;
+    toDate?: string;
+    status?: "delivered" | "active_sales" | "all_placed";
+    paymentMethod?: "prepaid" | "cod";
+  }): any {
+    const dbQuery: any = {};
+
+    if (query.status === "active_sales") {
+      dbQuery.status = { $in: ["confirmed", "processing", "packed", "shipped", "delivered"] };
+    } else if (query.status === "all_placed") {
+      dbQuery.status = { $nin: ["failed", "pending_payment"] };
+    } else {
+      dbQuery.status = "delivered";
+    }
+
+    if (query.paymentMethod === "prepaid") {
+      dbQuery.paymentMethod = { $ne: "cod" };
+    } else if (query.paymentMethod === "cod") {
+      dbQuery.paymentMethod = "cod";
+    }
+
+    if (query.fromDate || query.toDate) {
+      dbQuery.createdAt = {};
+      if (query.fromDate) {
+        const start = new Date(query.fromDate);
+        if (!Number.isNaN(start.getTime())) {
+          start.setHours(0, 0, 0, 0);
+          dbQuery.createdAt.$gte = start;
+        }
+      }
+      if (query.toDate) {
+        const end = new Date(query.toDate);
+        if (!Number.isNaN(end.getTime())) {
+          end.setHours(23, 59, 59, 999);
+          dbQuery.createdAt.$lte = end;
+        }
+      }
+      if (
+        dbQuery.createdAt.$gte &&
+        dbQuery.createdAt.$lte &&
+        dbQuery.createdAt.$gte > dbQuery.createdAt.$lte
+      ) {
+        throw new ValidationError("From date cannot be later than To date");
+      }
+      if (Object.keys(dbQuery.createdAt).length === 0) {
+        delete dbQuery.createdAt;
+      }
+    }
+
+    return dbQuery;
+  }
+
+  /**
+   * Builds a styled Excel (.xlsx) buffer matching the client's colored, wrapped Tally Sales format.
+   */
+  static async buildTallySalesXlsxBuffer(
+    orders: AsyncIterable<any> | any[],
+    warehouseStateMap: Map<string, string> = new Map(),
+    defaultOriginState = "Maharashtra"
+  ): Promise<Buffer> {
+    const ExcelJS = (await import("exceljs")).default;
+    const workbook = new ExcelJS.Workbook();
+    const sheet = workbook.addWorksheet("Sales");
+
+    const yellowCols = new Set([1, 7, 8, 9, 15, 16, 17, 18]);
+    const orangeCols = new Set([2, 3, 4, 5, 6, 10, 11, 12, 13, 14]);
+    const colWidths = [13, 14, 10, 24, 13, 12, 13, 16, 16, 18, 18, 16, 12, 16, 13, 14, 11, 13, 14, 14, 14, 28, 10, 10];
+    const thinBorder = {
+      top: { style: "thin" as const, color: { argb: "FF000000" } },
+      left: { style: "thin" as const, color: { argb: "FF000000" } },
+      bottom: { style: "thin" as const, color: { argb: "FF000000" } },
+      right: { style: "thin" as const, color: { argb: "FF000000" } },
+    };
+
+    const headerRow = sheet.addRow(this.TALLY_SALES_HEADERS);
+    headerRow.height = 46;
+    headerRow.eachCell((cell, colNumber) => {
+      cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: "FF000000" } };
+      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+      cell.border = thinBorder;
+      if (yellowCols.has(colNumber)) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFFF00" } };
+      } else if (orangeCols.has(colNumber)) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFC000" } };
+      }
+    });
+
+    colWidths.forEach((w, idx) => {
+      sheet.getColumn(idx + 1).width = w;
+    });
+
+    const twoDecimalCols = new Set([7, 15, 16, 17, 18, 19, 20, 21, 23]);
+    let voucherNum = 0;
+    for await (const order of orders as any) {
+      voucherNum += 1;
+      const values = this.buildTallySalesRowValues(
+        order,
+        voucherNum,
+        warehouseStateMap,
+        defaultOriginState
+      );
+      const dataRow = sheet.addRow(values);
+      dataRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+        cell.font = { name: "Calibri", size: 10 };
+        cell.border = thinBorder;
+        if (colNumber === 3 && typeof cell.value === "number") {
+          cell.numFmt = "0";
+        } else if (twoDecimalCols.has(colNumber) && typeof cell.value === "number") {
+          cell.numFmt = "0.00";
+        }
+      });
+    }
+
+    const arrayBuffer = await workbook.xlsx.writeBuffer();
+    return Buffer.from(arrayBuffer);
+  }
+
+  /**
+   * Exports placed/delivered sales invoices as a styled Excel (.xlsx) workbook.
+   */
+  static async exportSalesXlsx(query: {
+    fromDate?: string;
+    toDate?: string;
+    status?: "delivered" | "active_sales" | "all_placed";
+    paymentMethod?: "prepaid" | "cod";
+  }): Promise<{ buffer: Buffer; filename: string }> {
+    const dbQuery = this.buildExportSalesFilter(query);
+    const { OrderModel } = await import("./order.model");
+    const { WarehouseModel } = await import("../warehouse/warehouse.model");
+
+    const warehouses = await WarehouseModel.find({}).select("_id state isDefault").lean().exec();
+    const warehouseStateMap = new Map<string, string>();
+    let defaultOriginState = "Maharashtra";
+    for (const wh of warehouses as any[]) {
+      if (wh?._id && wh?.state) {
+        warehouseStateMap.set(String(wh._id), String(wh.state));
+      }
+      if (wh?.isDefault && wh?.state) {
+        defaultOriginState = String(wh.state);
+      }
+    }
+
+    const cursor = OrderModel.find(dbQuery)
+      .sort({ createdAt: 1 })
+      .select(
+        "orderNumber createdAt status paymentMethod pricing shippingAddress customerGstin warehouseId"
+      )
+      .lean()
+      .cursor({ batchSize: 250 });
+
+    const buffer = await this.buildTallySalesXlsxBuffer(
+      cursor,
+      warehouseStateMap,
+      defaultOriginState
+    );
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      buffer,
+      filename: `sales-invoices-tally-${today}.xlsx`,
+    };
+  }
+
+  /**
+   * Streams placed/delivered sales invoices in Tally-compatible CSV format using a MongoDB cursor
+   * so arbitrarily large date ranges (1 Year / All Time) export without row truncation or RAM spikes.
+   */
+  static async exportSalesCsvStream(query: {
+    fromDate?: string;
+    toDate?: string;
+    status?: "delivered" | "active_sales" | "all_placed";
+    paymentMethod?: "prepaid" | "cod";
+  }): Promise<{ stream: ReadableStream<Uint8Array>; filename: string }> {
+    const dbQuery = this.buildExportSalesFilter(query);
+
+    const { OrderModel } = await import("./order.model");
+    const { WarehouseModel } = await import("../warehouse/warehouse.model");
+
+    const warehouses = await WarehouseModel.find({}).select("_id state isDefault").lean().exec();
+    const warehouseStateMap = new Map<string, string>();
+    let defaultOriginState = "Maharashtra";
+    for (const wh of warehouses as any[]) {
+      if (wh?._id && wh?.state) {
+        warehouseStateMap.set(String(wh._id), String(wh.state));
+      }
+      if (wh?.isDefault && wh?.state) {
+        defaultOriginState = String(wh.state);
+      }
+    }
+
+    const cursor = OrderModel.find(dbQuery)
+      .sort({ createdAt: 1 })
+      .select(
+        "orderNumber createdAt status paymentMethod pricing shippingAddress customerGstin warehouseId"
+      )
+      .lean()
+      .cursor({ batchSize: 250 });
+
+    const encoder = new TextEncoder();
+    const headerLine = this.TALLY_SALES_HEADERS.map((h) => this.escapeTallyCsvCell(h)).join(",");
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          controller.enqueue(encoder.encode(`\uFEFF${headerLine}`));
+          let voucherNum = 0;
+          for await (const order of cursor) {
+            voucherNum += 1;
+            const row = OrderService.formatTallySalesRow(
+              order,
+              voucherNum,
+              warehouseStateMap,
+              defaultOriginState
+            );
+            controller.enqueue(encoder.encode(`\r\n${row}`));
+          }
+          controller.close();
+        } catch (err) {
+          controller.error(err);
+        }
+      },
+      async cancel() {
+        await cursor.close().catch(() => {});
+      },
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      stream,
+      filename: `sales-invoices-tally-${today}.csv`,
+    };
   }
 }

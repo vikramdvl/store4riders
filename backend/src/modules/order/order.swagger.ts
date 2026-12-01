@@ -182,4 +182,33 @@
  *         description: Lightweight order suggestions list
  */
 
+/**
+ * @swagger
+ * /orders/admin/export-sales-csv:
+ *   get:
+ *     summary: Export placed/delivered sales invoices in Tally-compatible CSV format
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: fromDate
+ *         schema: { type: string, format: date }
+ *       - in: query
+ *         name: toDate
+ *         schema: { type: string, format: date }
+ *       - in: query
+ *         name: status
+ *         schema: { type: string, enum: [delivered, active_sales, all_placed] }
+ *       - in: query
+ *         name: paymentMethod
+ *         schema: { type: string, enum: [prepaid, cod] }
+ *       - in: query
+ *         name: format
+ *         schema: { type: string, enum: [xlsx, csv], default: xlsx }
+ *     responses:
+ *       200:
+ *         description: Excel (.xlsx) or CSV (.csv) sales register download
+ */
+
 export {};

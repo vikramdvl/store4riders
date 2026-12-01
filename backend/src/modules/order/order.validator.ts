@@ -156,6 +156,26 @@ export class OrderValidator {
     }).parse({ q });
   }
 
+  static validateAdminExportSalesCsvQuery(req: NextRequest) {
+    const { z } = require("zod");
+    const searchParams = req.nextUrl.searchParams;
+    const schema = z.object({
+      fromDate: z.string().max(30).optional(),
+      toDate: z.string().max(30).optional(),
+      status: z.enum(["delivered", "active_sales", "all_placed"]).default("delivered"),
+      paymentMethod: z.enum(["prepaid", "cod"]).optional(),
+      format: z.enum(["xlsx", "csv"]).default("xlsx"),
+    });
+
+    return schema.parse({
+      fromDate: searchParams.get("fromDate") || undefined,
+      toDate: searchParams.get("toDate") || undefined,
+      status: searchParams.get("status") || "delivered",
+      paymentMethod: searchParams.get("paymentMethod") || undefined,
+      format: searchParams.get("format") || "xlsx",
+    });
+  }
+
   static async validateRequestReturn(req: NextRequest) {
     const { z } = require("zod");
     const schema = z.object({

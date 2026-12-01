@@ -350,6 +350,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminSuggest(req);
   }
 
+  if (method === "GET" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "export-sales-csv") {
+    return await OrderController.adminExportSalesCsv(req);
+  }
+
   if (method === "GET" && pathLen === 2 && routePath[0] === "admin") {
     return await OrderController.adminGetById(req, routePath[1]);
   }

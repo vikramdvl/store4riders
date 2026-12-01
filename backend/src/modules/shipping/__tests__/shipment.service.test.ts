@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ShipmentService } from "../shipment.service";
 import { ShipmentModel } from "../shipment.model";
 import { OrderModel } from "../../order/order.model";
+import { PaymentModel } from "../../payment/payment.model";
 import { ProductModel } from "../../product/product.model";
 import { WarehouseRepository } from "../../warehouse/warehouse.repository";
 import { SettingRepository } from "../../settings/setting.repository";
@@ -11,6 +12,7 @@ import { AppError, NotFoundError, ValidationError } from "../../../core/errors/A
 vi.mock("../shipment.model");
 vi.mock("../models/shipping-tracking-event.model");
 vi.mock("../../order/order.model");
+vi.mock("../../payment/payment.model");
 vi.mock("../../product/product.model");
 vi.mock("../../warehouse/warehouse.repository");
 vi.mock("../../settings/setting.repository");
@@ -27,6 +29,11 @@ vi.mock("../../../core/cache/redis", () => ({
 describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    (PaymentModel.find as any).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    });
   });
 
   // ---------------------------------------------------------------------------
@@ -502,6 +509,44 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
         })
       );
     });
+  });
+
+  describe("Edge Case 6: Unsettled Payment Dispatch Guard", () => {
+    it("blocks Shiprocket dispatch when PaymentModel has only uncaptured payments even if order.status is confirmed", async () => {
+      (OrderModel.findById as any).mockResolvedValue({
+        _id: "order_unpaid_gw",
+        orderNumber: "OD-S4R-2611100020",
+        status: "confirmed",
+        paymentMethod: "payu",
+      });
+      (PaymentModel.find as any).mockReturnValue({
+        select: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue([{ status: "created" }]),
+      });
+
+      await expect(
+        ShipmentService.pushOrderToShiprocket("order_unpaid_gw")
+      ).rejects.toThrow(/gateway payment is not captured yet/i);
+      expect(ShippingProviderFactory.create).not.toHaveBeenCalled();
+    });
+
+    it.each(["pending_payment", "failed", "cancelled", "refunded"])(
+      "blocks Shiprocket dispatch when order.status is %s",
+      async (blockedStatus) => {
+        (OrderModel.findById as any).mockResolvedValue({
+          _id: `order_${blockedStatus}`,
+          orderNumber: `OD-${blockedStatus}`,
+          status: blockedStatus,
+          paymentMethod: "payu",
+        });
+
+        await expect(
+          ShipmentService.pushOrderToShiprocket(`order_${blockedStatus}`)
+        ).rejects.toThrow(/Only confirmed or paid orders can be packed and dispatched/i);
+        expect(ShippingProviderFactory.create).not.toHaveBeenCalled();
+      }
+    );
   });
 });
 

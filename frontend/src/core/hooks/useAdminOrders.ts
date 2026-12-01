@@ -9,6 +9,7 @@ export interface IOrderCounts {
   exchangeCount: number;
   prepaidCount: number;
   codCount: number;
+  earliestOrderDate?: string | null;
 }
 
 export function useAdminOrders(params: { page: number; limit: number; status?: string; paymentMethod?: string; search?: string }) {
@@ -51,6 +52,38 @@ export function useAdminOrderCounts() {
     staleTime: 30000,
     refetchOnWindowFocus: false,
   });
+}
+
+export async function exportAdminSalesCsv(params: {
+  fromDate?: string;
+  toDate?: string;
+  status: "delivered" | "active_sales" | "all_placed";
+  paymentMethod?: "prepaid" | "cod";
+  format?: "xlsx" | "csv";
+}) {
+  const fileFormat = params.format || "xlsx";
+  const response = await apiClient.get("/orders/admin/export-sales-csv", {
+    params: { ...params, format: fileFormat },
+    responseType: "blob",
+  });
+  const disposition = String(response.headers?.["content-disposition"] || "");
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename =
+    match?.[1] ||
+    `sales-invoices-tally-${new Date().toISOString().slice(0, 10)}.${fileFormat}`;
+  const mimeType =
+    fileFormat === "xlsx"
+      ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      : "text/csv;charset=utf-8;";
+  const blob = new Blob([response.data], { type: mimeType });
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.setAttribute("download", filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.URL.revokeObjectURL(url);
 }
 
 export function useAdminUpdateOrderStatus() {

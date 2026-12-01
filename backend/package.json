@@ -27,6 +27,7 @@
     "cheerio": "^1.2.0",
     "csv-parser": "^3.0.0",
     "dotenv": "^16.6.1",
+    "exceljs": "^4.4.0",
     "ioredis": "^5.3.0",
     "jsonwebtoken": "^9.0.2",
     "meilisearch": "^0.35.0",

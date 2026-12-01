@@ -382,12 +382,13 @@ export function AdminLogisticsDashboard() {
                     const isPendingPayment = order.orderStatus === "pending_payment" || (order as any).paymentStatus === "pending";
                     const isPaymentFailed = order.orderStatus === "failed" || (order as any).paymentStatus === "failed";
                     const isCancelled = order.orderStatus === "cancelled" || (order as any).paymentStatus === "cancelled";
-                    const isUnsettled = isPendingPayment || isPaymentFailed || isCancelled;
+                    const isRefunded = order.orderStatus === "refunded" || order.orderStatus === "returned" || (order as any).paymentStatus === "refunded";
+                    const isUnsettled = isPendingPayment || isPaymentFailed || isCancelled || isRefunded;
 
                     const isNew = order.fulfillmentStatus === "NEW" && !isUnsettled;
-                    const isPacked = order.fulfillmentStatus === "PACKED";
-                    const isInTransit = order.fulfillmentStatus === "IN_TRANSIT" || order.fulfillmentStatus === "OUT_FOR_DELIVERY";
-                    const isDelivered = order.fulfillmentStatus === "DELIVERED";
+                    const isPacked = order.fulfillmentStatus === "PACKED" && !isUnsettled;
+                    const isInTransit = (order.fulfillmentStatus === "IN_TRANSIT" || order.fulfillmentStatus === "OUT_FOR_DELIVERY") && !isUnsettled;
+                    const isDelivered = order.fulfillmentStatus === "DELIVERED" && !isUnsettled;
                     const isIssue = order.fulfillmentStatus === "ISSUE" || isUnsettled;
 
                     const customerPhone = order.customer?.phone || "";
@@ -541,6 +542,10 @@ export function AdminLogisticsDashboard() {
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200 w-fit">
                                   Cancelled
                                 </span>
+                              ) : isRefunded ? (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-slate-100 text-slate-600 border border-slate-200 w-fit">
+                                  Refunded
+                                </span>
                               ) : order.paymentMethod === "cod" ? (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-50 text-amber-800 border border-amber-200 w-fit">
                                   <Banknote className="w-2.5 h-2.5" />
@@ -575,6 +580,12 @@ export function AdminLogisticsDashboard() {
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
                                 Cancelled
+                              </span>
+                            )}
+                            {isRefunded && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                Refunded
                               </span>
                             )}
                             {isNew && (

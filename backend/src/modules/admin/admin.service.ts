@@ -3,10 +3,114 @@ import { OrderModel } from "../order/order.model";
 import { UserModel } from "../user/user.model";
 import { ProductModel } from "../product/product.model";
 import { ShipmentModel } from "../shipping/shipment.model";
+import { PaymentModel } from "../payment/payment.model";
 import { indexProduct, removeProductFromIndex } from "../../core/search/meilisearch";
 import { getCache, setCache } from "../../core/cache/redis";
 
+const UNSETTLED_ORDER_STATUSES = ["failed", "pending_payment", "cancelled", "refunded", "returned"] as const;
+
 export class AdminService {
+  private static async getUnsettledPaymentIssueMap(
+    orderIds: string[]
+  ): Promise<Map<string, "pending" | "failed" | "refunded">> {
+    const issueMap = new Map<string, "pending" | "failed" | "refunded">();
+    if (orderIds.length === 0) return issueMap;
+
+    const payments = await PaymentModel.find({
+      orderId: { $in: orderIds },
+      paymentPurpose: { $ne: "exchange_fee" },
+    })
+      .select("orderId status")
+      .lean()
+      .exec();
+
+    const byOrder = new Map<string, string[]>();
+    for (const p of payments) {
+      const oid = String((p as any).orderId);
+      const list = byOrder.get(oid) || [];
+      list.push(String((p as any).status || "").toLowerCase());
+      byOrder.set(oid, list);
+    }
+
+    for (const [oid, statuses] of byOrder.entries()) {
+      if (statuses.some((s) => s === "captured" || s === "partially_refunded")) {
+        continue;
+      }
+      if (statuses.some((s) => s === "refunded")) {
+        issueMap.set(oid, "refunded");
+      } else if (statuses.some((s) => s === "failed")) {
+        issueMap.set(oid, "failed");
+      } else if (statuses.some((s) => s === "created" || s === "pending")) {
+        issueMap.set(oid, "pending");
+      }
+    }
+
+    return issueMap;
+  }
+
+  private static resolveLogisticsFulfillmentStatus(
+    order: any,
+    shipment: any,
+    paymentIssue?: "pending" | "failed" | "refunded"
+  ): "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" {
+    const ordStatus = (order?.status || "").toLowerCase();
+    if (UNSETTLED_ORDER_STATUSES.includes(ordStatus as any) || paymentIssue) {
+      return "ISSUE";
+    }
+
+    if (shipment) {
+      const shStatus = (shipment.status || "").toUpperCase();
+      if (shStatus === "DELIVERED") return "DELIVERED";
+      if (shStatus === "OUT_FOR_DELIVERY") return "OUT_FOR_DELIVERY";
+      if (["PICKED_UP", "IN_TRANSIT"].includes(shStatus)) return "IN_TRANSIT";
+      if (["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"].includes(shStatus)) return "PACKED";
+      if (["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"].includes(shStatus)) {
+        return "ISSUE";
+      }
+    }
+
+    if (ordStatus === "delivered") return "DELIVERED";
+    if (ordStatus === "shipped") return "IN_TRANSIT";
+    if (ordStatus === "packed") return "PACKED";
+    if (["confirmed", "processing"].includes(ordStatus)) return "NEW";
+    return "ISSUE";
+  }
+
+  private static async getNonNewConfirmedOrderIds(): Promise<any[]> {
+    const candidateOrders = await OrderModel.find({
+      status: { $in: ["confirmed", "processing"] },
+    })
+      .select("_id status")
+      .lean()
+      .exec();
+
+    if (!candidateOrders || candidateOrders.length === 0) {
+      return [];
+    }
+
+    const candidateIds = candidateOrders.map((o) => String(o._id));
+    const [candidateShipments, candidatePaymentIssueMap] = await Promise.all([
+      ShipmentModel.find({ orderId: { $in: candidateIds } })
+        .select("orderId status")
+        .lean()
+        .exec(),
+      this.getUnsettledPaymentIssueMap(candidateIds),
+    ]);
+
+    const candidateShipmentMap = new Map<string, any>();
+    for (const sh of candidateShipments) {
+      candidateShipmentMap.set(String(sh.orderId), sh);
+    }
+
+    return candidateOrders
+      .filter((ord) => {
+        const oid = String(ord._id);
+        const sh = candidateShipmentMap.get(oid);
+        const payIssue = candidatePaymentIssueMap.get(oid);
+        return this.resolveLogisticsFulfillmentStatus(ord, sh, payIssue) !== "NEW";
+      })
+      .map((ord) => ord._id);
+  }
   static async getDashboardStats(userRole?: string) {
     const isLogisticRole = userRole === "logistic";
     const cacheKey = `admin_dashboard_stats_${isLogisticRole ? "logistic" : "all"}`;
@@ -81,7 +185,7 @@ export class AdminService {
 
     // 1. Fetch the last 24 intake orders to compute live 24-order funnel metrics (lightweight projection)
     // Exclude abandoned checkouts, failed, or pending payment orders from fulfillment intake metrics
-    const last24Orders = await OrderModel.find({ status: { $nin: ["failed", "pending_payment", "cancelled"] } })
+    const last24Orders = await OrderModel.find({ status: { $nin: [...UNSETTLED_ORDER_STATUSES] } })
       .sort({ createdAt: -1 })
       .limit(24)
       .select("_id createdAt status paymentMethod")
@@ -89,12 +193,15 @@ export class AdminService {
       .exec();
 
     const last24OrderIds = last24Orders.map((o) => String(o._id));
-    const last24Shipments = last24OrderIds.length > 0
-      ? await ShipmentModel.find({ orderId: { $in: last24OrderIds } })
-          .select("orderId provider courierName status")
-          .lean()
-          .exec()
-      : [];
+    const [last24Shipments, last24PaymentIssueMap] = await Promise.all([
+      last24OrderIds.length > 0
+        ? ShipmentModel.find({ orderId: { $in: last24OrderIds } })
+            .select("orderId provider courierName status")
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      this.getUnsettledPaymentIssueMap(last24OrderIds),
+    ]);
 
     const last24ShipmentMap = new Map<string, any>();
     for (const sh of last24Shipments) {
@@ -114,38 +221,11 @@ export class AdminService {
 
     for (const order of last24Orders) {
       const shipment = last24ShipmentMap.get(String(order._id));
+      const paymentIssue = last24PaymentIssueMap.get(String(order._id));
       const orderCreatedAt = order.createdAt ? new Date(order.createdAt).getTime() : now;
       const isOlderThan24h = (now - orderCreatedAt) > twentyFourHoursMs;
 
-      let fulfillmentStatus: "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" = "NEW";
-
-      if (shipment) {
-        const shStatus = (shipment.status || "").toUpperCase();
-        if (shStatus === "DELIVERED") {
-          fulfillmentStatus = "DELIVERED";
-        } else if (shStatus === "OUT_FOR_DELIVERY") {
-          fulfillmentStatus = "OUT_FOR_DELIVERY";
-        } else if (["PICKED_UP", "IN_TRANSIT"].includes(shStatus)) {
-          fulfillmentStatus = "IN_TRANSIT";
-        } else if (["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"].includes(shStatus)) {
-          fulfillmentStatus = "PACKED";
-        } else if (["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"].includes(shStatus)) {
-          fulfillmentStatus = "ISSUE";
-        }
-      } else {
-        const ordStatus = (order.status || "").toLowerCase();
-        if (ordStatus === "delivered") {
-          fulfillmentStatus = "DELIVERED";
-        } else if (ordStatus === "shipped") {
-          fulfillmentStatus = "IN_TRANSIT";
-        } else if (ordStatus === "packed") {
-          fulfillmentStatus = "PACKED";
-        } else if (["confirmed", "processing"].includes(ordStatus)) {
-          fulfillmentStatus = "NEW";
-        } else {
-          fulfillmentStatus = "ISSUE";
-        }
-      }
+      const fulfillmentStatus = this.resolveLogisticsFulfillmentStatus(order, shipment, paymentIssue);
 
       const slaBreached = (fulfillmentStatus === "NEW" || fulfillmentStatus === "PACKED") && isOlderThan24h;
 
@@ -251,11 +331,23 @@ export class AdminService {
       andConditions.push({ $or: searchOr });
     }
 
+    let cachedExcludedNonNewIds: any[] | null = null;
+    const getExcludedNonNewIds = async () => {
+      if (cachedExcludedNonNewIds === null) {
+        cachedExcludedNonNewIds = await this.getNonNewConfirmedOrderIds();
+      }
+      return cachedExcludedNonNewIds;
+    };
+
     // Status filter mapping (combined with search using $and)
     if (options.status && options.status !== "ALL") {
       const filterSt = options.status.toUpperCase();
       if (filterSt === "NEW") {
+        const excludedNonNewIds = await getExcludedNonNewIds();
         andConditions.push({ status: { $in: ["confirmed", "processing"] } });
+        if (excludedNonNewIds.length > 0) {
+          andConditions.push({ _id: { $nin: excludedNonNewIds } });
+        }
       } else if (filterSt === "PACKED") {
         const packedShipments = await ShipmentModel.find({
           status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] }
@@ -293,7 +385,7 @@ export class AdminService {
         const issueIds = issueShipments.map((s) => s.orderId);
         andConditions.push({
           $or: [
-            { status: { $in: ["return_requested", "failed", "cancelled", "pending_payment"] } },
+            { status: { $in: ["return_requested", ...UNSETTLED_ORDER_STATUSES] } },
             ...(issueIds.length > 0 ? [{ _id: { $in: issueIds } }] : [])
           ]
         });
@@ -301,7 +393,7 @@ export class AdminService {
     } else {
       // Default ALL view in logistics: exclude unpaid abandoned checkouts & failed orders from the active dispatch queue
       if (!options.search || !options.search.trim()) {
-        andConditions.push({ status: { $nin: ["failed", "pending_payment", "cancelled"] } });
+        andConditions.push({ status: { $nin: [...UNSETTLED_ORDER_STATUSES] } });
       }
     }
 
@@ -324,12 +416,15 @@ export class AdminService {
     ]);
 
     const pageOrderIds = paginatedOrders.map((o) => String(o._id));
-    const pageShipments = pageOrderIds.length > 0
-      ? await ShipmentModel.find({ orderId: { $in: pageOrderIds } })
-          .select("orderId awb provider courierName status trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
-          .lean()
-          .exec()
-      : [];
+    const [pageShipments, pagePaymentIssueMap] = await Promise.all([
+      pageOrderIds.length > 0
+        ? ShipmentModel.find({ orderId: { $in: pageOrderIds } })
+            .select("orderId awb provider courierName status trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      this.getUnsettledPaymentIssueMap(pageOrderIds),
+    ]);
 
     const pageShipmentMap = new Map<string, any>();
     for (const sh of pageShipments) {
@@ -338,42 +433,31 @@ export class AdminService {
 
     const formattedOrders = paginatedOrders.map((order: any) => {
       const shipment = pageShipmentMap.get(String(order._id));
+      const paymentIssue = pagePaymentIssueMap.get(String(order._id));
       const orderCreatedAt = order.createdAt ? new Date(order.createdAt).getTime() : now;
       const isOlderThan24h = (now - orderCreatedAt) > twentyFourHoursMs;
 
-      let fulfillmentStatus: "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" = "NEW";
-
-      if (shipment) {
-        const shStatus = (shipment.status || "").toUpperCase();
-        if (shStatus === "DELIVERED") {
-          fulfillmentStatus = "DELIVERED";
-        } else if (shStatus === "OUT_FOR_DELIVERY") {
-          fulfillmentStatus = "OUT_FOR_DELIVERY";
-        } else if (["PICKED_UP", "IN_TRANSIT"].includes(shStatus)) {
-          fulfillmentStatus = "IN_TRANSIT";
-        } else if (["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"].includes(shStatus)) {
-          fulfillmentStatus = "PACKED";
-        } else if (["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"].includes(shStatus)) {
-          fulfillmentStatus = "ISSUE";
-        }
-      } else {
-        const ordStatus = (order.status || "").toLowerCase();
-        if (ordStatus === "delivered") {
-          fulfillmentStatus = "DELIVERED";
-        } else if (ordStatus === "shipped") {
-          fulfillmentStatus = "IN_TRANSIT";
-        } else if (ordStatus === "packed") {
-          fulfillmentStatus = "PACKED";
-        } else if (["confirmed", "processing"].includes(ordStatus)) {
-          fulfillmentStatus = "NEW";
-        } else {
-          fulfillmentStatus = "ISSUE";
-        }
-      }
+      const fulfillmentStatus = this.resolveLogisticsFulfillmentStatus(order, shipment, paymentIssue);
 
       const slaBreached = (fulfillmentStatus === "NEW" || fulfillmentStatus === "PACKED") && isOlderThan24h;
       const isCod = order.paymentMethod?.toLowerCase() === "cod";
       const itemsCount = (order.items || []).reduce((acc: number, item: any) => acc + (item.quantity || 1), 0);
+
+      const ordStatusLower = String(order.status || "").toLowerCase();
+      const resolvedPaymentStatus =
+        ordStatusLower === "pending_payment"
+          ? "pending"
+          : ordStatusLower === "failed"
+          ? "failed"
+          : ordStatusLower === "cancelled"
+          ? "cancelled"
+          : ordStatusLower === "refunded" || ordStatusLower === "returned"
+          ? "refunded"
+          : paymentIssue
+          ? paymentIssue
+          : isCod
+          ? "cod"
+          : "paid";
 
       return {
         id: String(order._id),
@@ -390,7 +474,7 @@ export class AdminService {
           country: order.shippingAddress?.country || "India",
         },
         paymentMethod: isCod ? "cod" : "prepaid",
-        paymentStatus: order.status === "pending_payment" ? "pending" : (order.status === "failed" ? "failed" : (order.status === "cancelled" ? "cancelled" : (isCod ? "cod" : "paid"))),
+        paymentStatus: resolvedPaymentStatus,
         codAmountToCollect: isCod ? (order.pricing?.codAmountToCollect || order.pricing?.total || 0) : 0,
         totalAmount: order.pricing?.total || 0,
         pricing: order.pricing ? {
@@ -449,6 +533,7 @@ export class AdminService {
     let pipelineCounts = await getCache(pipelineCacheKey);
 
     if (!pipelineCounts) {
+      const excludedNonNewIds = await getExcludedNonNewIds();
       const [
         pendingPackingTotal,
         packedReadyTotal,
@@ -457,7 +542,10 @@ export class AdminService {
         deliveredTodayTotal,
         exceptionsTotal
       ] = await Promise.all([
-        OrderModel.countDocuments({ status: { $in: ["confirmed", "processing"] } }),
+        OrderModel.countDocuments({
+          status: { $in: ["confirmed", "processing"] },
+          ...(excludedNonNewIds.length > 0 ? { _id: { $nin: excludedNonNewIds } } : {}),
+        }),
         ShipmentModel.countDocuments({ status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] } }),
         ShipmentModel.countDocuments({ status: { $in: ["PICKED_UP", "IN_TRANSIT"] } }),
         ShipmentModel.countDocuments({ status: "OUT_FOR_DELIVERY" }),

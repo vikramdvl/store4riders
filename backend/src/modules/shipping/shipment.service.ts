@@ -3,6 +3,7 @@ import { AppError, NotFoundError, ValidationError } from "../../core/errors/AppE
 import { ShipmentModel } from "./shipment.model";
 import { ShipmentRepository } from "./shipment.repository";
 import { OrderModel } from "../order/order.model";
+import { PaymentModel } from "../payment/payment.model";
 import { ProductModel } from "../product/product.model";
 import { WarehouseRepository } from "../warehouse/warehouse.repository";
 import { WarehouseModel } from "../warehouse/warehouse.model";
@@ -22,6 +23,45 @@ import {
 } from "@store4riders/shared-utils";
 
 export class ShipmentService {
+  /**
+   * Ensure an order's status and gateway payment are settled before packing or dispatching.
+   * Pure COD orders without gateway records remain dispatchable when confirmed;
+   * online and partial-COD orders require a captured payment record if payment records exist.
+   */
+  private static async assertOrderDispatchable(order: any): Promise<void> {
+    const blockedStatuses = ["pending_payment", "failed", "cancelled", "refunded", "returned"];
+    const ordStatus = String(order.status || "").toLowerCase();
+    if (blockedStatuses.includes(ordStatus)) {
+      throw new AppError(
+        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
+        400
+      );
+    }
+
+    const orderIdStr = String(order._id || order.id || "");
+    if (!orderIdStr) return;
+
+    const payments = await PaymentModel.find({
+      orderId: orderIdStr,
+      paymentPurpose: { $ne: "exchange_fee" },
+    })
+      .select("status")
+      .lean()
+      .exec();
+
+    if (payments && payments.length > 0) {
+      const hasSettledPayment = payments.some((p: any) =>
+        ["captured", "partially_refunded"].includes(String(p.status || "").toLowerCase())
+      );
+      if (!hasSettledPayment) {
+        throw new AppError(
+          `Cannot dispatch order #${order.orderNumber} because its gateway payment is not captured yet.`,
+          400
+        );
+      }
+    }
+  }
+
   /**
    * Action 1: Push Order to Shiprocket (Option B flow).
    * Creates unfulfilled order in Shiprocket Dashboard where Admin can
@@ -59,12 +99,7 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
-    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
-      throw new AppError(
-        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
-        400
-      );
-    }
+    await this.assertOrderDispatchable(order);
 
     if (opts.recipientPhone) {
       const cleanPhone = opts.recipientPhone.replace(/\D/g, "").slice(-10);
@@ -247,12 +282,7 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
-    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
-      throw new AppError(
-        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
-        400
-      );
-    }
+    await this.assertOrderDispatchable(order);
 
     if (recipientPhone) {
       const cleanPhone = recipientPhone.replace(/\D/g, "").slice(-10);
@@ -399,12 +429,7 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
-    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
-      throw new AppError(
-        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
-        400
-      );
-    }
+    await this.assertOrderDispatchable(order);
 
     if (!awb || !courierName) {
       throw new ValidationError("Courier name and AWB number are required");
@@ -647,12 +672,7 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
-    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
-      throw new AppError(
-        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
-        400
-      );
-    }
+    await this.assertOrderDispatchable(order);
 
     if (provider === "manual") {
       if (!courierName?.trim() || !awb?.trim()) {
@@ -812,12 +832,7 @@ export class ShipmentService {
       throw new NotFoundError("Order");
     }
 
-    if (order.status === "pending_payment" || order.status === "failed" || order.status === "cancelled") {
-      throw new AppError(
-        `Cannot dispatch order #${order.orderNumber} because order status is "${order.status}". Only confirmed or paid orders can be packed and dispatched.`,
-        400
-      );
-    }
+    await this.assertOrderDispatchable(order);
 
     const effectiveCodAmount = isCodFee && codFeeAmount > 0 ? Number(codFeeAmount) : 0;
 

@@ -318,7 +318,8 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
   const isPaymentFailed = order?.status === "failed";
   const isPendingPayment = order?.status === "pending_payment";
   const isCancelled = order?.status === "cancelled";
-  const isUnsettled = isPaymentFailed || isPendingPayment || isCancelled;
+  const isRefunded = order?.status === "refunded" || order?.status === "returned";
+  const isUnsettled = isPaymentFailed || isPendingPayment || isCancelled || isRefunded;
 
   if (!mounted || typeof document === "undefined") return null;
 

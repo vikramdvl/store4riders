@@ -1,16 +1,20 @@
 "use client";
 
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { formatPrice } from "@store4riders/shared-utils";
-import { useAdminOrders } from "@/core/hooks/useAdminOrders";
+import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
 import { 
   MagnifyingGlassIcon, 
   ArrowTopRightOnSquareIcon,
   PhoneIcon,
   ChatBubbleLeftRightIcon,
-  DocumentDuplicateIcon
+  DocumentDuplicateIcon,
+  ArrowDownTrayIcon,
+  XMarkIcon,
+  CalendarDaysIcon
 } from "@heroicons/react/24/outline";
 import { toast } from "sonner";
 import { OrdersNavTabs } from "./OrdersNavTabs";
@@ -18,11 +22,60 @@ import { OrderQuickViewModal } from "./OrderQuickViewModal";
 
 export const AdminOrderListModule = () => {
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(15);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [paymentFilter, setPaymentFilter] = useState(""); // "", "prepaid", "cod"
   const [selectedQuickViewOrder, setSelectedQuickViewOrder] = useState<any | null>(null);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportFromDate, setExportFromDate] = useState("");
+  const [exportToDate, setExportToDate] = useState("");
+  const [exportStatus, setExportStatus] = useState<"delivered" | "active_sales" | "all_placed">("delivered");
+  const [exportPaymentMethod, setExportPaymentMethod] = useState<"" | "prepaid" | "cod">("");
+  const [exportFormat, setExportFormat] = useState<"xlsx" | "csv">("xlsx");
+  const [exportDatePreset, setExportDatePreset] = useState<"7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("30d");
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+
+  const { data: orderCounts } = useAdminOrderCounts();
+  const earliestSaleDate = orderCounts?.earliestOrderDate || "";
+  const todayStr = format(new Date(), "yyyy-MM-dd");
+
+  const applyExportDatePreset = (preset: "7d" | "15d" | "30d" | "prev_month" | "1y" | "all") => {
+    setExportDatePreset(preset);
+    const now = new Date();
+    const toYmd = (d: Date) => format(d, "yyyy-MM-dd");
+    const clampFrom = (dStr: string) => (earliestSaleDate && dStr < earliestSaleDate ? earliestSaleDate : dStr);
+
+    if (preset === "all") {
+      setExportFromDate(earliestSaleDate || "");
+      setExportToDate(todayStr);
+      return;
+    }
+    if (preset === "prev_month") {
+      const firstOfPrev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+      const lastOfPrev = new Date(now.getFullYear(), now.getMonth(), 0);
+      setExportFromDate(clampFrom(toYmd(firstOfPrev)));
+      setExportToDate(toYmd(lastOfPrev));
+      return;
+    }
+    const daysMap: Record<"7d" | "15d" | "30d" | "1y", number> = {
+      "7d": 7,
+      "15d": 15,
+      "30d": 30,
+      "1y": 365,
+    };
+    const from = new Date(now);
+    from.setDate(from.getDate() - (daysMap[preset] - 1));
+    setExportFromDate(clampFrom(toYmd(from)));
+    setExportToDate(todayStr);
+  };
+
+  React.useEffect(() => {
+    if (showExportModal && !exportFromDate && !exportToDate) {
+      applyExportDatePreset("30d");
+    }
+  }, [showExportModal, earliestSaleDate]);
 
   React.useEffect(() => {
     const handler = setTimeout(() => {
@@ -34,7 +87,7 @@ export const AdminOrderListModule = () => {
 
   const { data, isLoading, isFetching } = useAdminOrders({
     page,
-    limit: 20,
+    limit,
     search: debouncedSearch || undefined,
     status: statusFilter || undefined,
     paymentMethod: paymentFilter || undefined,
@@ -42,7 +95,7 @@ export const AdminOrderListModule = () => {
 
   const orders = data?.items || [];
   const totalCount = data?.totalCount || 0;
-  const totalPages = Math.ceil(totalCount / 20);
+  const totalPages = Math.max(1, data?.totalPages || Math.ceil(totalCount / limit));
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -149,6 +202,15 @@ export const AdminOrderListModule = () => {
             Manage placed customer orders (Prepaid via CCAvenue / PayU / Snapmint & Cash on Delivery)
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => setShowExportModal(true)}
+          className="inline-flex items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors shrink-0"
+        >
+          <ArrowDownTrayIcon className="w-4 h-4" />
+          <span>Export Sales CSV</span>
+        </button>
       </div>
 
       {/* Navigation Tabs */}
@@ -391,30 +453,60 @@ export const AdminOrderListModule = () => {
           </table>
         </div>
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-neutral-200 flex justify-between items-center text-sm">
-            <span className="text-neutral-500 text-xs">
-              Page <span className="font-bold text-neutral-900">{page}</span> of <span className="font-bold text-neutral-900">{totalPages}</span>
+        {/* Backend Pagination Bar */}
+        <div className="p-4 border-t border-neutral-200 bg-neutral-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-neutral-600">
+          <div className="flex items-center gap-3">
+            <span>
+              Showing{" "}
+              <strong className="text-neutral-900 font-bold">
+                {totalCount > 0 ? (page - 1) * limit + 1 : 0}
+              </strong>{" "}
+              to{" "}
+              <strong className="text-neutral-900 font-bold">
+                {Math.min(page * limit, totalCount)}
+              </strong>{" "}
+              of <strong className="text-neutral-900 font-bold">{totalCount}</strong> orders
             </span>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage(p => Math.max(1, p - 1))}
-                className="px-3 py-1 border border-neutral-300 rounded text-xs font-bold uppercase disabled:opacity-50 hover:bg-neutral-50"
+
+            <div className="flex items-center gap-1.5 border-l border-neutral-200 pl-3">
+              <span className="text-neutral-500">Rows:</span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="bg-white border border-neutral-300 rounded px-2 py-1 text-xs font-semibold focus:outline-none focus:border-brand"
               >
-                Previous
-              </button>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage(p => p + 1)}
-                className="px-3 py-1 border border-neutral-300 rounded text-xs font-bold uppercase disabled:opacity-50 hover:bg-neutral-50"
-              >
-                Next
-              </button>
+                <option value={15}>15</option>
+                <option value={30}>30</option>
+                <option value={50}>50</option>
+              </select>
             </div>
           </div>
-        )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || isFetching}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 border border-neutral-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-50 text-neutral-700 shadow-xs transition-colors"
+            >
+              Previous
+            </button>
+            <span className="text-neutral-700 font-bold px-2">
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || isFetching}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 border border-neutral-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-50 text-neutral-700 shadow-xs transition-colors"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Quick View Modal */}
@@ -424,6 +516,307 @@ export const AdminOrderListModule = () => {
           onClose={() => setSelectedQuickViewOrder(null)}
         />
       )}
+
+      {/* Tally Sales Invoice CSV Export Modal */}
+      {showExportModal &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-neutral-950/55 backdrop-blur-[2px] flex items-center justify-center p-4"
+            onClick={() => !isExportingCsv && setShowExportModal(false)}
+          >
+            <div
+              className="bg-white rounded-xl border border-neutral-200 shadow-2xl w-full max-w-lg overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Clean Enterprise Header */}
+              <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between bg-white">
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900 tracking-tight">
+                    Export Sales Invoices
+                  </h2>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Download Tally-compatible sales register with GST split
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={isExportingCsv}
+                  onClick={() => setShowExportModal(false)}
+                  className="p-1.5 text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 rounded-lg transition-colors"
+                >
+                  <XMarkIcon className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5 text-xs">
+                {/* Date Range Section */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="font-semibold text-neutral-800 flex items-center gap-1.5">
+                      <CalendarDaysIcon className="w-4 h-4 text-neutral-500" />
+                      <span>Date Range</span>
+                    </label>
+                    <span className="text-[11px] text-neutral-500 font-mono">
+                      {exportDatePreset === "all"
+                        ? earliestSaleDate
+                          ? `All (${format(new Date(earliestSaleDate), "dd MMM yyyy")} – Today)`
+                          : "All available orders"
+                        : `${exportFromDate ? format(new Date(exportFromDate), "dd MMM yyyy") : "Start"} – ${
+                            exportToDate ? format(new Date(exportToDate), "dd MMM yyyy") : "Today"
+                          }`}
+                    </span>
+                  </div>
+
+                  {/* Single-row Compact Presets */}
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                    {[
+                      { id: "7d", label: "7 Days" },
+                      { id: "15d", label: "15 Days" },
+                      { id: "30d", label: "1 Month" },
+                      { id: "prev_month", label: "Prev Month" },
+                      { id: "1y", label: "1 Year" },
+                      { id: "all", label: "All Time" },
+                    ].map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => applyExportDatePreset(p.id as any)}
+                        className={`px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors border text-center ${
+                          exportDatePreset === p.id
+                            ? "bg-brand text-white border-brand shadow-xs"
+                            : "bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-50"
+                        }`}
+                      >
+                        {p.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* From / To Inputs */}
+                  <div className="grid grid-cols-2 gap-3 pt-0.5">
+                    <div>
+                      <label className="block font-medium text-neutral-600 text-[11px] mb-1">
+                        From
+                      </label>
+                      <input
+                        type="date"
+                        min={earliestSaleDate || undefined}
+                        max={exportToDate || todayStr}
+                        value={exportFromDate}
+                        onChange={(e) => {
+                          setExportDatePreset("custom");
+                          const val = e.target.value;
+                          if (earliestSaleDate && val && val < earliestSaleDate) {
+                            setExportFromDate(earliestSaleDate);
+                          } else {
+                            setExportFromDate(val);
+                          }
+                        }}
+                        className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-xs font-medium text-neutral-900 bg-white focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium text-neutral-600 text-[11px] mb-1">
+                        To
+                      </label>
+                      <input
+                        type="date"
+                        min={exportFromDate || earliestSaleDate || undefined}
+                        max={todayStr}
+                        value={exportToDate}
+                        onChange={(e) => {
+                          setExportDatePreset("custom");
+                          setExportToDate(e.target.value);
+                        }}
+                        className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-xs font-medium text-neutral-900 bg-white focus:outline-none focus:border-neutral-900"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sales Scope */}
+                <div className="space-y-2">
+                  <label className="block font-semibold text-neutral-800">
+                    Sales Scope
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setExportStatus("delivered")}
+                      className={`p-3 rounded-lg border text-left transition-all flex items-start gap-2.5 ${
+                        exportStatus === "delivered"
+                          ? "border-brand bg-red-50/40 ring-1 ring-brand"
+                          : "border-neutral-200 hover:border-neutral-300 bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          exportStatus === "delivered"
+                            ? "border-brand bg-brand"
+                            : "border-neutral-300 bg-white"
+                        }`}
+                      >
+                        {exportStatus === "delivered" && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <div>
+                        <span className="block font-semibold text-neutral-900 text-xs">
+                          Delivered &amp; Settled
+                        </span>
+                        <span className="block text-[11px] text-neutral-500 mt-0.5 leading-snug">
+                          Delivered orders with full payment received (excludes RTO and cancelled).
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setExportStatus("active_sales")}
+                      className={`p-3 rounded-lg border text-left transition-all flex items-start gap-2.5 ${
+                        exportStatus === "active_sales"
+                          ? "border-brand bg-red-50/40 ring-1 ring-brand"
+                          : "border-neutral-200 hover:border-neutral-300 bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          exportStatus === "active_sales"
+                            ? "border-brand bg-brand"
+                            : "border-neutral-300 bg-white"
+                        }`}
+                      >
+                        {exportStatus === "active_sales" && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <div>
+                        <span className="block font-semibold text-neutral-900 text-xs">
+                          All Active Sales
+                        </span>
+                        <span className="block text-[11px] text-neutral-500 mt-0.5 leading-snug">
+                          Confirmed, packed, shipped &amp; delivered orders (invoice-date GST basis).
+                        </span>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Payment Method & File Format */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="block font-semibold text-neutral-800">
+                      Payment Method
+                    </label>
+                    <div className="grid grid-cols-3 p-1 bg-neutral-100 rounded-lg border border-neutral-200 gap-1">
+                      {[
+                        { value: "", label: "All" },
+                        { value: "prepaid", label: "Prepaid" },
+                        { value: "cod", label: "COD" },
+                      ].map((pm) => (
+                        <button
+                          key={pm.value || "all"}
+                          type="button"
+                          onClick={() => setExportPaymentMethod(pm.value as any)}
+                          className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all ${
+                            exportPaymentMethod === pm.value
+                              ? "bg-neutral-900 text-white shadow-xs"
+                              : "text-neutral-600 hover:text-neutral-900"
+                          }`}
+                        >
+                          {pm.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="block font-semibold text-neutral-800">
+                      File Format
+                    </label>
+                    <div className="grid grid-cols-2 p-1 bg-neutral-100 rounded-lg border border-neutral-200 gap-1">
+                      {[
+                        { value: "xlsx", label: "Excel (.xlsx)" },
+                        { value: "csv", label: "CSV (.csv)" },
+                      ].map((fmt) => (
+                        <button
+                          key={fmt.value}
+                          type="button"
+                          onClick={() => setExportFormat(fmt.value as any)}
+                          className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all ${
+                            exportFormat === fmt.value
+                              ? "bg-neutral-900 text-white shadow-xs"
+                              : "text-neutral-600 hover:text-neutral-900"
+                          }`}
+                        >
+                          {fmt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Footer */}
+              <div className="px-6 py-3.5 border-t border-neutral-200 bg-neutral-50/80 flex items-center justify-between gap-3">
+                <span className="text-[11px] text-neutral-500">
+                  {exportFormat === "xlsx"
+                    ? "Styled Tally Excel (.xlsx) with wrapped colored headers"
+                    : "Plain Tally CSV (.csv) format"}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingCsv}
+                    onClick={() => setShowExportModal(false)}
+                    className="px-3.5 py-2 border border-neutral-300 bg-white rounded-lg text-xs font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isExportingCsv}
+                    onClick={async () => {
+                      setIsExportingCsv(true);
+                      try {
+                        await exportAdminSalesCsv({
+                          fromDate: exportDatePreset === "all" ? undefined : (exportFromDate || undefined),
+                          toDate: exportDatePreset === "all" ? undefined : (exportToDate || undefined),
+                          status: exportStatus,
+                          paymentMethod: exportPaymentMethod || undefined,
+                          format: exportFormat,
+                        });
+                        toast.success(`Sales ${exportFormat.toUpperCase()} exported successfully!`);
+                        setShowExportModal(false);
+                      } catch (err: any) {
+                        toast.error(
+                          err?.response?.data?.error ||
+                            err?.response?.data?.message ||
+                            err?.message ||
+                            "Failed to export sales file"
+                        );
+                      } finally {
+                        setIsExportingCsv(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand hover:bg-red-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                  >
+                    <ArrowDownTrayIcon className="w-4 h-4" />
+                    <span>
+                      {isExportingCsv
+                        ? "Exporting..."
+                        : exportFormat === "xlsx"
+                        ? "Download Excel"
+                        : "Download CSV"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
