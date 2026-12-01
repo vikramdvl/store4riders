@@ -1,0 +1,100 @@
+name: Deploy Store4Riders to VPS
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to WHM VPS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy via SSH (Atomic Backup + Auto-Rollback)
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USER }}
+          key: ${{ secrets.VPS_SSH_KEY }}
+          command_timeout: 15m
+          script: |
+            set -euo pipefail
+
+            (
+              flock -x 200
+              cd /home/s4rapp/store4riders
+
+              PREV_COMMIT=$(git rev-parse HEAD)
+
+              rollback() {
+                echo ">>> ERROR detected! Rolling back to $PREV_COMMIT..."
+                git reset --hard "$PREV_COMMIT"
+                if [ -d backend/.next.bak ]; then
+                  rm -rf backend/.next
+                  mv backend/.next.bak backend/.next
+                fi
+                if [ -d frontend/.next.bak ]; then
+                  rm -rf frontend/.next
+                  mv frontend/.next.bak frontend/.next
+                fi
+                pm2 startOrRestart ecosystem.config.cjs --update-env
+                echo ">>> Rollback complete — previous working version restored."
+              }
+
+              echo ">>> Backing up current .next builds..."
+              rm -rf backend/.next.bak frontend/.next.bak
+              [ -d backend/.next ] && cp -a backend/.next backend/.next.bak
+              [ -d frontend/.next ] && cp -a frontend/.next frontend/.next.bak
+
+              echo ">>> Pulling latest main (preserving .env files)..."
+              if ! git pull --ff-only origin main; then
+                rollback
+                exit 1
+              fi
+
+              echo ">>> Installing dependencies..."
+              if ! pnpm install --frozen-lockfile; then
+                rollback
+                exit 1
+              fi
+
+              echo ">>> Building sequentially with 1.5GB RAM cap..."
+              if ! NODE_OPTIONS="--max-old-space-size=1536" pnpm exec turbo run build --concurrency=1; then
+                rollback
+                exit 1
+              fi
+
+              echo ">>> Reloading PM2 services..."
+              pm2 startOrRestart ecosystem.config.cjs --update-env
+              pm2 save
+
+              HEALTH_URL="${{ secrets.DEPLOY_HEALTH_URL }}"
+              if [ -z "$HEALTH_URL" ]; then
+                HEALTH_URL="https://s4r.65.254.81.79.sslip.io/api/v1/health"
+              fi
+
+              echo ">>> Verifying backend health (up to 20s)..."
+              HEALTH_OK=0
+              for i in $(seq 1 10); do
+                if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
+                  HEALTH_OK=1
+                  break
+                fi
+                sleep 2
+              done
+
+              if [ "$HEALTH_OK" -ne 1 ]; then
+                echo ">>> Health check failed after restart!"
+                rollback
+                exit 1
+              fi
+
+              echo ">>> Cleaning up temporary build backups..."
+              rm -rf backend/.next.bak frontend/.next.bak
+              echo ">>> Deploy completed and verified successfully!"
+            ) 200>/tmp/s4r-deploy.lock
