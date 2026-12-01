@@ -8,7 +8,8 @@ import { useRouter } from "next/navigation";
 import { StarIcon, ShoppingBagIcon, CheckIcon } from "@heroicons/react/24/solid";
 import { CatalogProduct } from "../types/catalog.types";
 import { useCartStore } from "@/stores/useCartStore";
-import { parseColorToBackground, isValidCssSwatch } from "@/modules/product-detail/components/ProductDetailPageModule";
+import { DeferredMedia } from "@/components/ui/DeferredMedia";
+import { parseColorToBackground, isValidCssSwatch } from "@/core/utils/colorSwatchHelper";
 import { getProductCandidateImages, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
 
 const QuickAddModal = dynamic(
@@ -22,7 +23,7 @@ const resolveSwatchBg = (bg?: string, name?: string): string => {
   return (bg && isValidCssSwatch(bg)) ? bg : parseColorToBackground(name || "");
 };
 
-export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: boolean }> = ({ product, priority = false }) => {
+export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: boolean; deferImage?: boolean }> = ({ product, priority = false, deferImage = false }) => {
   const router = useRouter();
   const [imgSrc, setImgSrc] = useState(() => toCatalogCdnWebpUrl(product.imageUrl) || product.imageUrl);
   const [fadeKey, setFadeKey] = useState(0);
@@ -112,26 +113,46 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
       {/* Absolute Link covering the entire card to handle routing without wrapping interactive elements */}
       <Link 
         href={dynamicHref} 
+        prefetch={false}
         className="absolute inset-0 z-0"
         aria-label={`View ${product.name}`}
       />
 
       {/* 1. MOBILE & TABLET CARD (Portrait Aspect with Bottom Gradient Overlay & Orange Rating Badge) */}
       <div className="lg:hidden relative aspect-[4/5] w-full bg-[#f4f4f4] overflow-hidden rounded-lg border border-neutral-200/70 shadow-xs pointer-events-none z-10">
-        <Image
-          key={`mob-${fadeKey}`}
-          src={imgSrc}
-          alt={product.name}
-          fill
-          priority={priority}
-          loading={priority ? "eager" : "lazy"}
-          fetchPriority={priority ? "high" : "auto"}
-          sizes="(max-width: 640px) 50vw, (max-width: 1280px) 50vw, 25vw"
-          className="object-cover group-active:scale-95 transition-opacity duration-200"
-          onError={handleImageError}
-          unoptimized={true}
-          referrerPolicy="no-referrer"
-        />
+        {deferImage ? (
+          <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
+            <Image
+              key={`mob-${fadeKey}`}
+              src={imgSrc}
+              alt={product.name}
+              fill
+              priority={priority}
+              loading={priority ? "eager" : "lazy"}
+              fetchPriority={priority ? "high" : "auto"}
+              sizes="(max-width: 640px) 50vw, (max-width: 1280px) 50vw, 25vw"
+              className="object-cover group-active:scale-95 transition-opacity duration-200"
+              onError={handleImageError}
+              unoptimized={true}
+              referrerPolicy="no-referrer"
+            />
+          </DeferredMedia>
+        ) : (
+          <Image
+            key={`mob-${fadeKey}`}
+            src={imgSrc}
+            alt={product.name}
+            fill
+            priority={priority}
+            loading={priority ? "eager" : "lazy"}
+            fetchPriority={priority ? "high" : "auto"}
+            sizes="(max-width: 640px) 50vw, (max-width: 1280px) 50vw, 25vw"
+            className="object-cover group-active:scale-95 transition-opacity duration-200"
+            onError={handleImageError}
+            unoptimized={true}
+            referrerPolicy="no-referrer"
+          />
+        )}
 
         {/* Top-Left Badges (Sold Out / Sale / Featured) */}
         {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
@@ -223,20 +244,39 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
       {/* 2. DESKTOP CARD (Standard E-Commerce Clean Layout with Hover Quick-Add) */}
       <div className="hidden lg:flex flex-col gap-3 w-full pointer-events-none relative z-10">
         <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden rounded-xl shadow-[0_2px_10px_rgba(0,0,0,0.02)] border border-neutral-100">
-          <Image
-            key={`desk-${fadeKey}`}
-            src={imgSrc}
-            alt={product.name}
-            fill
-            priority={priority}
-            loading={priority ? "eager" : "lazy"}
-            fetchPriority={priority ? "high" : "auto"}
-            sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
-            className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300 ease-out will-change-transform"
-            onError={handleImageError}
-            unoptimized={true}
-            referrerPolicy="no-referrer"
-          />
+          {deferImage ? (
+            <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
+              <Image
+                key={`desk-${fadeKey}`}
+                src={imgSrc}
+                alt={product.name}
+                fill
+                priority={priority}
+                loading={priority ? "eager" : "lazy"}
+                fetchPriority={priority ? "high" : "auto"}
+                sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
+                className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300 ease-out will-change-transform"
+                onError={handleImageError}
+                unoptimized={true}
+                referrerPolicy="no-referrer"
+              />
+            </DeferredMedia>
+          ) : (
+            <Image
+              key={`desk-${fadeKey}`}
+              src={imgSrc}
+              alt={product.name}
+              fill
+              priority={priority}
+              loading={priority ? "eager" : "lazy"}
+              fetchPriority={priority ? "high" : "auto"}
+              sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
+              className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-300 ease-out will-change-transform"
+              onError={handleImageError}
+              unoptimized={true}
+              referrerPolicy="no-referrer"
+            />
+          )}
           
           {/* Top-Left Badges (Sold Out / Sale / Featured) */}
           {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
@@ -341,7 +381,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             </span>
           )}
           <h3 className="product-title text-[13px] md:text-[14px] font-heading font-medium text-neutral-900 line-clamp-1 leading-tight m-0 no-underline">
-            <Link href={dynamicHref} className="pointer-events-auto block group-hover:text-brand transition-colors">
+            <Link href={dynamicHref} prefetch={false} className="pointer-events-auto block group-hover:text-brand transition-colors">
               {product.name}
             </Link>
           </h3>

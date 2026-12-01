@@ -112,6 +112,28 @@ export class BrandService {
     return { showInMenu, navGroup, menuGroups, shouldBackfillLs2Default: false };
   }
 
+  static async getNavBrands(includeInactive: boolean = false): Promise<IBrand[]> {
+    const cacheKey = `brands_nav_v1_${Boolean(includeInactive)}`;
+    const cached = await getCache(cacheKey);
+    if (cached) return cached as IBrand[];
+
+    const allBrands = await this.getAllBrands(includeInactive);
+    const slimBrands = allBrands.map((b: any) => {
+      const {
+        description: _desc,
+        faqs: _faqs,
+        metaTitle: _mt,
+        metaDescription: _md,
+        metaKeywords: _mk,
+        ...rest
+      } = b;
+      return rest as IBrand;
+    });
+
+    await setCache(cacheKey, slimBrands, BRAND_CACHE_TTL);
+    return slimBrands;
+  }
+
   static async getAllBrands(includeInactive: boolean = false): Promise<IBrand[]> {
     const cacheKey = `brands_all_v6_${Boolean(includeInactive)}`;
     const cached = await getCache(cacheKey);

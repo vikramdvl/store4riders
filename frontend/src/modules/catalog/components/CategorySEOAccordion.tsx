@@ -55,24 +55,41 @@ export const CategorySEOAccordion: React.FC<CategorySEOAccordionProps> = ({
     }));
   };
 
+  // Clean string accordion bodies once when items change instead of every render
+  const cleanedItems = React.useMemo(
+    () =>
+      (items || []).map((item) => ({
+        item,
+        isStringContent: typeof item.content === "string",
+        cleanedHtml:
+          typeof item.content === "string"
+            ? cleanRichContent(item.content as string)
+            : null,
+      })),
+    [items]
+  );
+
   // Structured Data (JSON-LD FAQPage for Google Search bot indexing)
-  const faqSchema = {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    mainEntity: items.map((item) => ({
-      "@type": "Question",
-      name: typeof item.title === "string" ? item.title : "Store Reviews",
-      acceptedAnswer: {
-        "@type": "Answer",
-        text: typeof item.content === "string" ? stripHtml(item.content) : (typeof item.title === "string" ? item.title : "Store Reviews"),
-      },
-    })),
-  };
+  const faqSchema = React.useMemo(() => {
+    if (!enableFaqSchema || !items || items.length === 0) return null;
+    return {
+      "@context": "https://schema.org",
+      "@type": "FAQPage",
+      mainEntity: items.map((item) => ({
+        "@type": "Question",
+        name: typeof item.title === "string" ? item.title : "Store Reviews",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: typeof item.content === "string" ? stripHtml(item.content) : (typeof item.title === "string" ? item.title : "Store Reviews"),
+        },
+      })),
+    };
+  }, [enableFaqSchema, items]);
 
   return (
     <section className="w-full my-3" aria-label={`${categoryName} Information`}>
       {/* 1. Googlebot JSON-LD Structured Data Schema */}
-      {enableFaqSchema && (
+      {enableFaqSchema && faqSchema && (
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
@@ -81,10 +98,8 @@ export const CategorySEOAccordion: React.FC<CategorySEOAccordionProps> = ({
 
       {/* 2. SEO-Friendly Accordion Panels */}
       <div className="flex flex-col gap-2">
-        {items.map((item) => {
+        {cleanedItems.map(({ item, isStringContent, cleanedHtml }) => {
           const isOpen = !!openIds[item.id];
-          const isStringContent = typeof item.content === "string";
-          const cleanedHtml = isStringContent ? cleanRichContent(item.content as string) : null;
 
           return (
             <div

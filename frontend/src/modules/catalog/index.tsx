@@ -1,25 +1,36 @@
 "use client";
 
-import React from "react";
+import React, { Suspense, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
-import Footer from "@/modules/homepage/components/Footer";
+const Footer = dynamic(() => import("@/modules/homepage/components/Footer"));
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { SubcategoryTiles } from "./components/SubcategoryTiles";
 import { CategorySEOAccordion } from "./components/CategorySEOAccordion";
 import { CategoryDescriptionBlock } from "./components/CategoryDescriptionBlock";
-import { FloatingCatalogBar } from "./components/FloatingCatalogBar";
+const FloatingCatalogBar = dynamic(
+  () => import("./components/FloatingCatalogBar")
+);
 import { CatalogProps } from "./types/catalog.types";
-import { SidebarFilters } from "./components/SidebarFilters";
+const SidebarFilters = dynamic(
+  () => import("./components/SidebarFilters").then((mod) => mod.SidebarFilters)
+);
 import { CatalogGrid } from "./components/CatalogGrid";
-import { StoreReviews } from "@/modules/product-detail/components/StoreReviews";
+const StoreReviews = dynamic(
+  () => import("@/modules/product-detail/components/StoreReviews").then((mod) => mod.StoreReviews),
+  { ssr: false }
+);
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useStoreReviews } from "@/core/hooks/useStoreReviews";
 import { useUIStore } from "@/stores/useUIStore";
-import { SizeChartModal } from "@/modules/product-detail/components/SizeChartModal";
-import { Suspense, useState } from "react";
 import { useSearchParams, useParams, usePathname } from "next/navigation";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
+
+const SizeChartModal = dynamic(
+  () => import("@/modules/product-detail/components/SizeChartModal").then((mod) => mod.SizeChartModal),
+  { ssr: false }
+);
 
 /**
  * CatalogContent
@@ -44,13 +55,24 @@ const CatalogContent: React.FC<{
   const params = useParams();
   const pathname = usePathname();
   const [showSizeChart, setShowSizeChart] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
   
-  const { data: publicSettings } = usePublicSettings();
+  const { data: publicSettings } = usePublicSettings({ includePolicyPages: false });
   const homepageReviewIds = useUIStore((state) => state.homepageReviewIds);
   const { data: storeReviewsData } = useStoreReviews({
     random: true,
     limit: 10,
     excludeIds: homepageReviewIds,
+    enabled: isDesktop,
   });
   const hasStoreReviews = (storeReviewsData?.pages.flatMap((p) => p.data) || []).length > 0;
   const dynamicRating = publicSettings?.googleRating;
@@ -275,11 +297,13 @@ const CatalogContent: React.FC<{
           
           {/* Left Sidebar Filters — Desktop only (On mobile, accessed via bottom floating bar) */}
           <aside className="hidden lg:block w-64 xl:w-72 shrink-0 lg:sticky lg:top-[90px] self-start max-h-[calc(100vh-120px)] overflow-y-auto hide-scrollbar">
-            <SidebarFilters 
-              isFetching={isFetching} 
-              sizeChart={activeSizeChart} 
-              onOpenSizeChart={() => setShowSizeChart(true)} 
-            />
+            {isDesktop && (
+              <SidebarFilters 
+                isFetching={isFetching} 
+                sizeChart={activeSizeChart} 
+                onOpenSizeChart={() => setShowSizeChart(true)} 
+              />
+            )}
           </aside>
 
           {/* Right Product Grid (2 columns on mobile with dark gradient name & price overlay) */}
@@ -332,7 +356,7 @@ const CatalogContent: React.FC<{
         
         {/* --- CLIENT LAYOUT REQUIREMENT: FAQ AT BOTTOM WITH SCHEMA --- */}
         {categoryNode?.faqs && categoryNode.faqs.length > 0 && (
-          <div className="mt-12 pt-8 border-t border-neutral-200 flex flex-col items-center">
+          <div className="cv-auto mt-12 pt-8 border-t border-neutral-200 flex flex-col items-center">
             <div className="w-full max-w-4xl">
               <h2 className="font-bold text-lg min-[375px]:text-xl sm:text-2xl uppercase tracking-wide text-neutral-900 leading-tight mb-6 text-center">
                 Frequently Asked Questions
@@ -358,7 +382,7 @@ const CatalogContent: React.FC<{
         />
 
         {/* Category Size Chart Modal (Desktop & Mobile) */}
-        {activeSizeChart && (
+        {activeSizeChart && showSizeChart && (
           <SizeChartModal
             isOpen={showSizeChart}
             onClose={() => setShowSizeChart(false)}
@@ -403,7 +427,7 @@ export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, is
       </div>
 
       {/* 4. Global Footer */}
-      <div className="bg-neutral-950 pb-32 lg:pb-0 w-full mt-auto"><Footer /></div>
+      <div className="cv-auto bg-neutral-950 pb-32 lg:pb-0 w-full mt-auto"><Footer /></div>
     </div>
   );
 };

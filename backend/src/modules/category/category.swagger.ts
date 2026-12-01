@@ -15,6 +15,13 @@
    *       - **Redis Caching:** Because categories rarely change but are loaded on *every single page* of the frontend (for the Navigation Menu), this API caches the entire tree in Redis. 
    *       - **Load Time:** By reading from RAM (Redis) instead of querying MongoDB every time, this endpoint responds in under 10 milliseconds, making the website feel lightning fast!
    *     tags: [Categories]
+   *     parameters:
+   *       - in: query
+   *         name: mode
+   *         schema:
+   *           type: string
+   *           enum: [nav]
+   *         description: Pass `nav` for a lightweight navigation-only tree excluding heavy HTML descriptions and FAQs.
    *     responses:
    *       200:
    *         description: Hierarchical list of categories

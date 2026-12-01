@@ -104,7 +104,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // 2. Dynamic Categories
   const categoryRoutes: MetadataRoute.Sitemap = [];
   try {
-    const catRes = await fetch(`${normalizedApi}/categories/tree`, {
+    const catRes = await fetch(`${normalizedApi}/categories/tree?mode=nav`, {
       next: { revalidate: 3600 },
       signal: AbortSignal.timeout(3000),
     });

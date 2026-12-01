@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { Bars3Icon, ShoppingBagIcon, MagnifyingGlassIcon, XMarkIcon, HeartIcon, UserIcon } from "@heroicons/react/24/outline";
 import { NavbarProps } from "../types/homepage.types";
@@ -10,14 +11,18 @@ import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { useLogout } from "@/core/hooks/useAuth";
-import { useBrands } from "@/core/hooks/useBrands";
-import { useCategoryTree } from "@/core/hooks/useCategories";
+import { useNavBrands } from "@/core/hooks/useBrands";
+import { useNavCategoryTree } from "@/core/hooks/useCategories";
 import { SearchAutocomplete } from "@/modules/search/components/SearchAutocomplete";
 import { DEFAULT_NAV_ITEMS } from "./navbar/nav.constants";
 import { resolveStorefrontNavItems } from "./navbar/navOverlay.utils";
 import { NavDesktopLinks } from "./navbar/NavDesktopLinks";
 import { NavUserMenu } from "./navbar/NavUserMenu";
-import { NavMobileDrawer } from "./navbar/NavMobileDrawer";
+
+const NavMobileDrawer = dynamic(
+  () => import("./navbar/NavMobileDrawer").then((mod) => mod.NavMobileDrawer),
+  { ssr: false }
+);
 
 /**
  * Navbar — thin orchestration shell.
@@ -51,7 +56,12 @@ export const Navbar: React.FC<NavbarProps> = ({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const isMobileMenuOpen = useUIStore((state) => state.isMobileMenuOpen);
   const setIsMobileMenuOpen = useUIStore((state) => state.setIsMobileMenuOpen);
+  const [hasOpenedMobileMenu, setHasOpenedMobileMenu] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+
+  useEffect(() => {
+    if (isMobileMenuOpen) setHasOpenedMobileMenu(true);
+  }, [isMobileMenuOpen]);
   const [hoveredNavId, setHoveredNavId] = useState<string | null>(null);
   const [hoveredMenuId, setHoveredMenuId] = useState<string | null>(null);
   const userMenuRef = useRef<HTMLDivElement>(null!);
@@ -118,11 +128,24 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  const [shouldLoadNavData, setShouldLoadNavData] = useState(false);
+
+  useEffect(() => {
+    if (isMobileMenuOpen || isMobileSearchOpen) {
+      setShouldLoadNavData(true);
+    }
+  }, [isMobileMenuOpen, isMobileSearchOpen]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShouldLoadNavData(true), 8500);
+    return () => clearTimeout(timer);
+  }, []);
+
   const totalItemCount = mounted ? items.reduce((sum, i) => sum + (i.quantity || 1), 0) : 0;
   const isLight = theme === "light" || (theme !== "dark-solid" && isScrolled);
   
-  const { data: dbBrands } = useBrands(true);
-  const { data: dbCategories } = useCategoryTree();
+  const { data: dbBrands } = useNavBrands(true, { enabled: shouldLoadNavData });
+  const { data: dbCategories } = useNavCategoryTree({ enabled: shouldLoadNavData });
 
   // Preserves strict DEFAULT_NAV_ITEMS structure, overlaying dynamic subcategories, badges & visibility from DB
   const activeNavItems = useMemo(() => {
@@ -133,6 +156,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   return (
     <>
       <header
+        onMouseEnter={() => setShouldLoadNavData(true)}
+        onFocus={() => setShouldLoadNavData(true)}
+        onTouchStart={() => setShouldLoadNavData(true)}
         className={`w-full z-50 ${theme === "dark-solid"
             ? "sticky top-0 bg-[#161616]"
             : theme === "light"
@@ -209,6 +235,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* Cart */}
             <Link
               href="/cart"
+              prefetch={false}
               aria-label="Shopping Cart"
               className={`relative p-2 xl:p-2.5 rounded-full transition-all duration-200 cursor-pointer active:scale-95 ${theme === "dark-solid"
                   ? "text-white hover:text-white hover:bg-neutral-800"
@@ -228,6 +255,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {/* User Account Link (mobile only) */}
             <Link
               href={mounted && isAuthenticated ? "/account" : "/login"}
+              prefetch={false}
               aria-label="User Account"
               suppressHydrationWarning
               className={`lg:hidden relative p-2 rounded-full transition-all duration-200 cursor-pointer active:scale-95 ${theme === "dark-solid"
@@ -290,16 +318,18 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
       </header>
 
-      {/* Mobile drawer */}
-      <NavMobileDrawer
-        isOpen={isMobileMenuOpen}
-        onClose={() => setIsMobileMenuOpen(false)}
-        items={activeNavItems}
-        mounted={mounted}
-        isAuthenticated={isAuthenticated}
-        user={user}
-        onLogout={handleLogout}
-      />
+      {/* Mobile drawer (lazy-loaded on first menu open so framer-motion stays out of initial bundle) */}
+      {hasOpenedMobileMenu && (
+        <NavMobileDrawer
+          isOpen={isMobileMenuOpen}
+          onClose={() => setIsMobileMenuOpen(false)}
+          items={activeNavItems}
+          mounted={mounted}
+          isAuthenticated={isAuthenticated}
+          user={user}
+          onLogout={handleLogout}
+        />
+      )}
     </>
   );
 };

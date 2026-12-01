@@ -1,5 +1,7 @@
 "use client";
 
+import { DeferredMedia } from "@/components/ui/DeferredMedia";
+
 import React, { useRef, useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/solid";
@@ -19,23 +21,39 @@ export interface BrowseProductsSectionProps {
 /**
  * GridProductCard Component
  */
-const GridProductCard: React.FC<{ product: BrowseProductData }> = ({
+const GridProductCard: React.FC<{ product: BrowseProductData; deferImage?: boolean }> = ({
   product,
+  deferImage = false,
 }) => {
   return (
     <div className="flex flex-col group cursor-pointer w-full h-full">
       {/* Edge-to-edge Image Container */}
       <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg">
-        <CdnImage
-          src={product.imageUrl}
-          alt={product.name}
-          fill
-          loading="lazy"
-          className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
-          sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
-          unoptimized={true}
-          referrerPolicy="no-referrer"
-        />
+        {deferImage ? (
+          <DeferredMedia rootMargin="120px" className="w-full h-full relative">
+            <CdnImage
+              src={product.imageUrl}
+              alt={product.name}
+              fill
+              loading="lazy"
+              className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
+              sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
+              unoptimized={true}
+              referrerPolicy="no-referrer"
+            />
+          </DeferredMedia>
+        ) : (
+          <CdnImage
+            src={product.imageUrl}
+            alt={product.name}
+            fill
+            loading="lazy"
+            className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
+            sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
+            unoptimized={true}
+            referrerPolicy="no-referrer"
+          />
+        )}
         
         {/* Solid Orange Rating Badge (only shown when product has reviews) */}
         {Number(product.rating) > 0 && (
@@ -170,17 +188,18 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
               </div>
             ))
           ) : (
-            products.map((product) => (
+            products.map((product, idx) => (
               <Link
                 key={product.id}
                 href={product.productUrl}
+                prefetch={false}
                 className={
                   isScroll
                     ? "block snap-start shrink-0 w-[165px] min-[375px]:w-[185px] sm:w-[220px] md:w-[260px] lg:w-[calc((100%-3*1.5rem)/4)]"
                     : "block w-full"
                 }
               >
-                <GridProductCard product={product} />
+                <GridProductCard product={product} deferImage={idx >= 2} />
               </Link>
             ))
           )}
@@ -209,6 +228,7 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
         <div className="mt-8 md:mt-12 flex justify-center">
           <Link
             href={seeMoreLink || "/products?q=touring"}
+            prefetch={false}
             className="bg-banner hover:bg-orange-600 text-white px-8 md:px-12 py-3 md:py-3.5 text-xs sm:text-sm font-bold tracking-[0.2em] transition-all duration-300 rounded-sm active:scale-[0.99]"
           >
             {seeMoreText || "SEE MORE"}

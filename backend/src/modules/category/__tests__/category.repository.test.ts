@@ -36,4 +36,26 @@ describe("CategoryRepository — Exact Slug & Alias Safety Regression Suite", ()
     expect(result?.slug).toBe("helmet-cleaners");
     expect((result as any)?.isDeleted).toBe(true);
   });
+
+  it("excludes only heavy HTML/SEO/spec fields in findAllForNav so includeInMenu and menu metadata remain intact", async () => {
+    const selectMock = vi.fn().mockReturnValue({
+      lean: () => ({
+        exec: vi.fn().mockResolvedValue([
+          { _id: "c1", name: "Hidden Cat", slug: "hidden-cat", includeInMenu: false, isDeleted: false },
+        ]),
+      }),
+    });
+    vi.spyOn(CategoryModel, "find").mockReturnValue({ select: selectMock } as any);
+
+    const res = await CategoryRepository.findAllForNav();
+    expect(selectMock).toHaveBeenCalledTimes(1);
+    const selectArg = String(selectMock.mock.calls[0][0]);
+    expect(selectArg).toContain("-description");
+    expect(selectArg).toContain("-faqs");
+    expect(selectArg).toContain("-sizeChart");
+    expect(selectArg).not.toContain("-includeInMenu");
+    expect(selectArg).not.toContain("-menuGroup");
+    expect(selectArg).not.toContain("-isDeleted");
+    expect(res[0].includeInMenu).toBe(false);
+  });
 });

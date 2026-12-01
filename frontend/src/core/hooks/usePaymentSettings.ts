@@ -47,9 +47,10 @@ export interface IPublicSettings {
   googlePayEnvironment?: "TEST" | "PRODUCTION";
 }
 
-export function usePublicSettings(options?: { staleTime?: number }) {
+export function usePublicSettings(options?: { staleTime?: number; includePolicyPages?: boolean }) {
+  const includePolicyPages = options?.includePolicyPages !== false;
   return useQuery({
-    queryKey: ["publicSettings"],
+    queryKey: includePolicyPages ? ["publicSettings"] : ["publicSettings", "shell"],
     queryFn: async () => {
       const res = await apiClient.get<{ data: IPublicSettings }>("/settings/public");
       return res.data.data;

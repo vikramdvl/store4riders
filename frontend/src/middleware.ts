@@ -32,6 +32,7 @@ export async function middleware(request: NextRequest) {
     lowerPath.startsWith("/wp-") ||
     lowerPath.startsWith("/cgi-bin") ||
     lowerPath.startsWith("/phpmyadmin") ||
+    lowerPath.startsWith("/.well-known/appspecific/") ||
     lowerPath.includes("xmlrpc.php")
   ) {
     return new NextResponse("Not Found", { status: 404 });

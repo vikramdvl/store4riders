@@ -1,9 +1,13 @@
 "use client";
 
+import dynamic from "next/dynamic";
+
 import React, { useState, useEffect } from "react";
 import { StarIcon } from "@heroicons/react/24/solid";
 import { FunnelIcon, XMarkIcon } from "@heroicons/react/24/outline";
-import { SidebarFilters } from "./SidebarFilters";
+const SidebarFilters = dynamic(
+  () => import("./SidebarFilters").then((mod) => mod.SidebarFilters)
+);
 import { useSearchParams, usePathname } from "next/navigation";
 import { useUIStore } from "@/stores/useUIStore";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";

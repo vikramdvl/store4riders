@@ -51,6 +51,26 @@ export const HomepageModule: React.FC<{
   const { data: liveConfig } = usePublicHomepageConfig(initialHomepageConfig);
   const homepageConfig = liveConfig || initialHomepageConfig;
 
+  // Defer background random refreshes until first user interaction (or fallback) so they don't compete with Hero LCP/TBT
+  const [isIdleReady, setIsIdleReady] = React.useState(false);
+  React.useEffect(() => {
+    let triggered = false;
+    const activate = () => {
+      if (triggered) return;
+      triggered = true;
+      cleanup();
+      setIsIdleReady(true);
+    };
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "touchstart", "scroll"];
+    const cleanup = () => {
+      events.forEach((ev) => window.removeEventListener(ev, activate));
+      clearTimeout(timer);
+    };
+    events.forEach((ev) => window.addEventListener(ev, activate, { once: true, passive: true }));
+    const timer = setTimeout(activate, 8500);
+    return cleanup;
+  }, []);
+
   // Real client-side products query ONLY if SSR products list was empty (e.g. during Vercel cold-start)
   const hasServerProducts = Array.isArray(backendProducts) && backendProducts.length > 0;
   const { data: clientProductsData } = useProducts(
@@ -246,12 +266,13 @@ export const HomepageModule: React.FC<{
     [configuredList]
   );
 
+  const hasServerBrowseGear = Array.isArray(browseGearProducts) && browseGearProducts.length > 0;
   const { data: randomBrowseProducts } = useBrowseRidingGear({
     limit: 8,
     excludeIds: pinnedExclude.ids,
     excludeSlugs: pinnedExclude.slugs,
-    initialData: Array.isArray(browseGearProducts) && browseGearProducts.length > 0 ? browseGearProducts : undefined,
-    enabled: !allBrowseSlotsPinned,
+    initialData: hasServerBrowseGear ? browseGearProducts : undefined,
+    enabled: !allBrowseSlotsPinned && (!hasServerBrowseGear || isIdleReady),
   });
 
   const autoSourceProducts =
@@ -538,6 +559,7 @@ export const HomepageModule: React.FC<{
     limit: 10,
     initialData: hasServerReviews ? storeReviews : undefined,
     refetchOnMount: "always",
+    enabled: !hasServerReviews || isIdleReady,
   });
   const fetchedStoreReviews = React.useMemo(() => {
     const queryReviews = storeReviewsQuery?.pages.flatMap((p) => p.data) || [];
@@ -638,6 +660,7 @@ export const HomepageModule: React.FC<{
         />
 
         {/* 7. Social Media / Store4Riders on Insta Section */}
+        <div className="cv-auto">
         <SocialMediaSection
           title={
             homepageConfig?.sections?.socialMedia?.sectionTitle &&
@@ -680,14 +703,18 @@ export const HomepageModule: React.FC<{
               : undefined
           }
         />
+        </div>
 
         {/* 8. Testimonials Section */}
+        <div className="cv-auto">
         <TestimonialsSection
           title={homepageConfig?.sections?.testimonials?.sectionTitle || "WHAT CUSTOMERS SAY ABOUT US"}
           testimonials={testimonialsData}
         />
+        </div>
 
         {/* 9. Rider's Essential Gear Section (Boots, Pants, Luggage, Accessories & Spares) */}
+        <div className="cv-auto">
         <CategoryShowcaseSection
           title={homepageConfig?.sections?.categoryShowcase?.sectionTitle || "RIDER'S ESSENTIAL GEAR"}
           subtitle={homepageConfig?.sections?.categoryShowcase?.subtitle}
@@ -699,17 +726,22 @@ export const HomepageModule: React.FC<{
             "/products?q=motocross"
           )}
         />
+        </div>
 
         {/* 10. Riders' Favourites Section (4 Real Best Sellers across Helmets, Jackets, Gloves, Gadgets) */}
+        <div className="cv-auto">
         <RidersFavouritesSection
           title={homepageConfig?.sections?.ridersFavourites?.sectionTitle || "RIDERS' FAVOURITES"}
           subtitle={homepageConfig?.sections?.ridersFavourites?.subtitle}
           products={ridersFavouritesProducts}
         />
+        </div>
       </main>
 
       {/* 9. Footer */}
-      <Footer />
+      <div className="cv-auto">
+        <Footer />
+      </div>
     </div>
   );
 };

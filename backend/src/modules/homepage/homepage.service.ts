@@ -481,16 +481,37 @@ export class HomepageService {
       if (!imgRes.ok) return sourceUrl;
 
       const arrayBuffer = await imgRes.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-      const contentType = imgRes.headers.get("content-type") || "image/jpeg";
-      const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
+      const rawBuffer = Buffer.from(arrayBuffer);
+      const rawContentType = imgRes.headers.get("content-type") || "image/jpeg";
+
+      let uploadBuffer: Buffer = rawBuffer;
+      let uploadExt = rawContentType.includes("png")
+        ? "png"
+        : rawContentType.includes("webp")
+        ? "webp"
+        : "jpg";
+      let uploadMime = rawContentType;
+
+      try {
+        const sharp = (await import("sharp")).default;
+        uploadBuffer = await sharp(rawBuffer)
+          .resize({ width: 400, withoutEnlargement: true })
+          .webp({ quality: 80 })
+          .toBuffer();
+        uploadExt = "webp";
+        uploadMime = "image/webp";
+      } catch (sharpErr: any) {
+        logger.warn(`Sharp WebP resize skipped for reel ${reelId}, uploading original`, {
+          error: sharpErr?.message,
+        });
+      }
 
       const { S3Service } = await import("../../core/aws/S3Service");
       const s3Url = await S3Service.uploadFile(
         {
-          buffer,
-          originalname: `reel-${reelId}.${ext}`,
-          mimetype: contentType,
+          buffer: uploadBuffer,
+          originalname: `reel-${reelId}.${uploadExt}`,
+          mimetype: uploadMime,
         },
         "reels"
       );

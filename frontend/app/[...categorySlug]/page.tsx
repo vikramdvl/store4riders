@@ -5,7 +5,6 @@ import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
-import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
 import {
   buildProductSchema,
@@ -24,6 +23,11 @@ import {
 } from "@/core/utils/navCategories";
 import { resolveProductSpecificationsFromTree } from "@store4riders/shared-utils";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
+import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
+import {
+  slimCategoryNodeForClient,
+  slimCatalogProductsPayload,
+} from "@/modules/catalog/utils/catalogPayload";
 
 const rawApiBase = (
   process.env.API_URL ||
@@ -52,17 +56,7 @@ const getProduct = cache(async (slug: string) => {
 });
 
 const getCategoryTree = cache(async (): Promise<any[]> => {
-  try {
-    const res = await fetch(`${API_BASE}/categories/tree`, {
-      next: { revalidate: 1800 },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data?.data) ? data.data : [];
-  } catch {
-    return [];
-  }
+  return getCachedServerCategoryTree(API_BASE);
 });
 
 const getCategoryNode = cache(async (categorySlug: string) => {
@@ -638,6 +632,10 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   const breadcrumbSchema = buildBreadcrumbSchema(breadcrumbElements, siteUrl);
   const faqSchema = buildFAQSchema(categoryNode?.faqs);
 
+  const categoryTree = await getCategoryTree();
+  const clientCategoryNode = slimCategoryNodeForClient(categoryNode, categoryTree);
+  const clientProductsData = slimCatalogProductsPayload(initialProductsData);
+
   return (
     <>
       <script
@@ -654,10 +652,10 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
         />
       )}
-      <Suspense fallback={<ProductsLoading />}>
+      <Suspense fallback={null}>
         <ProductsPageModule
-          initialCategoryNode={categoryNode}
-          initialProductsData={initialProductsData}
+          initialCategoryNode={clientCategoryNode}
+          initialProductsData={clientProductsData}
         />
       </Suspense>
     </>

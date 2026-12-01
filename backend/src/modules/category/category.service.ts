@@ -5,6 +5,7 @@ import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { CATEGORY_ALIAS_MAP } from "../product/product.category-constants";
 
 const CACHE_KEY = "category_tree_v2";
+const CACHE_NAV_KEY = "category_tree_nav_v2";
 
 /**
  * @class CategoryService
@@ -16,14 +17,18 @@ const CACHE_KEY = "category_tree_v2";
  */
 export class CategoryService {
   
-  static async getCategoryTree() {
-    const cached = await getCache(CACHE_KEY);
+  static async getCategoryTree(mode?: string) {
+    const isNavMode = mode === "nav";
+    const key = isNavMode ? CACHE_NAV_KEY : CACHE_KEY;
+    const cached = await getCache(key);
     if (cached) return cached;
 
-    const categories = await CategoryRepository.findAll();
+    const categories = isNavMode
+      ? await CategoryRepository.findAllForNav()
+      : await CategoryRepository.findAll();
     const tree = this.buildTree(categories);
-    
-    await setCache(CACHE_KEY, tree, 3600); // Cache for 1 hour
+
+    await setCache(key, tree, 3600); // Cache for 1 hour
     return tree;
   }
 
@@ -255,6 +260,7 @@ export class CategoryService {
 
   static async invalidateCache() {
     await deleteCache(CACHE_KEY);
+    await deleteCache(CACHE_NAV_KEY);
     await deleteCache("search_trending_v1");
     try {
       const { clearProductCaches } = await import("../../core/cache/redis");

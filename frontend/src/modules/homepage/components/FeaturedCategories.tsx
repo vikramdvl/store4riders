@@ -25,6 +25,7 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
   return (
     <Link
       href={data.linkUrl}
+      prefetch={false}
       className={`group relative overflow-hidden block w-full bg-neutral-900 rounded-lg ${className}`}
     >
       <Image

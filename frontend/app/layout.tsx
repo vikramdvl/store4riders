@@ -1,16 +1,11 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Poppins } from "next/font/google";
-import Script from "next/script";
-import dynamic from "next/dynamic";
 import "./globals.css";
 import { Providers } from "@/lib/providers";
 import { NavigationProgress } from "@/components/NavigationProgress";
+import { DeferredAnalytics } from "@/components/DeferredAnalytics";
+import { DeferredLayoutWidgets } from "@/components/DeferredLayoutWidgets";
 import { buildWebSiteSchema, buildOrganizationSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
-
-const CartDrawer = dynamic(() => import("@/components/ui/CartDrawer"));
-const FloatingWhatsApp = dynamic(() =>
-  import("@/components/ui/FloatingWhatsApp").then((mod) => mod.FloatingWhatsApp)
-);
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -104,6 +99,12 @@ export default async function RootLayout({
   const storeSettings = await getLayoutPublicSettings();
   const returnDays =
     typeof storeSettings?.returnWindowDays === "number" ? storeSettings.returnWindowDays : undefined;
+  const initialShellSettings = storeSettings
+    ? (() => {
+        const { policyPages: _omitPolicyPages, ...shellOnly } = storeSettings;
+        return shellOnly;
+      })()
+    : undefined;
 
   const websiteSchema = {
     "@context": "https://schema.org",
@@ -126,7 +127,7 @@ export default async function RootLayout({
     <html lang="en" className={`${inter.variable} ${poppins.variable} font-sans`} data-scroll-behavior="smooth" suppressHydrationWarning>
       <head>
         {/* Preconnect & DNS-Prefetch to CloudFront Media Origin for Zero-Latency Image Delivery */}
-        <link rel="preconnect" href="https://d2zuvpvc0pfkya.cloudfront.net" crossOrigin="anonymous" />
+        <link rel="preconnect" href="https://d2zuvpvc0pfkya.cloudfront.net" />
         <link rel="dns-prefetch" href="https://d2zuvpvc0pfkya.cloudfront.net" />
         <link rel="icon" href="/favicon.png" type="image/png" />
         <link rel="shortcut icon" href="/favicon.ico" />
@@ -135,62 +136,6 @@ export default async function RootLayout({
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
         />
-        {/* Google Tag Manager (GTM) */}
-        {gtmId && (
-          <Script
-            id="gtm-container"
-            strategy="lazyOnload"
-            dangerouslySetInnerHTML={{
-              __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-})(window,document,'script','dataLayer','${gtmId}');`,
-            }}
-          />
-        )}
-        {/* Google Analytics 4 (gtag.js) */}
-        {gaMeasurementId && (
-          <>
-            <Script
-              strategy="lazyOnload"
-              src={`https://www.googletagmanager.com/gtag/js?id=${gaMeasurementId}`}
-            />
-            <Script
-              id="google-analytics"
-              strategy="lazyOnload"
-              dangerouslySetInnerHTML={{
-                __html: `
-                  window.dataLayer = window.dataLayer || [];
-                  function gtag(){dataLayer.push(arguments);}
-                  gtag('js', new Date());
-                  gtag('config', '${gaMeasurementId}', {
-                    page_path: window.location.pathname,
-                  });
-                `,
-              }}
-            />
-          </>
-        )}
-        {/* Meta Facebook Pixel */}
-        {fbPixelId && (
-          <Script
-            id="fb-pixel"
-            strategy="lazyOnload"
-            dangerouslySetInnerHTML={{
-              __html: `!function(f,b,e,v,n,t,s)
-{if(f.fbq)return;n=f.fbq=function(){n.callMethod?
-n.callMethod.apply(n,arguments):n.queue.push(arguments)};
-if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';
-n.queue=[];t=b.createElement(e);t.async=!0;
-t.src=v;s=b.getElementsByTagName(e)[0];
-s.parentNode.insertBefore(t,s)}(window, document,'script',
-'https://connect.facebook.net/en_US/fbevents.js');
-fbq('init', '${fbPixelId}');
-fbq('track', 'PageView');`,
-            }}
-          />
-        )}
       </head>
       <body className="antialiased bg-slate-50 text-slate-900 min-h-screen flex flex-col font-sans" suppressHydrationWarning>
         {/* GTM NoScript Fallback */}
@@ -216,13 +161,17 @@ fbq('track', 'PageView');`,
             />
           </noscript>
         )}
-        <Providers>
+        <Providers initialShellSettings={initialShellSettings}>
+          <DeferredAnalytics
+            gtmId={gtmId}
+            gaMeasurementId={gaMeasurementId}
+            fbPixelId={fbPixelId}
+          />
           <NavigationProgress />
           <div className="flex-1 w-full">
             {children}
           </div>
-          <CartDrawer />
-          <FloatingWhatsApp />
+          <DeferredLayoutWidgets />
         </Providers>
       </body>
     </html>

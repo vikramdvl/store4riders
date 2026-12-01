@@ -148,7 +148,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
             <Link
               key={slide.imageUrl + index}
               href={slideHref}
-              prefetch={prefetchedHrefs[slideHref] ? true : undefined}
+              prefetch={prefetchedHrefs[slideHref] ? true : false}
               onMouseEnter={() => markPrefetchIntent(slideHref)}
               onTouchStart={() => markPrefetchIntent(slideHref)}
               onFocus={() => markPrefetchIntent(slideHref)}
@@ -165,6 +165,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
                 priority={index === 0}
                 fetchPriority={index === 0 ? "high" : "low"}
                 loading={index === 0 ? "eager" : "lazy"}
+                decoding={index === 0 ? "sync" : "async"}
                 sizes="100vw"
                 className="object-cover object-[center_30%] lg:object-center"
               />
@@ -197,7 +198,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               {/* Desktop Button */}
               <Link
                 href={activeCtaLink}
-                prefetch={prefetchedHrefs[activeCtaLink] ? true : undefined}
+                prefetch={prefetchedHrefs[activeCtaLink] ? true : false}
                 onMouseEnter={() => markPrefetchIntent(activeCtaLink)}
                 onTouchStart={() => markPrefetchIntent(activeCtaLink)}
                 onFocus={() => markPrefetchIntent(activeCtaLink)}
@@ -215,7 +216,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           {isOverlayVisible && (
             <Link
               href={activeCtaLink}
-              prefetch={prefetchedHrefs[activeCtaLink] ? true : undefined}
+              prefetch={prefetchedHrefs[activeCtaLink] ? true : false}
               onMouseEnter={() => markPrefetchIntent(activeCtaLink)}
               onTouchStart={() => markPrefetchIntent(activeCtaLink)}
               onFocus={() => markPrefetchIntent(activeCtaLink)}

@@ -1,5 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
+import { clearServerCategoryTreeCache } from "@/core/utils/serverCategoryTreeCache";
+import { clearServerHomepageCache } from "@/core/utils/serverHomepageCache";
 
 const rawApiBase = (
   process.env.API_URL ||
@@ -93,6 +95,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    clearServerCategoryTreeCache();
+    clearServerHomepageCache();
     revalidatePath(path);
     return NextResponse.json({ revalidated: true, path, timestamp: Date.now() });
   } catch (err: any) {
@@ -119,6 +123,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
+    clearServerCategoryTreeCache();
+    clearServerHomepageCache();
     for (const path of paths) {
       revalidatePath(path);
     }

@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
-import ProductsLoading from "./loading";
 import { buildCollectionSchema, buildBreadcrumbSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
+import { slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
 
 export const revalidate = 300;
 
@@ -87,11 +88,8 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
 
   if (category) {
     try {
-      const baseUrl = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api';
-      const fetchUrl = baseUrl.includes('/v1') ? `${baseUrl}/categories/tree` : `${baseUrl}/v1/categories/tree`;
-      const res = await fetch(fetchUrl, { next: { revalidate: 1800 } });
-      if (res.ok) {
-        const data = await res.json();
+      const tree = await getCachedServerCategoryTree(API_BASE);
+      if (tree.length > 0) {
         const findCategory = (nodes: any[]): any => {
           for (const n of nodes) {
             if (n.slug === category) return n;
@@ -102,7 +100,7 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
           }
           return null;
         };
-        const catNode = findCategory(data?.data || []);
+        const catNode = findCategory(tree);
         if (catNode) {
           return {
             title: catNode.metaTitle || `${catNode.name} - Motorcycle Gear | Store4Riders`,
@@ -214,8 +212,8 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
       />
-      <Suspense fallback={<ProductsLoading />}>
-        <ProductsPageModule initialProductsData={initialProductsData} />
+      <Suspense fallback={null}>
+        <ProductsPageModule initialProductsData={slimCatalogProductsPayload(initialProductsData)} />
       </Suspense>
     </>
   );

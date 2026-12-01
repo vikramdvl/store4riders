@@ -27,7 +27,7 @@ export function usePublicHomepageConfig(initialData?: IHomepageConfig) {
       const res = await apiClient.get<{ success: boolean; data: IHomepageConfig }>("/homepage/public");
       return res.data.data;
     },
-    initialData,
+    initialData: initialData || undefined,
     staleTime: 10 * 60 * 1000,
   });
 }

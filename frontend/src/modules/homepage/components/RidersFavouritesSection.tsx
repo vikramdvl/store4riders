@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
+import { DeferredMedia } from "@/components/ui/DeferredMedia";
 import {
   RidersFavouritesProductData,
   RidersFavouritesSectionProps,
@@ -85,19 +86,22 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
             <Link
               key={product.id}
               href={product.productUrl || "/products"}
+              prefetch={false}
               className="flex flex-col group cursor-pointer w-full h-full"
             >
               {/* Image Container matching exact site card size */}
               <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg">
                 {product.imageUrl ? (
-                  <CdnImage
-                    src={product.imageUrl}
-                    alt={product.name}
-                    fill
-                    loading="lazy"
-                    className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
-                    sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
-                  />
+                  <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
+                    <CdnImage
+                      src={product.imageUrl}
+                      alt={product.name}
+                      fill
+                      loading="lazy"
+                      className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
+                      sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
+                    />
+                  </DeferredMedia>
                 ) : (
                   <div
                     className="w-full h-full flex items-center justify-center px-3 text-center"

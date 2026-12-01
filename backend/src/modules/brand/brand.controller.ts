@@ -8,6 +8,7 @@ export class BrandController {
   static async getAll(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const includeInactive = searchParams.get("includeInactive") === "true";
+    const mode = searchParams.get("mode") || undefined;
 
     // Paginated response if `page` or `limit` parameter is present
     if (searchParams.has("page") || searchParams.has("limit")) {
@@ -31,7 +32,10 @@ export class BrandController {
       return ApiResponse.paginated(items, totalCount, page, limit);
     }
 
-    const brands = await BrandService.getAllBrands(includeInactive);
+    const brands =
+      mode === "nav"
+        ? await BrandService.getNavBrands(includeInactive)
+        : await BrandService.getAllBrands(includeInactive);
     return ApiResponse.success(brands, "Brands fetched successfully");
   }
 

@@ -31,7 +31,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   return (
     <Link
       href={product.ctaUrl}
-      prefetch={intentPrefetch ? true : undefined}
+      prefetch={intentPrefetch ? true : false}
       onMouseEnter={() => setIntentPrefetch(true)}
       onTouchStart={() => setIntentPrefetch(true)}
       onFocus={() => setIntentPrefetch(true)}
@@ -43,9 +43,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           src={product.imageUrl}
           alt={product.title}
           fill
-          sizes="100px"
-          priority={true}
-          fetchPriority="high"
+          sizes="(max-width: 1024px) 1px, 100px"
+          loading="lazy"
           className="object-cover group-hover:scale-105 transition-transform duration-300 will-change-transform"
         />
       </div>

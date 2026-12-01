@@ -123,7 +123,12 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
           }`}
         >
           {products.map((product, idx) => (
-            <CatalogProductCard key={product.id} product={product} priority={idx < 4} />
+            <CatalogProductCard
+              key={product.id}
+              product={product}
+              priority={idx < 2}
+              deferImage={idx >= 4}
+            />
           ))}
         </div>
       )}

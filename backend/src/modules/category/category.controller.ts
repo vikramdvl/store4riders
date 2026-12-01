@@ -15,10 +15,11 @@ export class CategoryController {
   
   static async getTree(req: NextRequest) {
     const refresh = req.nextUrl.searchParams.get("refresh") === "true";
+    const mode = req.nextUrl.searchParams.get("mode") || undefined;
     if (refresh) {
       await CategoryService.invalidateCache();
     }
-    const tree = await CategoryService.getCategoryTree();
+    const tree = await CategoryService.getCategoryTree(mode);
     return ApiResponse.success(tree, "Category tree fetched successfully");
   }
 

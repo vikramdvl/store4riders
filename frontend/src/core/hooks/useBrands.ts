@@ -72,6 +72,19 @@ export function useBrands(includeInactive?: boolean, initialData?: IBrand[], opt
   });
 }
 
+export function useNavBrands(includeInactive: boolean = true, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ["brands", "nav", Boolean(includeInactive)],
+    queryFn: async () => {
+      const url = includeInactive ? "/brands?includeInactive=true&mode=nav" : "/brands?mode=nav";
+      const response = await apiClient.get(url);
+      return response.data.data as IBrand[];
+    },
+    enabled: options?.enabled ?? true,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export function useBrand(slug: string) {
   return useQuery({
     queryKey: ["brand", slug],

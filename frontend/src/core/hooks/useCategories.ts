@@ -34,6 +34,18 @@ export function useCategoryTree(options?: { enabled?: boolean }) {
   });
 }
 
+export function useNavCategoryTree(options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ["categoryTree", "nav"],
+    queryFn: async () => {
+      const response = await apiClient.get<{ success: boolean; data: ICategoryTree[] }>("/categories/tree?mode=nav");
+      return response.data.data;
+    },
+    enabled: options?.enabled ?? true,
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
 export function useCreateCategory() {
   const queryClient = useQueryClient();
   return useMutation({

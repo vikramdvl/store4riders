@@ -260,6 +260,7 @@ export const SubcategoryTiles: React.FC<SubcategoryTilesProps> = ({
             <Link
               key={item.id || item._id || item.slug || index}
               href={href}
+              prefetch={false}
               onMouseEnter={() => {
                 if (href && href !== "#") router.prefetch(href);
               }}

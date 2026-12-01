@@ -64,7 +64,7 @@ const ROUTES_WITHOUT_BOTTOM_BAR = [
  */
 export const FloatingWhatsApp: React.FC = () => {
   const pathname = usePathname();
-  const { data: settings } = usePublicSettings();
+  const { data: settings } = usePublicSettings({ includePolicyPages: false });
   const isPDP = useUIStore((state) => state.isPDP);
   const currentProductName = useUIStore((state) => state.currentProductName);
   const isMobileMenuOpen = useUIStore((state) => state.isMobileMenuOpen);

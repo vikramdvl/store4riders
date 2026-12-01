@@ -82,15 +82,15 @@ export const NavUserMenu: React.FC<NavUserMenuProps> = ({
           <div className="py-1 text-xs font-semibold uppercase tracking-wider text-neutral-700">
             {mounted && isAuthenticated ? (
               <>
-                <Link href="/account" onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
+                <Link href="/account" prefetch={false} onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
                   <UserCircleIcon className="w-4 h-4 text-neutral-500" />
                   <span>My Profile</span>
                 </Link>
-                <Link href="/account/orders" onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
+                <Link href="/account/orders" prefetch={false} onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
                   <OrdersIcon className="w-4 h-4 text-neutral-500" />
                   <span>My Orders</span>
                 </Link>
-                <Link href="/account/wishlist" onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
+                <Link href="/account/wishlist" prefetch={false} onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
                   <HeartIcon className="w-4 h-4 text-neutral-500" />
                   <span>Wishlist</span>
                 </Link>
@@ -102,11 +102,11 @@ export const NavUserMenu: React.FC<NavUserMenuProps> = ({
               </>
             ) : (
               <>
-                <Link href="/login" onClick={onClose} className="flex items-center justify-between px-4 py-2.5 bg-brand text-white font-bold hover:bg-brand-dark transition-colors mx-3 my-1 rounded-sm cursor-pointer">
+                <Link href="/login" prefetch={false} onClick={onClose} className="flex items-center justify-between px-4 py-2.5 bg-brand text-white font-bold hover:bg-brand-dark transition-colors mx-3 my-1 rounded-sm cursor-pointer">
                   <span>SIGN IN / LOGIN</span>
                   <ArrowRightOnRectangleIcon className="w-4 h-4" />
                 </Link>
-                <Link href="/register" onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
+                <Link href="/register" prefetch={false} onClick={onClose} className="flex items-center gap-3 px-4 py-2.5 hover:bg-neutral-100 hover:text-banner transition-colors cursor-pointer">
                   <UserCircleIcon className="w-4 h-4 text-neutral-500" />
                   <span>Create Account</span>
                 </Link>

@@ -46,6 +46,20 @@ export class CategoryRepository {
     return categories;
   }
 
+  /**
+   * Lightweight category fetch for storefront navigation menus.
+   * Excludes heavy HTML description, FAQ, SEO, spec, and size-chart payloads
+   * while preserving every menu/visibility field (includeInMenu, menuGroup, etc.).
+   */
+  static async findAllForNav(): Promise<ICategory[]> {
+    return (await CategoryModel.find()
+      .select(
+        "-description -faqs -sizeChart -size_chart -metaDescription -metaKeywords -metaTitle -specDefinitions -filterConfig"
+      )
+      .lean()
+      .exec()) as unknown as ICategory[];
+  }
+
   static async findExactBySlug(slug: string): Promise<ICategory | null> {
     if (!slug) return null;
     const cleanSlug = slug.replace(/\.html$/i, "").toLowerCase().trim();

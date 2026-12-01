@@ -39,7 +39,7 @@ export const TopBanner: React.FC<TopBannerProps> = ({
   return (
     <div className="bg-banner text-banner-text text-[10px] sm:text-xs py-2 px-2 sm:px-4 text-center font-bold tracking-wide shadow-sm flex items-center justify-center min-h-[36px] sm:min-h-[40px] overflow-hidden">
       {bannerUrl ? (
-        <Link href={bannerUrl} className="block hover:opacity-95 transition-opacity">
+        <Link href={bannerUrl} prefetch={false} className="block hover:opacity-95 transition-opacity">
           <span 
             className={`transition-opacity duration-300 ease-in-out ${fade ? 'opacity-100' : 'opacity-0'}`}
           >

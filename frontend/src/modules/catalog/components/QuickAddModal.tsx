@@ -22,7 +22,7 @@ import {
   parseColorToBackground, 
   parseVariations,
   isValidCssSwatch
-} from "@/modules/product-detail/components/ProductDetailPageModule";
+} from "@/core/utils/colorSwatchHelper";
 
 export interface QuickAddModalProps {
   isOpen: boolean;

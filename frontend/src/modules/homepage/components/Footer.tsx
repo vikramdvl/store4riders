@@ -54,7 +54,7 @@ const DEFAULT_BOTTOM_LINKS: IFooterLink[] = [
  * - Bottom Bar: Dynamic Copyright text (with {year} token) & editable policy links
  */
 export const Footer: React.FC = () => {
-  const { data: settings } = usePublicSettings();
+  const { data: settings } = usePublicSettings({ includePolicyPages: false });
   const { isAuthenticated } = useAuthStore();
   const [email, setEmail] = useState("");
   const [isSubscribing, setIsSubscribing] = useState(false);
@@ -327,6 +327,7 @@ export const Footer: React.FC = () => {
                   <Link 
                     suppressHydrationWarning
                     href={resolveLinkHref(link.url)}
+                    prefetch={false}
                     target={link.openInNewTab ? "_blank" : undefined}
                     rel={link.openInNewTab ? "noopener noreferrer" : undefined}
                     className="hover:text-white transition-colors"
@@ -363,6 +364,7 @@ export const Footer: React.FC = () => {
                   <Link 
                     suppressHydrationWarning
                     href={resolveLinkHref(link.url)}
+                    prefetch={false}
                     target={link.openInNewTab ? "_blank" : undefined}
                     rel={link.openInNewTab ? "noopener noreferrer" : undefined}
                     className="hover:text-white transition-colors"
@@ -399,6 +401,7 @@ export const Footer: React.FC = () => {
                   <Link 
                     suppressHydrationWarning
                     href={resolveLinkHref(link.url)}
+                    prefetch={false}
                     target={link.openInNewTab ? "_blank" : undefined}
                     rel={link.openInNewTab ? "noopener noreferrer" : undefined}
                     className="hover:text-white transition-colors"
@@ -435,6 +438,7 @@ export const Footer: React.FC = () => {
                   <Link 
                     suppressHydrationWarning
                     href={resolveLinkHref(link.url)}
+                    prefetch={false}
                     target={link.openInNewTab ? "_blank" : undefined}
                     rel={link.openInNewTab ? "noopener noreferrer" : undefined}
                     className="hover:text-white transition-colors"
@@ -490,6 +494,7 @@ export const Footer: React.FC = () => {
           <div className="flex flex-wrap items-center justify-center gap-4 sm:gap-6">
             <Link 
               href="/googlepay-phonepay"
+              prefetch={false}
               className="block bg-white rounded-xs p-1.5 sm:p-2 hover:opacity-95 transition-opacity shadow-xs"
               title="Store4Riders Gpay / PhonePe"
             >
@@ -500,7 +505,7 @@ export const Footer: React.FC = () => {
                 height={100} 
                 className="h-14 sm:h-16 md:h-20 w-auto object-contain"
                 unoptimized
-                priority
+                loading="lazy"
               />
             </Link>
 
@@ -512,7 +517,7 @@ export const Footer: React.FC = () => {
                 height={100} 
                 className="h-14 sm:h-16 md:h-20 w-auto object-contain"
                 unoptimized
-                priority
+                loading="lazy"
               />
             </div>
           </div>

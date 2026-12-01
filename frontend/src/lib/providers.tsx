@@ -7,20 +7,29 @@ import { Toaster } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
 import { initSessionLifecycle } from "@/core/api/client";
 
-export function Providers({ children }: { children: React.ReactNode }) {
-  const [queryClient] = useState(
-    () =>
-      new QueryClient({
-        defaultOptions: {
-          queries: {
-            staleTime: 60 * 1000,         // 1 minute — fast navigation but fresh enough for stock
-            gcTime: 5 * 60 * 1000,        // 5 minutes — keep in memory for back-navigation speed
-            retry: 1,
-            refetchOnWindowFocus: false,
-          },
+export function Providers({
+  children,
+  initialShellSettings,
+}: {
+  children: React.ReactNode;
+  initialShellSettings?: any;
+}) {
+  const [queryClient] = useState(() => {
+    const client = new QueryClient({
+      defaultOptions: {
+        queries: {
+          staleTime: 60 * 1000,         // 1 minute — fast navigation but fresh enough for stock
+          gcTime: 5 * 60 * 1000,        // 5 minutes — keep in memory for back-navigation speed
+          retry: 1,
+          refetchOnWindowFocus: false,
         },
-      })
-  );
+      },
+    });
+    if (initialShellSettings) {
+      client.setQueryData(["publicSettings", "shell"], initialShellSettings);
+    }
+    return client;
+  });
 
   useEffect(() => {
     initSessionLifecycle();

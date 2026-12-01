@@ -14,7 +14,7 @@ import { apiClient } from "@/core/api/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWishlist } from "@/core/hooks/useWishlist";
 
-import { parseColorToBackground } from "@/modules/product-detail/components/ProductDetailPageModule";
+import { parseColorToBackground } from "@/core/utils/colorSwatchHelper";
 import { QuickAddModal } from "@/modules/catalog/components/QuickAddModal";
 import { getProductThumbnailUrl, getPreferredInStockColor, getProductCandidateImages } from "@/core/utils/mediaUrlHelper";
 

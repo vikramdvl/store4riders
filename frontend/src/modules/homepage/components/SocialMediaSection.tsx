@@ -1,9 +1,12 @@
 "use client";
 
+import { DeferredMedia } from "@/components/ui/DeferredMedia";
+
 import React, { useState, useMemo } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import {
   IInstagramReel,
   ISocialMediaBannerTop,
@@ -345,11 +348,16 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                           onClick={() => setActiveModalReel(reel)}
                           className="group relative aspect-[4/5] rounded-md overflow-hidden bg-neutral-900 border border-white/10 cursor-pointer select-none"
                         >
-                          {/* Thumbnail Image - automatically optimized with resilient fallback */}
-                          <ReelCardImage
-                            src={reel.thumbnailUrl || "/helmetcat.jpg"}
-                            alt={reel.title || `Reel ${idx + 1}`}
-                          />
+                          {/* Thumbnail Image - deferred until near viewport so reels don't starve Hero LCP */}
+                          <DeferredMedia
+                            forceMount={!!activeModalReel}
+                            className="w-full h-full relative"
+                          >
+                            <ReelCardImage
+                              src={reel.thumbnailUrl || "/helmetcat.jpg"}
+                              alt={reel.title || `Reel ${idx + 1}`}
+                            />
+                          </DeferredMedia>
 
                           {/* Top Gradient for Pin Icon */}
                           <div className="absolute top-0 inset-x-0 h-6 bg-gradient-to-b from-black/60 to-transparent pointer-events-none" />
@@ -445,16 +453,19 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                   <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-900 group relative">
                     <Link
                       href={bannerTop?.linkUrl || "/riding-gear/motorcycle-riding-boots"}
+                      prefetch={false}
                       className="absolute inset-0 block w-full h-full"
                     >
-                      <Image
-                        src={bannerTop?.imageUrl || "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-viper-urban-motorcycle-riding-boots-black.jpg"}
-                        alt={bannerTop?.title || "Store4Riders Promotional Banner"}
-                        fill
-                        loading="lazy"
-                        className={`object-cover ${topPositionClass} group-hover:scale-105 transition-transform duration-500`}
-                        sizes="(max-width: 1280px) 100vw, 55vw"
-                      />
+                      <DeferredMedia className="w-full h-full relative">
+                        <CdnImage
+                          src={bannerTop?.imageUrl || "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-viper-urban-motorcycle-riding-boots-black.jpg"}
+                          alt={bannerTop?.title || "Store4Riders Promotional Banner"}
+                          fill
+                          loading="lazy"
+                          className={`object-cover ${topPositionClass} group-hover:scale-105 transition-transform duration-500`}
+                          sizes="(max-width: 1280px) 100vw, 55vw"
+                        />
+                      </DeferredMedia>
                       
                       {/* Bottom Layout: Glassmorphic Text Capsule (Text Only) + Soft Muted Orange CTA */}
                       {(bannerTop?.title || bannerTop?.description || bannerTop?.subtitle || bannerTop?.buttonText) ? (
@@ -495,16 +506,19 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                   <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-900 group relative">
                     <Link
                       href={bannerBottom?.linkUrl || "/motorcycle-bags-bike-luggage"}
+                      prefetch={false}
                       className="absolute inset-0 block w-full h-full"
                     >
-                      <Image
-                        src={bannerBottom?.imageUrl || "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/b/b/bbg_hybrid_tail_bag.jpg"}
-                        alt={bannerBottom?.title || "Store4Riders Promotional Banner"}
-                        fill
-                        loading="lazy"
-                        className={`object-cover ${bottomPositionClass} group-hover:scale-105 transition-transform duration-500`}
-                        sizes="(max-width: 1280px) 100vw, 55vw"
-                      />
+                      <DeferredMedia className="w-full h-full relative">
+                        <CdnImage
+                          src={bannerBottom?.imageUrl || "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/b/b/bbg_hybrid_tail_bag.jpg"}
+                          alt={bannerBottom?.title || "Store4Riders Promotional Banner"}
+                          fill
+                          loading="lazy"
+                          className={`object-cover ${bottomPositionClass} group-hover:scale-105 transition-transform duration-500`}
+                          sizes="(max-width: 1280px) 100vw, 55vw"
+                        />
+                      </DeferredMedia>
                 
                       {/* Bottom Layout: Glassmorphic Text Capsule (Text Only) + Soft Muted Orange CTA */}
                       {(bannerBottom?.title || bannerBottom?.description || bannerBottom?.subtitle || bannerBottom?.buttonText) ? (

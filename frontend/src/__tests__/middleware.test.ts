@@ -68,4 +68,15 @@ describe("Storefront Edge middleware bot shield and redirects", () => {
     expect(res.status).toBe(301);
     expect(res.headers.get("location")).toBe("https://store4riders.com/agv-k1-s-helmet?color=Black");
   });
+
+  it("blocks Chrome DevTools /.well-known/appspecific/ probes with 404 before routing", async () => {
+    const res = await middleware(
+      createRequest(
+        "/.well-known/appspecific/com.chrome.devtools.json",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/136.0.0.0",
+        "localhost:3000"
+      )
+    );
+    expect(res.status).toBe(404);
+  });
 });

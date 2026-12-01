@@ -2,6 +2,36 @@ import { cache } from "react";
 import type { Metadata } from "next";
 import HomepageModule from "@/modules/homepage";
 import { buildOrganizationSchema } from "@/core/utils/seo-schema";
+import { getCachedHomepageServerData } from "@/core/utils/serverHomepageCache";
+import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
+
+export const dynamic = "force-dynamic";
+
+function slimHomepageProduct(p: any) {
+  if (!p || typeof p !== "object") return p;
+  let effectiveBase = Number(p.basePrice) || 0;
+  if (effectiveBase === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
+    const vp = p.variants.map((v: any) => Number(v?.price) || 0).filter((pr: number) => pr > 0);
+    if (vp.length > 0) effectiveBase = Math.min(...vp);
+  }
+  const resolvedThumb = getProductThumbnailUrl(p);
+  const validThumb = resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "";
+  return {
+    _id: p._id,
+    id: p.id,
+    name: p.name,
+    slug: p.slug,
+    brand: p.brand,
+    basePrice: effectiveBase,
+    specialPrice: p.specialPrice,
+    thumbnail: validThumb || p.thumbnail,
+    magentoCategories: p.magentoCategories,
+    displayCategory: p.displayCategory,
+    avgRating: p.avgRating,
+    reviewCount: p.reviewCount,
+    images: validThumb ? [{ url: validThumb }] : [],
+  };
+}
 
 const getHomepagePublicConfig = cache(async (url: string) => {
   try {
@@ -73,7 +103,7 @@ export async function generateMetadata(): Promise<Metadata> {
  * under src/modules/homepage.
  */
 export default async function Home() {
-  let backendProducts = [];
+  let backendProducts: any[] = [];
   let browseGearProducts: any[] = [];
   let storeSettings: any = null;
   let homepageConfig: any = null;
@@ -87,49 +117,69 @@ export default async function Home() {
     const homepageUrl = baseUrl.includes('/v1') ? `${baseUrl}/homepage/public` : `${baseUrl}/v1/homepage/public`;
     const reviewsUrl = baseUrl.includes('/v1') ? `${baseUrl}/reviews/store?random=true&limit=10` : `${baseUrl}/v1/reviews/store?random=true&limit=10`;
 
-    const [prodResult, browseGearResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
-      fetch(`${fetchUrl}?limit=50`, { 
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(3500),
-      }),
-      fetch(browseGearUrl, {
-        next: { revalidate: 300 },
-        signal: AbortSignal.timeout(3500),
-      }),
-      fetch(settingsUrl, {
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(3500),
-      }),
-      getHomepagePublicConfig(homepageUrl),
-      fetch(reviewsUrl, {
-        next: { revalidate: 300 },
-        signal: AbortSignal.timeout(3500),
-      }),
-    ]);
+    const cachedData = await getCachedHomepageServerData(async () => {
+      const resultPayload = {
+        backendProducts: [] as any[],
+        browseGearProducts: [] as any[],
+        storeSettings: null as any,
+        homepageConfig: null as any,
+        storeReviews: [] as any[],
+      };
 
-    if (prodResult.status === "fulfilled" && prodResult.value.ok) {
-      const data = await prodResult.value.json();
-      backendProducts = data?.data?.items || [];
-    }
+      const [prodResult, browseGearResult, settingsResult, hConfig, reviewsResult] = await Promise.allSettled([
+        fetch(`${fetchUrl}?limit=50`, {
+          next: { revalidate: 3600 },
+          signal: AbortSignal.timeout(3500),
+        }),
+        fetch(browseGearUrl, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3500),
+        }),
+        fetch(settingsUrl, {
+          next: { revalidate: 3600 },
+          signal: AbortSignal.timeout(3500),
+        }),
+        getHomepagePublicConfig(homepageUrl),
+        fetch(reviewsUrl, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(3500),
+        }),
+      ]);
 
-    if (browseGearResult.status === "fulfilled" && browseGearResult.value.ok) {
-      const browseData = await browseGearResult.value.json();
-      browseGearProducts = Array.isArray(browseData?.data) ? browseData.data : [];
-    }
+      if (prodResult.status === "fulfilled" && prodResult.value.ok) {
+        const data = await prodResult.value.json();
+        const rawItems = data?.data?.items || [];
+        resultPayload.backendProducts = Array.isArray(rawItems) ? rawItems.map(slimHomepageProduct) : [];
+      }
 
-    if (settingsResult.status === "fulfilled" && settingsResult.value.ok) {
-      const sData = await settingsResult.value.json();
-      storeSettings = sData?.data || null;
-    }
+      if (browseGearResult.status === "fulfilled" && browseGearResult.value.ok) {
+        const browseData = await browseGearResult.value.json();
+        const rawBrowse = Array.isArray(browseData?.data) ? browseData.data : [];
+        resultPayload.browseGearProducts = rawBrowse.map(slimHomepageProduct);
+      }
 
-    if (hConfig.status === "fulfilled") {
-      homepageConfig = hConfig.value;
-    }
+      if (settingsResult.status === "fulfilled" && settingsResult.value.ok) {
+        const sData = await settingsResult.value.json();
+        resultPayload.storeSettings = sData?.data || null;
+      }
 
-    if (reviewsResult.status === "fulfilled" && reviewsResult.value.ok) {
-      const rData = await reviewsResult.value.json();
-      storeReviews = rData?.data || [];
-    }
+      if (hConfig.status === "fulfilled") {
+        resultPayload.homepageConfig = hConfig.value;
+      }
+
+      if (reviewsResult.status === "fulfilled" && reviewsResult.value.ok) {
+        const rData = await reviewsResult.value.json();
+        resultPayload.storeReviews = rData?.data || [];
+      }
+
+      return resultPayload;
+    });
+
+    backendProducts = cachedData.backendProducts;
+    browseGearProducts = cachedData.browseGearProducts;
+    storeSettings = cachedData.storeSettings;
+    homepageConfig = cachedData.homepageConfig;
+    storeReviews = cachedData.storeReviews;
   } catch (error) {
     // Fallback gracefully
   }
@@ -194,7 +244,7 @@ export default async function Home() {
       <HomepageModule
         backendProducts={backendProducts}
         browseGearProducts={browseGearProducts}
-        homepageConfig={homepageConfig}
+        homepageConfig={homepageConfig || undefined}
         storeReviews={storeReviews}
       />
     </>

@@ -7,7 +7,7 @@ import { useCategoryTree } from "@/core/hooks/useCategories";
 import { useBrand } from "@/core/hooks/useBrands";
 import { CatalogModule } from "@/modules/catalog";
 import { CatalogProduct } from "@/modules/catalog/types/catalog.types";
-import { inferRichColorFromUrl, isValidCssSwatch, parseColorToBackground } from "@/modules/product-detail/components/ProductDetailPageModule";
+import { inferRichColorFromUrl, isValidCssSwatch, parseColorToBackground } from "@/core/utils/colorSwatchHelper";
 import { getProductThumbnailUrl, getPreferredInStockColor, normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
 
@@ -68,7 +68,9 @@ export const ProductsPageModule = ({
     dynamicParams.colour = dynamicParams.color;
   }
 
-  const { data: catTreeData } = useCategoryTree();
+  const { data: catTreeData } = useCategoryTree({
+    enabled: !initialCategoryNode && Boolean(category),
+  });
   const { data: brandData } = useBrand(brand && !category ? brand : "");
   let categoryNode = initialCategoryNode;
   if (!categoryNode && category && catTreeData) {
@@ -173,19 +175,6 @@ export const ProductsPageModule = ({
     !hasFilterParams && initialProductsData ? { initialData: initialProductsData } : undefined
   );
   const prefetchProducts = usePrefetchProducts();
-
-  // Prefetch adjacent pages in background once current page loads so Next/Prev or jumped pages feel instant
-  useEffect(() => {
-    const totalPages = data?.totalPages || Math.ceil((data?.totalCount || 0) / 12) || 1;
-    if (!isLoading && data) {
-      if (page < totalPages) {
-        prefetchProducts({ ...productQueryParams, page: page + 1 });
-      }
-      if (page > 1 && page <= totalPages) {
-        prefetchProducts({ ...productQueryParams, page: page - 1 });
-      }
-    }
-  }, [data, isLoading, page, prefetchProducts, productQueryParams]);
 
   const handlePrefetchPage = useCallback(
     (targetPage: number) => {
