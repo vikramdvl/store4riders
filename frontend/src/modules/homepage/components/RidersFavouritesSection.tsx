@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import {
   RidersFavouritesProductData,
   RidersFavouritesSectionProps,
@@ -78,7 +78,7 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
 
       {/* 2by2 on mobile (grid-cols-2), 4 columns on desktop (lg:grid-cols-4) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-6">
-        {displayProducts.map((product, idx) => {
+        {displayProducts.map((product) => {
           const isPlaceholder = product.name === "[PRODUCT NAME]";
 
           return (
@@ -90,13 +90,11 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
               {/* Image Container matching exact site card size */}
               <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg">
                 {product.imageUrl ? (
-                  <Image
+                  <CdnImage
                     src={product.imageUrl}
                     alt={product.name}
                     fill
-                    priority={idx < 4}
-                    loading={idx < 4 ? "eager" : "lazy"}
-                    fetchPriority={idx < 4 ? "high" : "auto"}
+                    loading="lazy"
                     className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
                     sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
                   />

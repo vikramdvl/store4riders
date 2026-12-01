@@ -1,8 +1,8 @@
 "use client";
 
 import React from "react";
-import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import {
   CategoryShowcaseCardData,
   CategoryShowcaseSectionProps,
@@ -108,10 +108,11 @@ export const CategoryShowcaseSection: React.FC<CategoryShowcaseSectionProps> = (
                 className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg block"
               >
                 {card.imageUrl ? (
-                  <Image
+                  <CdnImage
                     src={card.imageUrl}
                     alt={card.title}
                     fill
+                    loading="lazy"
                     className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
                     sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
                   />

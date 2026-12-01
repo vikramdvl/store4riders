@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useState } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import { HeroProductCardData } from "../types/homepage.types";
 
 export interface ProductCardProps {
@@ -39,7 +39,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     >
       {/* Clean Square Image Thumbnail */}
       <div className="relative w-20 h-20 md:w-24 md:h-24 rounded-xl overflow-hidden bg-neutral-100 flex-shrink-0 shadow-inner">
-        <Image
+        <CdnImage
           src={product.imageUrl}
           alt={product.title}
           fill

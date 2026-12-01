@@ -1008,3 +1008,59 @@ export function resolveMagentoMediaUrls(html: string): string {
   return clean;
 }
 
+/**
+ * Maps legacy S3 / CloudFront catalog/product shard URLs (.jpg/.jpeg/.png)
+ * to their pre-converted WebP equivalents on CloudFront CDN.
+ * Leaves presigned URLs, non-catalog paths, and already-WebP/AVIF URLs untouched.
+ */
+export function toCatalogCdnWebpUrl(rawUrl?: string | null): string {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith("/") || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
+    return trimmed;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return trimmed;
+  }
+
+  // Never alter signed S3 URLs
+  if (parsed.searchParams.has("X-Amz-Signature") || parsed.searchParams.has("Signature")) {
+    return trimmed;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const isStore4RidersBucketHost =
+    /^store4riders(?:-media)?\.s3[^/]*\.amazonaws\.com$/.test(host) ||
+    host === "d2zuvpvc0pfkya.cloudfront.net";
+  const isPathStyleS3 =
+    /^s3[^/]*\.amazonaws\.com$/.test(host) &&
+    parsed.pathname.toLowerCase().startsWith("/store4riders/");
+
+  if (!isStore4RidersBucketHost && !isPathStyleS3) {
+    return trimmed;
+  }
+
+  let pathname = parsed.pathname;
+  if (isPathStyleS3) {
+    pathname = pathname.replace(/^\/store4riders/i, "");
+  }
+
+  const catalogMatch = pathname.match(/^\/catalog\/product\/(.+)$/i);
+  if (!catalogMatch || !catalogMatch[1]) {
+    return trimmed;
+  }
+
+  const withoutCache = catalogMatch[1].replace(/^cache\/[a-f0-9]+\//i, "");
+  if (!/^[a-z0-9_-]\/[a-z0-9_-]\/.+\.(jpe?g|png)$/i.test(withoutCache)) {
+    return trimmed;
+  }
+
+  const webpPath = withoutCache.replace(/\.(jpe?g|png)$/i, ".webp");
+  return `${CDN_MEDIA_BASE}/catalog/product/${encodeMediaPathSegments(webpPath)}`;
+}
+
+

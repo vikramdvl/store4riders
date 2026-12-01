@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { StarIcon } from "@heroicons/react/24/solid";
 import { FunnelIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { SidebarFilters } from "./SidebarFilters";
-import { useSearchParams, useRouter, usePathname } from "next/navigation";
+import { useSearchParams, usePathname } from "next/navigation";
 import { useUIStore } from "@/stores/useUIStore";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
 
@@ -34,7 +34,6 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
   const displayRating = mounted ? averageRating : undefined;
 
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
-  const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const sortParam = searchParams.get("sort") || "";
@@ -56,7 +55,6 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
     const qs = current.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    router.replace(newUrl, { scroll: false });
   };
 
   const isMobileMenuOpen = useUIStore((state) => state.isMobileMenuOpen);

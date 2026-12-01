@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { KitProduct } from "../types/product-detail.types";
 
 export const UpSellProducts: React.FC<{ products: KitProduct[]; title?: string }> = ({ products, title = "You May Also Like" }) => {
@@ -69,11 +69,12 @@ export const UpSellProducts: React.FC<{ products: KitProduct[]; title?: string }
           >
             {/* Image Box */}
             <div className="relative aspect-square w-full bg-white rounded-xl overflow-hidden mb-3 border border-neutral-200 group-hover:border-neutral-400 transition-colors">
-              <Image
+              <CdnImage
                 src={product.imageUrl}
                 alt={product.name}
                 fill
                 unoptimized
+                loading="lazy"
                 onError={(e) => {
                   e.currentTarget.src = "/no-image.svg";
                 }}

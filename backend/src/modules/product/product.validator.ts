@@ -32,8 +32,10 @@ export class ProductValidator {
    */
   static validateListQuery(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const limit = parseInt(searchParams.get("limit") || "12", 10);
+    const rawPage = parseInt(searchParams.get("page") || "1", 10);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
+    const rawLimit = parseInt(searchParams.get("limit") || "12", 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 ? Math.min(rawLimit, 100) : 12;
     const category = searchParams.get("category");
     const categoryId = searchParams.get("categoryId");
     const brand = searchParams.get("brand");

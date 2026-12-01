@@ -1,19 +1,20 @@
 "use client";
 
 import React from "react";
-import Image from "next/image";
 import Link from "next/link";
+import CdnImage from "@/components/ui/CdnImage";
 import { KitProduct } from "../types/product-detail.types";
 
 const KitImage = ({ src, alt }: { src: string, alt: string }) => {
   const [error, setError] = React.useState(false);
-  
+
   return (
-    <Image
+    <CdnImage
       src={error ? "/no-image.svg" : src}
       alt={alt}
       fill
       unoptimized
+      loading="lazy"
       className={`object-contain mix-blend-multiply ${error ? 'opacity-50' : ''}`}
       sizes="(max-width: 768px) 115px, 125px"
       onError={() => setError(true)}

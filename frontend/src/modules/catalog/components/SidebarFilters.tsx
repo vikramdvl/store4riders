@@ -288,9 +288,6 @@ export function SidebarFilters({
     const qs = params.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    startTransition(() => {
-      router.replace(newUrl, { scroll: false });
-    });
   };
 
   const toggleArrayParam = (paramName: string, value: string) => {
@@ -329,9 +326,6 @@ export function SidebarFilters({
     const qs = params.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    startTransition(() => {
-      router.replace(newUrl, { scroll: false });
-    });
   };
 
   const handleBrandToggle = (brandName: string) => toggleArrayParam("brand", brandName);
@@ -355,9 +349,6 @@ export function SidebarFilters({
     const qs = params.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    startTransition(() => {
-      router.replace(newUrl, { scroll: false });
-    });
   };
 
   const removeArrayParamItem = (paramName: string, value: string) => {
@@ -384,9 +375,6 @@ export function SidebarFilters({
     const qs = params.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    startTransition(() => {
-      router.replace(newUrl, { scroll: false });
-    });
   };
 
   // Build active pills list for "Now Shopping By"

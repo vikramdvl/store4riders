@@ -19,11 +19,16 @@ import { IProduct } from "@store4riders/shared-types";
 
 const escapeRegex = (str: string) => (str || "").replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
 
+const PRODUCT_LIST_PROJECTION =
+  "-description -configurableVariations -shortDescription -metaDescription -metaKeywords -faqs -relatedSkus -upsellSkus -crosssellSkus -documents -sizeChart -size_chart";
+
 export class ProductRepository {
   /**
    * Retrieves a paginated list of products.
    * Uses a projection to exclude heavy fields (description, configurableVariations)
    * that are not needed for product listing cards.
+   * For deep pages (`skip > 0`), uses a two-phase `_id` lookup so skipped records
+   * do not force MongoDB to buffer/deserialize full arrays during sorting.
    * @param filters - Query filters (categoryId, etc)
    * @param skip - Number of documents to skip
    * @param limit - Maximum number of documents to return
@@ -35,12 +40,35 @@ export class ProductRepository {
     limit: number,
     sort: Record<string, 1 | -1> = { createdAt: -1, _id: -1 }
   ): Promise<IProduct[]> {
+    const safeSkip = Math.max(0, skip);
+
+    if (safeSkip > 0) {
+      const idDocs = await ProductModel.find(filters)
+        .select("_id")
+        .sort(sort)
+        .skip(safeSkip)
+        .limit(limit)
+        .lean()
+        .exec();
+
+      if (idDocs.length === 0) return [];
+
+      const ids = idDocs.map((doc: any) => doc._id);
+      const docs = (await ProductModel.find({ _id: { $in: ids } })
+        .select(PRODUCT_LIST_PROJECTION)
+        .lean()
+        .exec()) as unknown as IProduct[];
+
+      const docById = new Map(docs.map((doc: any) => [String(doc._id), doc]));
+      return ids
+        .map((id: any) => docById.get(String(id)))
+        .filter((doc): doc is IProduct => Boolean(doc));
+    }
+
     return ProductModel.find(filters)
-      .select(
-        "-description -configurableVariations -shortDescription -metaDescription -metaKeywords -faqs -relatedSkus -upsellSkus -crosssellSkus -documents -sizeChart -size_chart"
-      )
+      .select(PRODUCT_LIST_PROJECTION)
       .sort(sort)
-      .skip(skip)
+      .skip(0)
       .limit(limit)
       .lean()
       .exec() as unknown as IProduct[];

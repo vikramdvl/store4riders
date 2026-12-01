@@ -18,7 +18,7 @@ import { useStoreReviews } from "@/core/hooks/useStoreReviews";
 import { useUIStore } from "@/stores/useUIStore";
 import { SizeChartModal } from "@/modules/product-detail/components/SizeChartModal";
 import { Suspense, useState } from "react";
-import { useSearchParams, useParams, useRouter, usePathname } from "next/navigation";
+import { useSearchParams, useParams, usePathname } from "next/navigation";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
 
 /**
@@ -42,7 +42,6 @@ const CatalogContent: React.FC<{
 }) => {
   const searchParams = useSearchParams();
   const params = useParams();
-  const router = useRouter();
   const pathname = usePathname();
   const [showSizeChart, setShowSizeChart] = useState(false);
   
@@ -156,7 +155,6 @@ const CatalogContent: React.FC<{
     const qs = current.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
-    router.replace(newUrl, { scroll: false });
   };
 
   return (

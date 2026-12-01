@@ -3,13 +3,18 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { StarIcon, ShoppingBagIcon, CheckIcon } from "@heroicons/react/24/solid";
 import { CatalogProduct } from "../types/catalog.types";
 import { useCartStore } from "@/stores/useCartStore";
 import { parseColorToBackground, isValidCssSwatch } from "@/modules/product-detail/components/ProductDetailPageModule";
-import { getProductCandidateImages } from "@/core/utils/mediaUrlHelper";
-import { QuickAddModal } from "./QuickAddModal";
+import { getProductCandidateImages, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
+
+const QuickAddModal = dynamic(
+  () => import("./QuickAddModal").then((mod) => mod.QuickAddModal),
+  { ssr: false }
+);
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -19,12 +24,12 @@ const resolveSwatchBg = (bg?: string, name?: string): string => {
 
 export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: boolean }> = ({ product, priority = false }) => {
   const router = useRouter();
-  const [imgSrc, setImgSrc] = useState(product.imageUrl);
+  const [imgSrc, setImgSrc] = useState(() => toCatalogCdnWebpUrl(product.imageUrl) || product.imageUrl);
   const [fadeKey, setFadeKey] = useState(0);
   const triedUrlsRef = React.useRef<Set<string>>(new Set());
 
-  React.useEffect(() => { 
-    setImgSrc(product.imageUrl); 
+  React.useEffect(() => {
+    setImgSrc(toCatalogCdnWebpUrl(product.imageUrl) || product.imageUrl);
     setFadeKey(prev => prev + 1);
     triedUrlsRef.current.clear();
   }, [product.imageUrl]);
@@ -32,6 +37,11 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   const handleImageError = () => {
     if (imgSrc) {
       triedUrlsRef.current.add(imgSrc);
+    }
+    if (product.imageUrl && !triedUrlsRef.current.has(product.imageUrl)) {
+      setImgSrc(product.imageUrl);
+      setFadeKey((prev) => prev + 1);
+      return;
     }
     if (product.rawProduct) {
       const candidates = getProductCandidateImages(product.rawProduct);
@@ -74,8 +84,9 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   }, [product.colors]);
 
   const updateImage = (newUrl: string) => {
-    if (newUrl && newUrl !== imgSrc) {
-      setImgSrc(newUrl);
+    const cdnUrl = toCatalogCdnWebpUrl(newUrl) || newUrl;
+    if (cdnUrl && cdnUrl !== imgSrc) {
+      setImgSrc(cdnUrl);
       setFadeKey(prev => prev + 1);
     }
   };
@@ -102,7 +113,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
       <Link 
         href={dynamicHref} 
         className="absolute inset-0 z-0"
-        prefetch={true}
         aria-label={`View ${product.name}`}
       />
 
@@ -353,13 +363,15 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
         </div>
       </div>
 
-      <QuickAddModal
-        isOpen={isQuickAddOpen}
-        onClose={() => setIsQuickAddOpen(false)}
-        product={product}
-        initialSelectedColor={selectedColorName}
-        initialSelectedSize={product.selectedFilterSize}
-      />
+      {isQuickAddOpen && (
+        <QuickAddModal
+          isOpen={isQuickAddOpen}
+          onClose={() => setIsQuickAddOpen(false)}
+          product={product}
+          initialSelectedColor={selectedColorName}
+          initialSelectedSize={product.selectedFilterSize}
+        />
+      )}
     </div>
   );
 };

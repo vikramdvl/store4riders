@@ -4,9 +4,14 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import Image from "next/image";
 import { Play } from "lucide-react";
 import { ProductImage } from "../types/product-detail.types";
-import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare } from "@/core/utils/mediaUrlHelper";
+import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
 
 const FALLBACK_IMAGE = "/no-image.svg";
+
+const toGalleryCdnUrl = (rawUrl?: string | null): string => {
+  const normalized = normalizeExternalImageUrl(rawUrl);
+  return toCatalogCdnWebpUrl(normalized) || normalized;
+};
 
 /**
  * High-performance Thumbnail:
@@ -31,12 +36,13 @@ const Thumbnail = React.memo(
   }) => {
     const rawUrl = img?.url || (idx === 0 ? fallbackUrl : "");
     const normalizedUrl = normalizeExternalImageUrl(rawUrl);
-    const [src, setSrc] = useState(normalizedUrl || fallbackUrl || FALLBACK_IMAGE);
+    const cdnUrl = toGalleryCdnUrl(rawUrl);
+    const [src, setSrc] = useState(cdnUrl || fallbackUrl || FALLBACK_IMAGE);
 
     useEffect(() => {
       const u = img?.url || (idx === 0 ? fallbackUrl : "");
       if (u) {
-        setSrc(normalizeExternalImageUrl(u));
+        setSrc(toGalleryCdnUrl(u));
       }
     }, [img?.url, idx, fallbackUrl]);
 
@@ -57,7 +63,9 @@ const Thumbnail = React.memo(
           decoding="async"
           className="w-full h-full object-contain mix-blend-multiply absolute inset-0"
           onError={() => {
-            if (fallbackUrl && src !== fallbackUrl) {
+            if (normalizedUrl && src !== normalizedUrl) {
+              setSrc(normalizedUrl);
+            } else if (fallbackUrl && src !== fallbackUrl) {
               setSrc(fallbackUrl);
             } else {
               setSrc(FALLBACK_IMAGE);
@@ -154,7 +162,7 @@ export const ProductGallery: React.FC<{
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [mainSrc, setMainSrc] = useState(
-    () => normalizeExternalImageUrl(displayedImages?.[0]?.url || activeVariantImageUrl || images?.[0]?.url) || FALLBACK_IMAGE
+    () => toGalleryCdnUrl(displayedImages?.[0]?.url || activeVariantImageUrl || images?.[0]?.url) || FALLBACK_IMAGE
   );
   const [isVideoActive, setIsVideoActive] = useState(false);
   const [isIframeLoading, setIsIframeLoading] = useState(true);
@@ -170,7 +178,7 @@ export const ProductGallery: React.FC<{
   // Sync main image when activeVariantImageUrl changes (e.g. variant size/color change)
   useEffect(() => {
     if (activeVariantImageUrl) {
-      const clean = normalizeExternalImageUrl(activeVariantImageUrl);
+      const clean = toGalleryCdnUrl(activeVariantImageUrl);
       if (clean) setMainSrc(clean);
     }
   }, [activeVariantImageUrl]);
@@ -181,7 +189,7 @@ export const ProductGallery: React.FC<{
     setActiveIndex(0);
     const colorTarget = colors?.find((c) => normalizeForCompare(c.name) === normalizeForCompare(selectedColor || ""))?.imageUrl;
     const variantTarget = activeVariantImageUrl;
-    const targetUrl = normalizeExternalImageUrl(variantTarget || colorTarget || displayedImages?.[0]?.url);
+    const targetUrl = toGalleryCdnUrl(variantTarget || colorTarget || displayedImages?.[0]?.url);
     if (targetUrl && targetUrl !== FALLBACK_IMAGE) {
       setMainSrc(targetUrl);
     }
@@ -192,7 +200,7 @@ export const ProductGallery: React.FC<{
       setIsVideoActive(false);
       setActiveIndex(idx);
       const clickedImg = displayedImages[idx];
-      const targetUrl = normalizeExternalImageUrl(clickedImg?.url);
+      const targetUrl = toGalleryCdnUrl(clickedImg?.url);
       if (targetUrl) {
         setMainSrc(targetUrl);
       }
@@ -363,10 +371,16 @@ export const ProductGallery: React.FC<{
               referrerPolicy="no-referrer"
               className="object-contain mix-blend-multiply transition-opacity duration-150"
               priority
+              fetchPriority="high"
               sizes="(max-width: 768px) 100vw, 50vw"
               onError={() => {
+                const rawActive = displayedImages[activeIndex]?.url
+                  ? normalizeExternalImageUrl(displayedImages[activeIndex].url)
+                  : "";
                 const firstImg = displayedImages[0]?.url ? normalizeExternalImageUrl(displayedImages[0].url) : "";
-                if (firstImg && mainSrc !== firstImg) {
+                if (rawActive && mainSrc !== rawActive) {
+                  setMainSrc(rawActive);
+                } else if (firstImg && mainSrc !== firstImg) {
                   setMainSrc(firstImg);
                 } else {
                   setMainSrc(FALLBACK_IMAGE);

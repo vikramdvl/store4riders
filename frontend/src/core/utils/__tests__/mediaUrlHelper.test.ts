@@ -12,6 +12,7 @@ import {
   S3_MEDIA_BASE,
   isUtilityOrInfographicImage,
   getPreferredInStockColor,
+  toCatalogCdnWebpUrl,
 } from "../mediaUrlHelper";
 
 describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
@@ -497,6 +498,36 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       };
       // Should detect Matt Blue because URL contains blue, and NOT falsely detect Matt Black just because alt text says 'Matt'
       expect(detectImageColor(blueImg, helmetColors)).toBe("Matt Blue");
+    });
+  });
+
+  describe("toCatalogCdnWebpUrl - Safe CloudFront WebP Routing", () => {
+    it("rewrites S3 catalog/product .jpg and .png shard URLs to CloudFront .webp", () => {
+      expect(
+        toCatalogCdnWebpUrl(
+          "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/2/0/20250314_114016_0000_1.png"
+        )
+      ).toBe("https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/2/0/20250314_114016_0000_1.webp");
+
+      expect(
+        toCatalogCdnWebpUrl(
+          "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/cache/b8958a45423e3b20ccfd5339ad7730a0/c/o/colt-lite-saddlebags-54l-_1_.jpg"
+        )
+      ).toBe("https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/c/o/colt-lite-saddlebags-54l-_1_.webp");
+    });
+
+    it("leaves presigned URLs, already-WebP URLs, relative paths, and non-catalog paths untouched", () => {
+      const signed =
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/a/b/item.jpg?X-Amz-Signature=abc123";
+      expect(toCatalogCdnWebpUrl(signed)).toBe(signed);
+
+      const webp = "https://d2zuvpvc0pfkya.cloudfront.net/uploads/123-hero.webp?v=2";
+      expect(toCatalogCdnWebpUrl(webp)).toBe(webp);
+
+      expect(toCatalogCdnWebpUrl("/helmetcat.jpg")).toBe("/helmetcat.jpg");
+      expect(toCatalogCdnWebpUrl("https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg")).toBe(
+        "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg"
+      );
     });
   });
 });

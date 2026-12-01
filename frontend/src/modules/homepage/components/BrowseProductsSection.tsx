@@ -1,9 +1,9 @@
 "use client";
 
 import React, { useRef, useState, useEffect, useCallback } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/solid";
+import CdnImage from "@/components/ui/CdnImage";
 import { BrowseProductData } from "../types/homepage.types";
 
 export interface BrowseProductsSectionProps {
@@ -19,21 +19,18 @@ export interface BrowseProductsSectionProps {
 /**
  * GridProductCard Component
  */
-const GridProductCard: React.FC<{ product: BrowseProductData; priority?: boolean }> = ({ 
-  product, 
-  priority = false,
+const GridProductCard: React.FC<{ product: BrowseProductData }> = ({
+  product,
 }) => {
   return (
     <div className="flex flex-col group cursor-pointer w-full h-full">
       {/* Edge-to-edge Image Container */}
       <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg">
-        <Image
+        <CdnImage
           src={product.imageUrl}
           alt={product.name}
           fill
-          priority={priority}
-          loading={priority ? "eager" : "lazy"}
-          fetchPriority={priority ? "high" : "auto"}
+          loading="lazy"
           className="object-contain mix-blend-multiply group-hover:scale-105 transition-transform duration-500 ease-out will-change-transform"
           sizes="(max-width: 640px) 50vw, (max-width: 1280px) 33vw, 25vw"
           unoptimized={true}
@@ -173,7 +170,7 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
               </div>
             ))
           ) : (
-            products.map((product, idx) => (
+            products.map((product) => (
               <Link
                 key={product.id}
                 href={product.productUrl}
@@ -183,7 +180,7 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
                     : "block w-full"
                 }
               >
-                <GridProductCard product={product} priority={idx < 4} />
+                <GridProductCard product={product} />
               </Link>
             ))
           )}
@@ -215,6 +212,7 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
             className="bg-banner hover:bg-orange-600 text-white px-8 md:px-12 py-3 md:py-3.5 text-xs sm:text-sm font-bold tracking-[0.2em] transition-all duration-300 rounded-sm active:scale-[0.99]"
           >
             {seeMoreText || "SEE MORE"}
+            <span className="sr-only"> {title}</span>
           </Link>
         </div>
       )}

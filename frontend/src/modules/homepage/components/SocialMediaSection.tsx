@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import {
@@ -8,11 +9,15 @@ import {
   ISocialMediaBannerTop,
   ISocialMediaBannerBottom,
 } from "@store4riders/shared-types";
-import { ReelVideoModal } from "./ReelVideoModal";
 import {
   PlayIcon,
   ArrowTopRightOnSquareIcon,
 } from "@heroicons/react/24/solid";
+
+const ReelVideoModal = dynamic(
+  () => import("./ReelVideoModal").then((mod) => mod.ReelVideoModal),
+  { ssr: false }
+);
 
 export interface SocialMediaSectionProps {
   title?: string;

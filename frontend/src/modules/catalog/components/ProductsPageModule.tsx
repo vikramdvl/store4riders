@@ -44,7 +44,8 @@ export const ProductsPageModule = ({
   }
   
   const search = searchParams.get("search") || searchParams.get("q") || undefined;
-  const page = searchParams.get("page") ? parseInt(searchParams.get("page")!, 10) : 1;
+  const parsedPage = searchParams.get("page") ? parseInt(searchParams.get("page")!, 10) : 1;
+  const page = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
   const minPrice = searchParams.has("minPrice") ? parseFloat(searchParams.get("minPrice")!) : undefined;
   const maxPrice = searchParams.has("maxPrice") ? parseFloat(searchParams.get("maxPrice")!) : undefined;
   const sort = searchParams.get("sort") || undefined;
@@ -173,11 +174,16 @@ export const ProductsPageModule = ({
   );
   const prefetchProducts = usePrefetchProducts();
 
-  // Prefetch next page in background once current page loads so clicking Next/Page 2 is instant
+  // Prefetch adjacent pages in background once current page loads so Next/Prev or jumped pages feel instant
   useEffect(() => {
     const totalPages = data?.totalPages || Math.ceil((data?.totalCount || 0) / 12) || 1;
-    if (!isLoading && data && page < totalPages) {
-      prefetchProducts({ ...productQueryParams, page: page + 1 });
+    if (!isLoading && data) {
+      if (page < totalPages) {
+        prefetchProducts({ ...productQueryParams, page: page + 1 });
+      }
+      if (page > 1 && page <= totalPages) {
+        prefetchProducts({ ...productQueryParams, page: page - 1 });
+      }
     }
   }, [data, isLoading, page, prefetchProducts, productQueryParams]);
 

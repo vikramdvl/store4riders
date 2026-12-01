@@ -286,7 +286,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               suppressHydrationWarning
               onClick={() => setCurrentImageIndex(idx)}
               aria-label={`Go to slide ${idx + 1}`}
-              className="py-3 px-1.5 flex items-center justify-center cursor-pointer focus:outline-hidden"
+              className="min-w-[24px] min-h-[24px] py-2.5 px-1.5 flex items-center justify-center cursor-pointer focus:outline-hidden"
             >
               <span
                 className={`h-1.5 rounded-full transition-all duration-300 block ${

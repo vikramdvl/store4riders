@@ -170,4 +170,16 @@ describe('ProductValidator', () => {
     );
     expect(visibilityGuard).toBeUndefined();
   });
+
+  it('should sanitize invalid page numbers and cap limit at 100', () => {
+    const negPageReq = createMockReq('http://localhost/api/products?page=-5&limit=500');
+    const negResult = ProductValidator.validateListQuery(negPageReq);
+    expect(negResult.page).toBe(1);
+    expect(negResult.limit).toBe(100);
+
+    const nanReq = createMockReq('http://localhost/api/products?page=abc&limit=0');
+    const nanResult = ProductValidator.validateListQuery(nanReq);
+    expect(nanResult.page).toBe(1);
+    expect(nanResult.limit).toBe(12);
+  });
 });

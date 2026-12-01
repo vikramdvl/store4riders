@@ -1,16 +1,18 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import TopBanner from "./components/TopBanner";
 import Navbar from "./components/Navbar";
 import HeroSection from "./components/HeroSection";
 import FeaturedCategories from "./components/FeaturedCategories";
-import CategoryShowcaseSection from "./components/CategoryShowcaseSection";
-import RidersFavouritesSection from "./components/RidersFavouritesSection";
-import BrowseProductsSection from "./components/BrowseProductsSection";
-import SocialMediaSection from "./components/SocialMediaSection";
-import TestimonialsSection from "./components/TestimonialsSection";
-import Footer from "./components/Footer";
+
+const BrowseProductsSection = dynamic(() => import("./components/BrowseProductsSection"));
+const SocialMediaSection = dynamic(() => import("./components/SocialMediaSection"));
+const TestimonialsSection = dynamic(() => import("./components/TestimonialsSection"));
+const CategoryShowcaseSection = dynamic(() => import("./components/CategoryShowcaseSection"));
+const RidersFavouritesSection = dynamic(() => import("./components/RidersFavouritesSection"));
+const Footer = dynamic(() => import("./components/Footer"));
 import { NavLinkItem, HeroProductCardData, CategoryCardData, BrowseProductData, TestimonialData, RidersFavouritesProductData, CategoryShowcaseCardData } from "./types/homepage.types";
 import { IHomepageConfig } from "@store4riders/shared-types";
 import { useStoreReviews } from "@/core/hooks/useStoreReviews";

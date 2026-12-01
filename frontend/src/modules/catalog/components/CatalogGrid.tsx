@@ -25,23 +25,41 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  
-  const currentPage = parseInt(searchParams.get("page") || "1", 10);
+  const [jumpInput, setJumpInput] = React.useState("");
+
+  const parsedPage = parseInt(searchParams.get("page") || "1", 10);
+  const rawCurrentPage = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
   const itemsPerPage = 12; // Strictly matching the backend API limit
   const totalPages = Math.ceil(totalCount / itemsPerPage) || 1;
+  const currentPage = Math.min(rawCurrentPage, totalPages);
 
   const handlePageChange = (newPage: number) => {
-    if (newPage < 1 || newPage > totalPages || newPage === currentPage) return;
+    const targetPage = Math.min(Math.max(1, Math.trunc(newPage)), totalPages);
+    if (!Number.isFinite(targetPage) || targetPage === currentPage) return;
+
     const current = new URLSearchParams(Array.from(searchParams.entries()));
-    current.set("page", newPage.toString());
-    const nextUrl = `${pathname}?${current.toString()}`;
-    updateQueryUrlShallow(nextUrl);
-    if (typeof router?.replace === "function") {
-      router.replace(nextUrl, { scroll: false });
+    if (targetPage === 1) {
+      current.delete("page");
+    } else {
+      current.set("page", targetPage.toString());
     }
+    const qs = current.toString();
+    const nextUrl = qs ? `${pathname}?${qs}` : pathname;
+    // Use shallow History API update so Next.js updates useSearchParams() without triggering a full RSC server round-trip.
+    updateQueryUrlShallow(nextUrl);
+
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 120, behavior: "smooth" });
     }
+  };
+
+  const handleJumpSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedTarget = parseInt(jumpInput.trim(), 10);
+    if (!Number.isFinite(parsedTarget) || parsedTarget < 1) return;
+    const clampedTarget = Math.min(parsedTarget, totalPages);
+    setJumpInput("");
+    handlePageChange(clampedTarget);
   };
 
   const startItem = totalCount === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
@@ -198,6 +216,45 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
                 </button>
               )}
             </div>
+
+            {/* Direct Page Jump for large catalogs (e.g. jumping straight to page 80 of 90) */}
+            {totalPages > 7 && (
+              <form
+                onSubmit={handleJumpSubmit}
+                className="flex items-center justify-center gap-2 pt-1"
+                aria-label="Jump to page"
+              >
+                <label htmlFor="catalog-page-jump" className="text-xs font-medium text-neutral-500">
+                  Go to page
+                </label>
+                <input
+                  id="catalog-page-jump"
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={totalPages}
+                  value={jumpInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setJumpInput(val);
+                    const parsed = parseInt(val.trim(), 10);
+                    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= totalPages && parsed !== currentPage) {
+                      onPrefetchPage?.(parsed);
+                    }
+                  }}
+                  placeholder={String(currentPage)}
+                  aria-label="Page number"
+                  className="w-16 h-8 px-2 text-center text-xs font-bold text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:border-neutral-400"
+                />
+                <span className="text-xs text-neutral-400 font-medium">/ {totalPages}</span>
+                <button
+                  type="submit"
+                  className="h-8 px-3 rounded-lg bg-neutral-900 text-white text-xs font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
+                >
+                  Go
+                </button>
+              </form>
+            )}
           </nav>
         </div>
       )}

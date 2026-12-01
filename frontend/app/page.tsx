@@ -93,8 +93,8 @@ export default async function Home() {
         signal: AbortSignal.timeout(3500),
       }),
       fetch(browseGearUrl, {
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
+        next: { revalidate: 300 },
+        signal: AbortSignal.timeout(3500),
       }),
       fetch(settingsUrl, {
         next: { revalidate: 3600 },
@@ -102,7 +102,7 @@ export default async function Home() {
       }),
       getHomepagePublicConfig(homepageUrl),
       fetch(reviewsUrl, {
-        cache: "no-store",
+        next: { revalidate: 300 },
         signal: AbortSignal.timeout(3500),
       }),
     ]);
