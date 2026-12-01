@@ -2017,7 +2017,7 @@ export const BRANDS_METADATA: BrandMetadataRecord[] = [
   {
     name: "Red Rooster",
     slug: "red-rooster",
-    aliases: ["red-rooster-performance","rrp"],
+    aliases: ["red-rooster-performance", "red-rooster-performance-exhaust", "rrp"],
     metaTitle: "Red Rooster Performance Exhausts India | Store4Riders",
     metaDescription: "Buy authentic Red Rooster Performance (RRP) stainless steel free-flow exhausts for Royal Enfield, KTM and Yamaha at Store4Riders.",
     metaKeywords: "red rooster exhaust, red rooster performance, rrp exhaust india",

@@ -612,12 +612,39 @@ export function AdminLogisticsDashboard() {
                                 Delivered
                               </span>
                             )}
-                            {!isUnsettled && isIssue && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
-                                <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                Issue / NDR
-                              </span>
-                            )}
+                            {!isUnsettled && isIssue && (() => {
+                              const shSt = String(order.shipment?.status || "").toUpperCase();
+                              const ordSt = String(order.orderStatus || "").toLowerCase();
+                              const issueLabel =
+                                shSt === "NDR"
+                                  ? "NDR (Delivery Attempt Failed)"
+                                  : shSt === "RTO_INITIATED"
+                                  ? "RTO Initiated"
+                                  : shSt === "RTO_IN_TRANSIT"
+                                  ? "RTO In Transit"
+                                  : shSt === "RTO_DELIVERED"
+                                  ? "RTO Delivered"
+                                  : ["FAILED", "LOST", "DAMAGED"].includes(shSt)
+                                  ? `Shipment ${shSt.charAt(0) + shSt.slice(1).toLowerCase()}`
+                                  : ordSt === "return_requested"
+                                  ? "Exchange Requested"
+                                  : ordSt === "return_approved"
+                                  ? "Exchange Approved"
+                                  : ordSt === "return_picked"
+                                  ? "Exchange Picked Up"
+                                  : ordSt
+                                  ? ordSt.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+                                  : "Issue / NDR";
+                              return (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
+                                  title={`Order: ${ordSt || "unknown"}${shSt ? ` | Shipment: ${shSt}` : ""}`}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                                  {issueLabel}
+                                </span>
+                              );
+                            })()}
 
                             {order.shipment?.awb ? (
                               <div className="flex flex-col gap-0.5 mt-0.5">
@@ -685,7 +712,7 @@ export function AdminLogisticsDashboard() {
                                 <Package className="w-3 h-3 text-slate-300" />
                                 <span>Unpaid</span>
                               </span>
-                            ) : (
+                            ) : order.shipment ? (
                               <button
                                 type="button"
                                 onClick={() => setSelectedLabelOrder(order)}
@@ -695,6 +722,13 @@ export function AdminLogisticsDashboard() {
                                 <Printer className="w-3 h-3 text-slate-500" />
                                 <span>Label</span>
                               </button>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-50 text-slate-400 font-semibold text-xs border border-slate-200 cursor-default"
+                                title="No shipment created yet"
+                              >
+                                No AWB
+                              </span>
                             )}
                           </div>
                         </td>

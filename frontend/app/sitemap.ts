@@ -163,7 +163,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       const brandJson = await brandRes.json();
       const brands = brandJson?.data || [];
       for (const b of brands) {
-        if (b.slug && b.status !== false && b.status !== "inactive") {
+        if (b.slug && b.isActive !== false && b.status !== false && b.status !== "inactive") {
           brandRoutes.push({
             url: `${baseUrl}/brands/${b.slug}`,
             lastModified: b.updatedAt ? new Date(b.updatedAt) : now,

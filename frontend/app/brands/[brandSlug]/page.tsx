@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { slimCategoryNodeForClient, slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
@@ -136,6 +136,9 @@ export default async function BrandPage({ params }: BrandPageProps) {
 
   if (!brand || brand.isActive === false || (brand as any).isDeleted === true) {
     await redirectIfMatchedOrNotFound(`/brands/${decodedBrandSlug}`);
+    if (brand && brand.isActive === false && !(brand as any).isDeleted) {
+      redirect("/brands");
+    }
     notFound();
   }
 

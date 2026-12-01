@@ -19,18 +19,28 @@ import { OrdersNavTabs } from "./OrdersNavTabs";
 
 export const FailedTransactionsModule = () => {
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(15);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
-  const { data, isLoading } = useAdminOrders({
+  React.useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(handler);
+  }, [search]);
+
+  const { data, isLoading, isFetching } = useAdminOrders({
     page,
-    limit: 20,
-    search: search || undefined,
+    limit,
+    search: debouncedSearch || undefined,
     status: "failed", // Specifically queries failed + pending_payment abandoned checkouts
   });
 
   const orders = data?.items || [];
   const totalCount = data?.totalCount || 0;
-  const totalPages = Math.ceil(totalCount / 20) || 1;
+  const totalPages = Math.max(1, data?.totalPages || Math.ceil(totalCount / limit));
 
   // Compute summary metrics for failed pipeline
   const totalAttemptedValue = orders.reduce((sum: number, o: any) => sum + (o.pricing?.total || 0), 0);
@@ -350,31 +360,60 @@ export const FailedTransactionsModule = () => {
           </table>
         </div>
 
-        {/* Pagination Bar */}
-        {totalPages > 1 && (
-          <div className="p-3 border-t border-slate-200 bg-slate-50/70 flex justify-between items-center text-xs text-slate-600">
+        {/* Backend Pagination Bar */}
+        <div className="p-4 border-t border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          <div className="flex items-center gap-3">
             <span>
-              Page <strong className="font-bold text-slate-900 font-mono">{page}</strong> of{" "}
-              <strong className="font-bold text-slate-900 font-mono">{totalPages}</strong>
+              Showing{" "}
+              <strong className="text-slate-900 font-bold">
+                {totalCount > 0 ? (page - 1) * limit + 1 : 0}
+              </strong>{" "}
+              to{" "}
+              <strong className="text-slate-900 font-bold">
+                {Math.min(page * limit, totalCount)}
+              </strong>{" "}
+              of <strong className="text-slate-900 font-bold">{totalCount}</strong> attempts
             </span>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-2.5 py-1 border border-slate-300 bg-white rounded-md text-xs font-bold disabled:opacity-40 hover:bg-slate-50 transition-colors shadow-sm"
+
+            <div className="flex items-center gap-1.5 border-l border-slate-200 pl-3">
+              <span className="text-slate-500">Rows:</span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="bg-white border border-slate-300 rounded px-2 py-1 text-xs font-semibold focus:outline-none focus:border-brand"
               >
-                Previous
-              </button>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="px-2.5 py-1 border border-slate-300 bg-white rounded-md text-xs font-bold disabled:opacity-40 hover:bg-slate-50 transition-colors shadow-sm"
-              >
-                Next
-              </button>
+                <option value={15}>15</option>
+                <option value={30}>30</option>
+                <option value={50}>50</option>
+              </select>
             </div>
           </div>
-        )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || isFetching}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-slate-50 text-slate-700 shadow-xs transition-colors"
+            >
+              Previous
+            </button>
+            <span className="font-bold text-slate-800 px-2 font-mono">
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || isFetching}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 border border-slate-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-slate-50 text-slate-700 shadow-xs transition-colors"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
     </div>

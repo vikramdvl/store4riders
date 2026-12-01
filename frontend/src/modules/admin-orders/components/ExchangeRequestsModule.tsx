@@ -92,7 +92,9 @@ export const ExchangeRequestsModule = () => {
   }, []);
 
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(15);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("exchanges");
   const [rejectModalOrder, setRejectModalOrder] = useState<any | null>(null);
   const [rejectExchangeId, setRejectExchangeId] = useState<string | undefined>(undefined);
@@ -100,22 +102,30 @@ export const ExchangeRequestsModule = () => {
   const [detailModalOrder, setDetailModalOrder] = useState<any | null>(null);
   const [activeWorkflowModal, setActiveWorkflowModal] = useState<ActiveExchangeActionModal>(null);
 
+  useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(handler);
+  }, [search]);
+
   const { data: settings } = usePublicSettings();
   const defaultFee = typeof settings?.exchangeShippingFee === "number" ? settings.exchangeShippingFee : 299;
 
   const handleReturnMutation = useAdminHandleReturn();
   const completeMutation = useAdminCompleteExchange();
 
-  const { data, isLoading } = useAdminOrders({
+  const { data, isLoading, isFetching } = useAdminOrders({
     page,
-    limit: 20,
-    search: search || undefined,
+    limit,
+    search: debouncedSearch || undefined,
     status: statusFilter,
   });
 
   const orders = data?.items || [];
   const totalCount = data?.totalCount || 0;
-  const totalPages = Math.ceil(totalCount / 20);
+  const totalPages = Math.max(1, data?.totalPages || Math.ceil(totalCount / limit));
 
   const handleConfirmReject = () => {
     if (!rejectModalOrder) return;
@@ -169,7 +179,7 @@ export const ExchangeRequestsModule = () => {
             </span>
           </h1>
           <p className="text-sm text-neutral-500 mt-1">
-            Review exchanges, schedule reverse pickups, run warehouse QC, settle shipping fees ({formatPrice(defaultFee)}), and dispatch replacements.
+            Review exchanges, schedule reverse pickups, run warehouse QC, settle shipping fees, and dispatch replacements.
           </p>
         </div>
       </div>
@@ -177,31 +187,42 @@ export const ExchangeRequestsModule = () => {
       {/* Navigation Tabs */}
       <OrdersNavTabs />
 
-      {/* Policy Reminder Banner */}
-      <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-lg p-4 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-            <ShieldCheckIcon className="w-6 h-6" />
-          </div>
-          <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-              Strict Exchange-Only Lifecycle (Pickup ➔ QC ➔ Fee ➔ Replacement)
-            </h2>
-            <p className="text-xs text-amber-800 mt-0.5">
-              1. Approve &amp; schedule Reverse Pickup • 2. Inspect exchange parcel (QC Pass/Fail) • 3. Collect 2-way fee (Online / WhatsApp / COD ₹{defaultFee}) • 4. Dispatch replacement AWB.
-            </p>
-          </div>
+      {/* Clear 4-Step Exchange Lifecycle Guide */}
+      <div className="bg-white border border-neutral-200 rounded-lg px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-xs font-bold text-neutral-800 uppercase tracking-wider shrink-0">
+          <ShieldCheckIcon className="w-4 h-4 text-neutral-500" />
+          <span>Workflow Steps</span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full md:w-auto">
+          {[
+            { step: "1", title: "Approve & Pickup" },
+            { step: "2", title: "Warehouse QC" },
+            { step: "3", title: "Fee Settlement" },
+            { step: "4", title: "Dispatch Replacement" },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-md bg-neutral-50 border border-neutral-200 text-xs"
+            >
+              <span className="w-4 h-4 rounded-full bg-neutral-900 text-white text-[10px] font-bold flex items-center justify-center shrink-0">
+                {item.step}
+              </span>
+              <span className="font-semibold text-neutral-700 text-[11px] whitespace-nowrap">
+                {item.title}
+              </span>
+            </div>
+          ))}
         </div>
       </div>
 
-      {/* Filters & Search */}
-      <div className="bg-white p-4 border border-neutral-200 rounded-lg flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between">
-        <div className="relative w-full lg:w-80 shrink-0">
-          <MagnifyingGlassIcon className="w-5 h-5 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+      {/* Filters & Search — Zero Horizontal Scrollbar */}
+      <div className="bg-white p-4 border border-neutral-200 rounded-lg space-y-3">
+        <div className="relative w-full sm:max-w-sm">
+          <MagnifyingGlassIcon className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
           <input
             type="text"
             placeholder="Search order #, customer, phone, product..."
-            className="w-full pl-10 pr-4 py-2 border border-neutral-300 rounded text-sm focus:outline-none focus:border-brand"
+            className="w-full pl-9 pr-4 py-2 border border-neutral-300 rounded-lg text-xs font-medium focus:outline-none focus:border-brand"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
@@ -210,8 +231,8 @@ export const ExchangeRequestsModule = () => {
           />
         </div>
 
-        {/* Status Filter Tabs */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+        {/* Wrapped Stage Filter Pills (No Clipping / No Scrollbar) */}
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
             { label: "All Exchanges", value: "exchanges" },
             { label: "Pending Review", value: "return_requested" },
@@ -225,14 +246,15 @@ export const ExchangeRequestsModule = () => {
           ].map((pill) => (
             <button
               key={pill.value}
+              type="button"
               onClick={() => {
                 setStatusFilter(pill.value);
                 setPage(1);
               }}
-              className={`px-3 py-1.5 rounded-full text-[11px] font-bold uppercase tracking-wider whitespace-nowrap transition-colors cursor-pointer ${
+              className={`px-3 py-1.5 rounded-md text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer border ${
                 statusFilter === pill.value
-                  ? "bg-neutral-900 text-white"
-                  : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
+                  ? "bg-neutral-900 text-white border-neutral-900"
+                  : "bg-white text-neutral-600 border-neutral-200 hover:bg-neutral-50 hover:text-neutral-900"
               }`}
             >
               {pill.label}
@@ -243,16 +265,16 @@ export const ExchangeRequestsModule = () => {
 
       {/* Table / List */}
       <div className="bg-white border border-neutral-200 rounded-lg overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm min-w-[1180px] divide-y divide-neutral-200">
-            <thead className="bg-neutral-50 text-neutral-500 uppercase tracking-wider text-xs font-bold">
+        <div className="w-full">
+          <table className="w-full text-left text-sm divide-y divide-neutral-200">
+            <thead className="bg-neutral-50 text-neutral-500 uppercase tracking-wider text-[11px] font-bold">
               <tr>
-                <th className="px-4 py-3.5 w-[135px]">Order / Date</th>
-                <th className="px-4 py-3.5 w-[175px]">Customer</th>
-                <th className="px-4 py-3.5 w-[205px]">Item to Exchange</th>
-                <th className="px-4 py-3.5 w-[280px]">Reason &amp; Request</th>
-                <th className="px-4 py-3.5 w-[175px]">Stage &amp; Fee / AWB</th>
-                <th className="px-4 py-3.5 w-[220px] text-right">Workflow Actions</th>
+                <th className="px-3 py-3 whitespace-nowrap">Order / Date</th>
+                <th className="px-3 py-3">Customer</th>
+                <th className="px-3 py-3">Item to Exchange</th>
+                <th className="px-3 py-3">Reason &amp; Request</th>
+                <th className="px-3 py-3 whitespace-nowrap">Stage &amp; Fee / AWB</th>
+                <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-neutral-100 bg-white">
@@ -300,13 +322,13 @@ export const ExchangeRequestsModule = () => {
                   return (
                     <tr key={orderId} className="hover:bg-neutral-50/80 transition-colors">
                       {/* 1. Order / Date */}
-                      <td className="px-4 py-3.5 align-top">
+                      <td className="px-4 py-3.5 align-top whitespace-nowrap">
                         <Link
                           href={`/admin/orders/${orderId}`}
-                          className="font-mono font-bold text-neutral-900 hover:text-brand transition-colors inline-flex items-center gap-1"
+                          className="font-mono text-xs font-bold text-neutral-900 hover:text-brand transition-colors inline-flex items-center gap-1 whitespace-nowrap"
                         >
                           <span>#{order.orderNumber || String(orderId).slice(-8).toUpperCase()}</span>
-                          <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-neutral-400" />
+                          <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
                         </Link>
                         <div className="text-xs text-neutral-500 mt-1">
                           {format(new Date(order.createdAt), "MMM dd, yyyy")}
@@ -378,11 +400,11 @@ export const ExchangeRequestsModule = () => {
                           </span>
 
                           {exState.desiredReplacement ? (
-                            <div className="bg-amber-50/90 border border-amber-200 rounded-md p-1.5 text-xs">
-                              <span className="text-[10px] font-bold text-amber-900 uppercase tracking-wider block">
-                                Desired Replacement:
+                            <div className="bg-neutral-50 border border-neutral-200 rounded-md px-2.5 py-1.5 text-xs">
+                              <span className="text-[10px] font-semibold text-neutral-500 uppercase tracking-wider block">
+                                Requested Variant
                               </span>
-                              <span className="font-bold text-neutral-900 text-xs break-all">
+                              <span className="font-semibold text-neutral-900 text-xs break-words">
                                 {exState.desiredReplacement}
                               </span>
                             </div>
@@ -391,8 +413,8 @@ export const ExchangeRequestsModule = () => {
                           )}
 
                           {exState.customerNote && (
-                            <div className="text-xs text-neutral-700 bg-neutral-50 border border-neutral-200 rounded-md p-1.5">
-                              <p className="text-[11px] text-neutral-800 break-all line-clamp-2">
+                            <div className="bg-white border border-neutral-200 rounded-md px-2.5 py-1.5">
+                              <p className="text-[11px] text-neutral-600 line-clamp-2 break-all leading-snug">
                                 &ldquo;{exState.customerNote}&rdquo;
                               </p>
                             </div>
@@ -455,79 +477,109 @@ export const ExchangeRequestsModule = () => {
                       </td>
 
                       {/* 6. Contextual Workflow Action Column */}
-                      <td className="px-4 py-3.5 align-top text-right">
-                        <div className="flex flex-col items-end gap-1.5">
-                          <div className="flex items-center justify-end gap-1.5 flex-wrap">
-                            {exState.stage === "requested" && (
-                              <>
+                      <td className="px-3 py-3.5 align-top text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {exState.stage === "requested" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveWorkflowModal({
+                                    type: "approve",
+                                    order,
+                                    exchangeId: exState.exchangeId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-emerald-700 transition-colors shadow-2xs cursor-pointer"
+                              >
+                                <CheckCircleIcon className="w-3.5 h-3.5" />
+                                <span>Approve</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectModalOrder(order);
+                                  setRejectExchangeId(exState.exchangeId);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-red-700 transition-colors shadow-2xs cursor-pointer"
+                              >
+                                <XCircleIcon className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            </>
+                          )}
+
+                          {(exState.stage === "approved" || exState.stage === "picked_up") && exState.qcStatus !== "passed" && (
+                            <>
+                              {exState.stage === "approved" && (
                                 <button
                                   type="button"
                                   onClick={() =>
                                     setActiveWorkflowModal({
-                                      type: "approve",
+                                      type: "pickup",
                                       order,
                                       exchangeId: exState.exchangeId,
                                     })
                                   }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase hover:bg-emerald-700 transition-colors shadow-2xs cursor-pointer"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-blue-700 transition-colors shadow-2xs cursor-pointer"
                                 >
-                                  <CheckCircleIcon className="w-3.5 h-3.5" />
-                                  <span>Approve</span>
+                                  <TruckIcon className="w-3.5 h-3.5" />
+                                  <span>Pickup</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRejectModalOrder(order);
-                                    setRejectExchangeId(exState.exchangeId);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-red-600 text-white rounded text-[11px] font-bold uppercase hover:bg-red-700 transition-colors shadow-2xs cursor-pointer"
-                                >
-                                  <XCircleIcon className="w-3.5 h-3.5" />
-                                  <span>Reject</span>
-                                </button>
-                              </>
-                            )}
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setActiveWorkflowModal({
+                                    type: "qc",
+                                    order,
+                                    exchangeId: exState.exchangeId,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-indigo-700 transition-colors shadow-2xs cursor-pointer"
+                              >
+                                <ShieldCheckIcon className="w-3.5 h-3.5" />
+                                <span>Do QC</span>
+                              </button>
+                            </>
+                          )}
 
-                            {(exState.stage === "approved" || exState.stage === "picked_up") && exState.qcStatus !== "passed" && (
+                          {exState.qcStatus === "passed" &&
+                            exState.stage !== "replacement_dispatched" &&
+                            exState.stage !== "completed" && (
                               <>
-                                {exState.stage === "approved" && (
+                                {!isFeeSettled && (
                                   <button
                                     type="button"
                                     onClick={() =>
                                       setActiveWorkflowModal({
-                                        type: "pickup",
+                                        type: "fee",
                                         order,
                                         exchangeId: exState.exchangeId,
                                       })
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-blue-600 text-white rounded text-[11px] font-bold uppercase hover:bg-blue-700 transition-colors shadow-2xs cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-amber-700 transition-colors shadow-2xs cursor-pointer"
                                   >
-                                    <TruckIcon className="w-3.5 h-3.5" />
-                                    <span>Pickup</span>
+                                    <CurrencyRupeeIcon className="w-3.5 h-3.5" />
+                                    <span>Collect Fee</span>
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setActiveWorkflowModal({
-                                      type: "qc",
-                                      order,
-                                      exchangeId: exState.exchangeId,
-                                    })
-                                  }
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-indigo-600 text-white rounded text-[11px] font-bold uppercase hover:bg-indigo-700 transition-colors shadow-2xs cursor-pointer"
-                                >
-                                  <ShieldCheckIcon className="w-3.5 h-3.5" />
-                                  <span>Do QC</span>
-                                </button>
-                              </>
-                            )}
-
-                            {exState.qcStatus === "passed" &&
-                              exState.stage !== "replacement_dispatched" &&
-                              exState.stage !== "completed" && (
-                                <>
-                                  {!isFeeSettled && (
+                                {isFeeSettled && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setActiveWorkflowModal({
+                                          type: "dispatch",
+                                          order,
+                                          exchangeId: exState.exchangeId,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white rounded-md text-[11px] font-bold uppercase hover:bg-emerald-700 transition-colors shadow-2xs cursor-pointer"
+                                    >
+                                      <PaperAirplaneIcon className="w-3.5 h-3.5" />
+                                      <span>Dispatch</span>
+                                    </button>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -537,98 +589,51 @@ export const ExchangeRequestsModule = () => {
                                           exchangeId: exState.exchangeId,
                                         })
                                       }
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-600 text-white rounded text-[11px] font-bold uppercase hover:bg-amber-700 transition-colors shadow-2xs cursor-pointer"
+                                      title="Change Fee / COD Mode"
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 border border-neutral-300 text-neutral-700 rounded-md text-[11px] font-semibold hover:bg-neutral-100 transition-colors cursor-pointer"
                                     >
-                                      <CurrencyRupeeIcon className="w-3.5 h-3.5" />
-                                      <span>Collect Fee</span>
+                                      <CurrencyRupeeIcon className="w-3.5 h-3.5 text-neutral-600" />
+                                      <span>Fee</span>
                                     </button>
-                                  )}
-                                  {isFeeSettled && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setActiveWorkflowModal({
-                                            type: "dispatch",
-                                            order,
-                                            exchangeId: exState.exchangeId,
-                                          })
-                                        }
-                                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-600 text-white rounded text-[11px] font-bold uppercase hover:bg-emerald-700 transition-colors shadow-2xs cursor-pointer"
-                                      >
-                                        <PaperAirplaneIcon className="w-3.5 h-3.5" />
-                                        <span>Dispatch Repl.</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setActiveWorkflowModal({
-                                            type: "fee",
-                                            order,
-                                            exchangeId: exState.exchangeId,
-                                          })
-                                        }
-                                        title="Change Fee / COD Mode"
-                                        className="p-1.5 border border-neutral-300 text-neutral-700 rounded hover:bg-neutral-100 cursor-pointer"
-                                      >
-                                        <CurrencyRupeeIcon className="w-3.5 h-3.5" />
-                                      </button>
-                                    </>
-                                  )}
-                                </>
-                              )}
-
-                            {exState.stage === "replacement_dispatched" && (
-                              <button
-                                type="button"
-                                disabled={completeMutation.isPending}
-                                onClick={() => {
-                                  if (window.confirm(`Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`)) {
-                                    completeMutation.mutate({ orderId, exchangeId: exState.exchangeId });
-                                  }
-                                }}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-neutral-900 text-white rounded text-[11px] font-bold uppercase hover:bg-black transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
-                              >
-                                <CheckCircleIcon className="w-3.5 h-3.5" />
-                                <span>Mark Delivered</span>
-                              </button>
+                                  </>
+                                )}
+                              </>
                             )}
-                          </div>
 
-                          {/* Quick Contact Icons */}
+                          {exState.stage === "replacement_dispatched" && (
+                            <button
+                              type="button"
+                              disabled={completeMutation.isPending}
+                              onClick={() => {
+                                if (window.confirm(`Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`)) {
+                                  completeMutation.mutate({ orderId, exchangeId: exState.exchangeId });
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-neutral-900 text-white rounded-md text-[11px] font-bold uppercase hover:bg-black transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
+                            >
+                              <CheckCircleIcon className="w-3.5 h-3.5" />
+                              <span>Mark Delivered</span>
+                            </button>
+                          )}
+
                           {customerPhone && (
-                            <div className="flex items-center justify-end gap-1.5">
-                              {exState.qcStatus === "passed" && exState.feeStatus === "pending" && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setActiveWorkflowModal({
-                                      type: "fee",
-                                      order,
-                                      exchangeId: exState.exchangeId,
-                                    })
-                                  }
-                                  className="text-[10px] font-bold text-amber-800 hover:underline cursor-pointer mr-1"
-                                >
-                                  Or Dispatch COD →
-                                </button>
-                              )}
+                            <>
                               <button
                                 type="button"
                                 onClick={() => handleWhatsAppContact(order)}
                                 title="Chat on WhatsApp"
-                                className="p-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:bg-emerald-100 transition-colors cursor-pointer"
+                                className="p-1.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md hover:bg-emerald-100 transition-colors cursor-pointer"
                               >
                                 <ChatBubbleLeftRightIcon className="w-3.5 h-3.5" />
                               </button>
                               <a
                                 href={`tel:${cleanPhone}`}
                                 title="Call customer"
-                                className="p-1.5 border border-neutral-300 rounded hover:bg-neutral-100 text-neutral-700 transition-colors"
+                                className="p-1.5 border border-neutral-300 rounded-md hover:bg-neutral-100 text-neutral-700 transition-colors"
                               >
                                 <PhoneIcon className="w-3.5 h-3.5" />
                               </a>
-                            </div>
+                            </>
                           )}
                         </div>
                       </td>
@@ -640,31 +645,60 @@ export const ExchangeRequestsModule = () => {
           </table>
         </div>
 
-        {/* Pagination */}
-        {totalPages > 1 && (
-          <div className="p-4 border-t border-neutral-200 flex justify-between items-center text-sm">
-            <span className="text-neutral-500 text-xs">
-              Page <span className="font-bold text-neutral-900">{page}</span> of{" "}
-              <span className="font-bold text-neutral-900">{totalPages}</span>
+        {/* Backend Pagination Bar */}
+        <div className="p-4 border-t border-neutral-200 bg-neutral-50/70 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-neutral-600">
+          <div className="flex items-center gap-3">
+            <span>
+              Showing{" "}
+              <strong className="text-neutral-900 font-bold">
+                {totalCount > 0 ? (page - 1) * limit + 1 : 0}
+              </strong>{" "}
+              to{" "}
+              <strong className="text-neutral-900 font-bold">
+                {Math.min(page * limit, totalCount)}
+              </strong>{" "}
+              of <strong className="text-neutral-900 font-bold">{totalCount}</strong> requests
             </span>
-            <div className="flex gap-2">
-              <button
-                disabled={page === 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="px-3 py-1 border border-neutral-300 rounded text-xs font-bold uppercase disabled:opacity-50 hover:bg-neutral-50 cursor-pointer"
+
+            <div className="flex items-center gap-1.5 border-l border-neutral-200 pl-3">
+              <span className="text-neutral-500">Rows:</span>
+              <select
+                value={limit}
+                onChange={(e) => {
+                  setLimit(Number(e.target.value));
+                  setPage(1);
+                }}
+                className="bg-white border border-neutral-300 rounded px-2 py-1 text-xs font-semibold focus:outline-none focus:border-brand"
               >
-                Previous
-              </button>
-              <button
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="px-3 py-1 border border-neutral-300 rounded text-xs font-bold uppercase disabled:opacity-50 hover:bg-neutral-50 cursor-pointer"
-              >
-                Next
-              </button>
+                <option value={15}>15</option>
+                <option value={30}>30</option>
+                <option value={50}>50</option>
+              </select>
             </div>
           </div>
-        )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || isFetching}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="px-3 py-1.5 border border-neutral-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-50 text-neutral-700 shadow-xs transition-colors cursor-pointer"
+            >
+              Previous
+            </button>
+            <span className="text-neutral-700 font-bold px-2">
+              Page {page} of {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={page >= totalPages || isFetching}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="px-3 py-1.5 border border-neutral-300 bg-white rounded-lg text-xs font-bold uppercase disabled:opacity-40 disabled:pointer-events-none hover:bg-neutral-50 text-neutral-700 shadow-xs transition-colors cursor-pointer"
+            >
+              Next
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Full Exchange Details Modal */}

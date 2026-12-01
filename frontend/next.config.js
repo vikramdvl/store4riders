@@ -59,6 +59,21 @@ const nextConfig = {
         destination: '/guides/:slug*',
         permanent: true,
       },
+      {
+        source: '/products/ls2-ff320-stream-ii',
+        destination: '/products?category=ls2-ff320-stream-ii-daily-rider-range',
+        permanent: true,
+      },
+      {
+        source: '/products/ls2-ff800-storm-ii',
+        destination: '/motorcycle-helmets/ls2-ff800-storm-ii-helmets-touring-range',
+        permanent: true,
+      },
+      {
+        source: '/pub/media/:path*',
+        destination: '/motorcycle-accessories-online',
+        permanent: true,
+      },
     ];
   },
   async headers() {
