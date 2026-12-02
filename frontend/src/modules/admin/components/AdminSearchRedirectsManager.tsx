@@ -12,6 +12,7 @@ import { useCategoryTree, ICategoryTree } from "@/core/hooks/useCategories";
 import { ISearchRedirect, SearchRedirectMatchType, SearchRedirectTargetType } from "@store4riders/shared-types";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { SearchableSelect, type Option as SelectOption } from "@/components/ui/SearchableSelect";
 import {
   Search,
   Plus,
@@ -189,8 +190,22 @@ export function AdminSearchRedirectsManager() {
     setFormSynonyms(formSynonyms.filter((_, i) => i !== idx));
   };
 
-  const handleCategorySelect = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const selectedUrl = e.target.value;
+  const categorySelectOptions = useMemo<SelectOption[]>(() => {
+    const mapOption = (cat: { name: string; path: string; url: string }, badge: string, badgeColor: string): SelectOption => ({
+      label: cat.path,
+      value: cat.url,
+      description: cat.url,
+      badge,
+      badgeColor,
+    });
+
+    return [
+      ...menuCategories.map((c) => mapOption(c, "Menu", "bg-slate-100 text-slate-700")),
+      ...databaseCustomCategories.map((c) => mapOption(c, "Custom", "bg-brand/10 text-brand")),
+    ];
+  }, [menuCategories, databaseCustomCategories]);
+
+  const handleCategorySelect = (selectedUrl: string) => {
     if (!selectedUrl) return;
     const cat = allAvailableCategories.find((c) => c.url === selectedUrl);
     setFormRedirectUrl(selectedUrl);
@@ -500,7 +515,7 @@ export function AdminSearchRedirectsManager() {
       {/* CREATE / EDIT MODAL */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-neutral-200 max-h-[90vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150">
+          <div className="bg-white rounded-2xl max-w-xl w-full p-6 shadow-2xl border border-neutral-200 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-4 border-b border-neutral-100">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
@@ -541,31 +556,15 @@ export function AdminSearchRedirectsManager() {
               {/* Target Type & Fast Category Picker */}
               <div>
                 <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1.5">
-                  Select Target Category <span className="text-neutral-400 font-normal">(Menu & Submenu Selector)</span>
+                  Select Target Category <span className="text-neutral-400 font-normal">(Menu &amp; Submenu Selector)</span>
                 </label>
-                <select
+                <SearchableSelect
+                  options={categorySelectOptions}
                   value={allAvailableCategories.some((c) => c.url === formRedirectUrl) ? formRedirectUrl : ""}
                   onChange={handleCategorySelect}
-                  className="w-full px-3.5 py-2.5 text-sm bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-brand focus:bg-white font-medium"
-                >
-                  <option value="" disabled>-- Select a Store Menu or Category --</option>
-                  <optgroup label="🌟 Storefront Menu & Submenu Navigation">
-                    {menuCategories.map((cat, idx) => (
-                      <option key={`menu-${idx}`} value={cat.url}>
-                        {cat.path}
-                      </option>
-                    ))}
-                  </optgroup>
-                  {databaseCustomCategories.length > 0 && (
-                    <optgroup label="📁 Custom Categories Created in Admin">
-                      {databaseCustomCategories.map((cat, idx) => (
-                        <option key={`db-${idx}`} value={cat.url}>
-                          {cat.path}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+                  placeholder="Search or select a store menu or category..."
+                  buttonClassName="!rounded-lg !px-3.5 !py-2.5 !bg-neutral-50 focus:!bg-white !border-neutral-200"
+                />
               </div>
 
               {/* Redirect Target URL */}

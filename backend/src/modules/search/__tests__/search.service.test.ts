@@ -433,4 +433,247 @@ describe("Search Relevance & Typo-Tolerance Suite", () => {
       expect(result.products[0].name).toBe("Axor Apex Venomous Helmet");
     });
   });
+
+  describe("6. Edge Cases & Meilisearch Enterprise Settings", () => {
+    it("should short-circuit empty, whitespace, or symbol-only queries without querying DB", async () => {
+      const findSpy = vi.spyOn(ProductModel, "find");
+      const distinctSpy = vi.spyOn(ProductModel, "distinct");
+      const redirectSpy = vi.spyOn(SearchRedirectModel, "findOne");
+      const { SearchService } = await import("../search.service");
+
+      for (const badQuery of ["", "   ", "$$$<>\\"]) {
+        const res = await SearchService.suggest(badQuery);
+        expect(res.products).toEqual([]);
+        expect(res.categories).toEqual([]);
+        expect(res.brands).toEqual([]);
+        expect(res.scopedSuggestions).toEqual([]);
+        expect(res.redirect).toBeNull();
+        expect(res.isCorrected).toBe(false);
+
+        const redir = await SearchService.resolveRedirect(badQuery);
+        expect(redir).toEqual({ hasRedirect: false });
+      }
+
+      expect(findSpy).not.toHaveBeenCalled();
+      expect(distinctSpy).not.toHaveBeenCalled();
+      expect(redirectSpy).not.toHaveBeenCalled();
+    });
+
+    it("should evaluate stock consistently via shared isProductInStock helper", async () => {
+      const { isProductInStock, transformProductForSearch } = await import("../../../core/search/meilisearch");
+
+      expect(isProductInStock({ allowBackorders: true, stockStatus: 0, qty: 0 })).toBe(true);
+      expect(isProductInStock({ variants: [{ stock: 0 }, { stock: 3 }] })).toBe(true);
+      expect(isProductInStock({ variants: [{ stock: 0 }] })).toBe(false);
+      expect(isProductInStock({ stockStatus: 1, qty: 5 })).toBe(true);
+      expect(isProductInStock({ stockStatus: 0, qty: 5 })).toBe(false);
+
+      const doc = transformProductForSearch({
+        _id: "507f1f77bcf86cd799439099",
+        name: "Axor Apex Helmet",
+        slug: "axor-apex-helmet",
+        sku: "AX-101",
+        brand: "Axor",
+        basePrice: 4999,
+        stockStatus: 1,
+        qty: 2,
+        variants: [{ stock: 2, attributes: { size: "L", color: "Black" } }],
+        images: [{ url: "https://cdn.example.com/apex.jpg" }],
+      });
+
+      expect(doc.inStock).toBe(true);
+      expect(doc.availableSizes).toEqual(["L"]);
+      expect(doc.availableColors).toEqual(["Black"]);
+      expect(doc.thumbnail).toBe("https://cdn.example.com/apex.jpg");
+    });
+
+    it("should configure Meilisearch with typoTolerance, synonyms, and inStock/salesCount rankingRules", async () => {
+      const prevHost = process.env.MEILISEARCH_HOST;
+      const prevKey = process.env.MEILISEARCH_KEY;
+      process.env.MEILISEARCH_HOST = "http://127.0.0.1:7700";
+      process.env.MEILISEARCH_KEY = "unit-test-key";
+
+      try {
+        const { MeiliSearch } = await import("meilisearch");
+        const meiliModule = await import("../../../core/search/meilisearch");
+        const updateSettings = vi.fn().mockResolvedValue({});
+        const indexMock = {
+          update: vi.fn().mockResolvedValue({}),
+          updateSettings,
+        };
+        const createIndexSpy = vi.spyOn(MeiliSearch.prototype, "createIndex").mockResolvedValue({} as any);
+        const indexSpy = vi.spyOn(MeiliSearch.prototype, "index").mockReturnValue(indexMock as any);
+
+        await meiliModule.initializeMeilisearch();
+
+        expect(createIndexSpy).toHaveBeenCalledWith("products", { primaryKey: "id" });
+        expect(indexSpy).toHaveBeenCalledWith("products");
+        expect(updateSettings).toHaveBeenCalledWith(
+          expect.objectContaining({
+            typoTolerance: expect.objectContaining({
+              enabled: true,
+              disableOnAttributes: ["sku"],
+            }),
+            synonyms: expect.objectContaining({
+              armour: ["armor"],
+              tankbag: ["tank bag"],
+            }),
+            rankingRules: expect.arrayContaining(["words", "typo", "inStock:desc", "salesCount:desc"]),
+          })
+        );
+      } finally {
+        if (prevHost === undefined) delete process.env.MEILISEARCH_HOST;
+        else process.env.MEILISEARCH_HOST = prevHost;
+        if (prevKey === undefined) delete process.env.MEILISEARCH_KEY;
+        else process.env.MEILISEARCH_KEY = prevKey;
+      }
+    });
+
+    it("should apply core-gear accessory exclusions for partial prefixes like 'hel' and 'jack'", async () => {
+      const { buildSearchTermConditions } = await import("../../../core/utils/fuzzySearch");
+
+      const helExcl = getGearAccessoryExclusion(["hel"]);
+      expect(correctTypo("helm")).toBe("helm");
+      expect(correctTypo("jack")).toBe("jack");
+      expect(helExcl).not.toBeNull();
+      expect(helExcl!.test("Sena 50S Bluetooth Intercom")).toBe(true);
+      expect(helExcl!.test("Axor Clear Visor")).toBe(true);
+      expect(helExcl!.test("Axor Apex Full Face Helmet")).toBe(false);
+
+      const helCatExcl = getGearAccessoryCategoryExclusion(["hel"]);
+      expect(helCatExcl).not.toBeNull();
+      expect(helCatExcl!.excludedSlugs).toContain("bluetooth-intercoms");
+
+      const helConditions = buildSearchTermConditions(["hel"], ["hel"], { exactShortWords: true });
+      const orClauses = (helConditions[0] as any).$or as any[];
+      const nameRx = orClauses.find((c) => c.name?.$regex)?.name?.$regex as RegExp;
+      expect(nameRx.test("Axor Apex Helmet")).toBe(true);
+
+      const jackExcl = getGearAccessoryExclusion(["jack"]);
+      expect(jackExcl).not.toBeNull();
+      expect(jackExcl!.test("Rynox Air GT Riding Jacket")).toBe(false);
+    });
+
+    it("should correct 'jrider' -> 'rider' and support dynamic catalog vocabulary typos", async () => {
+      const { registerDynamicSearchVocabulary } = await import("../../../core/utils/fuzzySearch");
+
+      const jriderRes = resolveFuzzySearchTerms("jrider");
+      expect(jriderRes.isCorrected).toBe(true);
+      expect(jriderRes.correctedQuery).toBe("rider");
+
+      registerDynamicSearchVocabulary(["TornadoPro", "Cramster"]);
+      const dynRes = resolveFuzzySearchTerms("craster");
+      expect(dynRes.isCorrected).toBe(true);
+      expect(dynRes.correctedQuery).toBe("cramster");
+    });
+
+    it("should ignore dead legacy .html SearchRedirect targets and preserve valid ones", async () => {
+      const mongoose = (await import("mongoose")).default;
+      const prevReadyState = mongoose.connection.readyState;
+      Object.defineProperty(mongoose.connection, "readyState", { value: 1, configurable: true });
+
+      try {
+        const { CategoryRepository } = await import("../../category/category.repository");
+        const { SearchService } = await import("../search.service");
+
+        vi.spyOn(ProductModel, "exists").mockResolvedValue(null as any);
+        vi.spyOn(CategoryRepository, "findBySlug").mockResolvedValue(null);
+        vi.spyOn(SearchRedirectModel, "findOne").mockReturnValue({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue({
+              _id: "dead_rule_1",
+              searchTerm: "axor",
+              redirectUrl: "/full-face-helmets/axor-apex-helmets.html",
+              targetTitle: "Axor Apex Helmets",
+              targetType: "category",
+              isActive: true,
+            }),
+          }),
+        } as any);
+
+        const deadRes = await SearchService.resolveRedirect("axor");
+        expect(deadRes).toEqual({ hasRedirect: false });
+
+        vi.spyOn(SearchRedirectModel, "findOne").mockReturnValue({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue({
+              _id: "live_brand_rule",
+              searchTerm: "axor",
+              redirectUrl: "/brands/axor",
+              targetTitle: "Axor",
+              targetType: "brand",
+              isActive: true,
+            }),
+          }),
+        } as any);
+
+        const liveRes = await SearchService.resolveRedirect("axor");
+        expect(liveRes.hasRedirect).toBe(true);
+        expect(liveRes.redirectUrl).toBe("/brands/axor");
+      } finally {
+        Object.defineProperty(mongoose.connection, "readyState", {
+          value: prevReadyState,
+          configurable: true,
+        });
+      }
+    });
+
+    it("should deduplicate case-variant brands (LS2 Helmets vs Ls2 Helmets) and skip redundant 'ls2 by LS2 Helmets' pill", async () => {
+      vi.spyOn(ProductModel, "distinct").mockResolvedValue(["Ls2 Helmets", "LS2 Helmets"] as any);
+      const { SearchService } = await import("../search.service");
+
+      const res = await SearchService.suggest("ls2");
+      expect(res.brands).toEqual(["LS2 Helmets"]);
+      expect(res.scopedSuggestions.some((s: any) => s.type === "brand")).toBe(false);
+    });
+
+    it("should surface target category products when SearchRedirect matches a custom keyword like 'dada' -> Exhausts", async () => {
+      vi.spyOn(SearchRedirectModel, "findOne").mockReturnValue({
+        lean: () => ({
+          exec: vi.fn().mockResolvedValue({
+            _id: "custom_dada_rule",
+            searchTerm: "dada",
+            redirectUrl: "/spares/exhausts",
+            targetTitle: "Exhausts",
+            targetType: "category",
+            isActive: true,
+          }),
+        }),
+      } as any);
+
+      let findCall = 0;
+      vi.spyOn(ProductModel, "find").mockImplementation(() => {
+        findCall++;
+        const q: any = {};
+        q.select = vi.fn().mockReturnValue(q);
+        q.sort = vi.fn().mockReturnValue(q);
+        q.limit = vi.fn().mockReturnValue(q);
+        q.lean = vi.fn().mockReturnValue(q);
+        q.exec = vi.fn().mockResolvedValue(
+          findCall === 1
+            ? []
+            : [
+                {
+                  _id: "507f1f77bcf86cd799439088",
+                  name: "Akrapovic Slip-On Exhaust",
+                  slug: "akrapovic-slip-on-exhaust",
+                  brand: "Akrapovic",
+                  basePrice: 45000,
+                  stockStatus: 1,
+                  qty: 3,
+                  categorySlugs: ["exhausts"],
+                },
+              ]
+        );
+        return q;
+      });
+
+      const { SearchService } = await import("../search.service");
+      const res = await SearchService.suggest("dada");
+
+      expect(res.redirect?.url).toBe("/spares/exhausts");
+      expect(res.products.length).toBe(1);
+      expect(res.products[0].name).toBe("Akrapovic Slip-On Exhaust");
+    });
+  });
 });

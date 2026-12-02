@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
+import ProductsLoading from "../products/loading";
 import { getApiBaseUrl } from "@/core/utils/urlRedirects";
 
 interface SearchPageProps {
@@ -45,8 +46,8 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
     try {
       const apiUrl = getApiBaseUrl();
       const res = await fetch(`${apiUrl}/search/redirect?q=${encodeURIComponent(query)}`, {
-        next: { revalidate: 300 },
-        signal: AbortSignal.timeout(4000),
+        cache: "no-store",
+        signal: AbortSignal.timeout(1500),
       });
       if (res.ok) {
         const json = await res.json();
@@ -63,7 +64,7 @@ export default async function SearchPage({ searchParams }: SearchPageProps) {
   }
 
   return (
-    <Suspense fallback={<div className="w-full min-h-screen bg-white" />}>
+    <Suspense fallback={<ProductsLoading />}>
       <ProductsPageModule />
     </Suspense>
   );

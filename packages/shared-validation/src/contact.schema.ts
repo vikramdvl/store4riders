@@ -29,6 +29,11 @@ export const contactPriorityEnum = z.enum([
   "urgent",
 ]);
 
+export const isValidContactOrderNumber = (val?: string | null): boolean => {
+  if (!val || !val.trim()) return true;
+  return /^(?=.*[A-Za-z0-9])[A-Za-z0-9#/_-]{3,50}$/.test(val.trim());
+};
+
 export const isValidContactMobileNumber = (val?: string | null): boolean => {
   if (!val || !val.trim()) return true;
   const clean = val.replace(/\D/g, "");
@@ -62,6 +67,9 @@ export const createContactIssueSchema = z.object({
     .string()
     .trim()
     .max(50, "Order number cannot exceed 50 characters")
+    .refine(isValidContactOrderNumber, {
+      message: "Please enter a valid order number (e.g. #ORD-10023, min 3 characters)",
+    })
     .optional()
     .or(z.literal("")),
   category: contactCategoryEnum.default("order_issue"),
@@ -86,7 +94,7 @@ export const createContactIssueSchema = z.object({
 }).superRefine((data, ctx) => {
   if (
     (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(data.category) &&
-    (!data.orderNumber || data.orderNumber.trim().length < 2)
+    (!data.orderNumber || !data.orderNumber.trim())
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,

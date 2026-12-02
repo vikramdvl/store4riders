@@ -241,4 +241,25 @@ describe("ContactService - Customer Support Inquiries", () => {
       expect(stats.open).toBe(4);
     });
   });
+
+  describe("createContactIssueSchema shared validation", () => {
+    it("validates optional orderNumber format even when category does not require it", async () => {
+      const { createContactIssueSchema } = await import("@store4riders/shared-validation");
+      const base = {
+        name: "Rohan Sharma",
+        email: "rohan@example.com",
+        phone: "9876543210",
+        category: "other" as const,
+        subject: "Helmet sizing query",
+        message: "Please advise whether M or L fits 58cm head circumference.",
+        captchaToken: "token_1234567890",
+        captchaAnswer: "7",
+      };
+
+      expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "" }).success).toBe(true);
+      expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "#ORD-10023" }).success).toBe(true);
+      expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "ab" }).success).toBe(false);
+      expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "@@@" }).success).toBe(false);
+    });
+  });
 });

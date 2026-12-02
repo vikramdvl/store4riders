@@ -366,3 +366,19 @@ describe("OrderController.webhook PayU redirect reconciliation", () => {
     }
   });
 });
+
+describe("OrderValidator.validateAdminGetQuery", () => {
+  it("defaults page=1 and limit=20 when omitted instead of coercing null to 0", () => {
+    const req = new NextRequest("https://api.store4riders.com/api/v1/orders/admin?search=S4R-1001&limit=1");
+    const parsed = OrderValidator.validateAdminGetQuery(req);
+
+    expect(parsed.page).toBe(1);
+    expect(parsed.limit).toBe(1);
+    expect(parsed.search).toBe("S4R-1001");
+
+    const reqNoParams = new NextRequest("https://api.store4riders.com/api/v1/orders/admin");
+    const parsedDefault = OrderValidator.validateAdminGetQuery(reqNoParams);
+    expect(parsedDefault.page).toBe(1);
+    expect(parsedDefault.limit).toBe(20);
+  });
+});

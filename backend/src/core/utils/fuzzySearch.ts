@@ -56,7 +56,7 @@ export const MOTORCYCLE_VOCABULARY = [
   "exhaust", "filter", "filters", "spark", "plug", "spares", "spare", "part", "parts",
   "puncture", "kit", "tool", "tools", "tube", "tubeless", "tyre", "tire",
   "thermal", "baselayer", "windcheater", "innerwear", "airbag", "vest",
-  "biker", "motorcycle", "motorbike", "bike", "scooter",
+  "biker", "biking", "rider", "riders", "riding", "motorcycle", "motorbike", "bike", "scooter",
 
   // Riding Styles & Common Motorcycle Descriptors
   "touring", "racing", "urban", "street", "cruiser", "adventure", "adv", "offroad", "motocross", "mx", "enduro", "sport", "sports",
@@ -72,6 +72,7 @@ export const MOTORCYCLE_VOCABULARY = [
   "motul", "putoline", "wd40", "carbonado", "shoei", "arai", "agv",
   "shark", "hjc", "bell", "mt", "scorpion", "airoh", "revit", "spidi",
   "held", "macna", "ixon", "kyt", "scala", "maddog", "grandpitstop",
+  "solace", "cramster", "tarmac", "zeus", "aspida", "boblbee", "ogio",
   "shoerella", "rynoxgears", "senabluetooth", "cardo",
 
   // Popular Models & Series
@@ -81,6 +82,20 @@ export const MOTORCYCLE_VOCABULARY = [
 ];
 
 export const MOTORCYCLE_VOCABULARY_SET = new Set(MOTORCYCLE_VOCABULARY);
+const DYNAMIC_VOCABULARY_SET = new Set<string>();
+
+/**
+ * Registers live catalog words (brands, product title tokens, category names) into the
+ * in-memory fuzzy matcher so typo tolerance adapts automatically as new products are added.
+ */
+export function registerDynamicSearchVocabulary(words: string[]): void {
+  for (const raw of words) {
+    const clean = (raw || "").toLowerCase().trim();
+    if (clean.length >= 4 && /^[a-z0-9]+$/.test(clean) && !MOTORCYCLE_VOCABULARY_SET.has(clean)) {
+      DYNAMIC_VOCABULARY_SET.add(clean);
+    }
+  }
+}
 
 export const COMMON_TYPO_MAP: Record<string, string> = {
   helmt: "helmet",
@@ -90,6 +105,7 @@ export const COMMON_TYPO_MAP: Record<string, string> = {
   helment: "helmet",
   helments: "helmets",
   hemlet: "helmet",
+  module: "modular",
   jaket: "jacket",
   jakets: "jackets",
   jackt: "jacket",
@@ -386,8 +402,22 @@ export const GEAR_ACCESSORY_RULES: GearAccessoryRule[] = [
   },
 ];
 
+const CORE_GEAR_PREFIX_ALIASES: Record<string, string> = {
+  hel: "helmet",
+  helm: "helmet",
+  helme: "helmet",
+  jac: "jacket",
+  jack: "jacket",
+  jacke: "jacket",
+  glov: "glove",
+};
+
+function expandCoreGearPrefixTerms(queryTerms: string[]): string[] {
+  return queryTerms.map((t) => CORE_GEAR_PREFIX_ALIASES[t.toLowerCase()] || t);
+}
+
 function findMatchingGearAccessoryRule(queryTerms: string[], requestedCategory?: string): GearAccessoryRule | null {
-  const queryStr = queryTerms.join(" ");
+  const queryStr = expandCoreGearPrefixTerms(queryTerms).join(" ");
   const cleanCategory = (requestedCategory || "").toLowerCase().trim();
 
   for (const rule of GEAR_ACCESSORY_RULES) {
@@ -416,7 +446,7 @@ export function getGearAccessoryExclusion(queryTerms: string[], requestedCategor
   const rule = findMatchingGearAccessoryRule(queryTerms, requestedCategory);
   if (!rule) return null;
 
-  const queryStr = queryTerms.join(" ");
+  const queryStr = expandCoreGearPrefixTerms(queryTerms).join(" ");
   const patterns: string[] = [rule.excludedNames.source];
 
   // Exclude unrelated gear domains not requested in the query (e.g. searching "helmet" excludes pants, gloves, jackets, boots, bags)
@@ -445,7 +475,7 @@ export function getGearAccessoryCategoryExclusion(
   const rule = findMatchingGearAccessoryRule(queryTerms, requestedCategory);
   if (!rule) return null;
 
-  const queryStr = queryTerms.join(" ");
+  const queryStr = expandCoreGearPrefixTerms(queryTerms).join(" ");
   const excludedSlugs = new Set<string>(rule.excludedCategorySlugs || []);
 
   for (const domain of CROSS_DOMAIN_DESCRIPTORS) {
@@ -573,15 +603,20 @@ export function buildSearchTermConditions(
 
   return terms.map((term, idx) => {
     const corrected = correctedTerms[idx] || term;
-    const textRegexes = [buildSearchTermRegex(term, exactShortWords)];
+    const prefixAlias = CORE_GEAR_PREFIX_ALIASES[term.toLowerCase()];
+    const useExactShort = exactShortWords && !prefixAlias;
+    const textRegexes = [buildSearchTermRegex(term, useExactShort)];
     const skuRegexes = [new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")];
 
     if (corrected.toLowerCase() !== term.toLowerCase()) {
-      textRegexes.push(buildSearchTermRegex(corrected, exactShortWords));
+      textRegexes.push(buildSearchTermRegex(corrected, useExactShort));
       skuRegexes.push(new RegExp(corrected.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
     }
 
     const termCatSlugs = resolveSearchTermCategorySlugs(term);
+    if (prefixAlias) {
+      termCatSlugs.push(...resolveSearchTermCategorySlugs(prefixAlias));
+    }
     if (corrected.toLowerCase() !== term.toLowerCase()) {
       termCatSlugs.push(...resolveSearchTermCategorySlugs(corrected));
     }
@@ -636,28 +671,35 @@ export function buildSearchTermConditions(
  */
 export function correctTypo(token: string): string {
   const clean = token.toLowerCase().trim();
-  if (clean.length <= 3) return clean;
+  if (clean.length <= 3 || CORE_GEAR_PREFIX_ALIASES[clean]) return clean;
 
   // Direct hit in curated typo map
   if (COMMON_TYPO_MAP[clean]) return COMMON_TYPO_MAP[clean];
 
-  // Exact match in vocabulary
-  if (MOTORCYCLE_VOCABULARY_SET.has(clean)) return clean;
+  // Exact match in static or live catalog vocabulary
+  if (MOTORCYCLE_VOCABULARY_SET.has(clean) || DYNAMIC_VOCABULARY_SET.has(clean)) return clean;
 
   let bestMatch = clean;
   let minDistance = Infinity;
   const maxAllowed = clean.length <= 4 ? 1 : 2;
 
-  for (const word of MOTORCYCLE_VOCABULARY) {
-    // Never mutate words into 1-3 letter short codes or brands
-    if (word.length <= 3) continue;
+  const checkCandidateList = (candidates: Iterable<string>) => {
+    for (const word of candidates) {
+      // Never mutate words into 1-3 letter short codes or brands
+      if (word.length <= 3) continue;
 
-    const dist = levenshteinDistance(clean, word);
-    if (dist < minDistance && dist <= maxAllowed) {
-      minDistance = dist;
-      bestMatch = word;
-      if (dist === 1) break;
+      const dist = levenshteinDistance(clean, word);
+      if (dist < minDistance && dist <= maxAllowed) {
+        minDistance = dist;
+        bestMatch = word;
+        if (dist === 1) break;
+      }
     }
+  };
+
+  checkCandidateList(MOTORCYCLE_VOCABULARY);
+  if (minDistance > 1 && DYNAMIC_VOCABULARY_SET.size > 0) {
+    checkCandidateList(DYNAMIC_VOCABULARY_SET);
   }
 
   return bestMatch;

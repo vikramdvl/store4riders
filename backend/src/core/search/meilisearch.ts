@@ -28,6 +28,17 @@ const INDEX_NAME = "products";
 /**
  * Transforms a MongoDB product into a flat Meilisearch document
  */
+export const isProductInStock = (product: any): boolean => {
+  if (!product) return false;
+  return Boolean(
+    product.allowBackorders === true ||
+      (Array.isArray(product.variants) && product.variants.some((v: any) => Number(v.stock) > 0)) ||
+      (!product.variants?.length &&
+        product.stockStatus !== 0 &&
+        (product.qty === undefined || Number(product.qty) > 0))
+  );
+};
+
 export const transformProductForSearch = (product: any) => {
   // Extract unique sizes and colors from variants for easy filtering
   const sizes = new Set<string>();
@@ -49,11 +60,7 @@ export const transformProductForSearch = (product: any) => {
 
   return {
     id: product._id.toString(), // Meilisearch requires 'id'
-    inStock: Boolean(
-      product.allowBackorders === true ||
-      (Array.isArray(product.variants) && product.variants.some((v: any) => Number(v.stock) > 0)) ||
-      (!product.variants?.length && product.stockStatus !== 0 && (product.qty === undefined || Number(product.qty) > 0))
-    ),
+    inStock: isProductInStock(product),
     name: product.name,
     description: product.description,
     slug: product.slug,
@@ -127,8 +134,42 @@ export const initializeMeilisearch = async () => {
         "salesCount",
         "basePrice"
       ],
-      // Typo tolerance is enabled by default, but we can customize it if needed
-      rankingRules: ["words", "typo", "proximity", "attribute", "sort", "exactness"],
+      typoTolerance: {
+        enabled: true,
+        minWordSizeForTypos: {
+          oneTypo: 4,
+          twoTypos: 8,
+        },
+        disableOnAttributes: ["sku"],
+      },
+      synonyms: {
+        armour: ["armor"],
+        armor: ["armour"],
+        tankbag: ["tank bag"],
+        "tank bag": ["tankbag"],
+        saddlebag: ["saddle bag", "pannier"],
+        "saddle bag": ["saddlebag", "pannier"],
+        tailbag: ["tail bag"],
+        "tail bag": ["tailbag"],
+        intercom: ["bluetooth communicator", "communicator"],
+        balaclava: ["face mask", "buff"],
+        raincoat: ["rainwear"],
+        rainwear: ["raincoat"],
+        trouser: ["pant", "pants"],
+        pants: ["trouser", "trousers"],
+        boots: ["riding shoes"],
+        "riding shoes": ["boots"],
+      },
+      rankingRules: [
+        "words",
+        "typo",
+        "proximity",
+        "attribute",
+        "sort",
+        "exactness",
+        "inStock:desc",
+        "salesCount:desc",
+      ],
     });
     
     logger.info("Meilisearch index settings updated successfully.");

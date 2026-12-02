@@ -7,6 +7,7 @@ import { errorHandler } from "@/core/middlewares/errorHandler";
 import { connectToDatabase } from "@/core/database/connection";
 import { logger } from "@/core/utils/logger";
 import { checkGeneralApiRateLimit } from "@/core/middlewares/rateLimiter";
+import { ADMIN_ACCESS_COOKIE, extractAuthContext } from "@/core/middlewares/auth";
 import { ApiResponse } from "@/core/response/ApiResponse";
 import { BlockedIpService } from "@/modules/blocked-ip/blocked-ip.service";
 import { AuditLogService } from "@/modules/audit-log/audit-log.service";
@@ -46,11 +47,25 @@ const handleRequest = async (
     logger.info(`[${req.method}] ${req.nextUrl.pathname}`);
 
     // Global Baseline Rate Limiter (Protects ALL endpoints from DDoS / scraping)
-    // Only internal build/SSG on localhost bypasses; all external internet IPs are strictly rate limited
+    // Authenticated users/staff are keyed by verified userId so multiple team members on one office Wi-Fi
+    // never exhaust a shared IP bucket; unauthenticated traffic is strictly keyed by IP.
     const ip = getClientIp(req);
     const isInternalLocal = ip === "127.0.0.1" || ip === "::1" || ip === "localhost";
     if (!isInternalLocal || !routePath.includes('products')) {
-      await checkGeneralApiRateLimit(ip);
+      let rateLimitKey = ip;
+      try {
+        const hasAdminCookie = Boolean(req.cookies.get(ADMIN_ACCESS_COOKIE)?.value);
+        const authCtx = extractAuthContext(
+          req,
+          hasAdminCookie ? { requiredScope: "admin" } : undefined
+        );
+        if (authCtx?.userId) {
+          rateLimitKey = `user:${authCtx.userId}`;
+        }
+      } catch {
+        // Unauthenticated or invalid JWT -> strictly rate-limit by IP
+      }
+      await checkGeneralApiRateLimit(rateLimitKey);
     }
 
     // Fast cached IP blocklist check (skips health checks and gateway webhooks)

@@ -182,4 +182,41 @@ describe('ProductValidator', () => {
     expect(nanResult.page).toBe(1);
     expect(nanResult.limit).toBe(12);
   });
+
+  it('should progressively relax multi-word search queries on zero results (e.g. "axor module hel" -> "axor hel")', async () => {
+    const { ProductService } = await import('../product.service');
+    const { ProductRepository } = await import('../product.repository');
+
+    const mockHelmet = {
+      _id: '507f1f77bcf86cd799439055',
+      name: 'Axor Apex Helmet',
+      slug: 'axor-apex-helmet',
+      brand: 'Axor',
+      basePrice: 4999,
+      stockStatus: 1,
+    } as any;
+
+    let callCount = 0;
+    const findAllSpy = vi.spyOn(ProductRepository, 'findAll').mockImplementation(async () => {
+      callCount++;
+      return callCount === 1 ? [] : [mockHelmet];
+    });
+    const countSpy = vi.spyOn(ProductRepository, 'count').mockImplementation(async () => {
+      return callCount === 1 ? 0 : 1;
+    });
+    vi.spyOn(ProductService as any, 'applyBestSellerFlags').mockImplementation(async (items: any) => items);
+
+    const req = createMockReq('http://localhost/api/products?search=axor%20module%20hel');
+    const { filters, page, limit, sort, search } = ProductValidator.validateListQuery(req);
+
+    const result = await ProductService.getProducts(filters, page, limit, sort, {
+      searchQuery: search,
+      buildSearchFilters: (relaxed) => ProductValidator.validateListQuery(req, relaxed).filters,
+    });
+
+    expect(result.totalCount).toBe(1);
+    expect(result.items[0].name).toBe('Axor Apex Helmet');
+    expect(findAllSpy).toHaveBeenCalledTimes(2);
+    expect(countSpy).toHaveBeenCalledTimes(2);
+  });
 });

@@ -1,4 +1,4 @@
-import { meiliClient } from "../../core/search/meilisearch";
+import { isProductInStock, meiliClient } from "../../core/search/meilisearch";
 import { CategoryRepository } from "../category/category.repository";
 import {
   resolveFuzzySearchTerms,
@@ -6,6 +6,7 @@ import {
   buildSearchAccessoryExclusionConditions,
   buildSearchTermConditions,
   buildSearchTermRegex,
+  registerDynamicSearchVocabulary,
 } from "../../core/utils/fuzzySearch";
 import { resolveSearchTermCategorySlugs } from "../product/product.category-constants";
 import { SearchRepository } from "./search.repository";
@@ -17,6 +18,19 @@ import { logger } from "../../core/utils/logger";
 const TRENDING_SEARCH_CACHE_KEY = "search_trending_v1";
 const TRENDING_SEARCH_TTL = 900; // 15 minutes
 const SUGGEST_CACHE_TTL = 120; // 2 minutes
+const VOCAB_CACHE_KEY = "catalog_search_vocab_v1";
+const VOCAB_CACHE_TTL = 3600; // 1 hour
+let lastVocabWarmAt = 0;
+const PRODUCT_SUGGEST_SELECT =
+  "name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory";
+
+function sanitizeSearchQuery(rawQuery: string): string {
+  return (rawQuery || "")
+    .replace(/[\0\$\{\}\[\]\<\>\\]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+}
 
 const STOREFRONT_CANONICAL_CATEGORIES = [
   { name: "Motorcycle Helmets", slug: "motorcycle-helmets", url: "/motorcycle-helmets", keywords: ["helmet", "helmets", "headgear", "motorcycle helmet"] },
@@ -51,9 +65,164 @@ const STOREFRONT_CANONICAL_CATEGORIES = [
   { name: "Gadgets", slug: "gadgets", url: "/gadgets", keywords: ["gadget", "gadgets", "phone holder", "mobile mount"] },
 ];
 
+const DEDICATED_REDIRECT_PREFIXES = [
+  "/brands",
+  "/search",
+  "/products",
+  "/guides",
+  "/blog",
+  "/sale",
+  "/cart",
+  "/checkout",
+  "/contact",
+  "/about-us",
+  "/terms",
+  "/privacy",
+  "/shipping",
+  "/returns",
+];
+
 export class SearchService {
+  /**
+   * Validates that a SearchRedirect rule's target URL actually resolves to a live
+   * storefront route, category, product, or active URL redirect — preventing dead
+   * legacy Magento `.html` search redirects from sending shoppers to a 404 page.
+   */
+  private static async resolveValidatedRedirect(cleanQuery: string): Promise<ISearchRedirect | null> {
+    const match = await SearchRepository.findMatchingRedirect(cleanQuery);
+    if (!match || !match.redirectUrl) return null;
+
+    const rawUrl = match.redirectUrl.trim();
+    if (/^https?:\/\//i.test(rawUrl)) return match;
+
+    const normalizedPath = `/${rawUrl.replace(/^\/+/, "")}`.split("?")[0].split("#")[0];
+    const lowerPath = normalizedPath.toLowerCase();
+
+    if (
+      lowerPath === "/" ||
+      DEDICATED_REDIRECT_PREFIXES.some(
+        (prefix) => lowerPath === prefix || lowerPath.startsWith(`${prefix}/`)
+      )
+    ) {
+      return match;
+    }
+
+    const cleanSlugPath = lowerPath.replace(/\.html$/i, "").replace(/\/+$/, "");
+    const segments = cleanSlugPath.split("/").filter(Boolean);
+    const targetSlug = segments[segments.length - 1];
+    if (!targetSlug) return null;
+
+    try {
+      const mongoose = (await import("mongoose")).default;
+      // Skip live DB target validation when running without an active MongoDB connection (e.g. mocked unit/E2E suites)
+      if (mongoose.connection.readyState !== 1) {
+        return match;
+      }
+
+      const [{ ProductModel }, { UrlRedirectService }, category] = await Promise.all([
+        import("../product/product.model"),
+        import("../url-redirect/url-redirect.service"),
+        CategoryRepository.findBySlug(targetSlug).catch(() => null),
+      ]);
+
+      if (category && !(category as any).isDeleted) {
+        return match;
+      }
+
+      const [productExists, urlRedirect] = await Promise.all([
+        ProductModel.exists({
+          slug: targetSlug,
+          status: { $nin: ["draft", "archived"] },
+          visibility: { $nin: ["1", "Not Visible Individually"] },
+        }).catch(() => null),
+        UrlRedirectService.resolvePath(normalizedPath).catch(() => ({ matched: false as const })),
+      ]);
+
+      if (productExists) {
+        return match;
+      }
+      if (urlRedirect.matched && urlRedirect.toPath) {
+        return { ...match, redirectUrl: urlRedirect.toPath };
+      }
+
+      logger.warn("Skipping dead search redirect target", {
+        query: cleanQuery,
+        redirectUrl: match.redirectUrl,
+      });
+      return null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * Loads distinct brands, category names, and product title words into fuzzySearch once per hour
+   * so MongoDB fallback typo tolerance works automatically for the entire live catalog.
+   */
+  static async ensureCatalogVocabularyWarm(): Promise<void> {
+    if (process.env.VITEST) return;
+    const now = Date.now();
+    if (now - lastVocabWarmAt < VOCAB_CACHE_TTL * 1000) return;
+    lastVocabWarmAt = now;
+
+    try {
+      const cachedWords = await getCache(VOCAB_CACHE_KEY);
+      if (Array.isArray(cachedWords) && cachedWords.length > 0) {
+        registerDynamicSearchVocabulary(cachedWords);
+        return;
+      }
+
+      const [{ ProductModel }, categories] = await Promise.all([
+        import("../product/product.model"),
+        CategoryRepository.findAll().catch(() => []),
+      ]);
+
+      const products = await ProductModel.find({
+        status: { $nin: ["draft", "archived"] },
+        visibility: { $nin: ["1", "Not Visible Individually"] },
+      })
+        .select("name brand")
+        .lean()
+        .exec();
+
+      const words = new Set<string>();
+      const addTokens = (text?: string) => {
+        if (!text) return;
+        for (const token of text.toLowerCase().split(/[^a-z0-9]+/)) {
+          if (token.length >= 4) words.add(token);
+        }
+      };
+
+      for (const p of products as any[]) {
+        addTokens(p.name);
+        addTokens(p.brand);
+      }
+      for (const c of categories as any[]) {
+        addTokens(c.name);
+      }
+
+      const wordList = Array.from(words);
+      if (wordList.length > 0) {
+        registerDynamicSearchVocabulary(wordList);
+        setCache(VOCAB_CACHE_KEY, wordList, VOCAB_CACHE_TTL).catch(() => {});
+      }
+    } catch {
+      // Non-blocking warm-up
+    }
+  }
+
   static async suggest(query: string) {
-    const cleanQuery = (query || "").replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim().slice(0, 100);
+    await SearchService.ensureCatalogVocabularyWarm();
+    const cleanQuery = sanitizeSearchQuery(query);
+    if (!cleanQuery) {
+      return {
+        products: [],
+        categories: [],
+        brands: [],
+        scopedSuggestions: [],
+        redirect: null,
+        isCorrected: false,
+      };
+    }
     const cacheKey = `search_suggest_v2_${cleanQuery.toLowerCase()}`;
     if (!process.env.VITEST && cleanQuery.length >= 2) {
       try {
@@ -70,10 +239,10 @@ export class SearchService {
     const exclusionRegex = getGearAccessoryExclusion(effectiveTerms);
     const exclusionConditions = buildSearchAccessoryExclusionConditions(effectiveTerms);
 
-    // 0. Check for Search Term Redirect (Magento-style)
+    // 0. Check for Search Term Redirect (Magento-style, validated against live routes)
     let redirectMatch: { url: string; title: string; type: string } | null = null;
     try {
-      const redirect = await SearchRepository.findMatchingRedirect(cleanQuery);
+      const redirect = await SearchService.resolveValidatedRedirect(cleanQuery);
       if (redirect) {
         redirectMatch = {
           url: redirect.redirectUrl,
@@ -118,11 +287,7 @@ export class SearchService {
         }
       }
 
-      const hasStock = Boolean(
-        p.allowBackorders === true ||
-        (Array.isArray(p.variants) && p.variants.some((v: any) => Number(v.stock) > 0)) ||
-        (!p.variants?.length && p.stockStatus !== 0 && (p.qty === undefined || Number(p.qty) > 0))
-      );
+      const hasStock = isProductInStock(p);
 
       return {
         id: (p._id || p.id).toString(),
@@ -241,11 +406,7 @@ export class SearchService {
       }
 
       // 5. Prioritize in-stock items
-      const hasStock = Boolean(
-        p.allowBackorders === true ||
-        (Array.isArray(p.variants) && p.variants.some((v: any) => Number(v.stock) > 0)) ||
-        (!p.variants?.length && p.stockStatus !== 0 && (p.qty === undefined || Number(p.qty) > 0))
-      );
+      const hasStock = isProductInStock(p);
       if (hasStock) {
         score += 30;
       }
@@ -263,6 +424,14 @@ export class SearchService {
       return score;
     };
 
+    const rankAndMapProducts = (docs: any[], existingIds?: Set<string>) =>
+      docs
+        .filter((p: any) => !existingIds || !existingIds.has(p._id?.toString()))
+        .map((p: any) => ({ product: p, score: scoreProduct(p) }))
+        .sort((a, b) => b.score - a.score)
+        .map((item) => mapProductHit(item.product))
+        .filter((p) => p.inStock);
+
     const termConditions = terms.length > 0
       ? buildSearchTermConditions(terms, correctedTerms, {
           exactShortWords: false,
@@ -273,20 +442,23 @@ export class SearchService {
     // 1. Try Meilisearch first if available
     if (meiliClient) {
       try {
-        const searchQuery = isCorrected ? `${query} ${correctedQuery}` : query;
+        const searchQuery = isCorrected ? `${cleanQuery} ${correctedQuery}` : cleanQuery;
+        const meiliLimit = terms.length > 0 ? 60 : 25;
         let rawHits: Array<Record<string, unknown>> = [];
         try {
           const productSearch = await meiliClient.index("products").search(searchQuery, {
-            limit: terms.length > 0 ? 60 : 25,
+            limit: meiliLimit,
             filter: "inStock = true",
             sort: ["salesCount:desc"],
+            matchingStrategy: "last",
             attributesToRetrieve: ["id", "name", "slug", "brand", "thumbnail", "basePrice", "specialPrice"],
           });
           rawHits = productSearch.hits || [];
         } catch {
           // Graceful fallback when live Meilisearch index has not been re-synced with inStock/salesCount yet
           const productSearch = await meiliClient.index("products").search(searchQuery, {
-            limit: terms.length > 0 ? 60 : 25,
+            limit: meiliLimit,
+            matchingStrategy: "last",
             attributesToRetrieve: ["id", "name", "slug", "brand", "thumbnail", "basePrice", "specialPrice"],
           });
           rawHits = productSearch.hits || [];
@@ -302,25 +474,18 @@ export class SearchService {
             status: { $nin: ["draft", "archived"] },
             ...inStockCondition,
           };
-          const meiliAnd = [...termConditions, ...exclusionConditions];
-          if (meiliAnd.length > 0) {
-            // Require term match outside raw description/metaKeywords so Meilisearch text noise cannot leak unrelated items
-            meiliHydrationFilter.$and = meiliAnd;
+          if (exclusionConditions.length > 0) {
+            // Apply anti-accessory exclusions while preserving Meilisearch's built-in typo tolerance
+            meiliHydrationFilter.$and = exclusionConditions;
           }
 
           const dbProducts = await ProductModel.find(meiliHydrationFilter)
-            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory")
+            .select(PRODUCT_SUGGEST_SELECT)
             .lean()
             .exec();
 
           if (dbProducts.length > 0) {
-            const scoredHits = dbProducts
-              .map((p) => ({ product: p, score: scoreProduct(p) }))
-              .sort((a, b) => b.score - a.score)
-              .map((item) => mapProductHit(item.product))
-              .filter((p) => p.inStock);
-
-            productHits = scoredHits.slice(0, 6);
+            productHits = rankAndMapProducts(dbProducts).slice(0, 8);
           }
         }
       } catch (error) {
@@ -345,30 +510,82 @@ export class SearchService {
               { status: { $nin: ["draft", "archived"] } },
             ],
           })
-            .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory")
+            .select(PRODUCT_SUGGEST_SELECT)
             .sort({ inStock: -1, salesCount: -1, isFeatured: -1, createdAt: -1 })
             .limit(50)
             .lean()
             .exec();
 
-          const scoredMongo = mongoProducts
-            .filter((p: any) => !existingIds.has(p._id?.toString()))
-            .map((p: any) => ({ product: p, score: scoreProduct(p) }))
-            .sort((a, b) => b.score - a.score)
-            .map((item) => mapProductHit(item.product))
-            .filter((p) => p.inStock);
+          const scoredMongo = rankAndMapProducts(mongoProducts, existingIds);
 
-          productHits = [...productHits, ...scoredMongo].filter((p) => p.inStock).slice(0, 6);
+          productHits = [...productHits, ...scoredMongo].slice(0, 8);
         }
       } catch (err) {
-        console.error("MongoDB suggest error:", err);
+        logger.error("MongoDB suggest error", { error: (err as Error)?.message });
+      }
+    }
+
+    // 2.5 Redirect Target Product Hydration: if query matched a SearchRedirect (e.g. "dada" -> "/spares/exhausts")
+    // but no product title matched the literal keyword, surface top in-stock products from that redirect target.
+    if (productHits.length === 0 && redirectMatch?.url) {
+      try {
+        const cleanRedirectPath = redirectMatch.url
+          .split("?")[0]
+          .split("#")[0]
+          .replace(/\.html$/i, "")
+          .replace(/\/+$/, "");
+        const segments = cleanRedirectPath.split("/").filter(Boolean);
+        const targetSlug = segments[segments.length - 1]?.toLowerCase();
+
+        if (targetSlug) {
+          const { ProductModel } = await import("../product/product.model");
+          const isBrandRedirect =
+            redirectMatch.type === "brand" || cleanRedirectPath.toLowerCase().startsWith("/brands/");
+
+          let targetFilter: Record<string, unknown>;
+          if (isBrandRedirect) {
+            const escapedBrand = targetSlug.replace(/-/g, "[\\s-]+");
+            targetFilter = { brand: { $regex: new RegExp(`^${escapedBrand}$`, "i") } };
+          } else {
+            const { buildSearchSlugs } = await import("../product/product.category-constants");
+            const candidateSlugs = Array.from(
+              new Set([targetSlug, ...buildSearchSlugs(targetSlug), ...resolveSearchTermCategorySlugs(targetSlug)])
+            );
+            targetFilter = {
+              $or: [
+                { slug: targetSlug },
+                { categorySlugs: { $in: candidateSlugs } },
+                { categoryId: { $in: candidateSlugs } },
+                { "categoryHierarchy.slug": { $in: candidateSlugs } },
+              ],
+            };
+          }
+
+          const redirectProducts = await ProductModel.find({
+            ...targetFilter,
+            ...inStockCondition,
+            visibility: { $nin: ["1", "Not Visible Individually"] },
+            status: { $nin: ["draft", "archived"] },
+          })
+            .select(PRODUCT_SUGGEST_SELECT)
+            .sort({ salesCount: -1, isFeatured: -1, createdAt: -1 })
+            .limit(8)
+            .lean()
+            .exec();
+
+          if (redirectProducts.length > 0) {
+            productHits = rankAndMapProducts(redirectProducts).slice(0, 8);
+          }
+        }
+      } catch (err) {
+        logger.error("Redirect target product hydration error", { error: (err as Error)?.message });
       }
     }
 
     // 3. Match Storefront Canonical Categories (Ensures 100% accurate category URLs)
     let matchedCategories: Array<{ id: string; name: string; slug: string; url: string }> = [];
     try {
-      const lowerQuery = query.toLowerCase().trim();
+      const lowerQuery = cleanQuery.toLowerCase();
       const lowerCorrected = correctedQuery.toLowerCase().trim();
 
       matchedCategories = STOREFRONT_CANONICAL_CATEGORIES.filter((cat) => {
@@ -410,7 +627,7 @@ export class SearchService {
     let matchedBrands: string[] = [];
     try {
       const { ProductModel } = await import("../product/product.model");
-      const escapedOriginal = query.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+      const escapedOriginal = cleanQuery.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
       const escapedCorrected = correctedQuery.trim().replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
 
       const brandRegexes = [new RegExp(`^${escapedOriginal}`, "i")];
@@ -446,16 +663,28 @@ export class SearchService {
         distinctBrands = await ProductModel.distinct("brand", { $and: gearBrandConditions });
       }
 
-      // Prioritize brands present in the top-scored product hits
+      // Prioritize brands present in the top-scored product hits and deduplicate case variants (e.g. "LS2 Helmets" vs "Ls2 Helmets")
       const brandFrequency = new Map<string, number>();
       for (const hit of productHits) {
         if (hit.brand) {
-          brandFrequency.set(hit.brand, (brandFrequency.get(hit.brand) || 0) + 1);
+          const key = hit.brand.trim().toLowerCase();
+          brandFrequency.set(key, (brandFrequency.get(key) || 0) + 1);
         }
       }
-      matchedBrands = distinctBrands
-        .filter(Boolean)
-        .sort((a, b) => (brandFrequency.get(b) || 0) - (brandFrequency.get(a) || 0))
+      const countUpper = (s: string) => (s.match(/[A-Z]/g) || []).length;
+      const canonicalBrandMap = new Map<string, string>();
+      for (const rawBrand of distinctBrands) {
+        const trimmed = typeof rawBrand === "string" ? rawBrand.trim() : "";
+        if (!trimmed) continue;
+        const key = trimmed.toLowerCase();
+        const existing = canonicalBrandMap.get(key);
+        if (!existing || countUpper(trimmed) > countUpper(existing)) {
+          canonicalBrandMap.set(key, trimmed);
+        }
+      }
+      matchedBrands = Array.from(canonicalBrandMap.entries())
+        .sort((a, b) => (brandFrequency.get(b[0]) || 0) - (brandFrequency.get(a[0]) || 0))
+        .map(([, canonical]) => canonical)
         .slice(0, 4);
     } catch {
       // Ignore brand error
@@ -482,8 +711,13 @@ export class SearchService {
       });
     }
 
-    // Contextual brand intents (e.g. "helmet by Axor", "helmet by SMK")
+    // Contextual brand intents (e.g. "helmet by Axor", "helmet by SMK") — skip redundant "ls2 by LS2 Helmets"
+    const lowerCleanQuery = cleanQuery.toLowerCase();
     for (const b of matchedBrands.slice(0, 3)) {
+      const lowerBrand = b.toLowerCase();
+      if (lowerBrand.includes(lowerCleanQuery) || lowerCleanQuery.includes(lowerBrand)) {
+        continue;
+      }
       scopedSuggestions.push({
         type: "brand",
         label: `${cleanQuery} by ${b}`,
@@ -514,7 +748,11 @@ export class SearchService {
    * Increments redirect counter non-blockingly upon resolution.
    */
   static async resolveRedirect(query: string): Promise<ISearchRedirectCheckResult> {
-    const match = await SearchRepository.findMatchingRedirect(query);
+    const cleanQuery = sanitizeSearchQuery(query);
+    if (!cleanQuery) {
+      return { hasRedirect: false };
+    }
+    const match = await SearchService.resolveValidatedRedirect(cleanQuery);
     if (!match) {
       return { hasRedirect: false };
     }

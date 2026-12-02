@@ -139,8 +139,8 @@ export class OrderValidator {
     });
     
     return schema.parse({
-      page: searchParams.get("page"),
-      limit: searchParams.get("limit"),
+      page: searchParams.get("page") || undefined,
+      limit: searchParams.get("limit") || undefined,
       status: searchParams.get("status") || undefined,
       paymentMethod: searchParams.get("paymentMethod") || undefined,
       search: searchParams.get("search") || undefined,

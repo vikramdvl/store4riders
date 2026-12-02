@@ -34,7 +34,7 @@ export class ProductValidator {
    * @param {NextRequest} req - The incoming HTTP request.
    * @returns {{ filters: Record<string, unknown>, page: number, limit: number }}
    */
-  static validateListQuery(req: NextRequest) {
+  static validateListQuery(req: NextRequest, searchOverride?: string) {
     const searchParams = req.nextUrl.searchParams;
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
@@ -43,7 +43,7 @@ export class ProductValidator {
     const category = searchParams.get("category");
     const categoryId = searchParams.get("categoryId");
     const brand = searchParams.get("brand");
-    const rawSearch = searchParams.get("search") || searchParams.get("q");
+    const rawSearch = searchOverride !== undefined ? searchOverride : (searchParams.get("search") || searchParams.get("q"));
     const search = rawSearch && typeof rawSearch === "string"
       ? rawSearch.replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim().slice(0, 100)
       : undefined;
@@ -556,12 +556,11 @@ export class ProductValidator {
       const escapedFullSearch = ProductValidator.escapeRegExp(cleanSearch);
       const fullSearchRegex = new RegExp(escapedFullSearch, "i");
 
-      // Check if search query directly matches a parent SKU, variant SKU, or product title
+      // Check if search query directly matches a parent SKU or variant SKU
       const directSkuCondition = {
         $or: [
           { sku: fullSearchRegex },
           { "variants.sku": fullSearchRegex },
-          { name: fullSearchRegex },
         ]
       };
 
@@ -621,7 +620,7 @@ export class ProductValidator {
       sort = { isFeatured: -1, createdAt: -1, _id: -1 };
     }
 
-    return { filters, page, limit, sort, category };
+    return { filters, page, limit, sort, category, search };
   }
 
   /**

@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, Suspense } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
 import dynamic from "next/dynamic";
@@ -215,7 +216,9 @@ export const Navbar: React.FC<NavbarProps> = ({
 
             {/* Desktop Search Input (Shown on lg+ desktop/tablet-landscape) */}
             <div className="hidden lg:block shrink-0">
-              <SearchAutocomplete isLight={isLight} />
+              <Suspense fallback={<div className="w-28 sm:w-32 md:w-36 lg:w-32 xl:w-40 2xl:w-44 h-9" />}>
+                <SearchAutocomplete isLight={isLight} />
+              </Suspense>
             </div>
 
             {/* Mobile/Tablet-Portrait Search Toggle Icon */}
@@ -305,16 +308,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
           </div>
 
-          {/* Mobile Full-Screen Search Modal */}
-          {isMobileSearchOpen && (
-            <div className="fixed inset-0 z-[100] lg:hidden bg-white animate-in fade-in duration-200">
-              <SearchAutocomplete
-                isLight={true}
-                isMobileFull={true}
-                onClose={() => setIsMobileSearchOpen(false)}
-              />
-            </div>
-          )}
+          {/* Mobile Full-Screen Search Modal (portaled to body so header stacking context never traps z-index) */}
+          {mounted &&
+            isMobileSearchOpen &&
+            createPortal(
+              <div className="fixed inset-0 h-[100dvh] z-[9999] lg:hidden bg-white">
+                <Suspense fallback={null}>
+                  <SearchAutocomplete
+                    isLight={true}
+                    isMobileFull={true}
+                    onClose={() => setIsMobileSearchOpen(false)}
+                  />
+                </Suspense>
+              </div>,
+              document.body
+            )}
         </nav>
       </header>
 

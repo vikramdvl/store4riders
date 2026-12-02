@@ -166,8 +166,12 @@ export class ProductService {
     page: number, 
     limit: number,
     sort: Record<string, 1 | -1> = { createdAt: -1, _id: -1 },
-    options: { bypassCache?: boolean } = {}
-  ) {
+    options: {
+      bypassCache?: boolean;
+      searchQuery?: string;
+      buildSearchFilters?: (relaxedQuery: string) => Record<string, unknown>;
+    } = {}
+  ): Promise<{ items: IProduct[]; totalCount: number }> {
     // When user selects "Sort by: Bestselling", filter to only Bestsellers (manual + delivered auto-bestsellers)
     let effectiveFilters = filters;
     if (sort && sort.isBestSeller === -1) {
@@ -238,6 +242,36 @@ export class ProductService {
 
     const enrichedItems = await this.applyBestSellerFlags(items);
     const result = { items: enrichedItems, totalCount };
+
+    if (totalCount === 0 && options.searchQuery && options.buildSearchFilters) {
+      const words = options.searchQuery.trim().split(/\s+/).filter(Boolean);
+      if (words.length >= 2) {
+        const candidates = Array.from(
+          new Set(
+            [
+              words.length > 2 ? `${words[0]} ${words[words.length - 1]}` : "",
+              words.slice(0, -1).join(" "),
+              words[0],
+              words[words.length - 1],
+            ].filter((c) => c && c.toLowerCase() !== options.searchQuery!.trim().toLowerCase())
+          )
+        );
+
+        for (const candidate of candidates) {
+          const relaxedResult = await this.getProducts(
+            options.buildSearchFilters(candidate),
+            page,
+            limit,
+            sort,
+            { bypassCache: false }
+          );
+          if (relaxedResult.totalCount > 0) {
+            await setCache(cacheKey, relaxedResult, PRODUCT_LIST_TTL);
+            return relaxedResult;
+          }
+        }
+      }
+    }
 
     await setCache(cacheKey, result, PRODUCT_LIST_TTL);
     return result;

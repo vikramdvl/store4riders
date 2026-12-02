@@ -125,8 +125,22 @@ const CatalogContent: React.FC<{
     });
   }, [categoryNode]);
 
-  let pageTitle = searchQuery
-    ? `RESULTS FOR "${searchQuery.toUpperCase()}"`
+  const cleanBrandLabel = brandParam ? (categoryNode?.name || brandParam.replace(/-/g, " ")) : "";
+  const isQueryCoveredByBrand = Boolean(
+    searchQuery &&
+      cleanBrandLabel &&
+      cleanBrandLabel.toLowerCase().includes(searchQuery.toLowerCase().trim())
+  );
+  const searchDisplayLabel = searchQuery
+    ? cleanBrandLabel
+      ? isQueryCoveredByBrand
+        ? cleanBrandLabel
+        : `${searchQuery} by ${cleanBrandLabel}`
+      : searchQuery
+    : "";
+
+  let pageTitle = searchDisplayLabel
+    ? `RESULTS FOR "${searchDisplayLabel.toUpperCase()}"`
     : (categoryParam ? categoryParam.replace(/-/g, " ").toUpperCase() 
     
         : (brandParam ? (categoryNode?.name || brandParam.replace(/-/g, " ")).toUpperCase() : "ALL PRODUCTS")); 
@@ -137,9 +151,9 @@ const CatalogContent: React.FC<{
     { label: "HOME", href: "/" }
   ];
 
-  if (searchQuery) {
+  if (searchDisplayLabel) {
     breadcrumbItems.push({ label: "SEARCH" });
-    breadcrumbItems.push({ label: `"${searchQuery.toUpperCase()}"` });
+    breadcrumbItems.push({ label: `"${searchDisplayLabel.toUpperCase()}"` });
   } else if (params?.categorySlug && Array.isArray(params.categorySlug)) {
     const slugArr = params.categorySlug as string[];
     let currentPath = "";
@@ -203,9 +217,9 @@ const CatalogContent: React.FC<{
             <h1 className="font-sans text-base min-[375px]:text-lg sm:text-2xl md:text-3xl font-extrabold uppercase tracking-wide text-neutral-900 leading-tight">
               {pageTitle}
             </h1>
-            {searchQuery && (
+            {searchDisplayLabel && (
               <p className="text-xs sm:text-sm text-neutral-500 font-medium mt-1">
-                Found <strong className="text-neutral-900 font-bold">{totalCount || products.length}</strong> {totalCount === 1 ? "product" : "products"} for &ldquo;<span className="text-neutral-900 font-semibold">{searchQuery}</span>&rdquo;
+                Found <strong className="text-neutral-900 font-bold">{totalCount || products.length}</strong> {totalCount === 1 ? "product" : "products"} for &ldquo;<span className="text-neutral-900 font-semibold">{searchDisplayLabel}</span>&rdquo;
               </p>
             )}
           </div>

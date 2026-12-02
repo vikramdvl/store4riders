@@ -399,6 +399,24 @@ export function resolveSearchTermCategorySlugs(term: string): string[] {
     matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.EXHAUSTS);
   } else if (/^(cleaners?|lubricants?|lube)$/i.test(clean)) {
     matchedSlugs.push("helmet-cleaners", "chain-care", "motorcycle-care");
+  } else if (/^(modular|flip)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("modular-helmets"));
+  } else if (/^gauntlet$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("full-gauntlet-gloves"), ...buildSearchSlugs("semi-gauntlet-gloves"));
+  } else if (/^full$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("full-face-helmets"), ...buildSearchSlugs("full-gauntlet-gloves"));
+  } else if (/^face$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("full-face-helmets"), ...buildSearchSlugs("open-face-helmets"));
+  } else if (/^(open|half)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("open-face-helmets"));
+  } else if (/^(offroad|motocross)$/i.test(clean)) {
+    matchedSlugs.push(
+      ...buildSearchSlugs("off-road-helmets"),
+      ...buildSearchSlugs("off-road-riding-boots"),
+      ...buildSearchSlugs("off-road-motocross-riding-gear")
+    );
+  } else if (/^touring$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("touring-gear"), ...buildSearchSlugs("touring-pants"));
   } else if (CATEGORY_ALIAS_MAP[clean]) {
     matchedSlugs.push(...buildSearchSlugs(clean));
   }

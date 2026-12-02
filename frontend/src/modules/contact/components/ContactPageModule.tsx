@@ -108,6 +108,8 @@ export function ContactPageModule() {
     reset,
     watch,
     setValue,
+    getValues,
+    trigger,
     clearErrors,
     formState: { errors, isSubmitting },
   } = useForm<CreateContactIssueInput>({
@@ -126,11 +128,19 @@ export function ContactPageModule() {
     },
   });
 
+  const ticketCardRef = React.useRef<HTMLDivElement>(null);
+
   React.useEffect(() => {
     if (captchaData?.captchaToken) {
       setValue("captchaToken", captchaData.captchaToken, { shouldValidate: false });
     }
   }, [captchaData?.captchaToken, setValue]);
+
+  React.useEffect(() => {
+    if (submittedTicket && typeof ticketCardRef.current?.scrollIntoView === "function") {
+      ticketCardRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [submittedTicket]);
 
   const watchedCategory = watch("category") || "order_issue";
   const isOrderNumberRequired = (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(
@@ -334,7 +344,7 @@ export function ContactPageModule() {
           </div>
 
           {/* Right Column: Contact Form or Success Confirmation */}
-          <div className="lg:col-span-7">
+          <div ref={ticketCardRef} className="lg:col-span-7 scroll-mt-24">
             {submittedTicket ? (
               /* Success Confirmation Card */
               <div className="bg-white rounded-3xl p-8 sm:p-12 shadow-xs border border-slate-200/80 text-center space-y-6 animate-in fade-in zoom-in-95 duration-300">
@@ -407,7 +417,11 @@ export function ContactPageModule() {
                           shouldValidate: true,
                         });
                         if (!(ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(val)) {
-                          clearErrors("orderNumber");
+                          if (!getValues("orderNumber")?.trim()) {
+                            clearErrors("orderNumber");
+                          } else {
+                            trigger("orderNumber");
+                          }
                         }
                       }}
                       buttonClassName="!rounded-xl !px-4 !py-2.5 !bg-slate-50 focus:!bg-white !text-xs sm:!text-sm"
