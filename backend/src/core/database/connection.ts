@@ -19,7 +19,16 @@ try {
 let cached = (global as any).mongoose;
 
 if (!cached) {
-  cached = (global as any).mongoose = { conn: null, promise: null };
+  cached = (global as any).mongoose = { conn: null, promise: null, listenersBound: false };
+}
+
+/**
+ * Clears the cached Mongoose connection handle so the next `connectToDatabase()`
+ * establishes a fresh connection after a network/socket drop.
+ */
+export function resetDatabaseConnectionCache() {
+  cached.conn = null;
+  cached.promise = null;
 }
 
 /**
@@ -61,10 +70,21 @@ export async function connectToDatabase() {
       bufferCommands: false,
       maxPoolSize: 20,
       minPoolSize: 2,
-      maxIdleTimeMS: 30000,
+      maxIdleTimeMS: 120000,
+      heartbeatFrequencyMS: 10000,
       serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
     };
+
+    if (!cached.listenersBound) {
+      cached.listenersBound = true;
+      mongoose.connection.on("disconnected", () => {
+        resetDatabaseConnectionCache();
+      });
+      mongoose.connection.on("error", () => {
+        resetDatabaseConnectionCache();
+      });
+    }
 
     logger.info("Connecting to MongoDB...");
     cached.promise = mongoose.connect(uri, opts).then((mongooseInstance) => {

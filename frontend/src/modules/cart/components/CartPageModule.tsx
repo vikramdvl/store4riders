@@ -7,7 +7,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel, resolveCartItemUnitPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -39,14 +39,36 @@ export const CartPageModule = () => {
   }, [items]);
 
   const { data: crosssellProducts } = useProductsBySkus(crosssellSkus);
-  const { data: publicCoupons = [], isLoading: isCouponsLoading } = usePublicCoupons();
+  const { data: publicCoupons = [], isLoading: isCouponsLoading, refetch: refetchPublicCoupons } = usePublicCoupons();
   const validateCouponMutation = useValidateCoupon();
 
   const [mounted, setMounted] = useState(false);
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [isPromoModalOpen, setIsPromoModalOpen] = useState(false);
   const [manualCodeInput, setManualCodeInput] = useState("");
+  const [applyingCouponSource, setApplyingCouponSource] = useState<string | null>(null);
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponState | null>(null);
+
+  useEffect(() => {
+    if (isPromoModalOpen) {
+      refetchPublicCoupons();
+      document.body.style.overflow = "hidden";
+    } else {
+      document.body.style.overflow = "";
+    }
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [isPromoModalOpen, refetchPublicCoupons]);
+
+  useEffect(() => {
+    if (!isPromoModalOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsPromoModalOpen(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isPromoModalOpen]);
   const [orderNotes, setOrderNotes] = useState<Record<string, string>>({});
   const [expandedNotes, setExpandedNotes] = useState<Record<string, boolean>>({});
   const [isNavigating, setIsNavigating] = useState(false);
@@ -62,8 +84,7 @@ export const CartPageModule = () => {
 
   const subtotal = useMemo(() => {
     return items.reduce((total, item) => {
-      const itemPrice = item.price ?? item.product?.price ?? item.product?.specialPrice ?? item.product?.basePrice ?? 0;
-      return total + itemPrice * item.quantity;
+      return total + resolveCartItemUnitPrice(item) * item.quantity;
     }, 0);
   }, [items]);
 
@@ -146,7 +167,7 @@ export const CartPageModule = () => {
   const discount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const total = Math.max(0, subtotal - discount);
 
-  const handleApplyCouponCode = async (rawCode: string) => {
+  const handleApplyCouponCode = async (rawCode: string, source: "manual" | "list" = "list") => {
     if (!isAuthenticated) {
       toast.error("Please sign in or create an account to use promo coupons");
       router.push("/login?redirect=/cart");
@@ -157,11 +178,9 @@ export const CartPageModule = () => {
       toast.error("Please enter a valid coupon code");
       return;
     }
-    const itemsPayload = items.map((it) => ({
-      productId: it.productId,
-      variantId: it.variantId || null,
-      quantity: it.quantity,
-    }));
+    const itemsPayload = buildCouponItemsPayload(items);
+    const trackingKey = source === "manual" ? "__MANUAL__" : code;
+    setApplyingCouponSource(trackingKey);
     try {
       const res = await validateCouponMutation.mutateAsync({
         code,
@@ -177,7 +196,9 @@ export const CartPageModule = () => {
       setManualCodeInput("");
       toast.success(res.message || `Coupon "${res.code}" applied!`);
     } catch (err: any) {
-      toast.error(err.response?.data?.error || "Invalid or ineligible promo code for your cart items");
+      toast.error(err?.response?.data?.error || err?.response?.data?.message || "Invalid or ineligible promo code for your cart items");
+    } finally {
+      setApplyingCouponSource(null);
     }
   };
 
@@ -224,7 +245,7 @@ export const CartPageModule = () => {
               href="/products"
               className="bg-banner hover:bg-orange-600 text-white px-8 py-3.5 rounded-sm text-xs font-bold tracking-widest uppercase transition-all shadow-md"
             >
-              BROWSE CATALOG
+              CONTINUE SHOPPING
             </Link>
           </div>
         ) : (
@@ -235,7 +256,7 @@ export const CartPageModule = () => {
               {items.map((item, idx) => {
                 const product = item.product || {};
                 const name = product.name || "Riding Gear";
-                const price = item.price ?? product.specialPrice ?? (item as any).price ?? product.basePrice ?? 0;
+                const price = resolveCartItemUnitPrice(item);
                 const originalPrice =
                   product.specialPrice && product.basePrice > product.specialPrice
                     ? product.basePrice
@@ -503,14 +524,14 @@ export const CartPageModule = () => {
                 )}
 
                 {/* Fixed Bottom Bar on Mobile & Standard Sidebar on Desktop */}
-                <div className="fixed bottom-0 left-0 right-0 w-full bg-white p-4 pb-6 shadow-[0_-8px_16px_-6px_rgba(0,0,0,0.15)] z-[60] lg:relative lg:p-0 lg:pb-0 lg:shadow-none lg:z-auto lg:bg-transparent">
+                <div className="fixed bottom-0 left-0 right-0 w-full bg-white rounded-t-2xl border-t border-neutral-200/80 px-4 pt-3.5 pb-4 shadow-[0_-10px_25px_-5px_rgba(0,0,0,0.12)] z-[60] lg:relative lg:rounded-none lg:border-t-0 lg:p-0 lg:pb-0 lg:shadow-none lg:z-auto lg:bg-transparent">
                   {/* Cost Breakdown */}
-                  <div className="flex flex-col gap-3.5 pb-4 lg:py-4 border-b lg:border-t border-neutral-200">
+                  <div className="flex flex-col gap-2 lg:gap-3.5 pb-3 lg:py-4 border-b lg:border-t border-neutral-200">
                     {/* Item Total (Only show if promo is applied to avoid redundancy) */}
                     {appliedCoupon && (
-                      <div className="flex items-center justify-between text-sm md:text-base text-neutral-600">
+                      <div className="flex items-center justify-between text-xs sm:text-sm md:text-base text-neutral-500">
                         <span>Item Total</span>
-                        <span className="font-semibold text-neutral-900">{formatPrice(subtotal)}</span>
+                        <span className="font-semibold text-neutral-800">{formatPrice(subtotal)}</span>
                       </div>
                     )}
 
@@ -547,22 +568,28 @@ export const CartPageModule = () => {
                         </button>
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between text-sm md:text-base font-semibold">
-                        <div className="flex items-center gap-2">
-                          <span className="text-neutral-600">Voucher ({appliedCoupon.code})</span>
+                      <div className="flex items-center justify-between text-xs sm:text-sm md:text-base font-semibold gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-[11px] sm:text-xs truncate">
+                            <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                            <span>{appliedCoupon.code}</span>
+                          </span>
                           <button
+                            type="button"
                             onClick={() => setIsPromoModalOpen(true)}
-                            className="text-neutral-400 hover:text-neutral-600 underline text-xs cursor-pointer"
+                            className="text-neutral-500 hover:text-neutral-800 underline text-[11px] font-semibold cursor-pointer shrink-0"
                           >
                             Change
                           </button>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <span className="text-[#DC2626] font-bold">-{formatPrice(discount)}</span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[#DC2626] font-extrabold">-{formatPrice(discount)}</span>
                           <button
+                            type="button"
                             onClick={handleRemoveCoupon}
-                            className="text-neutral-400 hover:text-red-500 text-xs p-0.5"
+                            className="text-neutral-400 hover:text-red-500 p-0.5 rounded transition-colors cursor-pointer"
                             title="Remove coupon"
+                            aria-label="Remove coupon"
                           >
                             <XMarkIcon className="w-4 h-4" />
                           </button>
@@ -570,20 +597,20 @@ export const CartPageModule = () => {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between text-base md:text-lg text-neutral-900 font-bold pt-1">
+                    <div className="flex items-center justify-between text-sm sm:text-base md:text-lg text-neutral-900 font-bold pt-1">
                       <span>Total</span>
-                      <span className="text-xl md:text-2xl font-extrabold text-neutral-900">
+                      <span className="text-lg sm:text-xl md:text-2xl font-extrabold text-neutral-900">
                         {formatPrice(total)}
                       </span>
                     </div>
                   </div>
 
                   {/* Action Buttons: PROCEED TO CHECKOUT */}
-                  <div className="flex flex-col gap-3 mt-4 lg:mt-6">
+                  <div className="flex flex-col gap-3 mt-3 lg:mt-6">
                     <button
                       onClick={handleProceedToCheckout}
                       disabled={isNavigating}
-                      className="flex items-center justify-center gap-2 w-full bg-banner hover:bg-orange-600 disabled:bg-neutral-400 text-white text-center py-4 rounded-sm font-bold tracking-widest text-xs md:text-sm uppercase shadow-md transition-all active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
+                      className="flex items-center justify-center gap-2 w-full bg-banner hover:bg-orange-600 disabled:bg-neutral-400 text-white text-center py-3.5 lg:py-4 rounded-lg lg:rounded-sm font-bold tracking-widest text-xs md:text-sm uppercase shadow-md transition-all active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
                     >
                       {isNavigating ? (
                         <>
@@ -611,181 +638,239 @@ export const CartPageModule = () => {
 
       {/* 3. Real Promo Code Modal connected to MongoDB Coupons */}
       {isPromoModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white max-w-lg w-full rounded-sm shadow-2xl p-6 sm:p-8 flex flex-col gap-6 relative animate-in zoom-in-95 duration-200">
+        <div
+          onClick={() => setIsPromoModalOpen(false)}
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Select or enter promo code"
+            className="bg-white max-w-lg w-full rounded-t-2xl sm:rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] relative animate-in zoom-in-95 duration-200"
+          >
             {/* Modal Header */}
-            <div className="flex items-center justify-between border-b border-neutral-100 pb-4">
-              <h3 className="font-sans font-bold text-lg sm:text-xl text-neutral-900 uppercase tracking-tight flex items-center gap-2">
-                <Tag className="w-5 h-5 text-banner" />
-                <span>SELECT OR ENTER PROMO CODE</span>
-              </h3>
+            <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-100 bg-white shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-orange-50 border border-orange-100 flex items-center justify-center text-banner shrink-0">
+                  <Tag className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-sans font-extrabold text-sm sm:text-base text-neutral-900 uppercase tracking-tight leading-tight">
+                    Apply Promo Code
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 font-medium">
+                    1 promo code allowed per order
+                  </p>
+                </div>
+              </div>
               <button
+                type="button"
                 onClick={() => setIsPromoModalOpen(false)}
                 aria-label="Close modal"
-                className="text-neutral-400 hover:text-neutral-800 transition-colors p-1"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-400 hover:text-neutral-900 hover:bg-neutral-100 transition-colors cursor-pointer"
               >
                 <XMarkIcon className="w-5 h-5 stroke-[2]" />
               </button>
             </div>
 
-            {/* Manual Code Input Bar */}
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Enter coupon code"
-                value={manualCodeInput}
-                onChange={(e) => setManualCodeInput(e.target.value.toUpperCase())}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    handleApplyCouponCode(manualCodeInput);
-                  }
-                }}
-                className="flex-1 px-3 py-2.5 text-xs sm:text-sm border border-neutral-300 rounded-sm font-mono uppercase focus:outline-none focus:ring-1 focus:ring-banner focus:border-banner"
-              />
-              <button
-                type="button"
-                onClick={() => handleApplyCouponCode(manualCodeInput)}
-                disabled={validateCouponMutation.isPending || !manualCodeInput.trim()}
-                className="px-4 py-2.5 bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-white text-xs font-bold uppercase rounded-sm transition-colors cursor-pointer shrink-0"
-              >
-                {validateCouponMutation.isPending ? "Validating..." : "Apply"}
-              </button>
-            </div>
-
-            {/* Available Store Offers List */}
-            <div className="flex flex-col gap-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-neutral-500">
-                Available Offers ({publicCoupons.length})
+            {/* Body */}
+            <div className="p-3.5 sm:p-5 flex flex-col gap-3.5 overflow-y-auto overflow-x-hidden flex-1 bg-neutral-50/50 min-w-0">
+              {/* Manual Code Input Bar */}
+              <div className="bg-white p-2 rounded-xl border border-neutral-200 shadow-2xs flex items-center gap-2 focus-within:border-banner focus-within:ring-2 focus-within:ring-banner/10 transition-all">
+                <input
+                  type="text"
+                  placeholder="Enter coupon code"
+                  value={manualCodeInput}
+                  onChange={(e) => setManualCodeInput(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleApplyCouponCode(manualCodeInput, "manual");
+                    }
+                  }}
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs sm:text-sm font-mono font-bold uppercase text-neutral-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-neutral-400 focus:outline-none bg-transparent"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleApplyCouponCode(manualCodeInput, "manual")}
+                  disabled={validateCouponMutation.isPending || !manualCodeInput.trim()}
+                  className="px-4 py-2 bg-neutral-900 hover:bg-black disabled:opacity-40 text-white text-xs font-extrabold uppercase tracking-wider rounded-lg transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
+                >
+                  {applyingCouponSource === "__MANUAL__" ? "Applying..." : "Apply"}
+                </button>
               </div>
 
-              <div className="flex flex-col gap-3 max-h-[50vh] overflow-y-auto pr-1">
+              {/* Available Store Offers List */}
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between px-0.5">
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                    Available Coupons ({publicCoupons.length})
+                  </span>
+                </div>
+
                 {isCouponsLoading ? (
-                  <div className="py-8 flex flex-col items-center justify-center text-xs text-neutral-400 gap-2">
+                  <div className="py-10 flex flex-col items-center justify-center text-xs text-neutral-400 gap-2 bg-white rounded-xl border border-neutral-200">
                     <div className="w-5 h-5 border-2 border-banner border-t-transparent rounded-full animate-spin" />
                     <span>Loading active offers...</span>
                   </div>
                 ) : publicCoupons.length === 0 ? (
-                  <div className="py-6 text-center text-xs text-neutral-500 bg-neutral-50 rounded-sm p-4 border border-dashed border-neutral-200">
-                    No store-wide promo vouchers active right now. If you received an exclusive promotional code, please type it above.
+                  <div className="py-8 text-center text-xs text-neutral-500 bg-white rounded-xl p-5 border border-dashed border-neutral-200">
+                    No public coupons active right now. Enter an exclusive code above if you have one.
                   </div>
                 ) : (
-                  publicCoupons.map((coupon: Partial<ICoupon>) => {
-                    const isSelected = appliedCoupon?.code === coupon.code;
-                    const minSpend = coupon.minPurchase || 0;
-                    const isMinSpendMet = minSpend === 0 || subtotal >= minSpend;
-                    const expiryStr = coupon.expiryDate
-                      ? new Date(coupon.expiryDate).toLocaleDateString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })
-                      : "";
+                  <div className="flex flex-col gap-2.5">
+                    {publicCoupons.map((coupon: Partial<ICoupon>) => {
+                      const isSelected = appliedCoupon?.code === coupon.code;
+                      const minSpend = coupon.minPurchase || 0;
+                      const isMinSpendMet = minSpend === 0 || subtotal >= minSpend;
+                      const scopeEligibility = checkCouponCartScopeEligibility(coupon, items);
+                      const isCouponEligible = isMinSpendMet && scopeEligibility.eligible;
+                      const expiryStr = coupon.expiryDate
+                        ? new Date(coupon.expiryDate).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : "";
 
-                    return (
-                      <div
-                        key={coupon._id || coupon.code}
-                        className={`border p-4 rounded-sm transition-all flex flex-col gap-2 relative ${
-                          isSelected
-                            ? "border-banner bg-orange-50/30 ring-1 ring-banner"
-                            : isMinSpendMet
-                            ? "border-neutral-200 hover:border-neutral-400 hover:bg-neutral-50/50"
-                            : "border-neutral-200 opacity-60 bg-neutral-50/70"
-                        }`}
-                      >
-                        {/* Top Row: Code & Validity */}
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-extrabold text-sm sm:text-base text-neutral-900 tracking-wider">
-                              {coupon.code}
-                            </span>
-                            <span className="bg-banner/10 text-banner border border-banner/20 text-[10px] font-bold px-1.5 py-0.5 rounded-xs">
-                              {coupon.discountType === "percent"
-                                ? `${coupon.discountValue}% OFF`
-                                : `₹${coupon.discountValue} OFF`}
-                            </span>
-                            {isSelected && (
-                              <span className="bg-emerald-600 text-white text-[9px] font-bold px-1.5 py-0.5 rounded-xs flex items-center gap-0.5">
-                                <CheckCircleIcon className="w-3 h-3 stroke-[2.5]" />
-                                APPLIED
+                      return (
+                        <div
+                          key={coupon._id || coupon.code}
+                          className={`bg-white rounded-xl border p-3 sm:p-4 transition-all flex flex-col gap-2.5 relative min-w-0 ${
+                            isSelected
+                              ? "border-banner bg-orange-50/25 ring-1 ring-banner/80 shadow-xs"
+                              : isCouponEligible
+                              ? "border-neutral-200 hover:border-neutral-300 shadow-2xs"
+                              : "border-neutral-200/80 bg-neutral-50/60 opacity-75"
+                          }`}
+                        >
+                          {/* Top Row: Ticket Code + Discount Pill + Action CTA */}
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
+                              <span className="inline-flex items-center px-2 sm:px-2.5 py-1 rounded-md border border-dashed border-banner/60 bg-orange-50/70 font-mono font-extrabold text-xs sm:text-sm text-neutral-900 tracking-wider max-w-full break-all">
+                                {coupon.code}
+                              </span>
+                              <span className="bg-banner/10 text-banner border border-banner/20 text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase whitespace-nowrap">
+                                {coupon.discountType === "percent"
+                                  ? `${coupon.discountValue}% OFF`
+                                  : `₹${coupon.discountValue} OFF`}
+                              </span>
+                              {isSelected && (
+                                <span className="bg-emerald-600 text-white text-[9.5px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 whitespace-nowrap">
+                                  <CheckCircleIcon className="w-3 h-3 stroke-[2.5]" />
+                                  APPLIED
+                                </span>
+                              )}
+                            </div>
+
+                            {isSelected ? (
+                              <button
+                                type="button"
+                                onClick={handleRemoveCoupon}
+                                className="px-2.5 sm:px-3 py-1.5 text-[11px] font-extrabold text-red-600 hover:bg-red-50 border border-red-200 rounded-lg uppercase tracking-wide transition-colors cursor-pointer shrink-0"
+                              >
+                                Remove
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => coupon.code && handleApplyCouponCode(coupon.code, "list")}
+                                disabled={validateCouponMutation.isPending || !isCouponEligible}
+                                className="px-3 sm:px-3.5 py-1.5 bg-banner hover:bg-orange-600 disabled:bg-neutral-200 disabled:text-neutral-500 text-white text-[11px] font-extrabold uppercase tracking-wider rounded-lg transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0 shadow-2xs"
+                              >
+                                {applyingCouponSource === coupon.code ? "Applying..." : "Apply"}
+                              </button>
+                            )}
+                          </div>
+
+                          {/* Description & Scope */}
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <p className="text-xs text-neutral-700 leading-relaxed font-medium break-words">
+                              {coupon.description ||
+                                (coupon.discountType === "percent"
+                                  ? `Get ${coupon.discountValue}% discount on eligible riding gear.`
+                                  : `Get flat ₹${coupon.discountValue} instant discount.`)}
+                            </p>
+                            {(() => {
+                              const scopeLabel = formatCouponScopeLabel(coupon);
+                              if (!scopeLabel && !coupon.firstOrderOnly && !coupon.excludeSaleItems) return null;
+                              return (
+                                <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                                  {scopeLabel && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold">
+                                      {scopeLabel}
+                                    </span>
+                                  )}
+                                  {coupon.firstOrderOnly && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold">
+                                      First order only
+                                    </span>
+                                  )}
+                                  {coupon.excludeSaleItems && (
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-600 font-medium">
+                                      Excl. sale items
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </div>
+
+                          {/* Footer Conditions Row */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-dashed border-neutral-200 text-[11px] min-w-0">
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 min-w-0">
+                              {!scopeEligibility.eligible ? (
+                                <span className="text-amber-700 font-semibold break-words">
+                                  {scopeEligibility.reason}
+                                </span>
+                              ) : minSpend > 0 ? (
+                                isMinSpendMet ? (
+                                  <span className="text-emerald-700 font-semibold">✓ Eligible (Min order ₹{minSpend})</span>
+                                ) : (
+                                  <span className="text-red-600 font-semibold">
+                                    Add {formatPrice(minSpend - subtotal)} more to unlock
+                                  </span>
+                                )
+                              ) : (
+                                <span className="text-neutral-500">No minimum order</span>
+                              )}
+                              {coupon.maxDiscountCap ? (
+                                <span className="text-neutral-400">• Up to ₹{coupon.maxDiscountCap} off</span>
+                              ) : null}
+                            </div>
+
+                            {expiryStr && (
+                              <span className="text-[10.5px] text-neutral-400 font-medium">
+                                Valid till {expiryStr}
                               </span>
                             )}
                           </div>
-                          {expiryStr && (
-                            <span className="text-[11px] text-neutral-400 font-medium">
-                              Valid till {expiryStr}
-                            </span>
-                          )}
                         </div>
-
-                        {/* Description */}
-                        <p className="text-xs text-neutral-600 leading-relaxed font-sans">
-                          {coupon.description ||
-                            (coupon.discountType === "percent"
-                              ? `Get ${coupon.discountValue}% discount on eligible riding gear.`
-                              : `Get flat ₹${coupon.discountValue} instant discount.`)}
-                        </p>
-
-                        {/* Conditions row & Apply button */}
-                        <div className="flex items-center justify-between pt-1 border-t border-neutral-100 mt-1">
-                          <div className="flex flex-col text-[10px] text-neutral-500">
-                            {minSpend > 0 ? (
-                              isMinSpendMet ? (
-                                <span className="text-emerald-700 font-medium">✓ Min order ₹{minSpend} met</span>
-                              ) : (
-                                <span className="text-red-500 font-medium">
-                                  Add {formatPrice(minSpend - subtotal)} more to qualify
-                                </span>
-                              )
-                            ) : (
-                              <span>No minimum purchase required</span>
-                            )}
-                            {coupon.maxDiscountCap ? (
-                              <span className="text-neutral-400">Max savings: ₹{coupon.maxDiscountCap}</span>
-                            ) : null}
-                          </div>
-
-                          {isSelected ? (
-                            <button
-                              type="button"
-                              onClick={handleRemoveCoupon}
-                              className="text-xs font-bold text-red-600 hover:underline uppercase"
-                            >
-                              Remove
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => coupon.code && handleApplyCouponCode(coupon.code)}
-                              disabled={validateCouponMutation.isPending || !isMinSpendMet}
-                              className="px-3 py-1 bg-banner hover:bg-orange-600 disabled:bg-neutral-300 text-white text-xs font-bold uppercase rounded-xs transition-colors cursor-pointer disabled:cursor-not-allowed"
-                            >
-                              {validateCouponMutation.isPending ? "Validating..." : "Apply"}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })
+                      );
+                    })}
+                  </div>
                 )}
               </div>
             </div>
 
-            {/* Close Footer */}
-            <div className="pt-2 flex justify-between items-center border-t border-neutral-100">
+            {/* Footer */}
+            <div className="px-5 py-3 flex justify-between items-center border-t border-neutral-100 bg-white shrink-0">
               {appliedCoupon ? (
                 <button
+                  type="button"
                   onClick={handleRemoveCoupon}
-                  className="text-xs font-bold text-red-600 hover:underline uppercase"
+                  className="text-xs font-bold text-red-600 hover:underline uppercase cursor-pointer"
                 >
                   Remove Voucher
                 </button>
               ) : (
-                <div />
+                <span className="text-[11px] text-neutral-400">Discounts apply to eligible items</span>
               )}
               <button
+                type="button"
                 onClick={() => setIsPromoModalOpen(false)}
-                className="text-xs uppercase font-bold text-neutral-500 hover:text-neutral-900 px-4 py-2"
+                className="text-xs uppercase font-extrabold text-neutral-600 hover:text-neutral-900 px-3 py-1.5 rounded-lg hover:bg-neutral-100 transition-colors cursor-pointer"
               >
                 Close
               </button>

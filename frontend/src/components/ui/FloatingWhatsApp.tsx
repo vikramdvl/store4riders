@@ -171,12 +171,13 @@ export const FloatingWhatsApp: React.FC = () => {
   // On PDP, sticky footer bar with "SEE ALL REVIEWS >" is ~125px high, so WhatsApp floats above it at 144px.
   // On other pages, WhatsApp rests at standard bottom-6 (24px).
   const desktopBottomClass = isPDP ? "md:bottom-[144px]" : "md:bottom-6";
+  const isCartPage = pathname === "/cart" || pathname.startsWith("/cart/");
 
   return (
     <div
       aria-label="WhatsApp Chat Support"
       suppressHydrationWarning
-      className={`fixed ${mobileBottomClass} ${desktopBottomClass} right-3.5 md:right-7 z-40 flex items-center print:hidden select-none`}
+      className={`fixed ${mobileBottomClass} ${desktopBottomClass} right-3.5 md:right-7 z-40 ${isCartPage ? "hidden lg:flex" : "flex"} items-center print:hidden select-none`}
     >
       {/* Clean WhatsApp Floating Action Button (compact 46px on mobile, 56px on desktop) */}
       <a

@@ -4,7 +4,7 @@ import { applyCors, isOriginAllowed } from "@/core/middlewares/cors";
 import { applySecurityHeaders } from "@/core/middlewares/security";
 import { applyRequestId } from "@/core/middlewares/requestId";
 import { errorHandler } from "@/core/middlewares/errorHandler";
-import { connectToDatabase } from "@/core/database/connection";
+import { connectToDatabase, resetDatabaseConnectionCache } from "@/core/database/connection";
 import { logger } from "@/core/utils/logger";
 import { checkGeneralApiRateLimit } from "@/core/middlewares/rateLimiter";
 import { ADMIN_ACCESS_COOKIE, extractAuthContext } from "@/core/middlewares/auth";
@@ -33,7 +33,13 @@ const handleRequest = async (
   }
 
   try {
-    await connectToDatabase();
+    try {
+      await connectToDatabase();
+    } catch (firstDbErr: any) {
+      logger.warn(`Initial DB connect failed (${firstDbErr?.message || "unknown"}); resetting cache and retrying once...`);
+      resetDatabaseConnectionCache();
+      await connectToDatabase();
+    }
     
     const resolvedParams = props?.params ? await props.params : undefined;
     let routePath = (resolvedParams?.route || []).filter(Boolean);
@@ -51,7 +57,7 @@ const handleRequest = async (
     // never exhaust a shared IP bucket; unauthenticated traffic is strictly keyed by IP.
     const ip = getClientIp(req);
     const isInternalLocal = ip === "127.0.0.1" || ip === "::1" || ip === "localhost";
-    if (!isInternalLocal || !routePath.includes('products')) {
+    if (!(isInternalLocal && req.method === "GET")) {
       let rateLimitKey = ip;
       try {
         const hasAdminCookie = Boolean(req.cookies.get(ADMIN_ACCESS_COOKIE)?.value);
@@ -74,7 +80,16 @@ const handleRequest = async (
       (routePath[0] === "orders" && routePath[1] === "webhook") ||
       (routePath[0] === "payments" && routePath[1] === "webhook");
 
-    if (!isExemptFromIpBlock && (await BlockedIpService.isIpBlocked(ip))) {
+    let isBlocked = false;
+    if (!isExemptFromIpBlock) {
+      try {
+        isBlocked = await BlockedIpService.isIpBlocked(ip);
+      } catch (ipCheckErr: any) {
+        logger.warn(`BlockedIpService check skipped due to transient error: ${ipCheckErr?.message || "unknown"}`);
+      }
+    }
+
+    if (isBlocked) {
       const blockedRes = ApiResponse.error(
         "Access denied: your IP address has been blocked",
         403
@@ -97,8 +112,27 @@ const handleRequest = async (
       return applyHeaders(csrfRes, req);
     }
     
-    // Route to Central Router
-    let res = await centralRouter(req, routePath);
+    // Route to Central Router (auto-recover once on transient MongoDB socket drops for idempotent GET requests)
+    let res: NextResponse | null | undefined;
+    try {
+      res = await centralRouter(req, routePath);
+    } catch (routeErr: any) {
+      const errName = String(routeErr?.name || "");
+      const errMsg = String(routeErr?.message || "");
+      const isTransientDbDrop =
+        req.method === "GET" &&
+        (/MongoNetworkError|MongoNotConnectedError|MongoServerSelectionError|MongoTopologyClosedError/i.test(errName) ||
+          /ECONNRESET|ETIMEDOUT|Client must be connected|Topology is closed|connection .* closed/i.test(errMsg));
+
+      if (!isTransientDbDrop) {
+        throw routeErr;
+      }
+
+      logger.warn(`Transient DB socket drop on GET ${req.nextUrl.pathname}; reconnecting and retrying once...`);
+      resetDatabaseConnectionCache();
+      await connectToDatabase();
+      res = await centralRouter(req, routePath);
+    }
     
     if (!res) {
       logger.warn(`[404] Route not found: ${req.method} ${req.nextUrl.pathname} (routePath: ${routePath.join('/')})`);

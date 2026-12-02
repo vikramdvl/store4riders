@@ -498,9 +498,9 @@ export class AuthService {
         shouldUpdate = true;
       }
 
-      // 3. Sync delivery address if missing on user
+      // 3. Sync delivery address if missing on user (unless user explicitly managed/deleted addresses)
       const latestWithAddr = linkedOrders.find((o: any) => o.shippingAddress?.street);
-      if ((!userDoc.addresses || userDoc.addresses.length === 0) && latestWithAddr?.shippingAddress) {
+      if (!(userDoc as any).skipOrderAddressSync && (!userDoc.addresses || userDoc.addresses.length === 0) && latestWithAddr?.shippingAddress) {
         const sa = latestWithAddr.shippingAddress;
         const newAddress = {
           id: crypto.randomUUID(),

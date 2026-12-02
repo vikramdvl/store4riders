@@ -176,6 +176,14 @@ export function AdminCoupons() {
       toast.error("Expiry date is required");
       return;
     }
+    if (!editingCoupon && new Date(formData.expiryDate).getTime() <= Date.now()) {
+      toast.error("Expiry date & time must be in the future");
+      return;
+    }
+    if (formData.startDate && new Date(formData.expiryDate).getTime() <= new Date(formData.startDate).getTime()) {
+      toast.error("Expiry date & time must be after Start date & time");
+      return;
+    }
 
     const isEdit = Boolean(editingCoupon);
     const payload: Record<string, any> = {
@@ -562,6 +570,9 @@ export function AdminCoupons() {
                 required
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold tracking-wider text-slate-800 uppercase focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Code customers type at checkout (only 1 code allowed per order).
+              </p>
             </div>
 
             <div>
@@ -626,6 +637,9 @@ export function AdminCoupons() {
                     onChange={(e) => setFormData({ ...formData, maxDiscountCap: e.target.value })}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
                   />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Max ₹ off per order (e.g. 10% off up to ₹1,000 max).
+                  </p>
                 </div>
               ) : (
                 <div>
@@ -655,6 +669,9 @@ export function AdminCoupons() {
                   onChange={(e) => setFormData({ ...formData, minPurchase: parseFloat(e.target.value) || 0 })}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
                 />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Cart must be at least this amount to use the code (0 = works on any amount).
+                </p>
               </div>
             )}
 
@@ -955,6 +972,9 @@ export function AdminCoupons() {
                 onChange={(e) => setFormData({ ...formData, usageLimitPerUser: parseInt(e.target.value, 10) || 1 })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                How many times 1 customer can use this code (e.g. 1 = once per customer).
+              </p>
             </div>
 
             <div>
@@ -969,6 +989,9 @@ export function AdminCoupons() {
                 onChange={(e) => setFormData({ ...formData, totalUsageLimit: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Total uses across all customers combined (e.g. 100 = stops after 100 orders; empty = unlimited).
+              </p>
             </div>
           </div>
 
@@ -991,15 +1014,24 @@ export function AdminCoupons() {
           </div>
 
           {/* Section 5: Date Range & Active Toggle */}
+          {(() => {
+            const minDateTimeNow = toLocalDateTimeInput(new Date());
+            const minExpiryDateTime =
+              formData.startDate && formData.startDate > minDateTimeNow ? formData.startDate : minDateTimeNow;
+            return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Start Date & Time</label>
               <input
                 type="datetime-local"
+                min={editingCoupon ? undefined : minDateTimeNow}
                 value={formData.startDate}
                 onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Offer starts working from this date &amp; time.
+              </p>
             </div>
 
             <div>
@@ -1008,13 +1040,19 @@ export function AdminCoupons() {
               </label>
               <input
                 type="datetime-local"
+                min={minExpiryDateTime}
                 value={formData.expiryDate}
                 onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
                 required
                 className="w-full px-3 py-2 border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Offer automatically expires after this date &amp; time.
+              </p>
             </div>
           </div>
+            );
+          })()}
 
           <div className="pt-2 flex items-center justify-between border-t border-slate-200">
             <label className="flex items-center gap-2 cursor-pointer">

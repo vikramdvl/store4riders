@@ -140,8 +140,10 @@ export function AddressList() {
 
   const handleConfirmDelete = async () => {
     if (!confirmDeleteAddr) return;
+    const targetId = confirmDeleteAddr.id || String((confirmDeleteAddr as any)._id || "");
+    if (!targetId) return;
     try {
-      await deleteAddressMutation.mutateAsync(confirmDeleteAddr.id);
+      await deleteAddressMutation.mutateAsync(targetId);
       toast.success("Address deleted successfully");
       setConfirmDeleteAddr(null);
     } catch (err: any) {
@@ -151,9 +153,11 @@ export function AddressList() {
 
   const handleSetDefault = async (addr: IUserAddress) => {
     if (addr.isDefault) return;
+    const targetId = addr.id || String((addr as any)._id || "");
+    if (!targetId) return;
     try {
       await updateAddressMutation.mutateAsync({
-        addressId: addr.id,
+        addressId: targetId,
         addressData: { isDefault: true },
       });
       toast.success("Default address updated");

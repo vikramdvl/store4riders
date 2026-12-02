@@ -33,7 +33,7 @@ export const CheckoutPersonalInfo = ({
   const maxPhoneLength = currentCountry?.phoneLength ? Math.max(...currentCountry.phoneLength) : 15;
 
   return (
-    <form onSubmit={handleContinueToShipping} className="flex flex-col gap-6 animate-in fade-in duration-300">
+    <form noValidate onSubmit={handleContinueToShipping} className="flex flex-col gap-6 animate-in fade-in duration-300">
       
       {/* Contact Person Heading */}
       <div className="flex flex-col gap-1">

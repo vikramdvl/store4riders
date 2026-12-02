@@ -30,6 +30,9 @@ export function useAddAddress() {
       return response.data.data;
     },
     onSuccess: (updatedUser) => {
+      if (updatedUser && Array.isArray(updatedUser.addresses)) {
+        queryClient.setQueryData(["user", "profile"], updatedUser.addresses);
+      }
       queryClient.invalidateQueries({ queryKey: ["user", "profile"] });
       queryClient.invalidateQueries({ queryKey: ["user", "me"] });
       setUser(updatedUser);
@@ -48,6 +51,9 @@ export function useUpdateAddress() {
       return response.data.data;
     },
     onSuccess: (updatedUser) => {
+      if (updatedUser && Array.isArray(updatedUser.addresses)) {
+        queryClient.setQueryData(["user", "profile"], updatedUser.addresses);
+      }
       queryClient.invalidateQueries({ queryKey: ["user", "profile"] });
       queryClient.invalidateQueries({ queryKey: ["user", "me"] });
       setUser(updatedUser);
@@ -66,6 +72,9 @@ export function useDeleteAddress() {
       return response.data.data;
     },
     onSuccess: (updatedUser) => {
+      if (updatedUser && Array.isArray(updatedUser.addresses)) {
+        queryClient.setQueryData(["user", "profile"], updatedUser.addresses);
+      }
       queryClient.invalidateQueries({ queryKey: ["user", "profile"] });
       queryClient.invalidateQueries({ queryKey: ["user", "me"] });
       setUser(updatedUser);

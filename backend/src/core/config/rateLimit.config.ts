@@ -117,7 +117,7 @@ export const RATE_LIMIT_CONFIG = {
    */
   GENERAL_API: {
     keyPrefix: "rl_general",
-    points: 120,             // 120 requests
+    points: 240,             // 240 requests (4 req/sec) — comfortable for normal browsing & multi-tab shopping
     duration: 60,            // per 1 minute (60 seconds)
     errorMessage: "Rate limit exceeded. Please slow down your requests.",
   },

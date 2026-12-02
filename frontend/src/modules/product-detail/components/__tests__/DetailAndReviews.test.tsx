@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { CATEGORY_SPEC_DEFINITIONS } from "@store4riders/shared-utils";
 import { DetailAndReviews } from "../DetailAndReviews";
 
@@ -187,5 +187,46 @@ describe("DetailAndReviews Component — Category Specifications & Attributes Te
     expect(images[2].getAttribute("src")).toBe(
       "https://store4riders.s3.ap-south-2.amazonaws.com/wysiwyg/axor-apex-turbine-security.jpg"
     );
+  });
+
+  it("expands and collapses long descriptions and long customer reviews cleanly", () => {
+    const longDesc = `<p>${"High-impact polycarbonate touring helmet shell. ".repeat(15)}</p>`;
+    const longReviewText =
+      "Completed a 1,200 km Ladakh ride in heavy rain and crosswinds; zero visor fogging, snug cheek pads, and super quiet aerodynamics even at highway speeds.";
+
+    render(
+      <DetailAndReviews
+        fullDescription={longDesc}
+        reviews={[
+          {
+            id: "rev-1",
+            author: "Aarav",
+            rating: 5,
+            date: "2026-11-10",
+            text: longReviewText,
+            isVerified: true,
+          },
+        ]}
+        productName="MT Blade 2"
+      />
+    );
+
+    const viewMoreBtn = screen.getByRole("button", { name: /view more/i });
+    expect(viewMoreBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(viewMoreBtn);
+
+    const viewLessBtn = screen.getByRole("button", { name: /view less/i });
+    expect(viewLessBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(viewLessBtn);
+    expect(screen.getByRole("button", { name: /view more/i })).toBeInTheDocument();
+
+    const readMoreBtn = screen.getByRole("button", { name: /read more/i });
+    expect(readMoreBtn.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(readMoreBtn);
+
+    const showLessBtn = screen.getByRole("button", { name: /show less/i });
+    expect(showLessBtn.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(showLessBtn);
+    expect(screen.getByRole("button", { name: /read more/i })).toBeInTheDocument();
   });
 });

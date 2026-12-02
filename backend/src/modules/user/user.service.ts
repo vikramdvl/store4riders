@@ -32,8 +32,10 @@ export class UserService {
       throw new UnauthorizedError("Account has been disabled");
     }
 
+    const shouldSyncMissingAddress =
+      !(user as any).skipOrderAddressSync && (!user.addresses || user.addresses.length === 0);
     const needsSync = !user.phone || !user.phone.trim()
-      || !user.addresses || user.addresses.length === 0
+      || shouldSyncMissingAddress
       || user.lastName === "User" || user.firstName === "Guest";
 
     if (user.email && user.isEmailVerified !== false && needsSync) {
@@ -148,7 +150,7 @@ export class UserService {
     }
     
     addresses.push(address);
-    return await this.updateProfile(userId, { addresses });
+    return await this.updateProfile(userId, { addresses, skipOrderAddressSync: true } as any);
   }
 
   static async updateAddress(userId: string, addressId: string, data: Partial<IUserAddress>): Promise<IUser> {
@@ -167,7 +169,7 @@ export class UserService {
       id: addresses[idx].id || addressId,
     };
     
-    return await this.updateProfile(userId, { addresses });
+    return await this.updateProfile(userId, { addresses, skipOrderAddressSync: true } as any);
   }
 
   static async removeAddress(userId: string, addressId: string): Promise<IUser> {
@@ -175,7 +177,10 @@ export class UserService {
     const addresses: IUserAddress[] = (Array.isArray(user.addresses) ? user.addresses : []).filter(
       a => a.id !== addressId && String((a as any)._id) !== addressId
     );
-    return await this.updateProfile(userId, { addresses });
+    if (addresses.length > 0 && !addresses.some(a => a.isDefault)) {
+      addresses[0].isDefault = true;
+    }
+    return await this.updateProfile(userId, { addresses, skipOrderAddressSync: true } as any);
   }
 
   static async getUsers(page: number, limit: number, role?: string, search?: string) {

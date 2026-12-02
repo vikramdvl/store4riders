@@ -378,7 +378,7 @@ const CatalogContent: React.FC<{
                   options={CATALOG_SORT_OPTIONS}
                   value={sortParam}
                   onChange={handleSortChange}
-                  className="w-[155px] sm:w-[175px]"
+                  className="w-[155px] sm:w-[175px] z-30"
                   buttonClassName="!rounded-lg !py-1.5 !px-2.5 !bg-neutral-50 hover:!bg-neutral-100 !border-neutral-200 !text-[11px] sm:!text-xs !font-semibold !text-neutral-800"
                 />
               </div>

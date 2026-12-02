@@ -121,5 +121,30 @@ describe("UserService Address Operations", () => {
 
     const result = await UserService.removeAddress("507f1f77bcf86cd799439011", "addr-1");
     expect(result.addresses.length).toBe(0);
+    expect((result as any).skipOrderAddressSync).toBe(true);
+  });
+
+  it("promotes next remaining address to default when deleting the default address", async () => {
+    const mockUser: any = {
+      _id: "507f1f77bcf86cd799439011",
+      email: "biker@example.com",
+      firstName: "Rider",
+      lastName: "Singh",
+      addresses: [
+        { id: "addr-1", street: "123 FC Road", city: "Pune", state: "Maharashtra", pincode: "411004", country: "India", isDefault: true },
+        { id: "addr-2", street: "45 MG Road", city: "Bengaluru", state: "Karnataka", pincode: "560001", country: "India", isDefault: false },
+      ],
+    };
+
+    vi.spyOn(UserRepository, "findById").mockResolvedValue(mockUser);
+    vi.spyOn(UserRepository, "update").mockImplementation(async (id, data) => {
+      return { ...mockUser, ...data } as any;
+    });
+
+    const result = await UserService.removeAddress("507f1f77bcf86cd799439011", "addr-1");
+    expect(result.addresses).toHaveLength(1);
+    expect(result.addresses[0].id).toBe("addr-2");
+    expect(result.addresses[0].isDefault).toBe(true);
+    expect((result as any).skipOrderAddressSync).toBe(true);
   });
 });

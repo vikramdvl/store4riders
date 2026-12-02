@@ -76,9 +76,18 @@ export class CouponService {
       }
     }
 
-    // 4. Per-User Usage Limit Check (Strict User Identity)
+    // 4-6. Run per-user usage, first-order check, and product lookups in parallel (avoids N+1 sequential DB roundtrips)
     const effectiveLimit = coupon.usageLimitPerUser || 1;
-    const userUsage = await OrderRepository.countUserCouponUsage(cleanCode, userId);
+    const uniqueProductIds = Array.from(
+      new Set((items || []).map((i) => String(i.productId || "").trim()).filter(Boolean))
+    );
+
+    const [userUsage, pastOrders, fetchedProducts] = await Promise.all([
+      OrderRepository.countUserCouponUsage(cleanCode, userId),
+      coupon.firstOrderOnly ? OrderRepository.countUserOrders(userId) : Promise.resolve(0),
+      Promise.all(uniqueProductIds.map((id) => ProductRepository.findById(id))),
+    ]);
+
     if (userUsage >= effectiveLimit) {
       throw new AppError(
         `You have already used this coupon the maximum allowed number of times (${effectiveLimit})`,
@@ -86,13 +95,16 @@ export class CouponService {
       );
     }
 
-    // 5. First Order Only Check (Strict User Identity)
-    if (coupon.firstOrderOnly) {
-      const pastOrders = await OrderRepository.countUserOrders(userId);
-      if (pastOrders > 0) {
-        throw new AppError("This coupon is valid only on your first purchase", 400);
-      }
+    if (coupon.firstOrderOnly && pastOrders > 0) {
+      throw new AppError("This coupon is valid only on your first purchase", 400);
     }
+
+    const productMap = new Map<string, NonNullable<Awaited<ReturnType<typeof ProductRepository.findById>>>>();
+    uniqueProductIds.forEach((id, idx) => {
+      if (fetchedProducts[idx]) {
+        productMap.set(id, fetchedProducts[idx]);
+      }
+    });
 
     // 6. Item Qualification & Scope Filtering
     let eligibleSubtotal = 0;
@@ -100,7 +112,7 @@ export class CouponService {
 
     if (items && Array.isArray(items) && items.length > 0) {
       for (const item of items) {
-        const product = await ProductRepository.findById(item.productId);
+        const product = productMap.get(String(item.productId || "").trim());
         if (!product) continue;
 
         // Determine effective unit price from DB (Zero-Trust on client)

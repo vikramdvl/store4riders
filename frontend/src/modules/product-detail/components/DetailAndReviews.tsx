@@ -175,6 +175,7 @@ export const DetailAndReviews: React.FC<{
                     <div className="flex justify-center pt-2">
                       <button
                         type="button"
+                        aria-expanded={false}
                         onClick={() => setIsMobileDescExpanded(true)}
                         className="flex items-center gap-2 text-xs font-extrabold text-[#d9480f] uppercase tracking-wider py-2.5 px-6 border border-[#d9480f] bg-white hover:bg-[#d9480f] hover:text-white rounded-md transition-all duration-100 active:scale-95 select-none shadow-2xs cursor-pointer"
                       >
@@ -185,10 +186,11 @@ export const DetailAndReviews: React.FC<{
                   </div>
                 )}
                 
-                {isMobileDescExpanded && (
+                {isMobileDescExpanded && parsedDescription.length > 300 && (
                   <div className="flex justify-center mt-6 pt-4 border-t border-neutral-100 lg:hidden">
                     <button
                       type="button"
+                      aria-expanded={true}
                       onClick={() => {
                         setIsMobileDescExpanded(false);
                         setTimeout(() => {
@@ -314,6 +316,11 @@ export const CustomerReviews: React.FC<{
 }> = ({ reviews, productId, productName }) => {
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [isAllReviewsModalOpen, setIsAllReviewsModalOpen] = React.useState(false);
+  const [expandedReviewIds, setExpandedReviewIds] = React.useState<Record<string, boolean>>({});
+
+  const toggleReviewExpand = React.useCallback((key: string) => {
+    setExpandedReviewIds((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
 
   const averageRating = React.useMemo(() => {
     if (!reviews || reviews.length === 0) return 0;
@@ -322,7 +329,7 @@ export const CustomerReviews: React.FC<{
   }, [reviews]);
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div id="customer-reviews" className="flex flex-col gap-2.5 scroll-mt-20">
       {/* Rating Summary Card */}
       <div className="bg-white border border-neutral-200 rounded-xl p-3 sm:p-3.5 shadow-2xs">
         <div className="flex items-center gap-3">
@@ -360,8 +367,12 @@ export const CustomerReviews: React.FC<{
       {/* Reviews List */}
       {reviews && reviews.length > 0 ? (
         <>
-          {reviews.slice(0, 3).map((review) => (
-            <div key={review.id || review._id} className="border border-neutral-200 rounded-xl p-3 hover:shadow-xs transition-shadow bg-white">
+          {reviews.slice(0, 3).map((review, idx) => {
+            const reviewKey = String(review.id || review._id || idx);
+            const isExpanded = Boolean(expandedReviewIds[reviewKey]);
+            const isLongReview = (review.text || "").trim().length > 110;
+            return (
+            <div key={reviewKey} className="border border-neutral-200 rounded-xl p-3 hover:shadow-xs transition-shadow bg-white">
               <div className="flex items-start gap-2.5 mb-1.5">
                 <div className="w-7 h-7 rounded-full bg-[#ab1509] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
                   {(review.author || "R").charAt(0).toUpperCase()}
@@ -397,9 +408,22 @@ export const CustomerReviews: React.FC<{
                   </div>
                 </div>
               </div>
-              <p className="text-neutral-600 text-xs leading-relaxed pl-9.5 break-words line-clamp-2">{review.text}</p>
+              <p className={`text-neutral-600 text-xs leading-relaxed pl-9.5 break-words ${isExpanded ? "" : "line-clamp-2"}`}>
+                {review.text}
+              </p>
+              {isLongReview && (
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleReviewExpand(reviewKey)}
+                  className="mt-1 pl-9.5 text-[11px] font-bold text-[#ab1509] hover:underline cursor-pointer"
+                >
+                  {isExpanded ? "Show less" : "Read more"}
+                </button>
+              )}
             </div>
-          ))}
+            );
+          })}
 
           {/* Action Buttons: Compact layout fitting directly in the viewport frame */}
           <div className="flex flex-col gap-2 pt-0.5">

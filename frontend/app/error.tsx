@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { ErrorView } from "@/components/ui/ErrorView";
 
 export default function GlobalErrorPage({
@@ -10,6 +11,7 @@ export default function GlobalErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   useEffect(() => {
     // Log unexpected runtime error without breaking client
     if (process.env.NODE_ENV === "development") {
@@ -27,7 +29,10 @@ export default function GlobalErrorPage({
   return (
     <ErrorView
       code={500}
-      onRetry={reset}
+      onRetry={() => {
+        router.refresh();
+        reset();
+      }}
       details={debugDetails}
       fullPage={true}
     />

@@ -80,16 +80,25 @@ const saveItemsToStorage = (userId: string | null, items: LocalCartItem[]) => {
 };
 
 /**
- * Helper to dynamically load apiClient without creating circular import dependencies
+ * Serialized server sync queue + mutation sequence counter so concurrent
+ * add / update / delete / fetch calls never resolve out of order and resurrect deleted items.
  */
-const syncToServer = async (action: (client: any) => Promise<any>) => {
-  if (typeof window === "undefined") return;
-  try {
-    const { apiClient } = await import("@/core/api/client");
-    return await action(apiClient);
-  } catch (e) {
-    // Non-blocking catch to guarantee client resilience
-  }
+let serverSyncQueue: Promise<void> = Promise.resolve();
+let cartMutationSeq = 0;
+
+const syncToServer = (action: (client: any) => Promise<any>) => {
+  if (typeof window === "undefined") return Promise.resolve();
+  serverSyncQueue = serverSyncQueue
+    .then(async () => {
+      try {
+        const { apiClient } = await import("@/core/api/client");
+        return await action(apiClient);
+      } catch {
+        // Non-blocking catch to guarantee client resilience
+      }
+    })
+    .catch(() => {});
+  return serverSyncQueue;
 };
 
 export const useCartStore = create<CartState>((set, get) => ({
@@ -102,6 +111,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   toggleDrawer: () => set((s) => ({ isDrawerOpen: !s.isDrawerOpen })),
 
   switchUserCart: (userId: string | null) => {
+    const mySeq = ++cartMutationSeq;
     if (userId === null) {
       // Guest mode
       const items = loadItemsFromStorage(null);
@@ -130,19 +140,19 @@ export const useCartStore = create<CartState>((set, get) => ({
             })),
           });
           const serverCart = res?.data?.data;
-          if (serverCart && Array.isArray(serverCart.items)) {
+          if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
             set({ items: serverCart.items });
             saveItemsToStorage(userId, serverCart.items);
-            if (typeof window !== "undefined") {
-              localStorage.removeItem(getCartStorageKey(null));
-            }
+          }
+          if (typeof window !== "undefined") {
+            localStorage.removeItem(getCartStorageKey(null));
           }
         } catch (err) {
           // If sync failed, fetch server cart as fallback
           try {
             const res = await apiClient.get("/cart");
             const serverCart = res?.data?.data;
-            if (serverCart && Array.isArray(serverCart.items)) {
+            if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
               set({ items: serverCart.items });
               saveItemsToStorage(userId, serverCart.items);
             }
@@ -153,7 +163,7 @@ export const useCartStore = create<CartState>((set, get) => ({
         try {
           const res = await apiClient.get("/cart");
           const serverCart = res?.data?.data;
-          if (serverCart && Array.isArray(serverCart.items)) {
+          if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
             set({ items: serverCart.items });
             saveItemsToStorage(userId, serverCart.items);
           }
@@ -208,20 +218,33 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     saveItemsToStorage(currentUserId, updated);
     set({ items: updated });
+    const mySeq = ++cartMutationSeq;
 
     if (currentUserId) {
       syncToServer(async (apiClient) => {
-        const res = await apiClient.post("/cart/items", {
-          id: item.id,
-          productId: item.productId,
-          variantId: item.variantId || undefined,
-          quantity: item.quantity,
-          product: item.product,
-        });
-        const serverCart = res?.data?.data;
-        if (serverCart && Array.isArray(serverCart.items)) {
-          set({ items: serverCart.items });
-          saveItemsToStorage(currentUserId, serverCart.items);
+        try {
+          const res = await apiClient.post("/cart/items", {
+            id: item.id,
+            productId: item.productId,
+            variantId: item.variantId || undefined,
+            quantity: item.quantity,
+            product: item.product,
+          });
+          const serverCart = res?.data?.data;
+          if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
+            set({ items: serverCart.items });
+            saveItemsToStorage(currentUserId, serverCart.items);
+          }
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status && status >= 400 && status < 500) {
+            const msg = err?.response?.data?.error;
+            if (msg) {
+              const { toast } = await import("sonner");
+              toast.error(msg);
+            }
+            await get().fetchServerCart();
+          }
         }
       });
     }
@@ -248,19 +271,32 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     saveItemsToStorage(currentUserId, updated);
     set({ items: updated });
+    const mySeq = ++cartMutationSeq;
 
     if (currentUserId) {
       syncToServer(async (apiClient) => {
-        const payload: { productId: string; quantity: number; variantId?: string } = {
-          productId,
-          quantity,
-        };
-        if (variantId) payload.variantId = variantId;
-        const res = await apiClient.put("/cart/items", payload);
-        const serverCart = res?.data?.data;
-        if (serverCart && Array.isArray(serverCart.items)) {
-          set({ items: serverCart.items });
-          saveItemsToStorage(currentUserId, serverCart.items);
+        try {
+          const payload: { productId: string; quantity: number; variantId?: string } = {
+            productId,
+            quantity,
+          };
+          if (variantId) payload.variantId = variantId;
+          const res = await apiClient.put("/cart/items", payload);
+          const serverCart = res?.data?.data;
+          if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
+            set({ items: serverCart.items });
+            saveItemsToStorage(currentUserId, serverCart.items);
+          }
+        } catch (err: any) {
+          const status = err?.response?.status;
+          if (status && status >= 400 && status < 500) {
+            const msg = err?.response?.data?.error;
+            if (msg) {
+              const { toast } = await import("sonner");
+              toast.error(msg);
+            }
+            await get().fetchServerCart();
+          }
         }
       });
     }
@@ -311,6 +347,7 @@ export const useCartStore = create<CartState>((set, get) => ({
     }
 
     set({ items: updated });
+    const mySeq = ++cartMutationSeq;
 
     if (currentUserId) {
       syncToServer(async (apiClient) => {
@@ -326,7 +363,7 @@ export const useCartStore = create<CartState>((set, get) => ({
 
         const res = await apiClient.delete(`/cart/items?${queryParams.toString()}`, { data: payload });
         const serverCart = res?.data?.data;
-        if (serverCart && Array.isArray(serverCart.items)) {
+        if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
           // Never resurrect an item the user just explicitly deleted!
           const cleanServerItems = serverCart.items.filter(filterItem);
           set({ items: cleanServerItems });
@@ -338,6 +375,7 @@ export const useCartStore = create<CartState>((set, get) => ({
 
   clearCart: () => {
     const { currentUserId } = get();
+    ++cartMutationSeq;
     if (typeof window !== "undefined") {
       try {
         localStorage.removeItem(getCartStorageKey(currentUserId));
@@ -359,10 +397,11 @@ export const useCartStore = create<CartState>((set, get) => ({
   fetchServerCart: async () => {
     const { currentUserId } = get();
     if (!currentUserId) return;
+    const mySeq = cartMutationSeq;
     await syncToServer(async (apiClient) => {
       const res = await apiClient.get("/cart");
       const serverCart = res?.data?.data;
-      if (serverCart && Array.isArray(serverCart.items)) {
+      if (mySeq === cartMutationSeq && serverCart && Array.isArray(serverCart.items)) {
         set({ items: serverCart.items });
         saveItemsToStorage(currentUserId, serverCart.items);
       }

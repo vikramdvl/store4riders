@@ -26,6 +26,7 @@ const userSchema = new Schema<IUser>(
       type: [addressSchema],
       default: [],
     },
+    skipOrderAddressSync: { type: Boolean, default: false },
     // We add password directly to schema although it's not in IUser type,
     // and we mark it select: false so it doesn't leak.
     password: { type: String, required: true, select: false },

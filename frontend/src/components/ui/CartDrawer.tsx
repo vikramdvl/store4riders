@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel, resolveCartItemUnitPrice } from "@store4riders/shared-utils";
 import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
 import { 
   XMarkIcon, 
@@ -58,7 +58,7 @@ export const CartDrawer: React.FC = () => {
 
   const totalQuantity = items.reduce((sum, item) => sum + (item.quantity || 1), 0);
   const subtotal = items.reduce((sum, item) => {
-    const price = item.product?.basePrice || (item as any).price || 0;
+    const price = resolveCartItemUnitPrice(item);
     return sum + price * (item.quantity || 1);
   }, 0);
 
@@ -143,14 +143,14 @@ export const CartDrawer: React.FC = () => {
                   onClick={() => navigateAndClose("/products")}
                   className="bg-banner hover:bg-orange-600 text-white font-bold tracking-widest text-xs uppercase px-6 py-3 rounded-sm shadow-sm transition-all"
                 >
-                  START SHOPPING
+                  CONTINUE SHOPPING
                 </button>
               </div>
             ) : (
               items.map((item, idx) => {
                 const product = item.product || {};
                 const name = product.name || "Riding Gear";
-                const price = product.basePrice || (item as any).price || 0;
+                const price = resolveCartItemUnitPrice(item);
                 const rawImg = getCartItemImage(item, FALLBACK_IMAGE);
                 const isRealOption = (v?: string) =>
                   Boolean(v && !["standard", "default", "none", "n/a", "na", "-", "--"].includes(v.trim().toLowerCase()));

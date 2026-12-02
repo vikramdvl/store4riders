@@ -25,7 +25,7 @@ if (typeof window !== "undefined") {
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
-import { formatPrice, validateIndianMobile } from "@store4riders/shared-utils";
+import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -101,6 +101,7 @@ export const CheckoutPageModule = () => {
 
   // Promo Coupon state
   const [couponInput, setCouponInput] = useState("");
+  const [applyingCouponSource, setApplyingCouponSource] = useState<string | null>(null);
   const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discountAmount: number } | null>(null);
   const [isMobileSummaryOpen, setIsMobileSummaryOpen] = useState(false);
   const validateCouponMutation = useValidateCoupon();
@@ -1532,71 +1533,91 @@ export const CheckoutPageModule = () => {
             </button>
           </div>
         ) : (
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center gap-1.5">
+          <div className="bg-slate-50/80 border border-slate-200/90 rounded-xl p-2.5 flex flex-col gap-2">
+            <div className="bg-white border border-slate-200 rounded-lg px-2.5 py-1 flex items-center gap-2 focus-within:border-slate-900 focus-within:ring-2 focus-within:ring-slate-900/10 transition-all">
+              <TagIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               <input
                 type="text"
-                placeholder="Promo coupon code"
+                placeholder="Enter promo code"
                 value={couponInput}
                 onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
-                    handleApplyCoupon();
+                    setApplyingCouponSource("__MANUAL__");
+                    handleApplyCoupon().finally(() => setApplyingCouponSource(null));
                   }
                 }}
-                className="flex-1 min-w-0 px-2.5 py-2 lg:py-1.5 text-xs border border-slate-300 rounded-lg font-mono uppercase bg-white focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 transition-colors"
+                className="flex-1 min-w-0 py-1 text-xs font-mono font-bold uppercase text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-slate-400 focus:outline-none bg-transparent"
               />
               <button
                 type="button"
-                onClick={() => handleApplyCoupon()}
+                onClick={() => {
+                  setApplyingCouponSource("__MANUAL__");
+                  handleApplyCoupon().finally(() => setApplyingCouponSource(null));
+                }}
                 disabled={validateCouponMutation.isPending || !couponInput.trim()}
-                className="px-3.5 py-2 lg:py-1.5 bg-slate-900 hover:bg-black disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer shrink-0"
+                className="px-3 py-1.5 bg-slate-900 hover:bg-black disabled:bg-slate-200 disabled:text-slate-400 text-white text-[11px] font-bold uppercase tracking-wider rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed shrink-0"
               >
-                {validateCouponMutation.isPending ? "..." : "Apply"}
+                {applyingCouponSource === "__MANUAL__" ? "..." : "Apply"}
               </button>
             </div>
 
             {/* Quick-apply active offers */}
             {publicCoupons.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Offers:</span>
-                {publicCoupons.slice(0, 3).map((pc) => (
-                  <button
-                    key={pc._id || pc.code}
-                    type="button"
-                    onClick={() => {
-                      const itemsPayload = items.map((it) => ({
-                        productId: it.productId,
-                        variantId: it.variantId || null,
-                        quantity: it.quantity,
-                      }));
-                      validateCouponMutation.mutateAsync({
-                        code: pc.code,
-                        items: itemsPayload,
-                        cartTotal: subtotal,
-                      }).then((res) => {
-                        setAppliedCoupon({
-                          code: res.code,
-                          discountAmount: res.discountAmount,
+                {publicCoupons.slice(0, 3).map((pc) => {
+                  const minSpend = pc.minPurchase || 0;
+                  const isMinOk = minSpend === 0 || subtotal >= minSpend;
+                  const scopeCheck = checkCouponCartScopeEligibility(pc, items);
+                  const isEligible = isMinOk && scopeCheck.eligible;
+                  const disabledReason = !scopeCheck.eligible
+                    ? scopeCheck.reason
+                    : !isMinOk
+                      ? `Min order ₹${minSpend}`
+                      : undefined;
+
+                  return (
+                    <button
+                      key={pc._id || pc.code}
+                      type="button"
+                      title={disabledReason || `Apply ${pc.code}`}
+                      onClick={() => {
+                        const itemsPayload = buildCouponItemsPayload(items);
+                        setApplyingCouponSource(pc.code || null);
+                        validateCouponMutation.mutateAsync({
+                          code: pc.code,
+                          items: itemsPayload,
+                          cartTotal: subtotal,
+                        }).then((res) => {
+                          setAppliedCoupon({
+                            code: res.code,
+                            discountAmount: res.discountAmount,
+                          });
+                          localStorage.setItem("s4r_checkout_coupon", JSON.stringify({ code: res.code, discountAmount: res.discountAmount }));
+                          toast.success(res.message || `Coupon "${res.code}" applied!`);
+                          setCouponInput("");
+                        }).catch((err: any) => {
+                          toast.error(err?.response?.data?.error || err?.response?.data?.message || `Coupon "${pc.code}" cannot be applied to current cart`);
+                        }).finally(() => {
+                          setApplyingCouponSource(null);
                         });
-                        localStorage.setItem("s4r_checkout_coupon", JSON.stringify({ code: res.code, discountAmount: res.discountAmount }));
-                        toast.success(res.message || `Coupon "${res.code}" applied!`);
-                        setCouponInput("");
-                      }).catch((err: any) => {
-                        toast.error(err.response?.data?.error || `Coupon "${pc.code}" cannot be applied to current cart`);
-                      });
-                    }}
-                    disabled={validateCouponMutation.isPending}
-                    className="text-[9.5px] bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono font-bold px-2 py-0.5 rounded border border-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
-                  >
-                    <TagIcon className="w-2.5 h-2.5 text-slate-600" />
-                    <span>{pc.code}</span>
-                    <span className="text-slate-500 font-sans font-normal">
-                      ({pc.discountType === "percent" ? `${pc.discountValue}%` : `₹${pc.discountValue}`})
-                    </span>
-                  </button>
-                ))}
+                      }}
+                      disabled={validateCouponMutation.isPending || !isEligible}
+                      className={`text-[10px] font-mono font-bold px-2 py-1 rounded-md border border-dashed flex items-center gap-1 transition-colors ${
+                        isEligible
+                          ? "bg-white hover:border-slate-900 text-slate-800 border-slate-300 cursor-pointer shadow-2xs"
+                          : "bg-slate-100/70 text-slate-400 border-slate-200 opacity-60 cursor-not-allowed"
+                      }`}
+                    >
+                      <span>{applyingCouponSource === pc.code ? "Applying..." : pc.code}</span>
+                      <span className="text-[9.5px] font-sans font-semibold text-banner">
+                        {pc.discountType === "percent" ? `${pc.discountValue}%` : `₹${pc.discountValue}`}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
