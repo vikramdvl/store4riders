@@ -58,6 +58,9 @@ export interface ISetting extends Document {
   googleReviewCount?: string | number;
   googleLastSyncedAt?: Date;
   upiMerchantVpa?: string;
+  autoBestsellerEnabled?: boolean;
+  autoBestsellerMinOrders?: number;
+  autoBestsellerTopN?: number;
   upiMerchantName?: string;
   upiMcc?: string;
   googlePayMerchantId?: string;
@@ -199,6 +202,9 @@ const settingSchema = new Schema<ISetting>(
     upiMcc: { type: String, default: "5941" },
     googlePayMerchantId: { type: String, default: "" },
     googlePayEnvironment: { type: String, enum: ["TEST", "PRODUCTION"], default: "TEST" },
+    autoBestsellerEnabled: { type: Boolean, default: false },
+    autoBestsellerMinOrders: { type: Number, default: 10 },
+    autoBestsellerTopN: { type: Number, default: 3 },
     brandsMetaTitle: { type: String, default: "" },
     brandsMetaDescription: { type: String, default: "" },
     brandsMetaKeywords: { type: String, default: "" },

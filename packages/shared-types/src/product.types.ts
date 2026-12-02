@@ -75,6 +75,7 @@ export interface IProduct {
   status?: "draft" | "published" | "archived";
   visibility?: string;
   isFeatured?: boolean;
+  isBestSeller?: boolean;
   tags?: string[];
   videoUrl?: string | null;
   showFeaturedBadge?: boolean | null;

@@ -53,6 +53,7 @@ export interface IBackendProduct {
   visibility?: string;
   status?: "draft" | "published" | "archived";
   isFeatured?: boolean;
+  isBestSeller?: boolean;
   isFreeShipping?: boolean;
   gender?: string;
   brandId?: string;

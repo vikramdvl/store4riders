@@ -137,6 +137,7 @@ export function slimCatalogProductForClient(p: any): any {
     qty: p.qty,
     allowBackorders: p.allowBackorders,
     isFeatured: p.isFeatured,
+    isBestSeller: p.isBestSeller,
     showFeaturedBadge: p.showFeaturedBadge,
     avgRating: p.avgRating,
     reviewCount: p.reviewCount,

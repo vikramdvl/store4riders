@@ -65,6 +65,102 @@ function parseDateOrNull(val: any): Date | null | undefined {
 
 export class ProductService {
   
+  /**
+   * Computes automatic bestseller product IDs per category based strictly on
+   * DELIVERED orders meeting the Admin-configured minimum order threshold.
+   */
+  static async getAutoBestsellerProductIds(): Promise<Set<string>> {
+    try {
+      const { SettingRepository } = await import("../settings/setting.repository");
+      const settings = await SettingRepository.getSettings();
+      if (!settings?.autoBestsellerEnabled) return new Set<string>();
+
+      const minOrders = Math.max(1, Number(settings.autoBestsellerMinOrders || 10));
+      const topN = Math.max(1, Number(settings.autoBestsellerTopN || 3));
+      const cacheKey = `auto_bestseller_ids_v1_${minOrders}_${topN}`;
+
+      const cached = await getCache<string[]>(cacheKey);
+      if (Array.isArray(cached)) return new Set(cached);
+
+      const { OrderModel } = await import("../order/order.model");
+      const { ProductModel } = await import("./product.model");
+
+      const deliveredAgg = await OrderModel.aggregate([
+        { $match: { status: "delivered" } },
+        { $unwind: "$items" },
+        {
+          $group: {
+            _id: "$items.productId",
+            deliveredQty: { $sum: "$items.quantity" },
+          },
+        },
+        { $match: { deliveredQty: { $gte: minOrders } } },
+        { $sort: { deliveredQty: -1 } },
+      ]);
+
+      if (!deliveredAgg.length) {
+        await setCache(cacheKey, [], 300);
+        return new Set<string>();
+      }
+
+      const qtyById = new Map<string, number>();
+      const candidateIds: any[] = [];
+      for (const row of deliveredAgg) {
+        if (!row?._id) continue;
+        const idStr = String(row._id);
+        qtyById.set(idStr, Number(row.deliveredQty || 0));
+        candidateIds.push(row._id);
+      }
+
+      const qualifyingProducts = await ProductModel.find({
+        _id: { $in: candidateIds },
+        $or: [{ status: "published" }, { status: { $exists: false } }],
+        visibility: { $ne: "Not Visible Individually" },
+      })
+        .select("_id categorySlug categorySlugs")
+        .lean()
+        .exec();
+
+      // Group by primary category and pick Top N per category by deliveredQty
+      const byCategory = new Map<string, Array<{ id: string; qty: number }>>();
+      for (const prod of qualifyingProducts as any[]) {
+        const idStr = String(prod._id);
+        const catKey =
+          prod.categorySlug ||
+          (Array.isArray(prod.categorySlugs) && prod.categorySlugs[0]) ||
+          "general";
+        const list = byCategory.get(catKey) || [];
+        list.push({ id: idStr, qty: qtyById.get(idStr) || 0 });
+        byCategory.set(catKey, list);
+      }
+
+      const selectedIds: string[] = [];
+      for (const list of byCategory.values()) {
+        list.sort((a, b) => b.qty - a.qty);
+        for (const item of list.slice(0, topN)) {
+          selectedIds.push(item.id);
+        }
+      }
+
+      await setCache(cacheKey, selectedIds, 300);
+      return new Set(selectedIds);
+    } catch {
+      return new Set<string>();
+    }
+  }
+
+  static async applyBestSellerFlags<T extends { _id?: any; isBestSeller?: boolean }>(
+    items: T[]
+  ): Promise<T[]> {
+    if (!items || items.length === 0) return items;
+    const autoIds = await this.getAutoBestsellerProductIds();
+    if (autoIds.size === 0) return items;
+    return items.map((item) => ({
+      ...item,
+      isBestSeller: Boolean(item.isBestSeller) || autoIds.has(String(item._id)),
+    }));
+  }
+
   static async getProducts(
     filters: Record<string, unknown>, 
     page: number, 
@@ -72,13 +168,29 @@ export class ProductService {
     sort: Record<string, 1 | -1> = { createdAt: -1, _id: -1 },
     options: { bypassCache?: boolean } = {}
   ) {
+    // When user selects "Sort by: Bestselling", filter to only Bestsellers (manual + delivered auto-bestsellers)
+    let effectiveFilters = filters;
+    if (sort && sort.isBestSeller === -1) {
+      const autoIds = await this.getAutoBestsellerProductIds();
+      const bestsellerOr: Record<string, unknown>[] = [{ isBestSeller: true }];
+      if (autoIds.size > 0) {
+        bestsellerOr.push({ _id: { $in: Array.from(autoIds) } });
+      }
+      const existingAnd = Array.isArray((filters as any).$and) ? (filters as any).$and : [];
+      effectiveFilters = {
+        ...filters,
+        $and: [...existingAnd, { $or: bestsellerOr }],
+      };
+    }
+
     const bypassCache = Boolean(options?.bypassCache);
     if (bypassCache) {
       const skip = (page - 1) * limit;
-      const [items, totalCount] = await Promise.all([
-        ProductRepository.findAll(filters, skip, limit, sort),
-        ProductRepository.count(filters),
+      const [rawItems, totalCount] = await Promise.all([
+        ProductRepository.findAll(effectiveFilters, skip, limit, sort),
+        ProductRepository.count(effectiveFilters),
       ]);
+      const items = await this.applyBestSellerFlags(rawItems);
       return { items, totalCount };
     }
 
@@ -93,13 +205,18 @@ export class ProductService {
         .join(";");
     };
 
-    const filterKey = serializeFilter(filters);
-    const cacheKey = `products_v19_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
+    const filterKey = serializeFilter(effectiveFilters);
+    const cacheKey = `products_v20_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
     const cached = await getCache(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      return {
+        ...cached,
+        items: await this.applyBestSellerFlags(cached.items || []),
+      };
+    }
 
     const skip = (page - 1) * limit;
-    const countCacheKey = `products_count_v1_${filterKey}`;
+    const countCacheKey = `products_count_v2_${filterKey}`;
     const cachedCount = await getCache(countCacheKey);
 
     let items: IProduct[];
@@ -110,16 +227,17 @@ export class ProductService {
       items =
         totalCount === 0 || skip >= totalCount
           ? []
-          : await ProductRepository.findAll(filters, skip, limit, sort);
+          : await ProductRepository.findAll(effectiveFilters, skip, limit, sort);
     } else {
       [items, totalCount] = await Promise.all([
-        ProductRepository.findAll(filters, skip, limit, sort),
-        ProductRepository.count(filters),
+        ProductRepository.findAll(effectiveFilters, skip, limit, sort),
+        ProductRepository.count(effectiveFilters),
       ]);
       await setCache(countCacheKey, totalCount, PRODUCT_LIST_TTL);
     }
 
-    const result = { items, totalCount };
+    const enrichedItems = await this.applyBestSellerFlags(items);
+    const result = { items: enrichedItems, totalCount };
 
     await setCache(cacheKey, result, PRODUCT_LIST_TTL);
     return result;

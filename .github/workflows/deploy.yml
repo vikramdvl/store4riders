@@ -52,6 +52,7 @@ jobs:
               [ -d frontend/.next ] && cp -a frontend/.next frontend/.next.bak
 
               echo ">>> Pulling latest main (preserving .env files)..."
+              git checkout -- backend/next-env.d.ts frontend/next-env.d.ts 2>/dev/null || true
               if ! git pull --ff-only origin main; then
                 rollback
                 exit 1

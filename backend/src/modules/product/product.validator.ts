@@ -612,7 +612,7 @@ export class ProductValidator {
     } else if (sortParam === "newest") {
       sort = { createdAt: -1, _id: -1 };
     } else if (sortParam === "bestselling" || sortParam === "bestseller") {
-      sort = { salesCount: -1, _id: -1 };
+      sort = { isBestSeller: -1, salesCount: -1, _id: -1 };
     } else if (sortParam === "rating") {
       sort = { avgRating: -1, _id: -1 };
     } else if (search && (!sortParam || sortParam === "relevance")) {

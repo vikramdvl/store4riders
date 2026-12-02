@@ -154,23 +154,26 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           />
         )}
 
-        {/* Top-Left Badges (Sold Out / Sale / Featured) */}
-        {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
-          <div className="absolute top-2 left-2 z-10 flex flex-col items-start gap-1">
+        {/* Top-Left Badge (Single clean badge: Sold Out > Bestseller > Featured > Sale) */}
+        {(product.isSoldOut || product.isBestSeller || product.showFeaturedBadge || product.discountBadge) && (
+          <div className="absolute top-2 left-2 z-10 flex flex-col items-start">
             {product.isSoldOut ? (
-              <div className="bg-neutral-900/90 backdrop-blur-xs text-white text-[8px] font-black px-1.5 py-0.5 rounded-sm shadow-xs tracking-wider uppercase">
+              <div className="bg-neutral-900/90 backdrop-blur-xs text-white text-[9px] font-bold px-2 py-0.5 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
                 SOLD OUT
               </div>
+            ) : product.isBestSeller ? (
+              <div className="bg-banner text-white text-[9px] font-bold px-2 py-0.5 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
+                BESTSELLER
+              </div>
+            ) : product.showFeaturedBadge ? (
+              <div className="bg-neutral-900/90 text-white text-[9px] font-bold px-2 py-0.5 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
+                FEATURED
+              </div>
             ) : product.discountBadge ? (
-              <div className="bg-[#DC2626] text-white text-[8px] font-black px-1.5 py-0.5 rounded-sm shadow-xs tracking-wider uppercase">
+              <div className="bg-[#DC2626] text-white text-[9px] font-bold px-2 py-0.5 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
                 SALE • {product.discountBadge} OFF
               </div>
             ) : null}
-            {product.showFeaturedBadge && (
-              <div className="bg-neutral-900/90 backdrop-blur-xs text-amber-400 text-[8px] font-black px-1.5 py-0.5 rounded-sm flex items-center gap-0.5 shadow-xs tracking-wider uppercase">
-                <span>★ FEATURED</span>
-              </div>
-            )}
           </div>
         )}
 
@@ -222,6 +225,11 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
                 <p className="text-[10px] font-medium text-white/65 line-through drop-shadow-xs">
                   {product.originalPriceFormatted}
                 </p>
+              )}
+              {(product.isBestSeller || product.showFeaturedBadge) && product.discountBadge && !product.isSoldOut && (
+                <span className="bg-[#DC2626] text-white text-[8px] font-bold px-1 py-0.5 rounded-xs leading-none uppercase tracking-wide whitespace-nowrap">
+                  {product.discountBadge} OFF
+                </span>
               )}
             </div>
             <button
@@ -278,23 +286,26 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             />
           )}
           
-          {/* Top-Left Badges (Sold Out / Sale / Featured) */}
-          {(product.isSoldOut || product.discountBadge || product.showFeaturedBadge) && (
-            <div className="absolute top-2.5 left-2.5 z-10 flex flex-col items-start gap-1">
+          {/* Top-Left Badge (Single clean badge: Sold Out > Bestseller > Featured > Sale) */}
+          {(product.isSoldOut || product.isBestSeller || product.showFeaturedBadge || product.discountBadge) && (
+            <div className="absolute top-2.5 left-2.5 z-10 flex flex-col items-start">
               {product.isSoldOut ? (
-                <div className="bg-neutral-900/90 backdrop-blur-md text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs tracking-wider uppercase">
+                <div className="bg-neutral-900/90 backdrop-blur-md text-white text-[11px] font-bold px-2.5 py-1 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
                   SOLD OUT
                 </div>
+              ) : product.isBestSeller ? (
+                <div className="bg-banner text-white text-[11px] font-bold px-2.5 py-1 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
+                  BESTSELLER
+                </div>
+              ) : product.showFeaturedBadge ? (
+                <div className="bg-neutral-900/90 text-white text-[11px] font-bold px-2.5 py-1 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
+                  FEATURED
+                </div>
               ) : product.discountBadge ? (
-                <div className="bg-[#DC2626] text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs tracking-wider uppercase">
+                <div className="bg-[#DC2626] text-white text-[11px] font-bold px-2.5 py-1 rounded-sm shadow-xs tracking-wider uppercase leading-none max-w-full truncate">
                   SALE • {product.discountBadge} OFF
                 </div>
               ) : null}
-              {product.showFeaturedBadge && (
-                <div className="bg-neutral-900/90 backdrop-blur-md text-amber-400 text-[10px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1 shadow-xs tracking-wider uppercase">
-                  <span>★ FEATURED</span>
-                </div>
-              )}
             </div>
           )}
 

@@ -76,6 +76,8 @@ export interface ProductFormContextType {
   setDimensionUnit: (v: "cm" | "in" | "mm") => void;
   isFeatured: boolean;
   setIsFeatured: (v: boolean) => void;
+  isBestSeller: boolean;
+  setIsBestSeller: (v: boolean) => void;
   showFeaturedBadge: boolean;
   setShowFeaturedBadge: (v: boolean) => void;
   isFreeShipping: boolean;

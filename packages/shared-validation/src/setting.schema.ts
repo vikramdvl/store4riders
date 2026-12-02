@@ -104,6 +104,9 @@ export const updateSettingSchema = z.object({
   upiMcc: z.string().optional().or(z.literal("")),
   googlePayMerchantId: z.string().optional().or(z.literal("")),
   googlePayEnvironment: z.enum(["TEST", "PRODUCTION"]).optional(),
+  autoBestsellerEnabled: z.boolean().optional(),
+  autoBestsellerMinOrders: z.number().int().min(1).max(10000).optional(),
+  autoBestsellerTopN: z.number().int().min(1).max(20).optional(),
 });
 
 export type UpdateSettingInput = z.infer<typeof updateSettingSchema>;

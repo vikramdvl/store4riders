@@ -10,8 +10,9 @@ import { AdminContactSettings } from "@/modules/admin/components/AdminContactSet
 import { AdminSearchSettings } from "@/modules/admin/components/AdminSearchSettings";
 import { AdminFooterSettings } from "@/modules/admin/components/AdminFooterSettings";
 import { AdminPolicyPagesSettings } from "@/modules/admin/components/AdminPolicyPagesSettings";
+import { AdminBestsellerSettings } from "@/modules/admin/components/AdminBestsellerSettings";
 
-type SettingsTab = "contact" | "footer" | "policies" | "shipping" | "payments" | "gst" | "search" | "google-reviews";
+type SettingsTab = "contact" | "footer" | "policies" | "shipping" | "payments" | "gst" | "search" | "bestsellers" | "google-reviews";
 
 const VALID_TABS: SettingsTab[] = [
   "contact",
@@ -21,6 +22,7 @@ const VALID_TABS: SettingsTab[] = [
   "payments",
   "gst",
   "search",
+  "bestsellers",
   "google-reviews",
 ];
 
@@ -154,6 +156,20 @@ export default function AdminSettingsDashboard() {
         </button>
 
         <button
+          onClick={() => handleSelectTab("bestsellers")}
+          className={`px-6 py-3 font-bold text-sm uppercase tracking-wide transition-all border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+            activeTab === "bestsellers"
+              ? "text-brand border-brand"
+              : "text-neutral-500 border-transparent hover:text-neutral-800"
+          }`}
+        >
+          <span>Bestsellers</span>
+          <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded uppercase">
+            Auto
+          </span>
+        </button>
+
+        <button
           onClick={() => handleSelectTab("google-reviews")}
           className={`px-6 py-3 font-bold text-sm uppercase tracking-wide transition-all border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
             activeTab === "google-reviews"
@@ -175,6 +191,7 @@ export default function AdminSettingsDashboard() {
       {activeTab === "payments" && <AdminPaymentSettings />}
       {activeTab === "gst" && <AdminGstSettings />}
       {activeTab === "search" && <AdminSearchSettings />}
+      {activeTab === "bestsellers" && <AdminBestsellerSettings />}
       {activeTab === "google-reviews" && <AdminGoogleReviewsSettings />}
     </div>
   );

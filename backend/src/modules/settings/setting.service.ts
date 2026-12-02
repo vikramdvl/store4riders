@@ -1,5 +1,6 @@
 import { SettingRepository } from "./setting.repository";
 import { AppError } from "../../core/errors/AppError";
+import { clearProductCaches } from "../../core/cache/redis";
 
 export class SettingService {
   /**
@@ -13,7 +14,15 @@ export class SettingService {
    * Saves settings from Admin UI
    */
   static async updateSettings(data: any) {
-    return SettingRepository.updateSettings(data);
+    const updated = await SettingRepository.updateSettings(data);
+    if (
+      data?.autoBestsellerEnabled !== undefined ||
+      data?.autoBestsellerMinOrders !== undefined ||
+      data?.autoBestsellerTopN !== undefined
+    ) {
+      await clearProductCaches(false);
+    }
+    return updated;
   }
 
   static async getBrandsPageSeo() {

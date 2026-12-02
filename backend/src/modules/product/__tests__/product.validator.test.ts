@@ -12,7 +12,7 @@ describe('ProductValidator', () => {
   it('should parse sort=bestselling correctly', () => {
     const req = createMockReq('http://localhost/api/products?sort=bestselling');
     const result = ProductValidator.validateListQuery(req);
-    expect(result.sort).toEqual({ salesCount: -1, _id: -1 });
+    expect(result.sort).toEqual({ isBestSeller: -1, salesCount: -1, _id: -1 });
   });
 
   it('should parse sort=newest correctly', () => {

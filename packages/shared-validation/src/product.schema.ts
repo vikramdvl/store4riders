@@ -71,6 +71,7 @@ export const createProductSchema = z.object({
   visibility: z.string().nullish().default("Catalog, Search"),
   status: z.enum(["draft", "published", "archived"]).default("draft"),
   isFeatured: z.boolean().default(false),
+  isBestSeller: z.boolean().default(false),
   showFeaturedBadge: z.boolean().nullish(),
   isFreeShipping: z.boolean().default(false),
   images: z.array(productImageSchema).default([]),

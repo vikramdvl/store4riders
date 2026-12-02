@@ -87,6 +87,8 @@ export function ProductBasicTab() {
     setCountryOfManufacture,
     isFeatured,
     setIsFeatured,
+    isBestSeller,
+    setIsBestSeller,
     showFeaturedBadge,
     setShowFeaturedBadge,
     isFreeShipping,
@@ -907,6 +909,24 @@ export function ProductBasicTab() {
                 </label>
               </div>
             )}
+
+            <label className="flex items-start gap-2.5 cursor-pointer pt-2 mt-1 border-t border-slate-200/70">
+              <input
+                type="checkbox"
+                checked={isBestSeller}
+                onChange={(e) => setIsBestSeller(e.target.checked)}
+                className="rounded text-amber-600 focus:ring-amber-500 h-4 w-4 mt-0.5"
+              />
+              <div>
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
+                  🔥 Mark as Bestseller
+                </span>
+                <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                  Displays a clean <strong>BESTSELLER</strong> badge at the top of the product card and prioritizes it
+                  in Bestselling sort.
+                </p>
+              </div>
+            </label>
           </div>
 
           <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50/50 cursor-pointer transition-colors">

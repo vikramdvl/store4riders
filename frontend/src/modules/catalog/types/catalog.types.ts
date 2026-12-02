@@ -13,6 +13,7 @@ export interface CatalogProduct {
   rawSlug?: string;
   selectedFilterSize?: string;
   isFeatured?: boolean;
+  isBestSeller?: boolean;
   showFeaturedBadge?: boolean;
   rawProduct?: any;
 }

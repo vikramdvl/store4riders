@@ -96,6 +96,8 @@ const productSchema = new Schema<IProduct>(
     ],
     status: { type: String, enum: ["draft", "published", "archived"], default: "draft" },
     isFeatured: { type: Boolean, default: false },
+    showFeaturedBadge: { type: Boolean, default: false },
+    isBestSeller: { type: Boolean, default: false },
     tags: [{ type: String }],
     videoUrl: { type: String },
     documents: [

@@ -6,6 +6,16 @@ import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 const Footer = dynamic(() => import("@/modules/homepage/components/Footer"));
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
+import { SearchableSelect, type Option } from "@/components/ui/SearchableSelect";
+
+const CATALOG_SORT_OPTIONS: Option[] = [
+  { value: "", label: "Featured" },
+  { value: "newest", label: "Newest First" },
+  { value: "bestselling", label: "Bestselling" },
+  { value: "price-asc", label: "Price: Low to High" },
+  { value: "price-desc", label: "Price: High to Low" },
+  { value: "rating", label: "Top Rated" },
+];
 import { SubcategoryTiles } from "./components/SubcategoryTiles";
 import { CategorySEOAccordion } from "./components/CategorySEOAccordion";
 import { CategoryDescriptionBlock } from "./components/CategoryDescriptionBlock";
@@ -326,20 +336,15 @@ const CatalogContent: React.FC<{
                 <label htmlFor="catalog-sort" className="text-[11px] sm:text-xs font-bold uppercase tracking-wider text-neutral-500 whitespace-nowrap">
                   Sort by:
                 </label>
-                <select
+                <SearchableSelect
                   id="catalog-sort"
-                  suppressHydrationWarning
+                  searchable={false}
+                  options={CATALOG_SORT_OPTIONS}
                   value={sortParam}
-                  onChange={(e) => handleSortChange(e.target.value)}
-                  className="text-[11px] sm:text-xs font-semibold bg-neutral-50 hover:bg-neutral-100 border border-neutral-200 rounded-md py-1.5 px-2 sm:px-2.5 focus:outline-none focus:border-neutral-400 cursor-pointer text-neutral-800 shadow-xs transition-colors"
-                >
-                  <option value="">Featured</option>
-                  <option value="newest">Newest First</option>
-                  <option value="bestselling">Bestselling</option>
-                  <option value="price-asc">Price: Low to High</option>
-                  <option value="price-desc">Price: High to Low</option>
-                  <option value="rating">Top Rated</option>
-                </select>
+                  onChange={handleSortChange}
+                  className="w-[155px] sm:w-[175px]"
+                  buttonClassName="!rounded-lg !py-1.5 !px-2.5 !bg-neutral-50 hover:!bg-neutral-100 !border-neutral-200 !text-[11px] sm:!text-xs !font-semibold !text-neutral-800"
+                />
               </div>
             </div>
 

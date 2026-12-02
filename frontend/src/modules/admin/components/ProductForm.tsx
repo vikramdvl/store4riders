@@ -113,6 +113,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const [height, setHeight] = useState<number | "">("");
   const [dimensionUnit, setDimensionUnit] = useState<"cm" | "in" | "mm">("cm");
   const [isFeatured, setIsFeatured] = useState(false);
+  const [isBestSeller, setIsBestSeller] = useState(false);
   const [showFeaturedBadge, setShowFeaturedBadge] = useState(false);
   const [isFreeShipping, setIsFreeShipping] = useState(false);
 
@@ -383,6 +384,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       setHeight((existingProduct as any).height ?? "");
       setDimensionUnit(((existingProduct as any).dimensionUnit as "cm" | "in" | "mm") || "cm");
       setIsFeatured(Boolean(existingProduct.isFeatured));
+      setIsBestSeller(Boolean((existingProduct as any).isBestSeller));
       setShowFeaturedBadge(
         Boolean(
           (existingProduct as any).showFeaturedBadge ||
@@ -571,6 +573,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             if (draft.notifyOnStockBelow !== undefined) setNotifyOnStockBelow(draft.notifyOnStockBelow);
             if (draft.allowBackorders !== undefined) setAllowBackorders(Boolean(draft.allowBackorders));
             if (draft.isFeatured !== undefined) setIsFeatured(Boolean(draft.isFeatured));
+            if (draft.isBestSeller !== undefined) setIsBestSeller(Boolean(draft.isBestSeller));
             if (draft.showFeaturedBadge !== undefined) setShowFeaturedBadge(Boolean(draft.showFeaturedBadge));
             if (draft.isFreeShipping !== undefined) setIsFreeShipping(Boolean(draft.isFreeShipping));
             if (draft.taxClassName) setTaxClassName(draft.taxClassName);
@@ -639,6 +642,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           notifyOnStockBelow,
           allowBackorders,
           isFeatured,
+          isBestSeller,
           showFeaturedBadge,
           isFreeShipping,
           taxClassName,
@@ -677,7 +681,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     visibility, countryOfManufacture, weight, weightUnit, basePrice, specialPrice,
     specialPriceFromDate, specialPriceToDate, mapPrice, msrpPrice, qty, stockStatus,
     outOfStockQty, minCartQty, maxCartQty, notifyOnStockBelow, allowBackorders,
-    isFeatured, showFeaturedBadge, isFreeShipping, taxClassName, isCustomTaxRate,
+    isFeatured, isBestSeller, showFeaturedBadge, isFreeShipping, taxClassName, isCustomTaxRate,
     customTaxRateInput, hsnCode, shippingFee, gender, attributeSetCode, videoUrl,
     relatedSkusInput, upsellSkusInput, crosssellSkusInput, images, variants,
     customAttributes, shortDescription, description, sizeChart, metaTitle,
@@ -712,6 +716,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setMsrpPrice("");
     setAllowBackorders(false);
     setIsFeatured(false);
+    setIsBestSeller(false);
     setShowFeaturedBadge(false);
     setIsFreeShipping(false);
     setTaxClassName("Taxable Goods (GST 18%)");
@@ -1132,6 +1137,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       height: height !== "" ? Number(height) : undefined,
       dimensionUnit: dimensionUnit || "cm",
       isFeatured,
+      isBestSeller,
       showFeaturedBadge: Boolean(isFeatured && showFeaturedBadge),
       isFreeShipping: (shippingFee !== "" && Number(shippingFee) > 0) ? false : isFreeShipping,
 
@@ -1310,6 +1316,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setDimensionUnit,
     isFeatured,
     setIsFeatured,
+    isBestSeller,
+    setIsBestSeller,
     showFeaturedBadge,
     setShowFeaturedBadge,
     isFreeShipping,
