@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import {
   GuidesCategoryModule,
@@ -50,7 +50,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       category.metaDescription?.trim() ||
       category.description ||
       `Expert motorcycle guides and advice for ${category.name} at Store4Riders.`;
-    const canonical = `https://www.store4riders.com/guides/category/${category.slug}`;
+    const canonical = `${getSiteUrl()}/guides/category/${category.slug}`;
 
     return {
       title,
@@ -73,7 +73,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       post.metaDescription?.trim() ||
       post.excerpt?.trim() ||
       "Expert motorcycle riding guides, gear care advice, and maintenance tips by Store4Riders.";
-    const canonical = `https://www.store4riders.com/guides/post/${post.slug}`;
+    const canonical = `${getSiteUrl()}/guides/post/${post.slug}`;
     const rawPublished = post.publishedAt || new Date().toISOString();
     const rawModified = post.updatedAt || rawPublished;
     const ogImage = normalizeExternalImageUrl(post.featuredImage);
@@ -115,10 +115,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function GuidesDynamicSlugPage({ params }: Props) {
   const { slug } = await params;
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    "https://www.store4riders.com";
+  const siteUrl = getSiteUrl();
 
   const [category, post, categories] = await Promise.all([
     fetchBlogCategoryBySlug(slug),

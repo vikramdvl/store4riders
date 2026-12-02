@@ -16,6 +16,14 @@ const ALLOWED_STAFF_ROLES = [
 
 /**
  * @swagger
+ * /api/v1/contact/captcha:
+ *   get:
+ *     summary: Generate a server-signed math CAPTCHA challenge for Contact Us
+ *     tags: [Contact]
+ *     responses:
+ *       200:
+ *         description: Returns math question and signed captchaToken
+ *
  * /api/v1/contact:
  *   post:
  *     summary: Submit a contact us / customer care issue
@@ -26,7 +34,7 @@ const ALLOWED_STAFF_ROLES = [
  *         application/json:
  *           schema:
  *             type: object
- *             required: [name, email, subject, message]
+ *             required: [name, email, phone, subject, message, captchaToken, captchaAnswer]
  *             properties:
  *               name: { type: string }
  *               email: { type: string }
@@ -35,6 +43,8 @@ const ALLOWED_STAFF_ROLES = [
  *               category: { type: string, enum: [order_issue, payment_issue, return_exchange, product_sizing, shipping_delay, other] }
  *               subject: { type: string }
  *               message: { type: string }
+ *               captchaToken: { type: string }
+ *               captchaAnswer: { type: string }
  *     responses:
  *       201:
  *         description: Issue logged with ticketId
@@ -78,6 +88,12 @@ export async function contactRouter(
   const method = req.method;
   const pathLen = routePath.length;
   const ip = getClientIp(req);
+
+  // GET /contact/captcha (Public CAPTCHA challenge)
+  if (method === "GET" && pathLen === 1 && routePath[0] === "captcha") {
+    await checkContactRateLimit(ip);
+    return await ContactController.getCaptcha();
+  }
 
   // POST /contact (Public submission)
   if (method === "POST" && pathLen === 0) {

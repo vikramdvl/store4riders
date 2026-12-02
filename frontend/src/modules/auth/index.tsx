@@ -3,15 +3,25 @@
 import React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeftIcon } from "@heroicons/react/24/outline";
 import { LoginForm } from "./components/LoginForm";
 import { RegisterForm } from "./components/RegisterForm";
 
 export const AuthModule: React.FC<{ type: "login" | "register" }> = ({ type }) => {
   const isLogin = type === "login";
+  const router = useRouter();
   const searchParams = useSearchParams();
   const redirectTarget = searchParams?.get("redirect");
   const redirectQuery = redirectTarget ? `?redirect=${encodeURIComponent(redirectTarget)}` : "";
+
+  const handleBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push("/");
+    }
+  };
 
   return (
     <div className="w-full min-h-[100dvh] md:h-screen overflow-x-hidden md:overflow-hidden flex flex-col md:flex-row bg-white">
@@ -46,8 +56,19 @@ export const AuthModule: React.FC<{ type: "login" | "register" }> = ({ type }) =
       {/* Right side: Form Container (Fits 100vh on Desktop, scrollable on mobile) */}
       <div className="w-full md:w-1/2 flex-1 md:h-full flex flex-col items-center justify-center p-6 sm:p-8 lg:p-12 overflow-y-auto lg:overflow-hidden relative">
         
-        {/* Mobile Logo */}
-        <div className="w-full mb-6 md:hidden">
+        {/* Desktop Back Button */}
+        <button
+          type="button"
+          onClick={handleBack}
+          aria-label="Go back"
+          className="hidden md:inline-flex items-center gap-1.5 absolute top-6 left-6 lg:top-10 lg:left-10 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 border border-neutral-200/80 transition-colors cursor-pointer"
+        >
+          <ArrowLeftIcon className="w-3.5 h-3.5 stroke-[2]" />
+          <span>Back</span>
+        </button>
+
+        {/* Mobile Logo + Back */}
+        <div className="w-full mb-6 md:hidden flex items-center justify-between">
           <Link href="/" className="flex items-center">
             <Image 
               src="/Store4riders-Logo.jpg" 
@@ -57,6 +78,15 @@ export const AuthModule: React.FC<{ type: "login" | "register" }> = ({ type }) =
               className="object-contain mix-blend-multiply" 
             />
           </Link>
+          <button
+            type="button"
+            onClick={handleBack}
+            aria-label="Go back"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold text-neutral-700 hover:text-neutral-900 bg-neutral-100 hover:bg-neutral-200/80 transition-colors cursor-pointer"
+          >
+            <ArrowLeftIcon className="w-3.5 h-3.5 stroke-[2]" />
+            <span>Back</span>
+          </button>
         </div>
 
         <div className="w-full max-w-sm lg:max-w-md flex flex-col gap-6 my-auto py-8 md:py-0">

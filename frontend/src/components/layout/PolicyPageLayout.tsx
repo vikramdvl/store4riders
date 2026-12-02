@@ -173,7 +173,7 @@ export function PolicyPageLayout({
   const pathname = usePathname();
   const router = useRouter();
   const activePath = currentSlug || pathname;
-  const { data: settings } = usePublicSettings();
+  const { data: settings, isLoading: isSettingsLoading } = usePublicSettings();
   const breadcrumbId = useId();
 
   // Check if admin has customized this page in database settings
@@ -331,56 +331,70 @@ export function PolicyPageLayout({
 
           {/* Page Hero Banner Card */}
           <div className="bg-white rounded-2xl p-6 sm:p-10 shadow-xs border border-slate-200/80">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-brand/10 text-brand text-xs font-bold tracking-wide uppercase">
-                {badgeIcon || <Sparkles size={14} className="text-brand shrink-0" />}
-                <span>{displayBadge}</span>
-              </div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
-                <Clock size={12} className="text-slate-400" />
-                <span>Last Updated: {displayLastUpdated}</span>
-              </div>
-            </div>
-
-            <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 mb-3">
-              {displayTitle}
-            </h1>
-
-            {displaySubtitle && (
-              <p className="text-slate-600 text-sm sm:text-base leading-relaxed max-w-4xl">
-                {displaySubtitle}
-              </p>
-            )}
-
-            {/* Optional Summary Alert Note */}
-            {displaySummaryAlert && (
-              <div
-                className={`mt-6 p-4 sm:p-5 rounded-xl border flex items-start gap-3.5 text-xs sm:text-sm ${
-                  displaySummaryAlert.type === "warning"
-                    ? "bg-amber-50 border-amber-200 text-amber-900"
-                    : displaySummaryAlert.type === "brand"
-                    ? "bg-brand/5 border-brand/20 text-brand-dark"
-                    : displaySummaryAlert.type === "success"
-                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
-                    : "bg-blue-50 border-blue-200 text-blue-900"
-                }`}
-              >
-                {displaySummaryAlert.type === "warning" ? (
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                ) : displaySummaryAlert.type === "success" ? (
-                  <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                ) : (
-                  <Info className="w-5 h-5 text-brand shrink-0 mt-0.5" />
-                )}
-                <div className="space-y-1">
-                  {displaySummaryAlert.title && (
-                    <div className="font-bold tracking-tight">
-                      {displaySummaryAlert.title}
-                    </div>
-                  )}
-                  <div className="leading-relaxed">{displaySummaryAlert.text}</div>
+            {isSettingsLoading && !settings ? (
+              <div className="animate-pulse space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="h-7 w-40 bg-slate-200 rounded-full" />
+                  <div className="h-6 w-36 bg-slate-100 rounded-full" />
                 </div>
+                <div className="h-9 w-2/3 bg-slate-200 rounded-lg" />
+                <div className="h-4 w-full max-w-2xl bg-slate-100 rounded" />
+                <div className="h-4 w-3/4 max-w-xl bg-slate-100 rounded" />
               </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-brand/10 text-brand text-xs font-bold tracking-wide uppercase">
+                    {badgeIcon || <Sparkles size={14} className="text-brand shrink-0" />}
+                    <span>{displayBadge}</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1 rounded-full">
+                    <Clock size={12} className="text-slate-400" />
+                    <span>Last Updated: {displayLastUpdated}</span>
+                  </div>
+                </div>
+
+                <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-slate-900 mb-3">
+                  {displayTitle}
+                </h1>
+
+                {displaySubtitle && (
+                  <p className="text-slate-600 text-sm sm:text-base leading-relaxed max-w-4xl">
+                    {displaySubtitle}
+                  </p>
+                )}
+
+                {/* Optional Summary Alert Note */}
+                {displaySummaryAlert && (
+                  <div
+                    className={`mt-6 p-4 sm:p-5 rounded-xl border flex items-start gap-3.5 text-xs sm:text-sm ${
+                      displaySummaryAlert.type === "warning"
+                        ? "bg-amber-50 border-amber-200 text-amber-900"
+                        : displaySummaryAlert.type === "brand"
+                        ? "bg-brand/5 border-brand/20 text-brand-dark"
+                        : displaySummaryAlert.type === "success"
+                        ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                        : "bg-blue-50 border-blue-200 text-blue-900"
+                    }`}
+                  >
+                    {displaySummaryAlert.type === "warning" ? (
+                      <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                    ) : displaySummaryAlert.type === "success" ? (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                    ) : (
+                      <Info className="w-5 h-5 text-brand shrink-0 mt-0.5" />
+                    )}
+                    <div className="space-y-1">
+                      {displaySummaryAlert.title && (
+                        <div className="font-bold tracking-tight">
+                          {displaySummaryAlert.title}
+                        </div>
+                      )}
+                      <div className="leading-relaxed">{displaySummaryAlert.text}</div>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -545,7 +559,17 @@ export function PolicyPageLayout({
                   onClick={(e) => handleRichTextClick(e, router)}
                   className="policy-prose text-left break-words max-w-none text-slate-700 leading-relaxed text-sm sm:text-base space-y-6 prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline"
                 >
-                  {hasCustomContent ? (
+                  {isSettingsLoading && !settings ? (
+                    <div className="space-y-4 py-2 animate-pulse" aria-label="Loading policy content">
+                      <div className="h-5 bg-slate-200 rounded w-1/3" />
+                      <div className="h-4 bg-slate-100 rounded w-full" />
+                      <div className="h-4 bg-slate-100 rounded w-5/6" />
+                      <div className="h-4 bg-slate-100 rounded w-4/5" />
+                      <div className="h-5 bg-slate-200 rounded w-1/4 mt-6" />
+                      <div className="h-4 bg-slate-100 rounded w-full" />
+                      <div className="h-4 bg-slate-100 rounded w-3/4" />
+                    </div>
+                  ) : hasCustomContent ? (
                     <div dangerouslySetInnerHTML={{ __html: cleanRichContent(customPage!.contentHtml) }} />
                   ) : (
                     children

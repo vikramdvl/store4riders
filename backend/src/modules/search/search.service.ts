@@ -1,6 +1,12 @@
 import { meiliClient } from "../../core/search/meilisearch";
 import { CategoryRepository } from "../category/category.repository";
-import { resolveFuzzySearchTerms, getGearAccessoryExclusion } from "../../core/utils/fuzzySearch";
+import {
+  resolveFuzzySearchTerms,
+  getGearAccessoryExclusion,
+  buildSearchAccessoryExclusionConditions,
+  buildSearchTermConditions,
+  buildSearchTermRegex,
+} from "../../core/utils/fuzzySearch";
 import { resolveSearchTermCategorySlugs } from "../product/product.category-constants";
 import { SearchRepository } from "./search.repository";
 import { ISearchRedirect, ISearchRedirectCheckResult } from "@store4riders/shared-types";
@@ -10,6 +16,7 @@ import { logger } from "../../core/utils/logger";
 
 const TRENDING_SEARCH_CACHE_KEY = "search_trending_v1";
 const TRENDING_SEARCH_TTL = 900; // 15 minutes
+const SUGGEST_CACHE_TTL = 120; // 2 minutes
 
 const STOREFRONT_CANONICAL_CATEGORIES = [
   { name: "Motorcycle Helmets", slug: "motorcycle-helmets", url: "/motorcycle-helmets", keywords: ["helmet", "helmets", "headgear", "motorcycle helmet"] },
@@ -47,10 +54,21 @@ const STOREFRONT_CANONICAL_CATEGORIES = [
 export class SearchService {
   static async suggest(query: string) {
     const cleanQuery = (query || "").replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim().slice(0, 100);
+    const cacheKey = `search_suggest_v2_${cleanQuery.toLowerCase()}`;
+    if (!process.env.VITEST && cleanQuery.length >= 2) {
+      try {
+        const cached = await getCache(cacheKey);
+        if (cached) return cached;
+      } catch {
+        // Non-blocking cache read
+      }
+    }
     let productHits: any[] = [];
     const { terms, correctedTerms, isCorrected, correctedQuery } = resolveFuzzySearchTerms(cleanQuery);
     const effectiveTerms = correctedTerms.length > 0 ? correctedTerms : terms;
     const effectiveQuery = isCorrected ? correctedQuery : cleanQuery;
+    const exclusionRegex = getGearAccessoryExclusion(effectiveTerms);
+    const exclusionConditions = buildSearchAccessoryExclusionConditions(effectiveTerms);
 
     // 0. Check for Search Term Redirect (Magento-style)
     let redirectMatch: { url: string; title: string; type: string } | null = null;
@@ -148,18 +166,20 @@ export class SearchService {
       let matchedTokenCount = 0;
       for (const token of queryTokens) {
         let tokenMatched = false;
-        // Check brand match
-        if (pBrand.includes(token)) {
+        const escapedToken = token.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+        const exactTokenRegex = new RegExp(`\\b${escapedToken}\\b`, "i");
+        const prefixTokenRegex = buildSearchTermRegex(token, false);
+
+        // Check brand match using word-start boundary
+        if (prefixTokenRegex.test(pBrand)) {
           score += 30;
           tokenMatched = true;
         }
         // Check title word match with word boundary
-        const escapedToken = token.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-        const tokenRegex = new RegExp(`\\b${escapedToken}\\b`, "i");
-        if (tokenRegex.test(pName)) {
+        if (exactTokenRegex.test(pName)) {
           score += 25;
           tokenMatched = true;
-        } else if (pName.includes(token)) {
+        } else if (prefixTokenRegex.test(pName)) {
           score += 15;
           tokenMatched = true;
         }
@@ -169,6 +189,14 @@ export class SearchService {
       // Massive boost if ALL query words are matched across brand and title
       if (queryTokens.length > 1 && matchedTokenCount === queryTokens.length) {
         score += 80;
+      }
+
+      // Demote spare/compatible accessories ("X for Model Y") when user searched a model/brand without accessory keywords
+      const isAccessoryQuery = effectiveTerms.some((t) =>
+        /^(for|visor|visors|pinlock|spoiler|mount|mounts|clamp|cable|wire|battery|pad|pads|liner|cover|cleaner|spray|kit|guard|guards|lock|bag)$/i.test(t)
+      );
+      if (!isAccessoryQuery && /\b(?:visor|pinlock|spoiler|deflector|cheek\s*pads?|chin\s*mount|cable|charger|replacement|rain\s*cover|bungee|sticker|keychain)\b.*\bfor\b|\breplacement\s+(?:visor|liner|pad|clamp|mount|cable|spoiler)\b/i.test(pName)) {
+        score -= 45;
       }
 
       // 3. Category alignment boost
@@ -192,22 +220,23 @@ export class SearchService {
       }
 
       // 4. Core Gear vs Accessory Logic
-      const isCoreSearch = queryTokens.some((t) =>
-        /^(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans)$/i.test(t)
+      const isCoreSearch = effectiveTerms.some((t) =>
+        /^(helmet|helmets|headgear|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans|bag|bags|luggage|light|lights|exhaust|exhausts)$/i.test(t)
       );
       if (isCoreSearch) {
-        // Boost if product title contains the core gear word as a primary item
-        const coreWordRegex = /\b(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans)\b/i;
-        if (coreWordRegex.test(pName)) {
-          score += 35;
-        }
-
-        // Strongly penalize small replacement parts, cleaners, locks, and accessories when user is searching for primary gear
-        const isAccessory = /^(replacement|pinlock\s*\d+|spoiler|liner|deflector|air\s*vent|chin\s*curtain|ratchet|pivot|screw|pad|lock|cable|cleaner|spray|wash|deodorizer|strap|slider)\b|\b(cleaner|spray|visor|pinlock|cheeks?\s*pads?)\b/i.test(
+        const isExcludedAccessory = Boolean(exclusionRegex && exclusionRegex.test(pName));
+        const isSmallPart = /^(replacement|pinlock\s*\d+|spoiler|liner|deflector|air\s*vent|chin\s*curtain|ratchet|pivot|screw|pad|lock|cable|cleaner|spray|wash|deodorizer|strap|slider)\b|\b(cleaner|spray|visor|pinlock|cheeks?\s*pads?)\b/i.test(
           pName
         );
-        if (isAccessory && !queryTokens.some((t) => /^(visor|cleaner|spray|lock|pinlock|cheeks?|pads?|screw|strap|slider)/i.test(t))) {
+
+        if (isExcludedAccessory || (isSmallPart && !effectiveTerms.some((t) => /^(visor|cleaner|spray|lock|pinlock|cheeks?|pads?|screw|strap|slider)/i.test(t)))) {
           score -= 60;
+        } else {
+          // Boost only when product title is genuinely a primary item, not an accessory
+          const coreWordRegex = /\b(helmet|helmets|jacket|jackets|boot|boots|shoe|shoes|glove|gloves|pant|pants|jeans|bag|bags|luggage)\b/i;
+          if (coreWordRegex.test(pName)) {
+            score += 35;
+          }
         }
       }
 
@@ -234,26 +263,52 @@ export class SearchService {
       return score;
     };
 
+    const termConditions = terms.length > 0
+      ? buildSearchTermConditions(terms, correctedTerms, {
+          exactShortWords: false,
+          includeVariationFields: false,
+        })
+      : [];
+
     // 1. Try Meilisearch first if available
     if (meiliClient) {
       try {
         const searchQuery = isCorrected ? `${query} ${correctedQuery}` : query;
-        const productSearch = await meiliClient.index("products").search(searchQuery, {
-          limit: 25,
-          attributesToRetrieve: ["id", "name", "slug", "brand", "thumbnail", "basePrice", "specialPrice"],
-        });
-        const rawHits = productSearch.hits || [];
+        let rawHits: Array<Record<string, unknown>> = [];
+        try {
+          const productSearch = await meiliClient.index("products").search(searchQuery, {
+            limit: terms.length > 0 ? 60 : 25,
+            filter: "inStock = true",
+            sort: ["salesCount:desc"],
+            attributesToRetrieve: ["id", "name", "slug", "brand", "thumbnail", "basePrice", "specialPrice"],
+          });
+          rawHits = productSearch.hits || [];
+        } catch {
+          // Graceful fallback when live Meilisearch index has not been re-synced with inStock/salesCount yet
+          const productSearch = await meiliClient.index("products").search(searchQuery, {
+            limit: terms.length > 0 ? 60 : 25,
+            attributesToRetrieve: ["id", "name", "slug", "brand", "thumbnail", "basePrice", "specialPrice"],
+          });
+          rawHits = productSearch.hits || [];
+        }
 
         if (rawHits.length > 0) {
-          const ids = rawHits.map((p) => p.id);
+          const ids = rawHits.map((p) => p.id).filter(Boolean);
           const { ProductModel } = await import("../product/product.model");
 
-          const dbProducts = await ProductModel.find({
+          const meiliHydrationFilter: Record<string, unknown> = {
             _id: { $in: ids },
             visibility: { $nin: ["1", "Not Visible Individually"] },
             status: { $nin: ["draft", "archived"] },
             ...inStockCondition,
-          })
+          };
+          const meiliAnd = [...termConditions, ...exclusionConditions];
+          if (meiliAnd.length > 0) {
+            // Require term match outside raw description/metaKeywords so Meilisearch text noise cannot leak unrelated items
+            meiliHydrationFilter.$and = meiliAnd;
+          }
+
+          const dbProducts = await ProductModel.find(meiliHydrationFilter)
             .select("name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory")
             .lean()
             .exec();
@@ -280,54 +335,11 @@ export class SearchService {
 
         if (terms.length > 0) {
           const existingIds = new Set(productHits.map((h) => h.id));
-          const conditions: any[] = terms.map((w, idx) => {
-            const corrected = correctedTerms[idx] || w;
-            const escapedWord = w.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-            const regexList = [new RegExp(escapedWord, "i")];
-
-            if (corrected.toLowerCase() !== w.toLowerCase()) {
-              regexList.push(
-                new RegExp(corrected.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&"), "i")
-              );
-            }
-
-            const termCatSlugs = resolveSearchTermCategorySlugs(w);
-            if (corrected.toLowerCase() !== w.toLowerCase()) {
-              termCatSlugs.push(...resolveSearchTermCategorySlugs(corrected));
-            }
-            const uniqueCatSlugs = [...new Set(termCatSlugs)];
-
-            const orConditions: any[] = regexList.flatMap((rx) => [
-              { name: { $regex: rx } },
-              { brand: { $regex: rx } },
-              { sku: { $regex: rx } },
-              { "variants.sku": { $regex: rx } },
-              { "categoryHierarchy.name": { $regex: rx } },
-              { displayCategory: { $regex: rx } },
-            ]);
-
-            if (uniqueCatSlugs.length > 0) {
-              orConditions.push(
-                { categorySlugs: { $in: uniqueCatSlugs } },
-                { categoryId: { $in: uniqueCatSlugs } },
-                { "categoryHierarchy.slug": { $in: uniqueCatSlugs } }
-              );
-            }
-
-            // Exclude matching generic parent category strings like "Riding" or "Gear"
-            const isGenericCategoryWord = /^(riding|gear)$/i.test(w);
-            if (!isGenericCategoryWord) {
-              for (const rx of regexList) {
-                orConditions.push({ magentoCategories: { $regex: rx } });
-              }
-            }
-
-            return { $or: orConditions };
-          });
 
           const mongoProducts = await ProductModel.find({
             $and: [
-              ...conditions,
+              ...termConditions,
+              ...exclusionConditions,
               inStockCondition,
               { visibility: { $nin: ["1", "Not Visible Individually"] } },
               { status: { $nin: ["draft", "archived"] } },
@@ -361,8 +373,14 @@ export class SearchService {
 
       matchedCategories = STOREFRONT_CANONICAL_CATEGORIES.filter((cat) => {
         const lowerCatName = cat.name.toLowerCase();
-        const nameMatch = lowerCatName.includes(lowerQuery) || (isCorrected && lowerCatName.includes(lowerCorrected));
-        const slugMatch = cat.slug.toLowerCase().includes(lowerQuery);
+        const lowerCatSlug = cat.slug.replace(/-/g, " ").toLowerCase();
+        const nameRegex = buildSearchTermRegex(lowerQuery, false);
+        const correctedRegex = isCorrected ? buildSearchTermRegex(lowerCorrected, false) : null;
+
+        const nameMatch =
+          nameRegex.test(lowerCatName) ||
+          nameRegex.test(lowerCatSlug) ||
+          (correctedRegex ? correctedRegex.test(lowerCatName) || correctedRegex.test(lowerCatSlug) : false);
 
         const keywordMatch = cat.keywords.some((kw) => {
           const lkw = kw.toLowerCase();
@@ -375,7 +393,7 @@ export class SearchService {
           return rx.test(lowerQuery) || (isCorrected && rx.test(lowerCorrected));
         });
 
-        return nameMatch || slugMatch || keywordMatch;
+        return nameMatch || keywordMatch;
       })
         .slice(0, 3)
         .map((c) => ({
@@ -415,17 +433,11 @@ export class SearchService {
         $or: brandRegexes.map((rx) => ({ brand: { $regex: rx } })),
       });
 
-      // If no direct brand matches (e.g. user typed "helmet"), discover top brands selling the matching gear
+      // If no direct brand matches (e.g. user typed "helmet" or "axor helmet"), discover top brands selling the matching gear
       if (distinctBrands.filter(Boolean).length === 0 && terms.length > 0) {
         const gearBrandConditions: any[] = [
-          {
-            $or: terms.map((w) => ({
-              $or: [
-                { name: { $regex: new RegExp(w, "i") } },
-                { magentoCategories: { $regex: new RegExp(w, "i") } },
-              ],
-            })),
-          },
+          ...termConditions,
+          ...exclusionConditions,
           { brand: { $ne: null, $nin: ["", "Other", "Generic"] } },
           inStockCondition,
           { visibility: { $nin: ["1", "Not Visible Individually"] } },
@@ -434,7 +446,17 @@ export class SearchService {
         distinctBrands = await ProductModel.distinct("brand", { $and: gearBrandConditions });
       }
 
-      matchedBrands = distinctBrands.filter(Boolean).slice(0, 4);
+      // Prioritize brands present in the top-scored product hits
+      const brandFrequency = new Map<string, number>();
+      for (const hit of productHits) {
+        if (hit.brand) {
+          brandFrequency.set(hit.brand, (brandFrequency.get(hit.brand) || 0) + 1);
+        }
+      }
+      matchedBrands = distinctBrands
+        .filter(Boolean)
+        .sort((a, b) => (brandFrequency.get(b) || 0) - (brandFrequency.get(a) || 0))
+        .slice(0, 4);
     } catch {
       // Ignore brand error
     }
@@ -470,7 +492,7 @@ export class SearchService {
       });
     }
 
-    return {
+    const responsePayload = {
       products: productHits,
       categories: matchedCategories,
       brands: matchedBrands,
@@ -479,6 +501,12 @@ export class SearchService {
       isCorrected,
       correctedQuery: isCorrected ? correctedQuery : undefined,
     };
+
+    if (!process.env.VITEST && cleanQuery.length >= 2) {
+      setCache(cacheKey, responsePayload, SUGGEST_CACHE_TTL).catch(() => {});
+    }
+
+    return responsePayload;
   }
 
   /**

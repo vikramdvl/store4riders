@@ -365,7 +365,7 @@ export function resolveSearchTermCategorySlugs(term: string): string[] {
 
   if (/^(helmet|helmets|headgear)$/i.test(clean)) {
     matchedSlugs.push("motorcycle-helmets", "helmets", ...CATEGORY_DOMAIN_GROUPS.HELMETS);
-  } else if (/^(jacket|jackets)$/i.test(clean)) {
+  } else if (/^(jacket|jackets|suit|suits)$/i.test(clean)) {
     matchedSlugs.push("riding-jackets", "riding-jacket", ...(CATEGORY_ALIAS_MAP["riding-jackets"] || []));
   } else if (/^(pant|pants|trouser|trousers|jeans?)$/i.test(clean)) {
     matchedSlugs.push("riding-pants", "riding-pant", "motorcycle-riding-pants", "touring-pants", "motorcycle-riding-jeans", "riding-jeans");
@@ -373,12 +373,32 @@ export function resolveSearchTermCategorySlugs(term: string): string[] {
     matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.FOOTWEAR);
   } else if (/^(glove|gloves)$/i.test(clean)) {
     matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.GLOVES);
-  } else if (/^(luggage|bags?|backpacks?|panniers?|tankbag|saddlebag|tailbag)$/i.test(clean)) {
+  } else if (/^(tankbag|tankbags)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("tank-bags-bikes"));
+  } else if (/^(saddlebag|saddlebags|pannier|panniers)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("saddle-bags-bikes"));
+  } else if (/^(tailbag|tailbags)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("motorcycle-tail-bags"));
+  } else if (/^(topbox|topcase)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("bike-top-box"));
+  } else if (/^(luggage|bags?|backpacks?)$/i.test(clean)) {
     matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.LUGGAGE);
   } else if (/^(visor|visors)$/i.test(clean)) {
     matchedSlugs.push(...buildSearchSlugs("helmet-visors"));
-  } else if (/^(intercom|bluetooth|communicator)$/i.test(clean)) {
+  } else if (/^(intercoms?|bluetooth|communicators?|headsets?|earphones?)$/i.test(clean)) {
     matchedSlugs.push(...buildSearchSlugs("bluetooth-intercoms"));
+  } else if (/^(balaclavas?|bandanas?)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("balaclava"));
+  } else if (/^(armour|armor|protectors?)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("protectors-armour"));
+  } else if (/^(kneeguards?|kneepads?)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("knee-guards-bikers"));
+  } else if (/^(monsoon|rainwear|raincoat)$/i.test(clean)) {
+    matchedSlugs.push(...buildSearchSlugs("monsoon-gear-for-riders"));
+  } else if (/^(exhausts?|silencers?|mufflers?)$/i.test(clean)) {
+    matchedSlugs.push(...CATEGORY_DOMAIN_GROUPS.EXHAUSTS);
+  } else if (/^(cleaners?|lubricants?|lube)$/i.test(clean)) {
+    matchedSlugs.push("helmet-cleaners", "chain-care", "motorcycle-care");
   } else if (CATEGORY_ALIAS_MAP[clean]) {
     matchedSlugs.push(...buildSearchSlugs(clean));
   }

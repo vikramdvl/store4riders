@@ -44,10 +44,6 @@ export const CategorySEOAccordion: React.FC<CategorySEOAccordionProps> = ({
     }
   }, [items]);
 
-  if (!items || items.length === 0) {
-    return null;
-  }
-
   const togglePanel = (id: string) => {
     setOpenIds((prev) => ({
       ...prev,
@@ -85,6 +81,10 @@ export const CategorySEOAccordion: React.FC<CategorySEOAccordionProps> = ({
       })),
     };
   }, [enableFaqSchema, items]);
+
+  if (!items || items.length === 0) {
+    return null;
+  }
 
   return (
     <section className="w-full my-3" aria-label={`${categoryName} Information`}>

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import { BrandsDirectoryModule } from "@/modules/brands";
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 
 export const revalidate = 1800;
 
@@ -60,7 +60,7 @@ export async function generateMetadata(): Promise<Metadata> {
         "store4riders",
         "buy motorcycle gear by brand",
       ];
-  const canonical = "https://www.store4riders.com/brands";
+  const canonical = `${getSiteUrl()}/brands`;
 
   return {
     title: {

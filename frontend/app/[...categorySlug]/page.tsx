@@ -499,6 +499,20 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   let categoryNode: any = null;
   let initialProductsData: any = undefined;
 
+  const resolveNotFoundOrRedirect = async (): Promise<never> => {
+    await redirectIfMatchedOrNotFound(`/${slugArray.join("/")}`);
+    if (slugArray.length > 1) {
+      await redirectIfMatchedOrNotFound(`/${candidateSlug}`);
+    }
+    if (!candidateSlug.endsWith("-2")) {
+      const v2Product = await getProduct(`${candidateSlug}-2`);
+      if (v2Product) {
+        permanentRedirect(`/${v2Product.slug || `${candidateSlug}-2`}`);
+      }
+    }
+    notFound();
+  };
+
   if (isCanonicalCategory) {
     // Fast-path for official storefront category URLs: fetch category node + initial products in parallel
     const [resolvedCat, resolvedProds] = await Promise.all([
@@ -520,11 +534,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
       if (policyPage) {
         return renderPolicyPage(policyPage, candidateSlug);
       }
-      await redirectIfMatchedOrNotFound(`/${slugArray.join("/")}`);
-      if (slugArray.length > 1) {
-        await redirectIfMatchedOrNotFound(`/${candidateSlug}`);
-      }
-      notFound();
+      return resolveNotFoundOrRedirect();
     }
   } else if (isKnownCategorySlug(candidateSlug)) {
     // Legacy/known category URLs: fetch in parallel while preserving Product -> Category precedence
@@ -544,11 +554,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
       if (policyPage) {
         return renderPolicyPage(policyPage, candidateSlug);
       }
-      await redirectIfMatchedOrNotFound(`/${slugArray.join("/")}`);
-      if (slugArray.length > 1) {
-        await redirectIfMatchedOrNotFound(`/${candidateSlug}`);
-      }
-      notFound();
+      return resolveNotFoundOrRedirect();
     }
 
     if (!hasFilterParams) {
@@ -574,11 +580,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     } else if (policyPage) {
       return renderPolicyPage(policyPage, candidateSlug);
     } else {
-      await redirectIfMatchedOrNotFound(`/${slugArray.join("/")}`);
-      if (slugArray.length > 1) {
-        await redirectIfMatchedOrNotFound(`/${candidateSlug}`);
-      }
-      notFound();
+      return resolveNotFoundOrRedirect();
     }
   }
 

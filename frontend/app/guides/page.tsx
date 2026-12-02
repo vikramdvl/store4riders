@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import {
   GuidesHubModule,
   fetchGuidesPageSeo,
@@ -28,7 +28,7 @@ export async function generateMetadata(): Promise<Metadata> {
         "touring checklist",
         "store4riders",
       ];
-  const canonical = "https://www.store4riders.com/guides";
+  const canonical = `${getSiteUrl()}/guides`;
 
   return {
     title: {
@@ -72,10 +72,7 @@ export default async function GuidesPage({
     fetchPublicBlogCategories(),
   ]);
 
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    "https://www.store4riders.com";
+  const siteUrl = getSiteUrl();
   const title =
     seo?.metaTitle?.trim() || "Motorcycle Guides & Expert Advice";
   const description =

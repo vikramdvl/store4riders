@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import {
   GuidesCategoryModule,
   fetchBlogCategoryBySlug,
@@ -49,7 +49,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         .map((k: string) => k.trim())
         .filter(Boolean)
     : [category.name, "motorcycle guides", "riding advice", "store4riders"];
-  const canonical = `https://www.store4riders.com/guides/category/${category.slug}`;
+  const canonical = `${getSiteUrl()}/guides/category/${category.slug}`;
 
   return {
     title: {
@@ -99,10 +99,7 @@ export default async function GuidesCategoryPage({ params, searchParams }: Props
     category.slug.toLowerCase() === categorySlug.toLowerCase()
       ? initialPostsResult
       : await fetchPublicBlogPosts(initialPage, 18, category.slug);
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    "https://www.store4riders.com";
+  const siteUrl = getSiteUrl();
 
   const collectionSchema = buildBlogCollectionSchema(
     `${category.name} Guides`,

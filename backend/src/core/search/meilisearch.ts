@@ -49,11 +49,18 @@ export const transformProductForSearch = (product: any) => {
 
   return {
     id: product._id.toString(), // Meilisearch requires 'id'
+    inStock: Boolean(
+      product.allowBackorders === true ||
+      (Array.isArray(product.variants) && product.variants.some((v: any) => Number(v.stock) > 0)) ||
+      (!product.variants?.length && product.stockStatus !== 0 && (product.qty === undefined || Number(product.qty) > 0))
+    ),
     name: product.name,
     description: product.description,
     slug: product.slug,
     sku: product.sku,
     categoryId: product.categoryId,
+    categorySlugs: Array.isArray(product.categorySlugs) ? product.categorySlugs : [],
+    magentoCategories: product.magentoCategories || "",
     basePrice: product.basePrice,
     specialPrice: product.specialPrice,
     brand: product.brand,
@@ -95,12 +102,14 @@ export const initializeMeilisearch = async () => {
         "brand",
         "sku",
         "tags",
-        "metaKeywords",
-        "description"
+        "categorySlugs",
+
       ],
       filterableAttributes: [
         "categoryId",
+        "categorySlugs",
         "brand",
+        "inStock",
         "basePrice",
         "availableSizes",
         "availableColors",
@@ -114,10 +123,12 @@ export const initializeMeilisearch = async () => {
       ],
       sortableAttributes: [
         "createdAt",
+        "inStock",
         "salesCount",
         "basePrice"
       ],
       // Typo tolerance is enabled by default, but we can customize it if needed
+      rankingRules: ["words", "typo", "proximity", "attribute", "sort", "exactness"],
     });
     
     logger.info("Meilisearch index settings updated successfully.");

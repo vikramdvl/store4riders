@@ -13,8 +13,17 @@ vi.mock("next/navigation", () => ({
 }));
 
 const mockSubmitMutateAsync = vi.fn();
+const mockRefetchCaptcha = vi.fn();
 
 vi.mock("@/core/hooks/useContactIssues", () => ({
+  useContactCaptcha: () => ({
+    data: {
+      question: "8 + 5 = ?",
+      captchaToken: "signed_captcha_token_123456",
+    },
+    isLoading: false,
+    refetch: mockRefetchCaptcha,
+  }),
   useSubmitContactIssue: () => ({
     mutateAsync: mockSubmitMutateAsync,
     isPending: false,
@@ -72,13 +81,13 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
     render(<ContactPageModule />);
 
     expect(screen.getByLabelText(/Issue Category/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Vikram Sharma/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/rider@store4riders.com/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/9876543210/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/#ORD-10023/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Delivery status inquiry/i)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Full name")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Email address")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("10-digit WhatsApp no.")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Order number")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Brief subject")).toBeInTheDocument();
     expect(
-      screen.getByText(/10-digit mobile number for SMS\/call support updates/i)
+      screen.getByText(/10-digit WhatsApp \/ mobile number for quick support updates/i)
     ).toBeInTheDocument();
   });
 
@@ -89,6 +98,7 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
 
     expect(await screen.findByText(/Name must be at least 2 characters/i)).toBeInTheDocument();
     expect(await screen.findByText(/Please provide a valid email address/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Please enter a valid 10-digit Indian mobile number/i)).toBeInTheDocument();
     expect(await screen.findByText(/Subject must be at least 3 characters/i)).toBeInTheDocument();
     expect(
       await screen.findByText(/Please provide detailed description \(at least 10 characters\)/i)
@@ -99,7 +109,7 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
   it("rejects invalid dummy phone numbers like 1111111111 or short digits", async () => {
     render(<ContactPageModule />);
 
-    const phoneInput = screen.getByPlaceholderText(/9876543210/i);
+    const phoneInput = screen.getByPlaceholderText("10-digit WhatsApp no.");
     fireEvent.change(phoneInput, { target: { value: "1111111111" } });
     fireEvent.blur(phoneInput);
 
@@ -120,29 +130,32 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
 
     render(<ContactPageModule />);
 
-    fireEvent.change(screen.getByPlaceholderText(/Vikram Sharma/i), {
+    fireEvent.change(screen.getByPlaceholderText("Full name"), {
       target: { value: "Aarav Sharma" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/rider@store4riders.com/i), {
+    fireEvent.change(screen.getByPlaceholderText("Email address"), {
       target: { value: "aarav@example.com" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/9876543210/i), {
+    fireEvent.change(screen.getByPlaceholderText("10-digit WhatsApp no."), {
       target: { value: "9876543210" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/#ORD-10023/i), {
+    fireEvent.change(screen.getByPlaceholderText("Order number"), {
       target: { value: "#ORD-5544" },
     });
-    fireEvent.change(screen.getByPlaceholderText(/Delivery status inquiry/i), {
+    fireEvent.change(screen.getByPlaceholderText("Brief subject"), {
       target: { value: "Helmet Visor Sizing" },
     });
     fireEvent.change(
-      screen.getByPlaceholderText(/Please describe your query with details/i),
+      screen.getByPlaceholderText(/Write your message/i),
       {
         target: {
           value: "Need urgent delivery update on Axor Apex Hunter helmet ordered yesterday.",
         },
       }
     );
+    fireEvent.change(screen.getByPlaceholderText("Answer"), {
+      target: { value: "13" },
+    });
 
     fireEvent.click(screen.getByRole("button", { name: /Submit Support Request/i }));
 
@@ -155,6 +168,8 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
         orderNumber: "#ORD-5544",
         subject: "Helmet Visor Sizing",
         message: "Need urgent delivery update on Axor Apex Hunter helmet ordered yesterday.",
+        captchaToken: "signed_captcha_token_123456",
+        captchaAnswer: "13",
       });
     });
 

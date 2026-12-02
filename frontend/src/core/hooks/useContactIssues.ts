@@ -12,6 +12,23 @@ export interface ContactIssueQueryParams {
   search?: string;
 }
 
+export interface ContactCaptchaChallenge {
+  question: string;
+  captchaToken: string;
+}
+
+export function useContactCaptcha() {
+  return useQuery<ContactCaptchaChallenge>({
+    queryKey: ["contact-captcha"],
+    queryFn: async () => {
+      const response = await apiClient.get("/contact/captcha");
+      return response.data.data;
+    },
+    staleTime: 0,
+    gcTime: 0,
+  });
+}
+
 export function useSubmitContactIssue() {
   return useMutation({
     mutationFn: async (data: CreateContactIssueInput) => {

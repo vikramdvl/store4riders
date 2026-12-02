@@ -3,8 +3,12 @@
 import React, { useState, useMemo, Suspense } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { createContactIssueSchema, CreateContactIssueInput } from "@store4riders/shared-validation";
-import { useSubmitContactIssue } from "@/core/hooks/useContactIssues";
+import {
+  createContactIssueSchema,
+  CreateContactIssueInput,
+  ORDER_REQUIRED_CATEGORIES,
+} from "@store4riders/shared-validation";
+import { useSubmitContactIssue, useContactCaptcha } from "@/core/hooks/useContactIssues";
 import { 
   PhoneIcon, 
   EnvelopeIcon, 
@@ -14,7 +18,8 @@ import {
   CheckCircleIcon,
   ShieldCheckIcon,
   ClipboardDocumentIcon,
-  ExclamationCircleIcon
+  ExclamationCircleIcon,
+  ArrowPathIcon
 } from "@heroicons/react/24/outline";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -23,8 +28,18 @@ import { TopBanner } from "@/modules/homepage/components/TopBanner";
 import { Navbar } from "@/modules/homepage/components/Navbar";
 import { Footer } from "@/modules/homepage/components/Footer";
 import { Breadcrumb, type BreadcrumbItem } from "@/components/ui/Breadcrumb";
+import { SearchableSelect, type Option } from "@/components/ui/SearchableSelect";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
+
+const ISSUE_CATEGORY_OPTIONS: Option[] = [
+  { value: "order_issue", label: "Order Status & Tracking Assistance" },
+  { value: "payment_issue", label: "Payment or Online Checkout Issue" },
+  { value: "return_exchange", label: "Size & Gear Exchange Request" },
+  { value: "product_sizing", label: "Product Specifications / Sizing Fitment" },
+  { value: "shipping_delay", label: "Courier Dispatch or Delivery Delay" },
+  { value: "other", label: "Other General Inquiry" },
+];
 
 function ContactBreadcrumb() {
   const searchParams = useSearchParams();
@@ -47,9 +62,15 @@ function ContactBreadcrumb() {
 }
 
 export function ContactPageModule() {
-  const { data: settings } = usePublicSettings();
+  const { data: settings, isLoading: isSettingsLoading } = usePublicSettings();
   const [submittedTicket, setSubmittedTicket] = useState<{ ticketId: string; email: string } | null>(null);
   const submitMutation = useSubmitContactIssue();
+  const {
+    data: captchaData,
+    isLoading: isCaptchaLoading,
+    isFetching: isCaptchaFetching,
+    refetch: refetchCaptcha,
+  } = useContactCaptcha();
 
   // Dynamic Contact & Policy Values from Admin Panel Settings
   const returnsPolicy = settings?.policyPages?.find(
@@ -86,6 +107,8 @@ export function ContactPageModule() {
     handleSubmit,
     reset,
     watch,
+    setValue,
+    clearErrors,
     formState: { errors, isSubmitting },
   } = useForm<CreateContactIssueInput>({
     resolver: zodResolver(createContactIssueSchema),
@@ -98,9 +121,21 @@ export function ContactPageModule() {
       orderNumber: "",
       subject: "",
       message: "",
+      captchaToken: "",
+      captchaAnswer: "",
     },
   });
 
+  React.useEffect(() => {
+    if (captchaData?.captchaToken) {
+      setValue("captchaToken", captchaData.captchaToken, { shouldValidate: false });
+    }
+  }, [captchaData?.captchaToken, setValue]);
+
+  const watchedCategory = watch("category") || "order_issue";
+  const isOrderNumberRequired = (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(
+    watchedCategory
+  );
   const watchedName = watch("name") || "";
   const watchedPhone = watch("phone") || "";
   const watchedSubject = watch("subject") || "";
@@ -112,7 +147,7 @@ export function ContactPageModule() {
         ...data,
         name: data.name.trim(),
         email: data.email.trim(),
-        phone: data.phone?.trim() ? data.phone.trim() : undefined,
+        phone: data.phone.trim(),
         orderNumber: data.orderNumber?.trim() ? data.orderNumber.trim() : undefined,
         subject: data.subject.trim(),
         message: data.message.trim(),
@@ -125,9 +160,12 @@ export function ContactPageModule() {
           email: payload.email,
         });
         reset();
+        refetchCaptcha();
       }
     } catch {
-      // Error handled in hook onError & displayed via submitMutation.error banner
+      // Refresh single-use/expired challenge after failed submission
+      setValue("captchaAnswer", "");
+      refetchCaptcha();
     }
   };
 
@@ -164,16 +202,26 @@ export function ContactPageModule() {
         
         {/* Header Hero */}
         <div className="bg-white rounded-3xl p-6 sm:p-12 shadow-xs border border-slate-200/80 text-center relative overflow-hidden">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand/10 text-brand text-xs font-bold tracking-wide uppercase mb-4">
-            <ChatBubbleLeftRightIcon className="w-4 h-4" />
-            <span>Store4Riders Support</span>
-          </div>
-          <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-900 mb-3">
-            {heroTitle}
-          </h1>
-          <p className="text-slate-600 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
-            {heroSubtitle}
-          </p>
+          {isSettingsLoading && !settings ? (
+            <div className="animate-pulse flex flex-col items-center space-y-4">
+              <div className="h-7 w-44 bg-slate-200 rounded-full" />
+              <div className="h-10 w-3/4 max-w-lg bg-slate-200 rounded-xl" />
+              <div className="h-4 w-full max-w-xl bg-slate-100 rounded" />
+            </div>
+          ) : (
+            <>
+              <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-brand/10 text-brand text-xs font-bold tracking-wide uppercase mb-4">
+                <ChatBubbleLeftRightIcon className="w-4 h-4" />
+                <span>Store4Riders Support</span>
+              </div>
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-slate-900 mb-3">
+                {heroTitle}
+              </h1>
+              <p className="text-slate-600 text-sm sm:text-base max-w-2xl mx-auto leading-relaxed">
+                {heroSubtitle}
+              </p>
+            </>
+          )}
         </div>
 
         {/* 2-Column Content Layout */}
@@ -349,18 +397,22 @@ export function ContactPageModule() {
                     <label htmlFor="category" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
                       Issue Category <span className="text-brand">*</span>
                     </label>
-                    <select
+                    <SearchableSelect
                       id="category"
-                      {...register("category")}
-                      className="w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:border-brand font-medium"
-                    >
-                      <option value="order_issue">Order Status &amp; Tracking Assistance</option>
-                      <option value="payment_issue">Payment or Online Checkout Issue</option>
-                      <option value="return_exchange">Size &amp; Gear Exchange Request</option>
-                      <option value="product_sizing">Product Specifications / Sizing Fitment</option>
-                      <option value="shipping_delay">Courier Dispatch or Delivery Delay</option>
-                      <option value="other">Other General Inquiry</option>
-                    </select>
+                      searchable={false}
+                      options={ISSUE_CATEGORY_OPTIONS}
+                      value={watchedCategory}
+                      onChange={(val) => {
+                        setValue("category", val as CreateContactIssueInput["category"], {
+                          shouldValidate: true,
+                        });
+                        if (!(ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(val)) {
+                          clearErrors("orderNumber");
+                        }
+                      }}
+                      buttonClassName="!rounded-xl !px-4 !py-2.5 !bg-slate-50 focus:!bg-white !text-xs sm:!text-sm"
+                      error={Boolean(errors.category)}
+                    />
                     {errors.category && (
                       <p className="text-xs text-rose-600 mt-1">{errors.category.message}</p>
                     )}
@@ -374,14 +426,14 @@ export function ContactPageModule() {
                           Your Full Name <span className="text-brand">*</span>
                         </label>
                         <span className="text-[10px] text-slate-400">
-                          {watchedName.length}/100
+                          {watchedName.length}/60
                         </span>
                       </div>
                       <input
                         id="contact-name"
                         type="text"
-                        maxLength={100}
-                        placeholder="e.g. Vikram Sharma"
+                        maxLength={60}
+                        placeholder="Full name"
                         {...register("name")}
                         className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                           errors.name ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -400,7 +452,7 @@ export function ContactPageModule() {
                         id="contact-email"
                         type="email"
                         maxLength={150}
-                        placeholder="e.g. rider@store4riders.com"
+                        placeholder="Email address"
                         {...register("email")}
                         className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                           errors.email ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -417,17 +469,18 @@ export function ContactPageModule() {
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
                         <label htmlFor="contact-phone" className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                          Mobile Number <span className="text-slate-400 font-normal">(Optional)</span>
+                          Mobile / WhatsApp Number <span className="text-brand">*</span>
                         </label>
                         <span className="text-[10px] text-slate-400">
-                          {watchedPhone.length}/15
+                          {watchedPhone.length}/10
                         </span>
                       </div>
                       <input
                         id="contact-phone"
                         type="tel"
-                        maxLength={15}
-                        placeholder="e.g. 9876543210"
+                        inputMode="numeric"
+                        maxLength={10}
+                        placeholder="10-digit WhatsApp no."
                         {...register("phone")}
                         className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                           errors.phone ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -436,19 +489,24 @@ export function ContactPageModule() {
                       {errors.phone ? (
                         <p className="text-xs text-rose-600 mt-1 font-medium">{errors.phone.message}</p>
                       ) : (
-                        <p className="text-[11px] text-slate-500 mt-1">10-digit mobile number for SMS/call support updates</p>
+                        <p className="text-[11px] text-slate-500 mt-1">10-digit WhatsApp / mobile number for quick support updates</p>
                       )}
                     </div>
 
                     <div>
                       <label htmlFor="contact-order-number" className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1.5">
-                        Order Number <span className="text-slate-400 font-normal">(Optional)</span>
+                        Order Number{" "}
+                        {isOrderNumberRequired ? (
+                          <span className="text-brand">*</span>
+                        ) : (
+                          <span className="text-slate-400 font-normal">(Optional)</span>
+                        )}
                       </label>
                       <input
                         id="contact-order-number"
                         type="text"
                         maxLength={50}
-                        placeholder="e.g. #ORD-10023"
+                        placeholder="Order number"
                         {...register("orderNumber")}
                         className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                           errors.orderNumber ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -467,14 +525,14 @@ export function ContactPageModule() {
                         Subject / Short Summary <span className="text-brand">*</span>
                       </label>
                       <span className="text-[10px] text-slate-400">
-                        {watchedSubject.length}/200
+                        {watchedSubject.length}/100
                       </span>
                     </div>
                     <input
                       id="contact-subject"
                       type="text"
-                      maxLength={200}
-                      placeholder="e.g. Delivery status inquiry or Helmet sizing fitment"
+                      maxLength={100}
+                      placeholder="Brief subject"
                       {...register("subject")}
                       className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                         errors.subject ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -505,7 +563,7 @@ export function ContactPageModule() {
                       id="contact-message"
                       rows={5}
                       maxLength={2000}
-                      placeholder="Please describe your query with details such as product name, sizing question, or tracking issue (at least 10 characters)..."
+                      placeholder="Write your message..."
                       {...register("message")}
                       className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
                         errors.message ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
@@ -513,6 +571,51 @@ export function ContactPageModule() {
                     />
                     {errors.message && (
                       <p className="text-xs text-rose-600 mt-1 font-medium">{errors.message.message}</p>
+                    )}
+                  </div>
+
+                  {/* Security Check (Server-Signed Math CAPTCHA) */}
+                  <div className="p-3.5 sm:p-4 rounded-xl bg-slate-50 border border-slate-200/90 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <label htmlFor="contact-captcha" className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                        Security Check <span className="text-brand">*</span>
+                      </label>
+                      <button
+                        type="button"
+                        disabled={isCaptchaLoading || isCaptchaFetching}
+                        onClick={() => {
+                          setValue("captchaAnswer", "");
+                          refetchCaptcha();
+                        }}
+                        aria-label="Refresh security question"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-brand disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <ArrowPathIcon className={`w-3.5 h-3.5 ${isCaptchaLoading || isCaptchaFetching ? "animate-spin" : ""}`} />
+                        <span>New Question</span>
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <div className="px-3.5 py-2.5 rounded-xl bg-white border border-slate-300 text-xs sm:text-sm font-bold text-slate-900 tracking-wide shrink-0 select-none">
+                        {captchaData?.question || "Loading..."}
+                      </div>
+                      <input
+                        id="contact-captcha"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={10}
+                        placeholder="Answer"
+                        {...register("captchaAnswer")}
+                        className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-white border rounded-xl focus:outline-none transition-colors ${
+                          errors.captchaAnswer || errors.captchaToken
+                            ? "border-rose-400 focus:border-rose-500"
+                            : "border-slate-300 focus:border-brand"
+                        }`}
+                      />
+                    </div>
+                    {(errors.captchaAnswer || errors.captchaToken) && (
+                      <p className="text-xs text-rose-600 font-medium">
+                        {errors.captchaAnswer?.message || errors.captchaToken?.message}
+                      </p>
                     )}
                   </div>
 

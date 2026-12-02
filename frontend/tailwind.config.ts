@@ -8,9 +8,10 @@ const config: Config = {
   ],
   theme: {
     screens: {
-      sm: "640px",
-      md: "768px",
-      lg: "1280px", // Tablet landscape (1024px-1279px) operates in mobile mode; desktop starts at 1280px
+      // Portrait tablets (< 1280px) always render the exact mobile layout; landscape tablets (1024px+) & desktop render desktop layout
+      sm: { raw: "(min-width: 640px) and (orientation: landscape), (min-width: 1280px)" },
+      md: { raw: "(min-width: 768px) and (orientation: landscape), (min-width: 1280px)" },
+      lg: { raw: "(min-width: 1024px) and (orientation: landscape), (min-width: 1280px)" },
       xl: "1440px",
       "2xl": "1536px",
     },

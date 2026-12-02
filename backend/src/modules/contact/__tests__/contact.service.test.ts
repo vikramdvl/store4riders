@@ -56,9 +56,43 @@ describe("ContactService - Customer Support Inquiries", () => {
         orderNumber: "ORD-9988",
         subject: "Helmet Visor Query",
         message: "Need help choosing the right smoke visor for MT Thunder 4.",
+        captchaToken: "signed_token_payload_12345.signature",
+        captchaAnswer: "13",
       });
       expect(valid.success).toBe(true);
+    });
 
+    it("generates and verifies server-signed math CAPTCHA and blocks tampering or replay", async () => {
+      process.env.JWT_SECRET = process.env.JWT_SECRET || "test_jwt_secret_for_unit_tests";
+      const challenge = ContactService.generateCaptchaChallenge();
+      expect(challenge.question).toMatch(/^\d+ [+-] \d+ = \?$/);
+      expect(challenge.captchaToken).toContain(".");
+
+      const match = challenge.question.match(/^(\d+) ([+-]) (\d+) = \?$/);
+      expect(match).not.toBeNull();
+      const a = Number(match![1]);
+      const op = match![2];
+      const b = Number(match![3]);
+      const answer = String(op === "+" ? a + b : a - b);
+
+      await expect(
+        ContactService.verifyCaptchaChallenge(challenge.captchaToken, "999")
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        ContactService.verifyCaptchaChallenge(`${challenge.captchaToken}tamper`, answer)
+      ).rejects.toThrow(ValidationError);
+
+      await expect(
+        ContactService.verifyCaptchaChallenge(challenge.captchaToken, answer)
+      ).resolves.toBeUndefined();
+
+      await expect(
+        ContactService.verifyCaptchaChallenge(challenge.captchaToken, answer)
+      ).rejects.toThrow(ValidationError);
+    });
+
+    it("rejects invalid message and phone in createContactIssueSchema", () => {
       const invalidMessage = createContactIssueSchema.safeParse({
         name: "Vikram",
         email: "rider@store4riders.com",

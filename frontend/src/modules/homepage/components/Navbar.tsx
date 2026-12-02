@@ -182,7 +182,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     {/* Logo (Fades out on mobile when search is open) */}
           <Link
             href="/"
-            className={`shrink-0 items-center group transition-all duration-200 cursor-pointer ${isMobileSearchOpen ? "opacity-0 pointer-events-none sm:flex sm:opacity-100 sm:pointer-events-auto" : "flex opacity-100"
+            className={`shrink-0 items-center group transition-all duration-200 cursor-pointer ${isMobileSearchOpen ? "opacity-0 pointer-events-none lg:flex lg:opacity-100 lg:pointer-events-auto" : "flex opacity-100"
               }`}
           >
             <div className="relative h-[31.74px] w-[119.6px] sm:h-[36.8px] sm:w-[138px] md:h-[41.4px] md:w-[155px] lg:h-[34px] lg:w-[128px] xl:h-[42px] xl:w-[158px] 2xl:h-[46px] 2xl:w-[175px] transition-transform duration-300 group-hover:scale-105 will-change-transform rounded-xs overflow-hidden">
@@ -210,21 +210,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           />
 
           {/* Right actions (Fades out on mobile when search is open) */}
-          <div className={`flex items-center gap-1 sm:gap-1.5 lg:gap-1 xl:gap-2 shrink-0 transition-opacity duration-200 ${isMobileSearchOpen ? "opacity-0 pointer-events-none sm:opacity-100 sm:pointer-events-auto" : "opacity-100"
+          <div className={`flex items-center gap-1 sm:gap-1.5 lg:gap-1 xl:gap-2 shrink-0 transition-opacity duration-200 ${isMobileSearchOpen ? "opacity-0 pointer-events-none lg:opacity-100 lg:pointer-events-auto" : "opacity-100"
             }`}>
 
-            {/* Desktop Search Input (Hidden on tablets/small laptops to save space) */}
-            <div className="hidden sm:block shrink-0">
+            {/* Desktop Search Input (Shown on lg+ desktop/tablet-landscape) */}
+            <div className="hidden lg:block shrink-0">
               <SearchAutocomplete isLight={isLight} />
             </div>
 
-            {/* Mobile/Tablet Search Toggle Icon */}
+            {/* Mobile/Tablet-Portrait Search Toggle Icon */}
             <button
               type="button"
               onClick={() => setIsMobileSearchOpen(true)}
               aria-label="Search"
               suppressHydrationWarning
-              className={`sm:hidden p-2 rounded-full transition-all duration-200 cursor-pointer active:scale-90 ${isLight
+              className={`lg:hidden p-2 rounded-full transition-all duration-200 cursor-pointer active:scale-90 ${isLight
                   ? "text-neutral-700 hover:text-neutral-950 hover:bg-neutral-900/[0.06]"
                   : "text-white bg-black/45 backdrop-blur-md border border-white/20 hover:bg-black/70 shadow-md"
                 }`}
@@ -307,7 +307,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
           {/* Mobile Full-Screen Search Modal */}
           {isMobileSearchOpen && (
-            <div className="fixed inset-0 z-[100] sm:hidden bg-white animate-in fade-in duration-200">
+            <div className="fixed inset-0 z-[100] lg:hidden bg-white animate-in fade-in duration-200">
               <SearchAutocomplete
                 isLight={true}
                 isMobileFull={true}

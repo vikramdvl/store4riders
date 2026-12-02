@@ -13,22 +13,28 @@ export interface Option {
 }
 
 interface SearchableSelectProps {
+  id?: string;
   options: Option[];
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
   allowCustom?: boolean;
+  searchable?: boolean;
   className?: string;
+  buttonClassName?: string;
   error?: boolean;
 }
 
 export function SearchableSelect({
+  id,
   options,
   value,
   onChange,
   placeholder = "Select...",
   allowCustom = false,
+  searchable = true,
   className = "",
+  buttonClassName = "",
   error = false,
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
@@ -49,25 +55,36 @@ export function SearchableSelect({
     }
   }, [isOpen]);
 
-  // Close when clicking outside
+  // Close when clicking outside or pressing Escape
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsOpen(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
+    };
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
   }, []);
 
-  const filteredOptions = options.filter((opt) => {
-    const q = search.toLowerCase();
-    return (
-      opt.label.toLowerCase().includes(q) ||
-      (opt.description && opt.description.toLowerCase().includes(q)) ||
-      (opt.badge && opt.badge.toLowerCase().includes(q))
-    );
-  });
+  const filteredOptions = searchable
+    ? options.filter((opt) => {
+        const q = search.toLowerCase();
+        return (
+          opt.label.toLowerCase().includes(q) ||
+          (opt.description && opt.description.toLowerCase().includes(q)) ||
+          (opt.badge && opt.badge.toLowerCase().includes(q))
+        );
+      })
+    : options;
 
   const selectedOption = options.find((opt) => opt.value === value) || (value ? { label: value, value: value } : null);
 
@@ -87,11 +104,14 @@ export function SearchableSelect({
   return (
     <div className={`relative ${className}`} ref={dropdownRef}>
       <button
+        id={id}
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         className={`w-full flex items-center justify-between bg-white border ${
           error ? "border-red-500 ring-1 ring-red-500" : isOpen ? "border-brand ring-1 ring-brand" : "border-slate-300 hover:border-slate-400"
-        } rounded-lg px-3 py-2 text-sm text-left transition-all focus:outline-none focus:ring-1 focus:ring-brand shadow-2xs cursor-pointer`}
+        } rounded-lg px-3 py-2 text-sm text-left transition-all focus:outline-none focus:ring-1 focus:ring-brand shadow-2xs cursor-pointer ${buttonClassName}`}
       >
         <div className="flex items-center gap-2 truncate min-w-0">
           {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
@@ -115,27 +135,29 @@ export function SearchableSelect({
           style={{ maxHeight: "320px" }}
         >
           {/* Search Header */}
-          <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70 shrink-0">
-            <Search size={14} className="text-slate-400 ml-1 shrink-0" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={handleCustomSubmit}
-              placeholder={allowCustom ? "Search or type custom & press Enter..." : "Search..."}
-              className="w-full bg-transparent border-none focus:outline-none text-xs text-slate-700 py-1"
-              autoFocus
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer shrink-0"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
+          {searchable && (
+            <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70 shrink-0">
+              <Search size={14} className="text-slate-400 ml-1 shrink-0" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={handleCustomSubmit}
+                placeholder={allowCustom ? "Search or type custom & press Enter..." : "Search..."}
+                className="w-full bg-transparent border-none focus:outline-none text-xs text-slate-700 py-1"
+                autoFocus
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer shrink-0"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Scrollable Items */}
           <div className="overflow-y-auto p-1.5 space-y-0.5 max-h-60 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">

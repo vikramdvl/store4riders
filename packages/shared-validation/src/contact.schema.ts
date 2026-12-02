@@ -9,6 +9,12 @@ export const contactCategoryEnum = z.enum([
   "other",
 ]);
 
+export const ORDER_REQUIRED_CATEGORIES = [
+  "order_issue",
+  "return_exchange",
+  "shipping_delay",
+] as const;
+
 export const contactStatusEnum = z.enum([
   "open",
   "in_progress",
@@ -38,7 +44,7 @@ export const createContactIssueSchema = z.object({
     .string()
     .trim()
     .min(2, "Name must be at least 2 characters")
-    .max(100, "Name cannot exceed 100 characters"),
+    .max(60, "Name cannot exceed 60 characters"),
   email: z
     .string()
     .trim()
@@ -46,11 +52,11 @@ export const createContactIssueSchema = z.object({
     .max(150, "Email cannot exceed 150 characters"),
   phone: z
     .string()
+    .trim()
+    .min(10, "Please enter a valid 10-digit Indian mobile number")
     .max(20, "Phone number cannot exceed 20 characters")
-    .optional()
-    .or(z.literal(""))
     .refine(isValidContactMobileNumber, {
-      message: "Please enter a valid 10-digit Indian mobile number (e.g. 9876543210)",
+      message: "Please enter a valid 10-digit Indian mobile number",
     }),
   orderNumber: z
     .string()
@@ -63,12 +69,31 @@ export const createContactIssueSchema = z.object({
     .string()
     .trim()
     .min(3, "Subject must be at least 3 characters")
-    .max(200, "Subject cannot exceed 200 characters"),
+    .max(100, "Subject cannot exceed 100 characters"),
   message: z
     .string()
     .trim()
     .min(10, "Please provide detailed description (at least 10 characters)")
     .max(2000, "Description cannot exceed 2000 characters"),
+  captchaToken: z
+    .string()
+    .min(10, "Please complete the security check"),
+  captchaAnswer: z
+    .string()
+    .trim()
+    .min(1, "Please solve the math security check")
+    .max(10, "Invalid security answer"),
+}).superRefine((data, ctx) => {
+  if (
+    (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(data.category) &&
+    (!data.orderNumber || data.orderNumber.trim().length < 2)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["orderNumber"],
+      message: "Order number is required for this issue category",
+    });
+  }
 });
 
 export const updateContactIssueStatusSchema = z.object({

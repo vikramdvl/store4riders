@@ -183,8 +183,8 @@ export const Footer: React.FC = () => {
 
   return (
     <footer className="w-full bg-black text-white pt-10 md:pt-16 pb-12 border-t border-neutral-900">
-      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 md:px-12">
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(280px,1.5fr)_1fr_1.1fr_1.1fr_1.1fr_minmax(240px,1.4fr)] gap-6 lg:gap-6 xl:gap-8">
+      <div className="max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 xl:px-12">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(220px,1.4fr)_1fr_1fr_1fr_1fr_minmax(210px,1.3fr)] xl:grid-cols-[minmax(280px,1.5fr)_1fr_1.1fr_1.1fr_1.1fr_minmax(240px,1.4fr)] gap-6 lg:gap-4 xl:gap-8">
           
           {/* Column 1: Brand Logo, About, Contact info & Social Media */}
           <div className="flex flex-col gap-4 sm:gap-6 sm:col-span-2 md:col-span-3 lg:col-span-1 pb-4 border-b border-neutral-900 lg:border-none lg:pb-0">

@@ -886,7 +886,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v32_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v34_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -997,9 +997,26 @@ export class ProductService {
     });
 
     const products = await ProductModel.find(baseFilters)
-      .select("name brand gender magentoCategories variants.attributes variants.stock configurableVariations colorImages stockStatus attributes basePrice specialPrice")
+      .select("name brand brandId brandSlug gender magentoCategories variants.attributes variants.stock configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
       .lean()
       .exec();
+
+    // Resolve canonical brand display names (as saved on Brand pages, e.g. "SMK Helmets")
+    const brandNameByKey = new Map<string, string>();
+    const brandNameById = new Map<string, string>();
+    try {
+      const { BrandService } = await import("../brand/brand.service");
+      const allBrands = (await BrandService.getAllBrands(true)) as any[];
+      for (const b of allBrands || []) {
+        if (!b?.name) continue;
+        const canonical = String(b.name).trim();
+        if (b._id) brandNameById.set(String(b._id), canonical);
+        brandNameByKey.set(canonical.toLowerCase(), canonical);
+        if (b.slug) brandNameByKey.set(String(b.slug).trim().toLowerCase(), canonical);
+      }
+    } catch {
+      // Fallback gracefully to product's original brand casing if BrandService lookup fails
+    }
 
     const brandsMap = new Map<string, number>();
     const categoriesMap = new Map<string, number>();
@@ -1019,7 +1036,13 @@ export class ProductService {
 
     products.forEach((p: any) => {
       const pName = (p.name || "").toLowerCase();
-      const pBrand = (p.brand || (p.attributes && (p.attributes.brand || p.attributes.Brand)) || "").toLowerCase();
+      const rawBrand = String(p.brand || (p.attributes && (p.attributes.brand || p.attributes.Brand)) || "").trim();
+      const pBrand = rawBrand.toLowerCase();
+      const displayBrand =
+        (p.brandId && brandNameById.get(String(p.brandId))) ||
+        (p.brandSlug && brandNameByKey.get(String(p.brandSlug).trim().toLowerCase())) ||
+        (pBrand && brandNameByKey.get(pBrand)) ||
+        rawBrand;
       let matchesBrand = true;
       if (activeBrands.length > 0) {
         matchesBrand = activeBrands.some((b: string) => matchesBrandFilter(b, pBrand, pName));
@@ -1045,20 +1068,39 @@ export class ProductService {
 
       const MODEL_KEYWORDS = ['motorcycle_model', 'bike_compatibility', 'compatible_models', 'bike_model'];
 
-      if (p.variants && p.variants.length > 0) {
+      const hasStructuredVariants = Array.isArray(p.variants) && p.variants.length > 0;
+      const isProductInStock = p.stockStatus !== 0 || Boolean(p.allowBackorders);
+      const inStockVariantColors = new Set<string>();
+      const allVariantColors = new Set<string>();
+      const inStockVariantSizes = new Set<string>();
+      const allVariantSizes = new Set<string>();
+
+      if (hasStructuredVariants) {
         p.variants.forEach((v: any) => {
+          const vCol = getDynamicAttrLocal(v.attributes, ['color', 'colour']);
+          const vColLower = vCol ? String(vCol).trim().toLowerCase() : undefined;
+          const vSiz = getDynamicAttrLocal(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+          const vSizLower = vSiz ? String(vSiz).trim().toLowerCase() : undefined;
+
+          if (vColLower) allVariantColors.add(vColLower);
+          if (vSizLower) allVariantSizes.add(vSizLower);
+
           if (v.stock > 0 || p.allowBackorders) {
-            const vCol = getDynamicAttrLocal(v.attributes, ['color', 'colour']);
-            if (vCol) availableColors.add(vCol.toLowerCase());
-            const vSiz = getDynamicAttrLocal(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
-            if (vSiz) availableSizes.add(vSiz.toLowerCase());
+            if (vColLower) {
+              availableColors.add(vColLower);
+              inStockVariantColors.add(vColLower);
+            }
+            if (vSizLower) {
+              availableSizes.add(vSizLower);
+              inStockVariantSizes.add(vSizLower);
+            }
             const vMod = getDynamicAttrLocal(v.attributes, MODEL_KEYWORDS);
             if (vMod) {
               vMod.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
             }
           }
         });
-      } else if (p.configurableVariations) {
+      } else if (p.configurableVariations && isProductInStock) {
         const vars = p.configurableVariations.split("|");
         for (const variant of vars) {
           const attrs = variant.split(",");
@@ -1077,9 +1119,20 @@ export class ProductService {
           }
         }
       }
-      
-      if (p.colorImages && typeof p.colorImages === 'object') {
-        Object.keys(p.colorImages).forEach(c => availableColors.add(c.trim().toLowerCase()));
+
+      // A color explicitly present in variants with 0 stock across all its variants is out of stock
+      const isColorOutOfStockInVariants = (colorLower: string) =>
+        hasStructuredVariants && allVariantColors.has(colorLower) && !inStockVariantColors.has(colorLower);
+      const isSizeOutOfStockInVariants = (sizeLower: string) =>
+        hasStructuredVariants && allVariantSizes.has(sizeLower) && !inStockVariantSizes.has(sizeLower);
+
+      if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
+        Object.keys(p.colorImages).forEach(c => {
+          const cLower = c.trim().toLowerCase();
+          if (cLower && !isColorOutOfStockInVariants(cLower)) {
+            availableColors.add(cLower);
+          }
+        });
       }
 
       if (p.attributes && typeof p.attributes === 'object') {
@@ -1099,8 +1152,8 @@ export class ProductService {
         matchesModel = activeModels.some((m: string) => availableModels.has(m));
       }
 
-      if (pBrand && matchesColor && matchesSize && matchesModel) {
-        brandsMap.set(pBrand, (brandsMap.get(pBrand) || 0) + 1);
+      if (displayBrand && matchesColor && matchesSize && matchesModel) {
+        brandsMap.set(displayBrand, (brandsMap.get(displayBrand) || 0) + 1);
       }
 
       if (p.magentoCategories && matchesBrand && matchesColor && matchesSize && matchesModel) {
@@ -1129,7 +1182,7 @@ export class ProductService {
         return key ? obj[key] : undefined;
       };
 
-      if (p.variants && p.variants.length > 0) {
+      if (hasStructuredVariants) {
         const topDefaultColor = getDynamicAttr(p.attributes, ['color', 'colour']);
         p.variants.forEach((v: any) => {
           if (v.stock > 0 || p.allowBackorders) {
@@ -1139,7 +1192,7 @@ export class ProductService {
             });
           }
         });
-      } else if (p.configurableVariations) {
+      } else if (p.configurableVariations && isProductInStock) {
         const topDefaultColor = getDynamicAttr(p.attributes, ['color', 'colour']);
         const vars = p.configurableVariations.split("|");
         for (const variant of vars) {
@@ -1155,15 +1208,20 @@ export class ProductService {
         }
       }
       
-      if (p.colorImages && typeof p.colorImages === 'object') {
+      if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
         Object.keys(p.colorImages).forEach(c => {
-          extractedVariants.push({ color: c, size: undefined });
+          const cLower = c.trim().toLowerCase();
+          if (cLower && !isColorOutOfStockInVariants(cLower)) {
+            extractedVariants.push({ color: c, size: undefined });
+          }
         });
       }
 
-      if (p.attributes && typeof p.attributes === 'object') {
-        const topColor = getDynamicAttr(p.attributes, ['color', 'colour']);
-        const topSize = getDynamicAttr(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+      if (p.attributes && typeof p.attributes === 'object' && isProductInStock) {
+        const rawTopColor = getDynamicAttr(p.attributes, ['color', 'colour']);
+        const rawTopSize = getDynamicAttr(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+        const topColor = rawTopColor && !isColorOutOfStockInVariants(String(rawTopColor).trim().toLowerCase()) ? rawTopColor : undefined;
+        const topSize = rawTopSize && !isSizeOutOfStockInVariants(String(rawTopSize).trim().toLowerCase()) ? rawTopSize : undefined;
         if (topColor || topSize) {
           extractedVariants.push({ color: topColor, size: topSize });
         }

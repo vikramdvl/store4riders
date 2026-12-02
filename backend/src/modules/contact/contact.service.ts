@@ -10,8 +10,99 @@ import { logger } from "../../core/utils/logger";
 import { addEmailJob } from "../../core/queue/email.queue";
 import { SettingRepository } from "../settings/setting.repository";
 import { OrderModel } from "../order/order.model";
+import { setCacheIfAbsent } from "../../core/cache/redis";
+
+const CAPTCHA_TTL_MS = 5 * 60 * 1000;
 
 export class ContactService {
+  private static getCaptchaSecret(): string {
+    const secret = process.env.CONTACT_CAPTCHA_SECRET || process.env.JWT_SECRET;
+    if (!secret) {
+      throw new ValidationError("Security check configuration is missing");
+    }
+    return secret;
+  }
+
+  private static signCaptchaPayload(payloadB64: string): string {
+    return crypto
+      .createHmac("sha256", this.getCaptchaSecret())
+      .update(payloadB64)
+      .digest("base64url");
+  }
+
+  private static hashCaptchaAnswer(nonce: string, answer: string): string {
+    return crypto
+      .createHmac("sha256", this.getCaptchaSecret())
+      .update(`${nonce}:${answer}`)
+      .digest("hex");
+  }
+
+  static generateCaptchaChallenge(): { question: string; captchaToken: string } {
+    const a = crypto.randomInt(1, 10);
+    const b = crypto.randomInt(0, 10);
+    const useSubtraction = crypto.randomInt(0, 2) === 1 && a >= b;
+    const op = useSubtraction ? "-" : "+";
+    const answer = String(useSubtraction ? a - b : a + b);
+    const nonce = crypto.randomUUID();
+    const exp = Date.now() + CAPTCHA_TTL_MS;
+
+    const payload = {
+      nonce,
+      answerHash: this.hashCaptchaAnswer(nonce, answer),
+      exp,
+    };
+    const payloadB64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const sig = this.signCaptchaPayload(payloadB64);
+
+    return {
+      question: `${a} ${op} ${b} = ?`,
+      captchaToken: `${payloadB64}.${sig}`,
+    };
+  }
+
+  static async verifyCaptchaChallenge(captchaToken: string, captchaAnswer: string): Promise<void> {
+    const parts = (captchaToken || "").split(".");
+    if (parts.length !== 2) {
+      throw new ValidationError("Invalid security check token. Please refresh and try again.");
+    }
+
+    const [payloadB64, providedSig] = parts;
+    const expectedSig = this.signCaptchaPayload(payloadB64);
+
+    const sigBufA = Buffer.from(providedSig);
+    const sigBufB = Buffer.from(expectedSig);
+    if (sigBufA.length !== sigBufB.length || !crypto.timingSafeEqual(sigBufA, sigBufB)) {
+      throw new ValidationError("Invalid security check token. Please refresh and try again.");
+    }
+
+    let payload: { nonce?: string; answerHash?: string; exp?: number };
+    try {
+      payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    } catch {
+      throw new ValidationError("Invalid security check token. Please refresh and try again.");
+    }
+
+    if (!payload.nonce || !payload.answerHash || !payload.exp || Date.now() > payload.exp) {
+      throw new ValidationError("Security check expired. Please refresh and try again.");
+    }
+
+    const cleanAnswer = (captchaAnswer || "").trim();
+    const expectedHash = this.hashCaptchaAnswer(payload.nonce, cleanAnswer);
+    const hashBufA = Buffer.from(expectedHash, "hex");
+    const hashBufB = Buffer.from(payload.answerHash, "hex");
+
+    if (hashBufA.length !== hashBufB.length || !crypto.timingSafeEqual(hashBufA, hashBufB)) {
+      throw new ValidationError("Incorrect security answer. Please try again.");
+    }
+
+    // One-time use enforcement (prevents token replay attacks)
+    const remainingTtlSeconds = Math.max(1, Math.ceil((payload.exp - Date.now()) / 1000));
+    const acquired = await setCacheIfAbsent(`contact_captcha_used:${payload.nonce}`, true, remainingTtlSeconds);
+    if (!acquired) {
+      throw new ValidationError("Security check already used. Please refresh and try again.");
+    }
+  }
+
   private static generateTicketId(): string {
     const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, "");
     const randomHex = crypto.randomBytes(3).toString("hex").toUpperCase();

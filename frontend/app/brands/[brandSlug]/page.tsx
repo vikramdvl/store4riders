@@ -9,6 +9,7 @@ import {
   buildCollectionSchema,
   buildFAQSchema,
   getRobotsMetadata,
+  getSiteUrl,
 } from "@/core/utils/seo-schema";
 
 const rawApiBase = (
@@ -97,7 +98,7 @@ export async function generateMetadata({ params }: BrandPageProps): Promise<Meta
         .filter(Boolean)
     : [formattedName, "riding gear", "helmets", "motorcycle accessories", "store4riders"];
   const canonicalSlug = (brand?.slug || brandSlug).toLowerCase().trim();
-  const canonicalUrl = `https://www.store4riders.com/brands/${canonicalSlug}`;
+  const canonicalUrl = `${getSiteUrl()}/brands/${canonicalSlug}`;
 
   return {
     title: {
@@ -142,7 +143,7 @@ export default async function BrandPage({ params }: BrandPageProps) {
     notFound();
   }
 
-  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
+  const siteUrl = getSiteUrl();
   const formattedName = brand.name || decodedBrandSlug.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
   const collectionProducts: any[] = initialProductsData?.items || [];

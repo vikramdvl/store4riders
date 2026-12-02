@@ -25,6 +25,22 @@ export interface SchemaShippingOption {
 }
 
 /**
+ * Resolves the active site origin from environment variables, falling back to
+ * localhost in development and the production domain otherwise.
+ */
+export function getSiteUrl(): string {
+  const configured = (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    ""
+  ).replace(/\/+$/, "");
+  if (configured) return configured;
+  return process.env.NODE_ENV === "development"
+    ? "http://localhost:3000"
+    : "https://www.store4riders.com";
+}
+
+/**
  * Strips HTML tags, entities, and whitespace for clean plain text descriptions.
  */
 export function cleanText(input?: string): string {

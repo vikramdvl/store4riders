@@ -1,4 +1,4 @@
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -43,7 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     post.metaDescription?.trim() ||
     post.excerpt?.trim() ||
     "Expert motorcycle riding guides, gear care advice, and maintenance tips by Store4Riders.";
-  const canonical = `https://www.store4riders.com/guides/post/${post.slug}`;
+  const canonical = `${getSiteUrl()}/guides/post/${post.slug}`;
   const rawPublished = post.publishedAt || new Date().toISOString();
   const rawModified = post.updatedAt || rawPublished;
   const ogImage = normalizeExternalImageUrl(post.featuredImage);
@@ -97,10 +97,7 @@ export default async function GuidePostPage({ params }: Props) {
     await redirectIfMatchedOrNotFound(`/guides/post/${slug}`);
     notFound();
   }
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    "https://www.store4riders.com";
+  const siteUrl = getSiteUrl();
   const authorSchema = buildAuthorSchema(post.author, siteUrl);
   const blogPostingSchema = buildBlogPostingSchema(post, siteUrl);
   const breadcrumbItems = [

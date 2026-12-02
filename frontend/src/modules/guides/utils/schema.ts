@@ -36,7 +36,11 @@ export function buildAuthorSchema(
   siteUrl = "https://www.store4riders.com"
 ): IPersonSchema {
   const authorSlug = author?.name ? slugify(author.name) : "store4riders-team";
-  const authorUrl = author?.url || `${siteUrl}/guides/author/${authorSlug}`;
+  const rawAuthorUrl = typeof author?.url === "string" ? author.url.trim() : "";
+  const authorUrl =
+    rawAuthorUrl && !rawAuthorUrl.startsWith("https://www.store4riders.com")
+      ? rawAuthorUrl
+      : `${siteUrl}/guides/author/${authorSlug}`;
   const socialLinks = Array.isArray(author?.sameAs) && author.sameAs.length > 0
     ? author.sameAs
     : [
@@ -76,7 +80,11 @@ export function buildBlogPostingSchema(
   const cleanBody = stripHtmlToText(post.content || "");
   const wordCount = post.wordCount || (cleanBody ? cleanBody.split(" ").filter(Boolean).length : 0);
   const authorSlug = post.author?.name ? slugify(post.author.name) : "store4riders-team";
-  const authorUrl = post.author?.url || `${siteUrl}/guides/author/${authorSlug}`;
+  const rawPostAuthorUrl = typeof post.author?.url === "string" ? post.author.url.trim() : "";
+  const authorUrl =
+    rawPostAuthorUrl && !rawPostAuthorUrl.startsWith("https://www.store4riders.com")
+      ? rawPostAuthorUrl
+      : `${siteUrl}/guides/author/${authorSlug}`;
   const authorSocials = Array.isArray(post.author?.sameAs) && post.author.sameAs.length > 0
     ? post.author.sameAs
     : [

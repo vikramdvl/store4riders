@@ -29,11 +29,13 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [isOpen, setIsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Debounce query for API calls (300ms)
   useEffect(() => {
+    setActiveIndex(-1);
     const handler = setTimeout(() => {
       setDebouncedQuery(query.trim());
     }, 300);
@@ -81,24 +83,28 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
     const finalQuery = (searchQuery !== undefined ? searchQuery : query).trim();
     if (finalQuery) {
       setIsOpen(false);
+      setActiveIndex(-1);
       if (onClose) onClose();
 
-      // Check if autocomplete already found an active redirect for this exact query
-      if (data?.redirect?.url && (!searchQuery || searchQuery.toLowerCase() === debouncedQuery.toLowerCase())) {
-        router.push(data.redirect.url);
-        return;
-      }
+      const hasExplicitScope = Boolean(categorySlug || brandName);
 
-      // Check live redirect for the final query (Magento-grade redirection)
-      try {
-        const { checkSearchRedirect } = await import("@/core/hooks/useSearch");
-        const redirectRes = await checkSearchRedirect(finalQuery);
-        if (redirectRes.hasRedirect && redirectRes.redirectUrl) {
-          router.push(redirectRes.redirectUrl);
+      // Only trigger direct redirects when user submitted an unscoped search
+      if (!hasExplicitScope) {
+        if (data?.redirect?.url && (!searchQuery || searchQuery.toLowerCase() === debouncedQuery.toLowerCase())) {
+          router.push(data.redirect.url);
           return;
         }
-      } catch {
-        // Fallback to normal search
+
+        try {
+          const { checkSearchRedirect } = await import("@/core/hooks/useSearch");
+          const redirectRes = await checkSearchRedirect(finalQuery);
+          if (redirectRes.hasRedirect && redirectRes.redirectUrl) {
+            router.push(redirectRes.redirectUrl);
+            return;
+          }
+        } catch {
+          // Fallback to normal search
+        }
       }
 
       const params = new URLSearchParams();
@@ -112,6 +118,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
 
   const handleProductClick = () => {
     setIsOpen(false);
+    setActiveIndex(-1);
     setQuery("");
     if (onClose) onClose();
   };
@@ -119,6 +126,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   const products = (data?.products || []).filter((p) => p.inStock);
   const categories = data?.categories || [];
   const brands = data?.brands || [];
+  const scopedSuggestions = data?.scopedSuggestions || [];
   const hasResults = products.length > 0 || categories.length > 0 || brands.length > 0;
   
   // ONLY show dropdown if debounced query is at least 2 characters (No static empty suggestions)
@@ -208,6 +216,12 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
           ) : (
             /* Results List */
             <div className="space-y-4">
+              {data?.isCorrected && data?.correctedQuery && (
+                <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200/80 text-xs text-amber-900">
+                  Showing results for <span className="font-semibold">&quot;{data.correctedQuery}&quot;</span>
+                </div>
+              )}
+
               {/* Direct Category Redirect Banner (Magento-style) */}
               {data?.redirect && (
                 <Link
@@ -376,11 +390,28 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
             placeholder="Search catalog..."
             value={query}
             onChange={(e) => {
-              setQuery(e.target.value);
-              setIsOpen(true);
+              const nextValue = e.target.value;
+              setQuery(nextValue);
+              setIsOpen(nextValue.trim().length > 0);
             }}
             onFocus={() => {
               if (debouncedQuery.length >= 2) setIsOpen(true);
+            }}
+            onKeyDown={(e) => {
+              const visibleProducts = products.slice(0, 5);
+              if (!showDesktopDropdown || visibleProducts.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev + 1) % visibleProducts.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev <= 0 ? visibleProducts.length - 1 : prev - 1));
+              } else if (e.key === "Enter" && activeIndex >= 0 && visibleProducts[activeIndex]) {
+                e.preventDefault();
+                const selected = visibleProducts[activeIndex];
+                handleProductClick();
+                router.push(`/${selected.slug}`);
+              }
             }}
             className={`w-full bg-transparent text-xs sm:text-[13px] py-1.5 sm:py-2 pl-1 pr-2 focus:outline-none font-medium transition-colors [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden ${
               isLight 
@@ -430,6 +461,12 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
           ) : (
             /* Results Panel */
             <div className="flex flex-col">
+              {data?.isCorrected && data?.correctedQuery && (
+                <div className="px-3.5 py-1.5 bg-amber-50/90 border-b border-amber-200/70 text-[11px] text-amber-900">
+                  Showing results for <span className="font-semibold">&quot;{data.correctedQuery}&quot;</span>
+                </div>
+              )}
+
               {/* Direct Category Redirect Banner (Desktop) */}
               {data?.redirect && (
                 <div className="p-2 border-b border-slate-100 bg-brand/5">
@@ -457,7 +494,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
               )}
 
               {/* Quick Category & Brand Badges (Enterprise wrap without any horizontal scrollbar) */}
-              {(categories.length > 0 || brands.length > 0) && (
+              {(categories.length > 0 || brands.length > 0 || scopedSuggestions.length > 0) && (
                 <div className="px-3.5 py-2.5 bg-slate-50/80 border-b border-slate-100 flex flex-wrap items-center gap-1.5 scrollbar-none">
                   {categories.slice(0, 2).map((cat) => (
                     <Link
@@ -481,24 +518,37 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
                       <span>{brandName}</span>
                     </button>
                   ))}
+                  {scopedSuggestions.slice(0, 2).map((s) => (
+                    <button
+                      key={s.label}
+                      type="button"
+                      onClick={() => handleSubmit(undefined, s.query, s.categorySlug, s.brand)}
+                      className="inline-flex items-center px-2.5 py-1 text-[11px] font-medium rounded-full bg-white hover:bg-slate-100 text-slate-600 border border-dashed border-slate-300 transition-all cursor-pointer"
+                    >
+                      <span>{s.label}</span>
+                    </button>
+                  ))}
                 </div>
               )}
 
               {/* Product Rows List */}
               <div className="p-2 space-y-1 max-h-[380px] overflow-y-auto scrollbar-none">
-                {products.slice(0, 5).map((product) => {
+                {products.slice(0, 5).map((product, index) => {
                   const base = Number(product.basePrice) || 0;
                   const special = Number(product.specialPrice) || base;
                   const hasDiscount = special < base;
                   const discountPercent = hasDiscount ? Math.round(((base - special) / base) * 100) : 0;
                   const productThumbnail = (product as any).thumbnail || (product as any).image || "";
+                  const isActiveRow = index === activeIndex;
 
                   return (
                     <Link
                       key={product.id || product.slug}
                       href={`/${product.slug}`}
                       onClick={handleProductClick}
-                      className="flex items-center gap-3 p-2 rounded-xl hover:bg-slate-50 transition-colors group cursor-pointer"
+                      className={`flex items-center gap-3 p-2 rounded-xl transition-colors group cursor-pointer ${
+                        isActiveRow ? "bg-slate-100" : "hover:bg-slate-50"
+                      }`}
                     >
                       {/* Product Thumbnail */}
                       <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-50 border border-slate-200/70 shrink-0 p-1 flex items-center justify-center">

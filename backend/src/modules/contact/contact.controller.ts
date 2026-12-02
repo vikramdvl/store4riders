@@ -25,8 +25,14 @@ export class ContactController {
     return { userId, role, staffName: staffName || "Support Agent" };
   }
 
+  static async getCaptcha() {
+    const challenge = ContactService.generateCaptchaChallenge();
+    return ApiResponse.success(challenge, "Security challenge generated");
+  }
+
   static async submit(req: NextRequest) {
     const { data, userId } = await ContactValidator.validateSubmit(req);
+    await ContactService.verifyCaptchaChallenge(data.captchaToken, data.captchaAnswer);
     const issue = await ContactService.submitIssue(data, { userId });
     return ApiResponse.success(
       issue,

@@ -5,9 +5,13 @@ import {
   updateProductSchema,
 } from "@store4riders/shared-validation";
 import { ValidationError } from "../../core/errors/AppError";
-import { resolveFuzzySearchTerms, getGearAccessoryExclusion } from "../../core/utils/fuzzySearch";
+import {
+  resolveFuzzySearchTerms,
+  buildSearchAccessoryExclusionConditions,
+  buildSearchTermConditions,
+} from "../../core/utils/fuzzySearch";
 import { buildBrandFilterCondition } from "../../core/utils/brandQuery";
-import { buildCategoryExclusionConditions, buildSearchSlugs, resolveSearchTermCategorySlugs } from "./product.category-constants";
+import { buildCategoryExclusionConditions, buildSearchSlugs } from "./product.category-constants";
 
 /**
  * ProductValidator
@@ -565,49 +569,14 @@ export class ProductValidator {
       const { terms, correctedTerms } = resolveFuzzySearchTerms(cleanSearch);
       
       if (terms.length > 0) {
-        const searchConditions = terms.map((term, idx) => {
-          const corrected = correctedTerms[idx] || term;
-          const regexes = [
-            new RegExp(ProductValidator.escapeRegExp(term), "i")
-          ];
+        const effectiveTerms = correctedTerms.length > 0 ? correctedTerms : terms;
+        const exclusionConditions = isAdmin
+          ? []
+          : buildSearchAccessoryExclusionConditions(effectiveTerms, category || undefined);
 
-          if (corrected.toLowerCase() !== term.toLowerCase()) {
-            regexes.push(new RegExp(ProductValidator.escapeRegExp(corrected), "i"));
-          }
-
-          const termCatSlugs = resolveSearchTermCategorySlugs(term);
-          if (corrected.toLowerCase() !== term.toLowerCase()) {
-            termCatSlugs.push(...resolveSearchTermCategorySlugs(corrected));
-          }
-          const uniqueCatSlugs = [...new Set(termCatSlugs)];
-
-          const orConditions: any[] = regexes.flatMap(searchRegex => [
-            { name: { $regex: searchRegex } },
-            { brand: { $regex: searchRegex } },
-            { sku: { $regex: searchRegex } },
-            { "variants.sku": { $regex: searchRegex } },
-            { "categoryHierarchy.name": { $regex: searchRegex } },
-            { displayCategory: { $regex: searchRegex } },
-            { "variants.attributes.motorcycle_model": { $regex: searchRegex } },
-            { configurableVariations: { $regex: searchRegex } },
-          ]);
-
-          if (uniqueCatSlugs.length > 0) {
-            orConditions.push(
-              { categorySlugs: { $in: uniqueCatSlugs } },
-              { categoryId: { $in: uniqueCatSlugs } },
-              { "categoryHierarchy.slug": { $in: uniqueCatSlugs } }
-            );
-          }
-
-          const isGenericCategoryWord = /^(riding|gear)$/i.test(term);
-          if (!isGenericCategoryWord) {
-            for (const searchRegex of regexes) {
-              orConditions.push({ magentoCategories: { $regex: searchRegex } });
-            }
-          }
-
-          return { $or: orConditions };
+        const searchConditions = buildSearchTermConditions(terms, correctedTerms, {
+          exactShortWords: true,
+          includeVariationFields: exclusionConditions.length === 0,
         });
         
         const wordSearchAnd: any = { $and: searchConditions };
@@ -620,9 +589,8 @@ export class ProductValidator {
           ]
         });
 
-        const exclusionRegex = getGearAccessoryExclusion(correctedTerms.length > 0 ? correctedTerms : terms);
-        if (exclusionRegex && !isAdmin) {
-          andConditions.push({ name: { $not: exclusionRegex } });
+        if (exclusionConditions.length > 0) {
+          andConditions.push(...exclusionConditions);
         }
       } else {
         andConditions.push(directSkuCondition);
