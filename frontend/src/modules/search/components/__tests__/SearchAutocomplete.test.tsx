@@ -118,12 +118,12 @@ describe("SearchAutocomplete", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(mockPush).toHaveBeenCalledWith("/axor-apex-venomous-helmet");
 
-    // Re-open and test scoped suggestion click
+    // Re-open and test brand suggestion click
     fireEvent.change(input, { target: { value: "axor" } });
     act(() => {
       vi.advanceTimersByTime(300);
     });
-    fireEvent.click(screen.getByText("axor in Full Face Helmets"));
-    expect(mockPush).toHaveBeenCalledWith("/search?q=axor&category=full-face-helmets");
+    fireEvent.click(screen.getByRole("button", { name: /Brand:\s*Axor/i }));
+    expect(mockPush).toHaveBeenCalledWith("/search?q=axor&brand=Axor");
   });
 });

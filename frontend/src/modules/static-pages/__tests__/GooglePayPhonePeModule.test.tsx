@@ -6,8 +6,10 @@ import { GooglePayPhonePeModule } from "../components/GooglePayPhonePeModule";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/googlepay-phonepay",
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({
     push: vi.fn(),
+    prefetch: vi.fn(),
   }),
 }));
 

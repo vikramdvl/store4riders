@@ -36,7 +36,7 @@ function slimHomepageProduct(p: any) {
 const getHomepagePublicConfig = cache(async (url: string) => {
   try {
     const res = await fetch(url, {
-      next: { revalidate: 1800 },
+      cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {

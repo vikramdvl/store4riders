@@ -1,8 +1,10 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import { IInstagramReel } from "@store4riders/shared-types";
+import { isDirectVideoUrl } from "@store4riders/shared-utils";
 import {
   XMarkIcon,
   ChevronUpIcon,
@@ -36,6 +38,7 @@ interface ReelSlideProps {
   isNearActive: boolean;
   isMuted: boolean;
   onToggleMute: () => void;
+  onForceMute: () => void;
   instagramHandle: string;
   instagramProfileUrl: string;
   profileAvatarUrl?: string;
@@ -49,6 +52,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   isNearActive,
   isMuted,
   onToggleMute,
+  onForceMute,
   instagramHandle,
   instagramProfileUrl,
   profileAvatarUrl,
@@ -61,12 +65,35 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   const [isCaptionExpanded, setIsCaptionExpanded] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
 
+  // Reset error state whenever the reel or its video URL changes
+  useEffect(() => {
+    setVideoError(false);
+  }, [reel.id, reel.videoUrl]);
+
   const isUploadedVideo =
     !videoError &&
-    (reel.videoType === "upload" ||
-      /\.(mp4|webm|mov)(\?.*)?$/i.test(reel.videoUrl) ||
-      reel.videoUrl?.includes(".mp4") ||
-      reel.videoUrl?.includes("fbcdn.net/o1/v/t2/f2"));
+    Boolean(reel.videoUrl) &&
+    (reel.videoType === "upload" || isDirectVideoUrl(reel.videoUrl));
+
+  const attemptPlay = useCallback(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl || !isActive) return;
+
+    const playPromise = videoEl.play();
+    if (playPromise !== undefined) {
+      playPromise
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          // Autoplay policy fallback: mute and retry playback
+          videoEl.muted = true;
+          onForceMute();
+          videoEl
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        });
+    }
+  }, [isActive, onForceMute]);
 
   // Play / Pause when active slide changes
   useEffect(() => {
@@ -74,24 +101,13 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
 
     if (isActive) {
       videoRef.current.currentTime = 0;
-      const playPromise = videoRef.current.play();
-      if (playPromise !== undefined) {
-        playPromise
-          .then(() => setIsPlaying(true))
-          .catch(() => {
-            // Autoplay policy fallback: try muted
-            if (videoRef.current) {
-              videoRef.current.muted = true;
-              videoRef.current.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
-            }
-          });
-      }
+      attemptPlay();
     } else {
       videoRef.current.pause();
       setIsPlaying(false);
       setProgress(0);
     }
-  }, [isActive]);
+  }, [isActive, attemptPlay]);
 
   // Sync mute state
   useEffect(() => {
@@ -153,6 +169,11 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               playsInline
               loop
               muted={isMuted}
+              onCanPlay={() => {
+                if (isActive && videoRef.current?.paused) {
+                  attemptPlay();
+                }
+              }}
               onTimeUpdate={handleTimeUpdate}
               onError={() => setVideoError(true)}
               className="w-full h-full object-cover"
@@ -202,7 +223,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               </p>
 
               <p className="text-[11px] text-neutral-300 mb-4 max-w-[240px] leading-relaxed">
-                Video is buffering or temporarily unavailable.
+                Video stream unavailable for this reel.
               </p>
 
               <button
@@ -212,7 +233,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
                   setVideoError(false);
                   if (videoRef.current) {
                     videoRef.current.load();
-                    videoRef.current.play().catch(() => {});
+                    attemptPlay();
                   }
                 }}
                 className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 text-white font-medium text-xs flex items-center gap-1.5 backdrop-blur-md border border-white/20 transition-all cursor-pointer"
@@ -225,7 +246,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
       </div>
 
       {/* 2. Top Header Bar (Profile Info & Close Button) */}
-      <div className="absolute top-0 inset-x-0 z-30 flex items-center justify-between p-3.5 bg-gradient-to-b from-black/85 via-black/45 to-transparent pointer-events-auto">
+      <div className="absolute top-0 inset-x-0 z-40 flex items-center justify-between px-3.5 pb-3.5 pt-[max(0.875rem,env(safe-area-inset-top))] bg-gradient-to-b from-black/85 via-black/45 to-transparent pointer-events-auto">
         <a
           href={reel.instagramUrl || instagramProfileUrl}
           target="_blank"
@@ -566,26 +587,26 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
   const hasPrev = activeIndex > 0;
   const hasNext = activeIndex < reels.length - 1;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-black/90 backdrop-blur-md transition-opacity duration-300"
+      className="fixed inset-0 h-[100dvh] z-[9999] flex items-center justify-center p-0 sm:p-4 bg-black/90 backdrop-blur-md transition-opacity duration-300"
       onClick={onClose}
     >
-      {/* Desktop Top-Right Floating Close Button */}
+      {/* Desktop & Tablet Top-Right Floating Close Button */}
       <button
         type="button"
         onClick={onClose}
-        className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white backdrop-blur-md absolute top-6 right-6 z-50 transition-all duration-200 hover:scale-110 border border-white/20 shadow-2xl cursor-pointer"
-        aria-label="Close Reels Modal"
+        className="hidden sm:flex items-center justify-center w-11 h-11 rounded-full bg-white/10 hover:bg-white/25 text-white/90 hover:text-white backdrop-blur-md absolute top-6 right-6 z-[10000] transition-all duration-200 hover:scale-110 border border-white/20 shadow-2xl cursor-pointer"
+        aria-label="Close Reels Modal (Overlay)"
         title="Close (Escape)"
       >
         <XMarkIcon className="w-6 h-6" />
       </button>
 
       {/* Desktop Side Controls (Previous / Next Reel) - Placed cleanly to the right of the phone frame */}
-      <div className="hidden lg:flex flex-col gap-3 absolute left-[calc(50%+235px)] top-1/2 -translate-y-1/2 z-50">
+      <div className="hidden lg:flex flex-col gap-3 absolute left-[calc(50%+235px)] top-1/2 -translate-y-1/2 z-[10000]">
         <button
           type="button"
           onClick={(e) => {
@@ -624,7 +645,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
       </div>
 
       {/* Fallback Floating Nav for tablet screens (md only) */}
-      <div className="hidden md:flex lg:hidden flex-col gap-2.5 absolute right-4 top-1/2 -translate-y-1/2 z-50">
+      <div className="hidden md:flex lg:hidden flex-col gap-2.5 absolute right-4 top-1/2 -translate-y-1/2 z-[10000]">
         {hasPrev && (
           <button
             type="button"
@@ -659,7 +680,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
       <div
         ref={containerRef}
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-[430px] h-full sm:h-[92vh] sm:max-h-[820px] bg-black sm:rounded-2xl overflow-y-scroll snap-y snap-mandatory scroll-smooth sm:border sm:border-white/15 shadow-2xl [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-y overscroll-y-contain select-none"
+        className="relative w-full max-w-[430px] h-[100dvh] sm:h-[92vh] sm:max-h-[820px] bg-black sm:rounded-2xl overflow-y-scroll snap-y snap-mandatory scroll-smooth sm:border sm:border-white/15 shadow-2xl [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] touch-pan-y overscroll-y-contain select-none"
       >
         {reels.map((reel, idx) => (
           <ReelSlide
@@ -670,6 +691,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
             isNearActive={Math.abs(idx - activeIndex) <= 1}
             isMuted={isMuted}
             onToggleMute={() => setIsMuted(!isMuted)}
+            onForceMute={() => setIsMuted(true)}
             instagramHandle={instagramHandle}
             instagramProfileUrl={instagramProfileUrl}
             profileAvatarUrl={profileAvatarUrl}
@@ -679,4 +701,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
       </div>
     </div>
   );
+
+  if (typeof document === "undefined") return modalContent;
+  return createPortal(modalContent, document.body);
 };

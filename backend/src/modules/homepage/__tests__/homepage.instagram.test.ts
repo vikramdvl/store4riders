@@ -1,0 +1,245 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { IHomepageConfig } from "@store4riders/shared-types";
+
+vi.mock("@/core/cache/redis", () => ({
+  getCache: vi.fn(),
+  setCache: vi.fn().mockResolvedValue(undefined),
+  deleteCache: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock("@/core/storage/s3", () => ({
+  uploadBufferToS3: vi.fn().mockResolvedValue("https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-test.webp"),
+}));
+
+vi.mock("../homepage.repository", () => ({
+  HomepageRepository: {
+    getConfig: vi.fn(),
+    updateSections: vi.fn(),
+  },
+}));
+
+vi.mock("../../product/product.repository", () => ({
+  ProductRepository: {
+    findActiveSlugs: vi.fn(),
+  },
+}));
+
+vi.mock("../../category/category.repository", () => ({
+  CategoryRepository: {
+    findAll: vi.fn(),
+  },
+}));
+
+import { HomepageService } from "../homepage.service";
+import { HomepageRepository } from "../homepage.repository";
+import { setCache, deleteCache } from "@/core/cache/redis";
+
+function buildMinimalHomepageConfig(): IHomepageConfig {
+  return {
+    hero: {
+      title: "Hero",
+      subtitle: "Sub",
+      ctaText: "Shop",
+      ctaLink: "/products",
+      bgImages: ["/heropic1.jpg"],
+      showOverlay: true,
+      slides: [],
+    },
+    seo: {
+      metaTitle: "Store4Riders",
+      metaDescription: "Riding Gear",
+      metaKeywords: "helmets",
+    },
+    sections: {
+      featuredProducts: { title: "Featured", subtitle: "", productIds: [] },
+      categoriesShowcase: { title: "Categories", items: [] },
+      gearShowcase: { title: "Gear", items: [] },
+      ridersFavourites: { title: "Favourites", productIds: [] },
+      socialMedia: {
+        sectionTitle: "Store4Riders on Insta",
+        instagramHandle: "store4riders",
+        instagramProfileUrl: "https://www.instagram.com/store4riders/",
+        reels: [],
+        reelImages: [],
+      },
+      testimonials: { title: "Testimonials", items: [] },
+      trustBadges: { items: [] },
+    },
+  };
+}
+
+describe("HomepageService Instagram Sync & Embed Fallback", () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(setCache).mockResolvedValue(undefined as any);
+    vi.mocked(deleteCache).mockResolvedValue(undefined as any);
+    vi.spyOn(HomepageService, "mirrorInstagramThumbnail").mockImplementation(
+      async (url: string) => url
+    );
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("extractVideoData gracefully returns nulls when Instagram embed HTML is login-gated without video_url", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => "<html><body>Log in to Instagram</body></html>",
+    }) as any;
+
+    const data = await HomepageService.extractVideoData(
+      "https://www.instagram.com/reel/DgW4PCkNsFN/"
+    );
+
+    expect(data).toEqual({
+      videoUrl: null,
+      viewsCount: null,
+      likesCount: null,
+    });
+  });
+
+  it("syncInstagramFeed preserves collaborative reels as embed when Meta Graph API omits media_url and embed HTML hides video_url", async () => {
+    const baseConfig = buildMinimalHomepageConfig();
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+    vi.mocked(HomepageRepository.updateSections).mockImplementation(
+      async (sections) => ({ ...baseConfig, sections })
+    );
+
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/media?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: "owned-1",
+                media_type: "VIDEO",
+                media_product_type: "REELS",
+                media_url: "https://cdn.example.com/owned.mp4",
+                thumbnail_url: "https://cdn.example.com/owned.jpg",
+                permalink: "https://www.instagram.com/reel/OWNED123/",
+                caption: "Owned Reel",
+                timestamp: "2026-11-20T10:00:00+0000",
+                like_count: 100,
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/collaborative_media?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: "collab-1",
+                media_type: "VIDEO",
+                media_product_type: "REELS",
+                // Meta Graph API omits media_url on collaborative_media
+                thumbnail_url: "https://cdn.example.com/collab.jpg",
+                permalink: "https://www.instagram.com/reel/DgW4PCkNsFN/",
+                caption: "Collaborative Reel",
+                timestamp: "2026-11-30T10:00:00+0000",
+                like_count: 250,
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/tags?")) {
+        return { ok: true, json: async () => ({ data: [] }) };
+      }
+      if (url.includes("instagram.com/reel/")) {
+        // Simulate Instagram's login-gated /embed/ HTML with no video_url
+        return {
+          ok: true,
+          text: async () => "<html><body>Login required</body></html>",
+        };
+      }
+      // Profile endpoint
+      return {
+        ok: true,
+        json: async () => ({ username: "store4riders", followers_count: 50000 }),
+      };
+    }) as any;
+
+    const updated = await HomepageService.syncInstagramFeed("test-token", "test-account");
+    const syncedReels = updated.sections.socialMedia?.reels || [];
+
+    expect(syncedReels).toHaveLength(2);
+    // Newest (collaborative reel) comes first
+    expect(syncedReels[0].id).toBe("collab-1");
+    expect(syncedReels[0].videoType).toBe("embed");
+    expect(syncedReels[0].videoUrl).toBe("https://www.instagram.com/reel/DgW4PCkNsFN/");
+
+    // Owned reel with direct MP4 stays upload
+    expect(syncedReels[1].id).toBe("owned-1");
+    expect(syncedReels[1].videoType).toBe("upload");
+    expect(syncedReels[1].videoUrl).toBe("https://cdn.example.com/owned.mp4");
+  });
+
+  it("reuses already-mirrored CloudFront thumbnails without re-downloading or re-uploading to S3", async () => {
+    const baseConfig = buildMinimalHomepageConfig();
+    baseConfig.sections.socialMedia!.reels = [
+      {
+        id: "owned-1",
+        title: "Owned Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/existing-owned-1.webp",
+        videoType: "upload",
+        videoUrl: "https://cdn.example.com/owned.mp4",
+        instagramUrl: "https://www.instagram.com/reel/OWNED123/",
+        order: 1,
+        isActive: true,
+      },
+    ];
+
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+    vi.mocked(HomepageRepository.updateSections).mockImplementation(
+      async (sections) => ({ ...baseConfig, sections })
+    );
+
+    const mirrorSpy = vi.spyOn(HomepageService, "mirrorInstagramThumbnail");
+
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/media?")) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              {
+                id: "owned-1",
+                media_type: "VIDEO",
+                media_product_type: "REELS",
+                media_url: "https://cdn.example.com/owned.mp4",
+                thumbnail_url: "https://scontent.cdninstagram.com/v/temp-thumb.jpg",
+                permalink: "https://www.instagram.com/reel/OWNED123/",
+                caption: "Owned Reel",
+                timestamp: "2026-11-20T10:00:00+0000",
+                like_count: 100,
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/collaborative_media?") || url.includes("/tags?")) {
+        return { ok: true, json: async () => ({ data: [] }) };
+      }
+      if (url.includes("instagram.com/reel/")) {
+        return { ok: true, text: async () => "<html></html>" };
+      }
+      return { ok: true, json: async () => ({ username: "store4riders" }) };
+    }) as any;
+
+    const updated = await HomepageService.syncInstagramFeed("test-token", "test-account");
+    expect(mirrorSpy).not.toHaveBeenCalled();
+    expect(updated.sections.socialMedia?.reels?.[0].thumbnailUrl).toBe(
+      "https://d2zuvpvc0pfkya.cloudfront.net/uploads/existing-owned-1.webp"
+    );
+  });
+});

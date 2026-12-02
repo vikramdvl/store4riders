@@ -36,6 +36,46 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+function mapSocialConfigToState(sm: Partial<ISocialMediaSectionConfig>): ISocialMediaSectionConfig {
+  return {
+    sectionTitle:
+      sm.sectionTitle && sm.sectionTitle.toUpperCase() !== "INSTA REELS"
+        ? sm.sectionTitle
+        : "Store4Riders on Insta",
+    sectionSubtitle: sm.sectionSubtitle || "",
+    instagramHandle: sm.instagramHandle || "store4riders",
+    instagramProfileUrl:
+      sm.instagramProfileUrl || "https://www.instagram.com/store4riders/",
+    followersCount: sm.followersCount,
+    followingCount: sm.followingCount,
+    postsCount: sm.postsCount,
+    profileAvatarUrl: sm.profileAvatarUrl,
+    reels: Array.isArray(sm.reels) ? sm.reels : [],
+    lastSyncedAt: sm.lastSyncedAt || "",
+    reelImages: Array.isArray(sm.reelImages) ? sm.reelImages : [],
+    bannerTop: {
+      imageUrl: sm.bannerTop?.imageUrl || "",
+      linkUrl: sm.bannerTop?.linkUrl || "",
+      title: sm.bannerTop?.title || "",
+      subtitle: sm.bannerTop?.subtitle || "",
+      description: sm.bannerTop?.description || "",
+      buttonText: sm.bannerTop?.buttonText || "SHOP NOW",
+      imagePosition:
+        (sm.bannerTop?.imagePosition as "top" | "center" | "bottom") || "top",
+    },
+    bannerBottom: {
+      imageUrl: sm.bannerBottom?.imageUrl || "",
+      linkUrl: sm.bannerBottom?.linkUrl || "",
+      title: sm.bannerBottom?.title || "",
+      subtitle: sm.bannerBottom?.subtitle || "",
+      description: sm.bannerBottom?.description || "",
+      buttonText: sm.bannerBottom?.buttonText || "EXPLORE NOW",
+      imagePosition:
+        (sm.bannerBottom?.imagePosition as "top" | "center" | "bottom") || "top",
+    },
+  };
+}
+
 export function AdminInstaReelsModule() {
   const { data: config, isLoading, isError } = useHomepageConfig();
   const updateMutation = useUpdateHomepageSections();
@@ -77,43 +117,7 @@ export function AdminInstaReelsModule() {
   // Populate from fetched config
   useEffect(() => {
     if (config?.sections?.socialMedia) {
-      const sm = config.sections.socialMedia;
-      setSocialState({
-        sectionTitle: sm.sectionTitle && sm.sectionTitle.toUpperCase() !== "INSTA REELS" ? sm.sectionTitle : "Store4Riders on Insta",
-        sectionSubtitle: sm.sectionSubtitle || "",
-        instagramHandle: sm.instagramHandle || "store4riders",
-        instagramProfileUrl:
-          sm.instagramProfileUrl || "https://www.instagram.com/store4riders/",
-        followersCount: sm.followersCount,
-        followingCount: sm.followingCount,
-        postsCount: sm.postsCount,
-        profileAvatarUrl: sm.profileAvatarUrl,
-        reels: Array.isArray(sm.reels) ? sm.reels : [],
-        lastSyncedAt: sm.lastSyncedAt || "",
-        reelImages: Array.isArray(sm.reelImages) ? sm.reelImages : [],
-        bannerTop: {
-          imageUrl: sm.bannerTop?.imageUrl || "",
-          linkUrl: sm.bannerTop?.linkUrl || "",
-          title: sm.bannerTop?.title || "",
-          subtitle: sm.bannerTop?.subtitle || "",
-          description: sm.bannerTop?.description || "",
-          buttonText: sm.bannerTop?.buttonText || "SHOP NOW",
-          imagePosition:
-            (sm.bannerTop?.imagePosition as "top" | "center" | "bottom") ||
-            "top",
-        },
-        bannerBottom: {
-          imageUrl: sm.bannerBottom?.imageUrl || "",
-          linkUrl: sm.bannerBottom?.linkUrl || "",
-          title: sm.bannerBottom?.title || "",
-          subtitle: sm.bannerBottom?.subtitle || "",
-          description: sm.bannerBottom?.description || "",
-          buttonText: sm.bannerBottom?.buttonText || "EXPLORE NOW",
-          imagePosition:
-            (sm.bannerBottom?.imagePosition as "top" | "center" | "bottom") ||
-            "top",
-        },
-      });
+      setSocialState(mapSocialConfigToState(config.sections.socialMedia));
     }
   }, [config]);
 
@@ -279,43 +283,13 @@ export function AdminInstaReelsModule() {
       {
         onSuccess: (data) => {
           if (data?.sections?.socialMedia) {
-            const sm = data.sections.socialMedia;
-            setSocialState({
-              sectionTitle: sm.sectionTitle && sm.sectionTitle.toUpperCase() !== "INSTA REELS" ? sm.sectionTitle : "Store4Riders on Insta",
-              sectionSubtitle: sm.sectionSubtitle || "",
-              instagramHandle: sm.instagramHandle || "store4riders",
-              instagramProfileUrl:
-                sm.instagramProfileUrl || "https://www.instagram.com/store4riders/",
-              followersCount: sm.followersCount,
-              followingCount: sm.followingCount,
-              postsCount: sm.postsCount,
-              profileAvatarUrl: sm.profileAvatarUrl,
-              reels: Array.isArray(sm.reels) ? sm.reels : [],
-              lastSyncedAt: sm.lastSyncedAt || new Date().toISOString(),
-              reelImages: Array.isArray(sm.reelImages) ? sm.reelImages : [],
-              bannerTop: {
-                imageUrl: sm.bannerTop?.imageUrl || "",
-                linkUrl: sm.bannerTop?.linkUrl || "",
-                title: sm.bannerTop?.title || "",
-                subtitle: sm.bannerTop?.subtitle || "",
-                description: sm.bannerTop?.description || "",
-                buttonText: sm.bannerTop?.buttonText || "SHOP NOW",
-                imagePosition:
-                  (sm.bannerTop?.imagePosition as "top" | "center" | "bottom") ||
-                  "top",
-              },
-              bannerBottom: {
-                imageUrl: sm.bannerBottom?.imageUrl || "",
-                linkUrl: sm.bannerBottom?.linkUrl || "",
-                title: sm.bannerBottom?.title || "",
-                subtitle: sm.bannerBottom?.subtitle || "",
-                description: sm.bannerBottom?.description || "",
-                buttonText: sm.bannerBottom?.buttonText || "EXPLORE NOW",
-                imagePosition:
-                  (sm.bannerBottom?.imagePosition as "top" | "center" | "bottom") ||
-                  "top",
-              },
-            });
+            setSocialState(
+              mapSocialConfigToState({
+                ...data.sections.socialMedia,
+                lastSyncedAt:
+                  data.sections.socialMedia.lastSyncedAt || new Date().toISOString(),
+              })
+            );
           }
         },
       }

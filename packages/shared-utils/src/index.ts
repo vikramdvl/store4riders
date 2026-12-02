@@ -9,5 +9,6 @@ export * from "./spec-smart-resolver";
 export * from "./spec-templates";
 export * from "./size-sorter";
 export * from "./homepage-links";
+export * from "./instagram";
 
 

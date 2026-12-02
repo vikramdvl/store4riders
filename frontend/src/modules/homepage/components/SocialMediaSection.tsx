@@ -12,6 +12,7 @@ import {
   ISocialMediaBannerTop,
   ISocialMediaBannerBottom,
 } from "@store4riders/shared-types";
+import { isDirectVideoUrl } from "@store4riders/shared-utils";
 import {
   PlayIcon,
   ArrowTopRightOnSquareIcon,
@@ -67,6 +68,7 @@ const ReelCardImage = ({ src, alt }: { src: string; alt: string }) => {
       className="object-cover group-hover:scale-105 transition-transform duration-300"
       sizes="(max-width: 640px) 30vw, (max-width: 1024px) 15vw, 140px"
       loading="lazy"
+      decoding="async"
       onError={() => {
         if (currentSrc !== "/heropic1.jpg") {
           setCurrentSrc("/heropic1.jpg");
@@ -95,12 +97,16 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
   const [activeModalReel, setActiveModalReel] = useState<IInstagramReel | null>(null);
   const [activeTab, setActiveTab] = useState<"all" | "reels">("all");
 
-  // Compile full active reels list from props (sorted by order, which is newest first)
+  // Compile full active reels list from props (prefer playable direct-video reels so every card plays natively)
   const allActiveReels: IInstagramReel[] = useMemo(() => {
     if (reels && reels.length > 0) {
       const filtered = reels.filter((r) => r.isActive !== false);
-      if (filtered.length > 0) {
-        return [...filtered].sort((a, b) => (a.order || 0) - (b.order || 0));
+      const playable = filtered.filter(
+        (r) => r.videoType === "upload" && isDirectVideoUrl(r.videoUrl)
+      );
+      const chosen = playable.length > 0 ? playable : filtered;
+      if (chosen.length > 0) {
+        return [...chosen].sort((a, b) => (a.order || 0) - (b.order || 0));
       }
     }
 
@@ -128,7 +134,7 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
       const videoOnly = allActiveReels.filter(
         (r) =>
           r.videoType === "upload" ||
-          (r.videoUrl && /\.(mp4|webm)(\?.*)?$/i.test(r.videoUrl)) ||
+          isDirectVideoUrl(r.videoUrl) ||
           r.instagramUrl?.includes("/reel/")
       );
       return videoOnly.length > 0 ? videoOnly : allActiveReels;

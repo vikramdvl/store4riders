@@ -17,8 +17,12 @@ import {
 import {
   normalizeHomepageLinkUrl,
   resolveCategoryShowcaseDefaultUrl,
+  getInstagramEmbedUrl,
+  isDirectVideoUrl,
 } from "@store4riders/shared-utils";
 import { getCache, setCache, deleteCache } from "@/core/cache/redis";
+import { uploadBufferToS3 } from "@/core/storage/s3";
+import { optimizeToWebpUnderMaxBytes } from "@/core/utils/imageOptimizer";
 import { logger } from "@/core/utils/logger";
 import { AppError, ValidationError } from "../../core/errors/AppError";
 
@@ -452,27 +456,26 @@ export class HomepageService {
   }
 
   /**
-   * Enterprise Media Mirroring:
-   * Downloads temporary Instagram/Meta signed CDN thumbnails and persists them
-   * directly to AWS S3 / CloudFront storage so they never expire (403).
+   * Returns true if the URL is a temporary Meta/Instagram CDN URL that expires.
    */
-  private static async mirrorInstagramThumbnail(
+  private static isMetaCdnUrl(url?: string): boolean {
+    if (!url) return false;
+    return url.includes("cdninstagram.com") || url.includes("fbcdn.net");
+  }
+
+  /**
+   * Enterprise Media Mirroring:
+   * Downloads temporary Instagram/Meta signed CDN thumbnails, converts them to
+   * crisp <= 100KB WebP images, and persists them directly to AWS S3 / CloudFront.
+   */
+  static async mirrorInstagramThumbnail(
     sourceUrl: string,
     reelId: string
   ): Promise<string> {
     if (!sourceUrl || !sourceUrl.startsWith("http")) return sourceUrl;
-
-    const isMetaCdn = sourceUrl.includes("cdninstagram.com") || sourceUrl.includes("fbcdn.net");
-    if (!isMetaCdn) return sourceUrl;
+    if (!HomepageService.isMetaCdnUrl(sourceUrl)) return sourceUrl;
 
     try {
-      const s3Bucket = process.env.AWS_S3_BUCKET;
-      const s3Key = process.env.AWS_ACCESS_KEY_ID;
-      const s3Secret = process.env.AWS_SECRET_ACCESS_KEY;
-      if (!s3Bucket || !s3Key || !s3Secret) {
-        return sourceUrl;
-      }
-
       const imgRes = await fetch(sourceUrl, {
         headers: { Accept: "image/*" },
         signal: AbortSignal.timeout(8000),
@@ -482,50 +485,41 @@ export class HomepageService {
 
       const arrayBuffer = await imgRes.arrayBuffer();
       const rawBuffer = Buffer.from(arrayBuffer);
-      const rawContentType = imgRes.headers.get("content-type") || "image/jpeg";
 
       let uploadBuffer: Buffer = rawBuffer;
-      let uploadExt = rawContentType.includes("png")
+      let uploadMime = imgRes.headers.get("content-type") || "image/jpeg";
+      let uploadExt = uploadMime.includes("png")
         ? "png"
-        : rawContentType.includes("webp")
+        : uploadMime.includes("webp")
         ? "webp"
         : "jpg";
-      let uploadMime = rawContentType;
 
       try {
-        const sharp = (await import("sharp")).default;
-        uploadBuffer = await sharp(rawBuffer)
-          .resize({ width: 400, withoutEnlargement: true })
-          .webp({ quality: 80 })
-          .toBuffer();
+        const optimized = await optimizeToWebpUnderMaxBytes(rawBuffer, {
+          maxBytes: 100 * 1024,
+          maxWidth: 600,
+        });
+        uploadBuffer = optimized.buffer;
         uploadExt = "webp";
         uploadMime = "image/webp";
       } catch (sharpErr: any) {
-        logger.warn(`Sharp WebP resize skipped for reel ${reelId}, uploading original`, {
+        logger.warn(`Sharp WebP optimization skipped for reel ${reelId}, uploading original`, {
           error: sharpErr?.message,
         });
       }
 
-      const { S3Service } = await import("../../core/aws/S3Service");
-      const s3Url = await S3Service.uploadFile(
-        {
-          buffer: uploadBuffer,
-          originalname: `reel-${reelId}.${uploadExt}`,
-          mimetype: uploadMime,
-        },
-        "reels"
+      const hostedUrl = await uploadBufferToS3(
+        uploadBuffer,
+        `reel-${reelId}.${uploadExt}`,
+        uploadMime
       );
 
-      const cloudfrontUrl = s3Url.replace(
-        /https:\/\/[^/]+\.s3\.[^/]+\.amazonaws\.com/,
-        "https://d2zuvpvc0pfkya.cloudfront.net"
-      );
-
-      logger.info(`Successfully mirrored Instagram reel ${reelId} thumbnail to CloudFront`, {
-        url: cloudfrontUrl,
+      logger.info(`Successfully mirrored Instagram reel ${reelId} thumbnail to CloudFront/S3`, {
+        url: hostedUrl,
+        bytes: uploadBuffer.length,
       });
 
-      return cloudfrontUrl;
+      return hostedUrl;
     } catch (err: any) {
       logger.warn(`Failed to mirror Instagram thumbnail for reel ${reelId}`, {
         error: err?.message,
@@ -632,6 +626,25 @@ export class HomepageService {
       }
     }
 
+    // Load existing config once so we can reuse already-mirrored CloudFront thumbnails
+    const currentConfig = await HomepageRepository.getConfig();
+    const currentSections = currentConfig.sections || ({} as any);
+    const existingSocial = currentSections.socialMedia || {};
+    const rawExistingReels: IInstagramReel[] = Array.isArray(existingSocial.reels)
+      ? existingSocial.reels
+      : [];
+
+    const existingMirroredThumbById = new Map<string, string>();
+    const existingMirroredThumbByUrl = new Map<string, string>();
+    for (const r of rawExistingReels) {
+      if (r.thumbnailUrl && !HomepageService.isMetaCdnUrl(r.thumbnailUrl) && r.thumbnailUrl.startsWith("http")) {
+        if (r.id) existingMirroredThumbById.set(r.id, r.thumbnailUrl);
+        if (r.instagramUrl) {
+          existingMirroredThumbByUrl.set(r.instagramUrl.replace(/\/$/, ""), r.thumbnailUrl);
+        }
+      }
+    }
+
     // 2. Fetch Media (Both Owned Media /media AND Co-Authored / Collaborator Reels /collaborative_media)
     const mediaEndpoint = accountId
       ? `https://graph.facebook.com/v21.0/${accountId}/media?fields=id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp,like_count,comments_count,insights.metric(views,total_views)&access_token=${token}&limit=100`
@@ -732,101 +745,114 @@ export class HomepageService {
         return timeB - timeA;
       });
 
-      // Resolve direct high-definition MP4 streams for genuine video reels so they play seamlessly on the website.
-      // Reels with licensed audio copyrights (where Meta withholds direct MP4) are included as preview cards.
-      const playableReels: IInstagramReel[] = [];
+      // Resolve direct MP4 streams & mirror thumbnails in parallel batches so sync finishes quickly without timeouts.
+      // Reels where Meta withholds direct MP4 (e.g. collaborative reels) fall back to Instagram embed playback.
       const TARGET_REELS_COUNT = 24;
+      const SYNC_BATCH_SIZE = 5;
+      const targetItems = sortedReels.slice(0, TARGET_REELS_COUNT);
+      const playableReels: IInstagramReel[] = [];
 
-      for (let i = 0; i < sortedReels.length && playableReels.length < TARGET_REELS_COUNT; i++) {
-        const item = sortedReels[i];
-        const isVideo =
-          item.media_type === "VIDEO" ||
-          item.media_product_type === "REELS" ||
-          (item.media_url && /\.(mp4|webm)(\?.*)?$/i.test(item.media_url)) ||
-          (item.permalink && item.permalink.includes("/reel/"));
+      for (let start = 0; start < targetItems.length; start += SYNC_BATCH_SIZE) {
+        const batch = targetItems.slice(start, start + SYNC_BATCH_SIZE);
+        const batchResults = await Promise.all(
+          batch.map(async (item: any, batchIdx: number): Promise<IInstagramReel> => {
+            const idx = start + batchIdx;
+            const isVideo =
+              item.media_type === "VIDEO" ||
+              item.media_product_type === "REELS" ||
+              isDirectVideoUrl(item.media_url) ||
+              (item.permalink && item.permalink.includes("/reel/"));
 
-        let videoUrl = item.media_url || "";
-        let isDirectStream = !!item.media_url;
+            let videoUrl = item.media_url || "";
+            let isDirectStream = Boolean(item.media_url && isDirectVideoUrl(item.media_url));
 
-        // Extract direct MP4 stream & authentic live views from Instagram embed
-        let extractedViewsCount: number | null = null;
-        let extractedLikesCount: number | null = null;
+            // Extract direct MP4 stream & authentic live views from Instagram embed when available
+            let extractedViewsCount: number | null = null;
+            let extractedLikesCount: number | null = null;
 
-        if (isVideo && item.permalink && item.permalink.includes("/reel/")) {
-          const extracted = await HomepageService.extractVideoData(item.permalink);
-          if (extracted.videoUrl) {
-            videoUrl = extracted.videoUrl;
-            isDirectStream = true;
-          }
-          if (extracted.viewsCount !== null && !isNaN(extracted.viewsCount)) {
-            extractedViewsCount = extracted.viewsCount;
-          }
-          if (extracted.likesCount !== null && !isNaN(extracted.likesCount)) {
-            extractedLikesCount = extracted.likesCount;
-          }
-        }
+            if (isVideo && item.permalink && item.permalink.includes("/reel/")) {
+              const extracted = await HomepageService.extractVideoData(item.permalink);
+              if (extracted.videoUrl) {
+                videoUrl = extracted.videoUrl;
+                isDirectStream = true;
+              }
+              if (extracted.viewsCount !== null && !isNaN(extracted.viewsCount)) {
+                extractedViewsCount = extracted.viewsCount;
+              }
+              if (extracted.likesCount !== null && !isNaN(extracted.likesCount)) {
+                extractedLikesCount = extracted.likesCount;
+              }
+            }
 
-        const isUploadedVideo = isDirectStream && !!videoUrl;
+            const isUploadedVideo = isDirectStream && Boolean(videoUrl);
+            const caption = item.caption
+              ? item.caption.split("\n")[0].slice(0, 100)
+              : `Store4Riders Reel #${idx + 1}`;
+            const rawThumbnail = item.thumbnail_url || item.media_url || "/helmetcat.jpg";
+            const existingMirroredThumb =
+              (item.id && existingMirroredThumbById.get(item.id)) ||
+              (item.permalink &&
+                existingMirroredThumbByUrl.get(item.permalink.replace(/\/$/, "")));
+            const thumbnail = existingMirroredThumb
+              ? existingMirroredThumb
+              : await HomepageService.mirrorInstagramThumbnail(
+                  rawThumbnail,
+                  item.id || `reel-${idx}`
+                );
 
-        const idx = playableReels.length;
-        const caption = item.caption ? item.caption.split("\n")[0].slice(0, 100) : `Store4Riders Reel #${idx + 1}`;
-        const rawThumbnail = item.thumbnail_url || item.media_url || "/helmetcat.jpg";
-        const thumbnail = await HomepageService.mirrorInstagramThumbnail(
-          rawThumbnail,
-          item.id || `reel-${idx}`
+            // Prioritize 100% authentic live views:
+            // 1. Official Meta Graph API Insights (total_views or views across all surfaces)
+            // 2. Direct Instagram embed video_view_count if Graph API insights unavailable (e.g. collaborative posts)
+            let realViewsCount: number | null = null;
+            if (item.insights && Array.isArray(item.insights.data)) {
+              const totalViewsMetric = item.insights.data.find((m: any) => m.name === "total_views");
+              const viewsMetric = item.insights.data.find((m: any) => m.name === "views");
+              const chosen = totalViewsMetric || viewsMetric;
+              if (
+                chosen &&
+                Array.isArray(chosen.values) &&
+                chosen.values[0] &&
+                chosen.values[0].value !== undefined &&
+                chosen.values[0].value !== null
+              ) {
+                realViewsCount = Number(chosen.values[0].value);
+              }
+            }
+
+            if (realViewsCount === null && extractedViewsCount !== null && !isNaN(extractedViewsCount)) {
+              realViewsCount = extractedViewsCount;
+            }
+
+            const likesNum =
+              extractedLikesCount !== null && extractedLikesCount > 0
+                ? extractedLikesCount
+                : item.like_count !== undefined
+                ? Number(item.like_count)
+                : 0;
+            const likesFormatted = formatCompactCount(likesNum);
+
+            const viewsFormatted =
+              realViewsCount !== null && !isNaN(realViewsCount) && realViewsCount > 0
+                ? formatCompactCount(realViewsCount)
+                : "";
+
+            return {
+              id: item.id || `ig-${idx}`,
+              title: caption,
+              thumbnailUrl: thumbnail,
+              videoType: isUploadedVideo ? "upload" : "embed",
+              videoUrl: videoUrl || item.permalink || "",
+              instagramUrl: item.permalink || `https://www.instagram.com/${username}/`,
+              views: viewsFormatted,
+              likes: likesFormatted,
+              author: `@${username}`,
+              order: idx + 1,
+              isActive: true,
+              timestamp: item.timestamp,
+            };
+          })
         );
-
-        // Prioritize 100% authentic live views:
-        // 1. Official Meta Graph API Insights (total_views or views across all surfaces)
-        // 2. Direct Instagram embed video_view_count if Graph API insights unavailable (e.g. collaborative posts)
-        let realViewsCount: number | null = null;
-        if (item.insights && Array.isArray(item.insights.data)) {
-          const totalViewsMetric = item.insights.data.find((m: any) => m.name === "total_views");
-          const viewsMetric = item.insights.data.find((m: any) => m.name === "views");
-          const chosen = totalViewsMetric || viewsMetric;
-          if (
-            chosen &&
-            Array.isArray(chosen.values) &&
-            chosen.values[0] &&
-            chosen.values[0].value !== undefined &&
-            chosen.values[0].value !== null
-          ) {
-            realViewsCount = Number(chosen.values[0].value);
-          }
-        }
-
-        if (realViewsCount === null && extractedViewsCount !== null && !isNaN(extractedViewsCount)) {
-          realViewsCount = extractedViewsCount;
-        }
-
-        const likesNum =
-          extractedLikesCount !== null && extractedLikesCount > 0
-            ? extractedLikesCount
-            : item.like_count !== undefined
-            ? Number(item.like_count)
-            : 0;
-        const likesFormatted = formatCompactCount(likesNum);
-
-        // Real live views format (Zero mock, zero fake multipliers)
-        const viewsFormatted =
-          realViewsCount !== null && !isNaN(realViewsCount) && realViewsCount > 0
-            ? formatCompactCount(realViewsCount)
-            : "";
-
-        playableReels.push({
-          id: item.id || `ig-${idx}`,
-          title: caption,
-          thumbnailUrl: thumbnail,
-          videoType: isUploadedVideo ? "upload" : "embed",
-          videoUrl: videoUrl || item.permalink || "",
-          instagramUrl: item.permalink || `https://www.instagram.com/${username}/`,
-          views: viewsFormatted,
-          likes: likesFormatted,
-          author: `@${username}`,
-          order: idx + 1,
-          isActive: true,
-          timestamp: item.timestamp,
-        });
+        playableReels.push(...batchResults);
       }
 
       fetchedReels = playableReels;
@@ -841,19 +867,13 @@ export class HomepageService {
     }
 
     // 3. Update Homepage Sections in Database (Smart Merge preserving Admin sequence & custom overrides)
-    const currentConfig = await HomepageRepository.getConfig();
-    const currentSections = currentConfig.sections || ({} as any);
-    const existingSocial = currentSections.socialMedia || {};
-    const rawExistingReels: IInstagramReel[] = Array.isArray(existingSocial.reels) ? existingSocial.reels : [];
-
     // Preserve manual embed reels, custom uploads, and genuine playable Instagram video reels
     const existingReels = rawExistingReels.filter((r) => {
       const isManualEmbed = r.videoType === "embed";
       const isCustomUpload = r.videoType === "upload" && !r.id?.startsWith("17") && !r.id?.startsWith("18");
       const isPlayableVideoReel =
         r.videoType === "upload" &&
-        Boolean(r.videoUrl) &&
-        (r.videoUrl.includes(".mp4") || r.videoUrl.includes("fbcdn.net"));
+        isDirectVideoUrl(r.videoUrl);
       return isManualEmbed || isCustomUpload || isPlayableVideoReel;
     });
 
@@ -1010,15 +1030,13 @@ export class HomepageService {
       viewsCount: null as number | null,
       likesCount: null as number | null,
     };
-    if (!permalink) return result;
-    const match = permalink.match(/instagram\.com\/(?:reel|p)\/([^/?#&]+)/i);
-    if (!match) return result;
-    const shortcode = match[1];
+    const embedUrl = getInstagramEmbedUrl(permalink);
+    if (!embedUrl) return result;
 
     try {
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 4000);
-      const res = await fetch(`https://www.instagram.com/reel/${shortcode}/embed/`, {
+      const res = await fetch(embedUrl, {
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
