@@ -4,7 +4,7 @@ import { memo, useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
 import { ShoppingCart, Check, Star, ShieldCheck } from "lucide-react";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -55,10 +55,21 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
       return;
     }
 
+    const bounds = resolveOrderQuantityBounds({
+      stock: typeof product.qty === "number" ? product.qty : (product.stockStatus === 0 ? 0 : null),
+      minCartQty: product.minCartQty,
+      maxCartQty: product.maxCartQty,
+      allowBackorders: Boolean(product.allowBackorders),
+    });
+    if (bounds.maxQty !== null && bounds.maxQty <= 0) {
+      toast.error("This product is currently out of stock");
+      return;
+    }
+
     addItem({
       id: crypto.randomUUID(),
       productId: product.id || product._id,
-      quantity: 1,
+      quantity: bounds.minQty,
       product: product,
     });
 
@@ -102,10 +113,21 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
       return;
     }
 
+    const bounds = resolveOrderQuantityBounds({
+      stock: typeof product.qty === "number" ? product.qty : (product.stockStatus === 0 ? 0 : null),
+      minCartQty: product.minCartQty,
+      maxCartQty: product.maxCartQty,
+      allowBackorders: Boolean(product.allowBackorders),
+    });
+    if (bounds.maxQty !== null && bounds.maxQty <= 0) {
+      toast.error("This product is currently out of stock");
+      return;
+    }
+
     addItem({
       id: crypto.randomUUID(),
       productId: product.id || product._id,
-      quantity: 1,
+      quantity: bounds.minQty,
       product: product,
     });
 

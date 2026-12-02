@@ -63,7 +63,7 @@ export async function optimizeToWebpUnderMaxBytes(
       .resize({ width: targetWidth, withoutEnlargement: true })
       .webp({
         quality,
-        effort: 5,
+        effort: 6,
         smartSubsample: quality < 85,
       })
       .toBuffer();

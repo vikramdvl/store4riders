@@ -86,6 +86,8 @@ export interface PDPData {
   weight?: number;
   stockStatus?: number;
   qty?: number;
+  minCartQty?: number;
+  maxCartQty?: number;
   videoUrl?: string;
   attributes?: Record<string, string>;
   categorySpecTemplate?: ISpecFieldDefinition[];

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { StarIcon } from "@heroicons/react/24/solid";
 import { ColorOption } from "../types/product-detail.types";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
+import { formatOrderLimitLabel } from "@store4riders/shared-utils";
 
 interface ProductInfoProps {
   id: string;
@@ -30,6 +31,8 @@ interface ProductInfoProps {
   availableStock?: number | null;
   stockStatus?: number;
   allowBackorders?: boolean;
+  minCartQty?: number;
+  maxCartQty?: number;
   onColorChange?: (color: string) => void;
   onSizeChange?: (size: string) => void;
 }
@@ -65,6 +68,8 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
   availableStock = null,
   stockStatus = 1,
   allowBackorders = false,
+  minCartQty,
+  maxCartQty,
   onColorChange,
   onSizeChange,
 }) => {
@@ -230,26 +235,36 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
 
         {/* Live SKU & Stock Availability Indicator (updates immediately on variant change) */}
         {(sku || availableStock !== null || stockStatus === 0) && (
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold mt-0.5">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold mt-1">
             {sku && (
-              <span className="text-neutral-500 font-mono">
-                SKU: <span className="text-neutral-700 font-semibold">{sku}</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-500 font-mono text-[10.5px]">
+                SKU: <span className="text-neutral-800 font-semibold">{sku}</span>
               </span>
             )}
-            {sku && <span className="text-neutral-300">•</span>}
             {!allowBackorders && (availableStock === 0 || stockStatus === 0) ? (
-              <span className="text-red-600 font-bold uppercase tracking-wide">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 font-bold uppercase tracking-wide text-[10px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 Out of Stock
               </span>
             ) : !allowBackorders && availableStock !== null && availableStock > 0 && availableStock <= 5 ? (
-              <span className="text-amber-700 font-bold">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-bold text-[10.5px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                 Only {availableStock} left in stock
               </span>
             ) : (
-              <span className="text-emerald-700 font-bold">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 font-bold text-[10.5px]">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 In Stock
               </span>
             )}
+            {(() => {
+              const limitLabel = formatOrderLimitLabel(minCartQty, maxCartQty);
+              return limitLabel ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold text-[10.5px]">
+                  {limitLabel}
+                </span>
+              ) : null;
+            })()}
           </div>
         )}
 

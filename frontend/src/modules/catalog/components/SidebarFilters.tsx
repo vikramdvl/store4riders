@@ -1,8 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { 
-  X, 
+import {
   ChevronDown,
   ChevronRight,
   Check
@@ -10,14 +9,14 @@ import {
 import { useParams, useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useProductAggregations } from "@/core/hooks/useProducts";
 import { slugify, sortSizeEntities } from "@store4riders/shared-utils";
-import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
-
-const PRICE_RANGES = [
-  { label: "< ₹3,000", short: "₹0.00 - ₹2,999.99", id: "under-3k", min: undefined, max: 3000 },
-  { label: "₹3k – ₹6k", short: "₹3,000.00 - ₹5,999.99", id: "3k-6k", min: 3000, max: 6000 },
-  { label: "₹6k – ₹10k", short: "₹6,000.00 - ₹9,999.99", id: "6k-10k", min: 6000, max: 10000 },
-  { label: "> ₹10,000", short: "₹10,000.00 and above", id: "above-10k", min: 10000, max: undefined },
-];
+import { ActiveFilterBar } from "./ActiveFilterBar";
+import {
+  PRICE_RANGES,
+  applyCatalogQueryParams,
+  clearCatalogFilters,
+  parseCsvParam,
+  resolveCatalogAggregationParams,
+} from "../utils/filterHelpers";
 
 function FilterCheckbox({
   checked,
@@ -53,22 +52,92 @@ function FilterCheckbox({
   );
 }
 
-function AccordionSection({ title, children, defaultOpen = true }: { title: string, children: React.ReactNode, defaultOpen?: boolean }) {
-  const [isOpen, setIsOpen] = React.useState(defaultOpen);
+function FilterOptionRow({
+  label,
+  count,
+  checked,
+  onChange,
+  swatchHex,
+  indentPx = 0,
+  compact = false,
+  onMouseEnter,
+}: {
+  label: string;
+  count: number;
+  checked: boolean;
+  onChange: () => void;
+  swatchHex?: string;
+  indentPx?: number;
+  compact?: boolean;
+  onMouseEnter?: () => void;
+}) {
   return (
-    <div className="border-b border-solid border-neutral-200 py-3.5">
+    <label
+      className="flex items-center justify-between cursor-pointer group py-0.5 select-none touch-manipulation"
+      style={indentPx ? { paddingLeft: `${indentPx}px` } : undefined}
+      onMouseEnter={onMouseEnter}
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <FilterCheckbox checked={checked} onChange={onChange} ariaLabel={label} />
+        {swatchHex && (
+          <div
+            className="w-3 h-3 rounded-sm border border-neutral-200 shrink-0"
+            style={{ backgroundColor: swatchHex }}
+          />
+        )}
+        <span
+          className={`${compact ? "text-[12.5px]" : "text-[14px]"} truncate transition-colors ${
+            checked ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"
+          }`}
+        >
+          {label}
+        </span>
+      </div>
+      <span className={`${compact ? "text-[10px]" : "text-[11px]"} text-neutral-400 shrink-0 ml-1.5`}>({count})</span>
+    </label>
+  );
+}
+
+function AccordionSection({
+  title,
+  children,
+  defaultOpen = true,
+  compact = false,
+}: {
+  title: string;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+  compact?: boolean;
+}) {
+  const [isOpen, setIsOpen] = React.useState(defaultOpen);
+  const sectionRef = React.useRef<HTMLDivElement>(null);
+
+  const handleToggle = () => {
+    const nextOpen = !isOpen;
+    setIsOpen(nextOpen);
+    if (nextOpen) {
+      setTimeout(() => {
+        sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 160);
+    }
+  };
+
+  return (
+    <div ref={sectionRef} className={`border-b border-solid border-neutral-200 ${compact ? "py-2.5" : "py-3.5"}`}>
       <button 
         type="button"
         suppressHydrationWarning
-        onClick={() => setIsOpen(!isOpen)} 
-        className="w-full flex items-center justify-between text-left cursor-pointer group outline-none"
+        onClick={handleToggle} 
+        className="w-full flex items-center justify-between text-left cursor-pointer group outline-none touch-manipulation"
       >
-        <span className="font-bold text-[13px] uppercase tracking-wide text-neutral-900 group-hover:text-banner transition-colors">{title}</span>
-        <ChevronDown className={`w-4 h-4 text-neutral-400 transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`} />
+        <span className={`font-bold ${compact ? "text-[11.5px]" : "text-[13px]"} uppercase tracking-wide text-neutral-900 group-hover:text-banner transition-colors`}>
+          {title}
+        </span>
+        <ChevronDown className={`${compact ? "w-3.5 h-3.5" : "w-4 h-4"} text-neutral-400 transition-transform duration-300 ${isOpen ? "rotate-180" : ""}`} />
       </button>
       <div className={`grid transition-all duration-300 ease-in-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
         <div className="overflow-hidden">
-          <div className="flex flex-col gap-2.5 pt-3.5">
+          <div className={`flex flex-col ${compact ? "gap-2 pt-2.5" : "gap-2.5 pt-3.5"}`}>
             {children}
           </div>
         </div>
@@ -81,13 +150,16 @@ interface SidebarFiltersProps {
   isFetching?: boolean;
   sizeChart?: string;
   onOpenSizeChart?: () => void;
+  variant?: "sidebar" | "drawer";
 }
 
 export function SidebarFilters({ 
   isFetching = false, 
   sizeChart, 
-  onOpenSizeChart 
+  onOpenSizeChart,
+  variant = "sidebar",
 }: SidebarFiltersProps) {
+  const isDrawer = variant === "drawer";
   const router = useRouter();
   const searchParams = useSearchParams();
   const params = useParams();
@@ -95,38 +167,17 @@ export function SidebarFilters({
   const [isPending, startTransition] = React.useTransition();
   const isUpdating = isFetching || isPending;
   
-  let currentCategory = searchParams.get("category") || "";
-  if (!currentCategory && params?.categorySlug) {
-    const slugArr = params.categorySlug as string[];
-    currentCategory = slugArr[slugArr.length - 1];
-  }
-
-  // Extract brand from either URL search params or dynamic path segment (for Brand Pages)
+  const aggregationParams = useMemo(
+    () => resolveCatalogAggregationParams(searchParams, params as Record<string, string | string[] | undefined>),
+    [searchParams, params]
+  );
+  const currentCategory = aggregationParams.category || "";
   const isBrandPage = !!params?.brandSlug;
-  const rawRouteBrand = typeof params?.brandSlug === "string"
-    ? params.brandSlug
-    : Array.isArray(params?.brandSlug)
-      ? params.brandSlug[params.brandSlug.length - 1] || ""
-      : "";
-  let decodedRouteBrand = rawRouteBrand;
-  if (/%[0-9a-f]{2}/i.test(rawRouteBrand)) {
-    try {
-      decodedRouteBrand = decodeURIComponent(rawRouteBrand);
-    } catch {
-      decodedRouteBrand = rawRouteBrand;
-    }
-  }
-  const currentBrandParam = searchParams.get("brand") || decodedRouteBrand || "";
-  const currentSearch = searchParams.get("search") || searchParams.get("q") || "";
-  
-  // Scope aggregations to the base context (category, search, or dedicated brand page).
-  // Do NOT pass dynamic filter toggles (color, size, etc.) here — keeping base facets cached prevents
-  // heavy un-paginated DB aggregations from firing on every single checkbox click!
-  const { data: aggregations, isLoading } = useProductAggregations({
-    category: currentCategory || undefined,
-    search: currentSearch || undefined,
-    brand: isBrandPage ? currentBrandParam : undefined,
-  });
+  const currentBrandParam = aggregationParams.brand || "";
+
+  // Pass active facet filters so backend cross-filters Color/Size/Brand counts
+  // (React Query keeps previousData to prevent sidebar flicker while updating)
+  const { data: aggregations } = useProductAggregations(aggregationParams);
 
   const CATEGORIES = aggregations?.categories 
     ? aggregations.categories.slice(0, 30).map((c: any) => {
@@ -194,13 +245,14 @@ export function SidebarFilters({
     });
   }, [aggregations?.dynamicAttributes]);
 
-  // Active filters parsing
-  const activeBrands = currentBrandParam ? currentBrandParam.split(",").map(b => b.trim()) : [];
-  const activeSizes = searchParams.get("size") ? searchParams.get("size")!.split(",").map(s => s.trim()) : [];
-  const activeColours = searchParams.get("colour") ? searchParams.get("colour")!.split(",").map(c => c.trim()) : [];
+  const activeBrands = parseCsvParam(currentBrandParam || null);
+  const activeSizes = parseCsvParam(searchParams.get("size"));
+  const activeColours = parseCsvParam(searchParams.get("colour") || searchParams.get("color"));
 
   // Local optimistic state for instant (0ms) visual checkbox ticking
   const [optimisticParams, setOptimisticParams] = React.useState<Record<string, string[]>>({});
+
+  const dynamicFilterCodesKey = DYNAMIC_FILTERS.map((df: any) => df.code).join(",");
 
   React.useEffect(() => {
     const map: Record<string, string[]> = {
@@ -213,7 +265,8 @@ export function SidebarFilters({
       map[df.code] = val ? val.split(",").map((v: string) => v.trim()) : [];
     });
     setOptimisticParams(map);
-  }, [searchParams, currentBrandParam, DYNAMIC_FILTERS]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams, currentBrandParam, dynamicFilterCodesKey]);
 
   const isParamActive = (paramName: string, value: string, fallback: string[]): boolean => {
     const list = optimisticParams[paramName];
@@ -264,6 +317,10 @@ export function SidebarFilters({
     }
   };
 
+  const applyQueryParams = (params: URLSearchParams) => {
+    applyCatalogQueryParams(params, pathname);
+  };
+
   const handleSingleSelectFilter = (paramName: string, value: string) => {
     const currentVal = searchParams.get(paramName);
     const params = new URLSearchParams(Array.from(searchParams.entries()));
@@ -283,11 +340,7 @@ export function SidebarFilters({
       }));
     }
 
-    params.delete("page");
-    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
-    const qs = params.toString();
-    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
-    updateQueryUrlShallow(newUrl, { replace: true });
+    applyQueryParams(params);
   };
 
   const toggleArrayParam = (paramName: string, value: string) => {
@@ -301,7 +354,7 @@ export function SidebarFilters({
         paramName === 'brand' ? activeBrands :
         paramName === 'size' ? activeSizes :
         paramName === 'colour' ? activeColours :
-        (searchParams.get(paramName) ? searchParams.get(paramName)!.split(',').map(s => s.trim()) : [])
+        parseCsvParam(searchParams.get(paramName))
       );
       const updated = current.includes(value)
         ? current.filter(item => item !== value)
@@ -310,8 +363,14 @@ export function SidebarFilters({
     });
 
     const params = new URLSearchParams(Array.from(searchParams.entries()));
-    const current = params.get(paramName) ? params.get(paramName)!.split(",") : [];
-    
+    const rawCurrent = paramName === "colour"
+      ? params.get("colour") || params.get("color")
+      : params.get(paramName);
+    const current = parseCsvParam(rawCurrent);
+    if (paramName === "colour") {
+      params.delete("color");
+    }
+
     if (current.includes(value)) {
       const updated = current.filter(item => item !== value);
       if (updated.length > 0) params.set(paramName, updated.join(","));
@@ -320,12 +379,8 @@ export function SidebarFilters({
       current.push(value);
       params.set(paramName, current.join(","));
     }
-    
-    params.delete("page");
-    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
-    const qs = params.toString();
-    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
-    updateQueryUrlShallow(newUrl, { replace: true });
+
+    applyQueryParams(params);
   };
 
   const handleBrandToggle = (brandName: string) => toggleArrayParam("brand", brandName);
@@ -344,11 +399,7 @@ export function SidebarFilters({
       if (range.max !== undefined) params.set("maxPrice", range.max.toString());
       else params.delete("maxPrice");
     }
-    params.delete("page");
-    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
-    const qs = params.toString();
-    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
-    updateQueryUrlShallow(newUrl, { replace: true });
+    applyQueryParams(params);
   };
 
   const removeArrayParamItem = (paramName: string, value: string) => {
@@ -358,23 +409,12 @@ export function SidebarFilters({
   const isDedicatedBrandView = isBrandPage || (!currentCategory && !!currentBrandParam);
 
   const clearAllFilters = () => {
-    const params = new URLSearchParams(Array.from(searchParams.entries()));
-    const keepKeys = ['search', 'q', 'category']; // Keep search query and category
-    if (isDedicatedBrandView) {
-      keepKeys.push('brand');
-    }
-    const allKeys = Array.from(params.keys());
-    allKeys.forEach(key => {
-      if (!keepKeys.includes(key)) {
-        params.delete(key);
-      }
-    });
-    params.delete("page");
     setOptimisticParams({});
-    const currentPath = pathname || (typeof window !== "undefined" ? window.location.pathname : "/products");
-    const qs = params.toString();
-    const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
-    updateQueryUrlShallow(newUrl, { replace: true });
+    clearCatalogFilters(
+      new URLSearchParams(Array.from(searchParams.entries())),
+      pathname,
+      isDedicatedBrandView
+    );
   };
 
   // Build active pills list for "Now Shopping By"
@@ -411,80 +451,56 @@ export function SidebarFilters({
   return (
     <div className="w-full flex flex-col font-sans">
       
-      {/* SHOPPING OPTIONS Header */}
-      <div className="mb-2">
-        <h3 className="text-[20px] text-neutral-800 font-medium mb-3">Shop By</h3>
-        <div className="border-t-2 border-neutral-900 w-10 mb-4"></div>
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
+      {/* SHOPPING OPTIONS Header (Desktop Sidebar) / Compact Active Pills (Mobile Drawer) */}
+      {isDrawer ? (
+        <ActiveFilterBar
+          variant="drawer"
+          pills={activePills}
+          onRemovePill={(pill) => {
+            if (pill.param === "price") handlePriceSelect({ id: "all" });
+            else removeArrayParamItem(pill.param, pill.value);
+          }}
+          onClearAll={clearAllFilters}
+        />
+      ) : (
+        <div className="mb-2">
+          <h3 className="text-[20px] text-neutral-800 font-medium mb-3">Shop By</h3>
+          <div className="border-t-2 border-neutral-900 w-10 mb-4"></div>
+          <div className="flex items-center justify-between">
             <h4 className="text-[13px] font-bold uppercase text-neutral-900 tracking-wide">SHOPPING OPTIONS</h4>
-            {isUpdating && (
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-neutral-100 text-neutral-600 text-[10px] font-bold">
-                <span className="w-2.5 h-2.5 border-2 border-neutral-300 border-t-[#FF5429] rounded-full animate-spin" />
-                <span>Updating...</span>
-              </span>
+            {activePills.length > 0 && (
+              <button 
+                type="button"
+                suppressHydrationWarning
+                onClick={clearAllFilters}
+                className="text-[11px] font-bold text-banner hover:text-red-700 uppercase tracking-wider cursor-pointer"
+              >
+                Clear All
+              </button>
             )}
           </div>
-          {activePills.length > 0 && (
-            <button 
+          {sizeChart && (
+            <button
               type="button"
               suppressHydrationWarning
-              onClick={clearAllFilters}
-              className="text-[11px] font-bold text-banner hover:text-red-700 uppercase tracking-wider cursor-pointer"
+              onClick={onOpenSizeChart}
+              className="w-full mt-3 px-3 py-2 rounded-lg bg-neutral-50 hover:bg-neutral-100 border border-neutral-200 flex items-center justify-between text-xs font-bold text-neutral-800 transition-all cursor-pointer group shadow-2xs"
             >
-              Clear All
+              <div className="flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand shrink-0">
+                  <rect x="2" y="8" width="20" height="8" rx="1" />
+                  <line x1="6" y1="16" x2="6" y2="12" />
+                  <line x1="10" y1="16" x2="10" y2="12" />
+                  <line x1="14" y1="16" x2="14" y2="12" />
+                  <line x1="18" y1="16" x2="18" y2="12" />
+                </svg>
+                <span>Size Guide</span>
+              </div>
+              <span className="text-[10px] text-brand uppercase font-extrabold group-hover:underline">View Chart</span>
             </button>
           )}
         </div>
-        {sizeChart && (
-          <button
-            type="button"
-            suppressHydrationWarning
-            onClick={onOpenSizeChart}
-            className="w-full mt-3 px-3 py-2 rounded-lg bg-neutral-50 hover:bg-neutral-100 border border-neutral-200 flex items-center justify-between text-xs font-bold text-neutral-800 transition-all cursor-pointer group shadow-2xs"
-          >
-            <div className="flex items-center gap-2">
-              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-brand shrink-0">
-                <rect x="2" y="8" width="20" height="8" rx="1" />
-                <line x1="6" y1="16" x2="6" y2="12" />
-                <line x1="10" y1="16" x2="10" y2="12" />
-                <line x1="14" y1="16" x2="14" y2="12" />
-                <line x1="18" y1="16" x2="18" y2="12" />
-              </svg>
-              <span>Size Guide</span>
-            </div>
-            <span className="text-[10px] text-brand uppercase font-extrabold group-hover:underline">View Chart</span>
-          </button>
-        )}
-      </div>
-
-      {/* NOW SHOPPING BY - Active Filters Summary */}
-      <div className={`transition-all duration-300 ease-in-out overflow-hidden ${activePills.length > 0 ? "max-h-[500px] opacity-100 mb-4 mt-2" : "max-h-0 opacity-0 mb-0 mt-0"}`}>
-        <div className="bg-neutral-50 border border-neutral-200 p-4">
-          <h5 className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 mb-2">Now Shopping By</h5>
-          <div className="flex flex-col gap-2">
-            {activePills.map((pill, idx) => (
-              <div key={idx} className="flex items-start justify-between group">
-                <div className="flex flex-col">
-                  <span className="text-[11px] font-bold text-neutral-700 uppercase">{pill.label}:</span>
-                  <span className="text-[13px] font-semibold text-neutral-900">{pill.displayValue}</span>
-                </div>
-                <button 
-                  type="button"
-                  suppressHydrationWarning
-                  onClick={() => {
-                    if (pill.param === 'price') handlePriceSelect({ id: 'all' });
-                    else removeArrayParamItem(pill.param, pill.value);
-                  }}
-                  className="mt-1 p-1 rounded hover:bg-neutral-200 text-neutral-400 hover:text-red-600 transition-colors"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Dynamic Filter Sections powered by Backend filterConfig */}
       <div className="flex flex-col">
@@ -599,8 +615,8 @@ export function SidebarFilters({
             if (applicableRanges.length === 0) return null;
             
             return (
-              <AccordionSection key="price" title={config.label} defaultOpen={true}>
-                <div className="flex flex-col gap-1.5">
+              <AccordionSection key="price" title={config.label} defaultOpen={!isDrawer || activePriceId !== "all"} compact={isDrawer}>
+                <div className="flex flex-col gap-1">
                   {applicableRanges.map((range) => {
                     const active = activePriceId === range.id;
                     return (
@@ -608,10 +624,10 @@ export function SidebarFilters({
                         type="button"
                         suppressHydrationWarning
                         key={range.id}
-                        onClick={() => handlePriceSelect(range)}
-                        className="flex items-center gap-2 text-[14px] text-left cursor-pointer group py-1"
+                        onClick={() => handlePriceSelect(active ? { id: "all" } : range)}
+                        className={`flex items-center gap-2 ${isDrawer ? "text-[12.5px] py-0.5" : "text-[14px] py-1"} text-left cursor-pointer group touch-manipulation`}
                       >
-                        <ChevronRight className={`w-4 h-4 ${active ? "text-banner" : "text-neutral-400 group-hover:text-banner"}`} />
+                        <ChevronRight className={`${isDrawer ? "w-3.5 h-3.5" : "w-4 h-4"} ${active ? "text-banner" : "text-neutral-400 group-hover:text-banner"}`} />
                         <span className={active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}>
                           {range.short}
                         </span>
@@ -632,7 +648,7 @@ export function SidebarFilters({
               sizeLabel = "SIZE FOR PANTS";
             }
             return (
-              <AccordionSection key="size" title={sizeLabel} defaultOpen={false}>
+              <AccordionSection key="size" title={sizeLabel} defaultOpen={activeSizes.length > 0} compact={isDrawer}>
                 {sizeChart && (
                   <button
                     type="button"
@@ -650,27 +666,17 @@ export function SidebarFilters({
                     <span>View {sizeLabel} Size Chart</span>
                   </button>
                 )}
-                <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto scrollbar-thin pl-1 pr-2 py-1">
-                  {SIZES.map((sz: any) => {
-                    const active = isParamActive("size", sz.name, activeSizes);
-                    return (
-                      <label key={sz.name} className="flex items-center justify-between cursor-pointer group py-0.5 select-none">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FilterCheckbox 
-                            checked={active}
-                            onChange={() => handleSizeToggle(sz.name)}
-                            ariaLabel={sz.name}
-                          />
-                          <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
-                            {sz.name}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-neutral-400 shrink-0 ml-2">
-                          ({sz.count})
-                        </span>
-                      </label>
-                    );
-                  })}
+                <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
+                  {SIZES.map((sz: any) => (
+                    <FilterOptionRow
+                      key={sz.name}
+                      label={sz.name}
+                      count={sz.count}
+                      compact={isDrawer}
+                      checked={isParamActive("size", sz.name, activeSizes)}
+                      onChange={() => handleSizeToggle(sz.name)}
+                    />
+                  ))}
                 </div>
               </AccordionSection>
             );
@@ -679,28 +685,18 @@ export function SidebarFilters({
           // 4. Brand
           if (config.code === "brand" && BRANDS.length > 0 && !isDedicatedBrandView) {
             return (
-              <AccordionSection key="brand" title={config.label} defaultOpen={false}>
-                <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto scrollbar-thin pl-1 pr-2 py-1">
-                  {BRANDS.map((brand: any) => {
-                    const active = isParamActive("brand", brand.name, activeBrands);
-                    return (
-                      <label key={brand.name} className="flex items-center justify-between cursor-pointer group py-0.5 select-none">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FilterCheckbox 
-                            checked={active}
-                            onChange={() => handleBrandToggle(brand.name)}
-                            ariaLabel={brand.short}
-                          />
-                          <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
-                            {brand.short}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-neutral-400 shrink-0 ml-2">
-                          ({brand.count})
-                        </span>
-                      </label>
-                    );
-                  })}
+              <AccordionSection key="brand" title={config.label} defaultOpen={activeBrands.length > 0} compact={isDrawer}>
+                <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
+                  {BRANDS.map((brand: any) => (
+                    <FilterOptionRow
+                      key={brand.name}
+                      label={brand.short}
+                      count={brand.count}
+                      compact={isDrawer}
+                      checked={isParamActive("brand", brand.name, activeBrands)}
+                      onChange={() => handleBrandToggle(brand.name)}
+                    />
+                  ))}
                 </div>
               </AccordionSection>
             );
@@ -709,29 +705,19 @@ export function SidebarFilters({
           // 5. Color
           if (config.code === "color" && COLOURS.length > 0) {
             return (
-              <AccordionSection key="color" title={config.label} defaultOpen={false}>
-                <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto scrollbar-thin pl-1 pr-2 py-1">
-                  {COLOURS.map((color: any) => {
-                    const active = isParamActive("colour", color.name, activeColours);
-                    return (
-                      <label key={color.name} className="flex items-center justify-between cursor-pointer group py-0.5 select-none">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FilterCheckbox 
-                            checked={active}
-                            onChange={() => handleColourToggle(color.name)}
-                            ariaLabel={color.name}
-                          />
-                          <div className="w-3.5 h-3.5 rounded-sm border border-neutral-200 shrink-0" style={{ backgroundColor: color.hex }}></div>
-                          <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
-                            {color.name}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-neutral-400 shrink-0 ml-2">
-                          ({color.count})
-                        </span>
-                      </label>
-                    );
-                  })}
+              <AccordionSection key="color" title={config.label} defaultOpen={activeColours.length > 0} compact={isDrawer}>
+                <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
+                  {COLOURS.map((color: any) => (
+                    <FilterOptionRow
+                      key={color.name}
+                      label={color.name}
+                      count={color.count}
+                      swatchHex={color.hex}
+                      compact={isDrawer}
+                      checked={isParamActive("colour", color.name, activeColours)}
+                      onChange={() => handleColourToggle(color.name)}
+                    />
+                  ))}
                 </div>
               </AccordionSection>
             );
@@ -745,8 +731,8 @@ export function SidebarFilters({
             const activeValues = Array.from(new Set(paramValue ? paramValue.split(",").map((v) => v.trim()) : []));
             
             return (
-              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={activeValues.length > 0 || (isBikeSpecificCat && dynamicFilter.code === 'motorcycle_model')}>
-                <div className="flex flex-col gap-2 max-h-72 overflow-y-auto scrollbar-thin pl-1 pr-2 py-1">
+              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={activeValues.length > 0 || (isBikeSpecificCat && dynamicFilter.code === 'motorcycle_model')} compact={isDrawer}>
+                <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-52" : "gap-2 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {dynamicFilter.values.map((val: any) => {
                     const active = isParamActive(dynamicFilter.code, val.name, activeValues);
 
@@ -772,21 +758,14 @@ export function SidebarFilters({
                     }
 
                     return (
-                      <label key={val.name} className="flex items-center justify-between cursor-pointer group py-0.5 select-none">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FilterCheckbox 
-                            checked={active}
-                            onChange={() => handleDynamicFilterToggle(dynamicFilter.code, val.name)}
-                            ariaLabel={val.name}
-                          />
-                          <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
-                            {val.name}
-                          </span>
-                        </div>
-                        <span className="text-[11px] text-neutral-400 shrink-0 ml-2">
-                          ({val.count})
-                        </span>
-                      </label>
+                      <FilterOptionRow
+                        key={val.name}
+                        label={val.name}
+                        count={val.count}
+                        compact={isDrawer}
+                        checked={active}
+                        onChange={() => handleDynamicFilterToggle(dynamicFilter.code, val.name)}
+                      />
                     );
                   })}
                 </div>

@@ -9,6 +9,8 @@ vi.mock("@/core/cache/redis", () => ({
 
 vi.mock("@/core/storage/s3", () => ({
   uploadBufferToS3: vi.fn().mockResolvedValue("https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-test.webp"),
+  isS3Configured: vi.fn().mockReturnValue(false),
+  deleteS3ObjectsByUrls: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock("../homepage.repository", () => ({
@@ -33,6 +35,7 @@ vi.mock("../../category/category.repository", () => ({
 import { HomepageService } from "../homepage.service";
 import { HomepageRepository } from "../homepage.repository";
 import { setCache, deleteCache } from "@/core/cache/redis";
+import { deleteS3ObjectsByUrls, isS3Configured, uploadBufferToS3 } from "@/core/storage/s3";
 
 function buildMinimalHomepageConfig(): IHomepageConfig {
   return {
@@ -241,5 +244,133 @@ describe("HomepageService Instagram Sync & Embed Fallback", () => {
     expect(updated.sections.socialMedia?.reels?.[0].thumbnailUrl).toBe(
       "https://d2zuvpvc0pfkya.cloudfront.net/uploads/existing-owned-1.webp"
     );
+  });
+
+  it("getReelVideoUrlById resolves stored direct MP4 URLs and rejects unknown or non-video reels", async () => {
+    const baseConfig = buildMinimalHomepageConfig();
+    baseConfig.sections.socialMedia!.reels = [
+      {
+        id: "reel-mp4",
+        title: "MP4 Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/thumb.webp",
+        videoType: "upload",
+        videoUrl: "https://instagram.fixr3-4.fna.fbcdn.net/o1/v/t16/f2/m84/sample.mp4",
+        instagramUrl: "https://www.instagram.com/reel/ABC/",
+        order: 1,
+        isActive: true,
+      },
+      {
+        id: "reel-embed",
+        title: "Embed Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/thumb2.webp",
+        videoType: "embed",
+        videoUrl: "https://www.instagram.com/reel/XYZ/",
+        instagramUrl: "https://www.instagram.com/reel/XYZ/",
+        order: 2,
+        isActive: true,
+      },
+    ];
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+
+    const resolved = await HomepageService.getReelVideoUrlById("reel-mp4");
+    expect(resolved).toBe("https://instagram.fixr3-4.fna.fbcdn.net/o1/v/t16/f2/m84/sample.mp4");
+
+    await expect(HomepageService.getReelVideoUrlById("reel-embed")).rejects.toThrow(/not found/i);
+    await expect(HomepageService.getReelVideoUrlById("missing-id")).rejects.toThrow(/not found/i);
+  });
+
+  it("mirrorInstagramVideo uploads fbcdn MP4 to S3/CloudFront when S3 is configured and skips when S3 is not configured", async () => {
+    vi.mocked(isS3Configured).mockReturnValue(false);
+    const untouched = await HomepageService.mirrorInstagramVideo(
+      "https://instagram.fixr3-4.fna.fbcdn.net/o1/v/t16/f2/m84/sample.mp4",
+      "r1"
+    );
+    expect(untouched).toBe("https://instagram.fixr3-4.fna.fbcdn.net/o1/v/t16/f2/m84/sample.mp4");
+
+    vi.mocked(isS3Configured).mockReturnValue(true);
+    vi.mocked(uploadBufferToS3).mockResolvedValue(
+      "https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-r1.mp4"
+    );
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      headers: new Headers({ "content-length": "1024" }),
+      arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+    }) as any;
+
+    const mirrored = await HomepageService.mirrorInstagramVideo(
+      "https://instagram.fixr3-4.fna.fbcdn.net/o1/v/t16/f2/m84/sample.mp4",
+      "r1"
+    );
+    expect(mirrored).toBe("https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-r1.mp4");
+    expect(uploadBufferToS3).toHaveBeenCalledWith(expect.any(Buffer), "reel-r1.mp4", "video/mp4");
+  });
+
+  it("syncInstagramFeed deletes only evicted reel S3 URLs while preserving active ones", async () => {
+    const baseConfig = buildMinimalHomepageConfig();
+    baseConfig.sections.socialMedia!.reels = [
+      {
+        id: "kept-1",
+        title: "Kept Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-thumb.webp",
+        videoType: "upload",
+        videoUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-video.mp4",
+        instagramUrl: "https://www.instagram.com/reel/KEPT1/",
+        order: 1,
+        isActive: true,
+        timestamp: "2026-11-30T10:00:00+0000",
+      },
+      {
+        id: "evicted-old",
+        title: "Evicted Old Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/evicted-thumb.webp",
+        videoType: "upload",
+        videoUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/evicted-video.mp4",
+        instagramUrl: "https://www.instagram.com/reel/OLD25/",
+        order: 2,
+        isActive: true,
+        timestamp: "2025-01-01T10:00:00+0000",
+      },
+    ];
+    // Simulate 24 newer reels replacing evicted-old
+    const freshItems = Array.from({ length: 24 }, (_, idx) => ({
+      id: idx === 0 ? "kept-1" : `new-${idx}`,
+      media_type: "VIDEO",
+      media_product_type: "REELS",
+      media_url: idx === 0 ? "https://cdn.example.com/kept.mp4" : `https://cdn.example.com/new-${idx}.mp4`,
+      thumbnail_url: "https://cdn.example.com/thumb.jpg",
+      permalink: idx === 0 ? "https://www.instagram.com/reel/KEPT1/" : `https://www.instagram.com/reel/NEW${idx}/`,
+      caption: `Reel ${idx}`,
+      timestamp: `2026-12-${String(24 - Math.min(idx, 23)).padStart(2, "0")}T10:00:00+0000`,
+      like_count: 10,
+    }));
+
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+    vi.mocked(HomepageRepository.updateSections).mockImplementation(
+      async (sections) => ({ ...baseConfig, sections })
+    );
+    vi.mocked(deleteS3ObjectsByUrls).mockResolvedValue(2);
+
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/media?")) {
+        return { ok: true, json: async () => ({ data: freshItems }) };
+      }
+      if (url.includes("/collaborative_media?") || url.includes("/tags?")) {
+        return { ok: true, json: async () => ({ data: [] }) };
+      }
+      if (url.includes("instagram.com/reel/")) {
+        return { ok: true, text: async () => "<html></html>" };
+      }
+      return { ok: true, json: async () => ({ username: "store4riders" }) };
+    }) as any;
+
+    await HomepageService.syncInstagramFeed("test-token", "test-account");
+
+    expect(deleteS3ObjectsByUrls).toHaveBeenCalledTimes(1);
+    const deletedUrls = vi.mocked(deleteS3ObjectsByUrls).mock.calls[0][0];
+    expect(deletedUrls).toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/evicted-thumb.webp");
+    expect(deletedUrls).toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/evicted-video.mp4");
+    expect(deletedUrls).not.toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-thumb.webp");
+    expect(deletedUrls).not.toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-video.mp4");
   });
 });

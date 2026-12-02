@@ -55,7 +55,7 @@ describe("ReelVideoModal Native Player & Responsive Layering Suite", () => {
     expect(screen.getByText("Direct MP4 Reel")).toBeInTheDocument();
   });
 
-  it("shows Retry Playback state when <video> stream errors without rendering an iframe", () => {
+  it("automatically falls back to backend reel-video proxy on first <video> error, and shows Retry Playback only if proxy also fails", () => {
     render(
       <ReelVideoModal
         isOpen={true}
@@ -69,11 +69,15 @@ describe("ReelVideoModal Native Player & Responsive Layering Suite", () => {
     const videoEl = document.body.querySelector("video");
     expect(videoEl).not.toBeNull();
 
+    // First error: should switch to backend proxy URL instead of failing immediately
     fireEvent.error(videoEl!);
+    expect(videoEl?.getAttribute("src")).toContain("/homepage/reel-video/upload-1");
+    expect(screen.queryByText("Video stream unavailable for this reel.")).not.toBeInTheDocument();
 
+    // Second error (proxy also failed): should show fallback message
+    fireEvent.error(videoEl!);
     expect(screen.getByText("Video stream unavailable for this reel.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Retry Playback/i })).toBeInTheDocument();
-    expect(document.body.querySelector("iframe")).toBeNull();
   });
 
   it("renders via portal into document.body with z-[9999] above Navbar and accessible close buttons for mobile, tablet, and desktop", () => {
@@ -103,5 +107,31 @@ describe("ReelVideoModal Native Player & Responsive Layering Suite", () => {
 
     fireEvent.click(inFrameClose);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens directly on the clicked reel without flashing or autoplaying the first reel", () => {
+    const secondReel: IInstagramReel = {
+      ...uploadReel,
+      id: "upload-2",
+      title: "Second Clicked Reel",
+      videoUrl: "https://instagram.fbom19-6.fna.fbcdn.net/o1/v/t2/f2/m86/second.mp4",
+      order: 2,
+    };
+
+    render(
+      <ReelVideoModal
+        isOpen={true}
+        onClose={vi.fn()}
+        activeReel={secondReel}
+        reels={[uploadReel, secondReel]}
+        onSelectReel={vi.fn()}
+      />
+    );
+
+    const videos = Array.from(document.body.querySelectorAll("video"));
+    expect(videos).toHaveLength(2);
+    // First reel must NOT have autoplay active when second reel was clicked
+    expect(videos[0].hasAttribute("autoplay")).toBe(false);
+    expect(videos[1].hasAttribute("autoplay")).toBe(true);
   });
 });

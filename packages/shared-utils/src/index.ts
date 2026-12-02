@@ -10,5 +10,6 @@ export * from "./spec-templates";
 export * from "./size-sorter";
 export * from "./homepage-links";
 export * from "./instagram";
+export * from "./quantity";
 
 

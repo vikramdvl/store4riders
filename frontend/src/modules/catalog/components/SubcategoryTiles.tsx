@@ -264,6 +264,9 @@ export const SubcategoryTiles: React.FC<SubcategoryTilesProps> = ({
               onMouseEnter={() => {
                 if (href && href !== "#") router.prefetch(href);
               }}
+              onTouchStart={() => {
+                if (href && href !== "#") router.prefetch(href);
+              }}
               className="group flex flex-col items-center select-none text-center min-w-0 w-full"
             >
               {/* Tile Image Card */}

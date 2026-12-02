@@ -2,9 +2,10 @@
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import Image from "next/image";
-import { Play } from "lucide-react";
+import { Play, ZoomIn, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductImage } from "../types/product-detail.types";
 import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
+import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -103,112 +104,143 @@ export const ProductGallery: React.FC<{
 }) => {
   const knownColorNames = useMemo(() => (colors || []).map((c) => c.name), [colors]);
 
-  // Arrange gallery images: selected color images first (+ common uncolored images), followed by other color images.
-  // This guarantees ALL uploaded product pictures are visible in the thumbnail gallery,
-  // with the selected color's images prioritized at the beginning.
+  // Keep gallery thumbnails in stable admin order (images[0] always stays #1 and never jumps to #4/#5 on color change).
+  // Only append an active variant image if it isn't already present in the gallery.
   const displayedImages = useMemo(() => {
     if (!images || images.length === 0) return [];
+    if (!selectedColor || knownColorNames.length <= 1) return images;
 
-    if (selectedColor && knownColorNames.length > 0) {
-      const normSelected = normalizeForCompare(selectedColor);
+    const normSelected = normalizeForCompare(selectedColor);
+    const preferredVariantImg = normalizeExternalImageUrl(
+      activeVariantImageUrl ||
+      (colorImages && Object.entries(colorImages).find(([k]) => normalizeForCompare(k) === normSelected)?.[1]) ||
+      colors?.find((c) => normalizeForCompare(c.name) === normSelected)?.imageUrl
+    );
 
-      const matchingColorImages = images.filter((img) => {
-        const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
-        return imgColor && normalizeForCompare(imgColor) === normSelected;
-      });
-
-      const commonImages = images.filter((img) => {
-        const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
-        return !imgColor;
-      });
-
-      const otherColorImages = images.filter((img) => {
-        const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
-        return imgColor && normalizeForCompare(imgColor) !== normSelected;
-      });
-
-      // Priority primary image for selected color:
-      // Priority: activeVariantImageUrl -> colorImages[selectedColor] -> colors[selectedColor].imageUrl
-      const preferredVariantImg = normalizeExternalImageUrl(
-        activeVariantImageUrl ||
-        (colorImages && Object.entries(colorImages).find(([k]) => normalizeForCompare(k) === normSelected)?.[1]) ||
-        colors?.find((c) => normalizeForCompare(c.name) === normSelected)?.imageUrl
-      );
-
-      if (preferredVariantImg && preferredVariantImg !== FALLBACK_IMAGE) {
-        const existingIdx = matchingColorImages.findIndex(
-          (img) => normalizeExternalImageUrl(img.url) === preferredVariantImg
-        );
-        if (existingIdx > 0) {
-          const [promoted] = matchingColorImages.splice(existingIdx, 1);
-          matchingColorImages.unshift(promoted);
-        } else if (existingIdx === -1) {
-          matchingColorImages.unshift({
-            url: preferredVariantImg,
-            altText: `${productTitle || "Product"} - ${selectedColor}`,
-            detectedColor: selectedColor,
-            angle: 1,
-          });
-        }
-      }
-
-      if (matchingColorImages.length > 0 || otherColorImages.length > 0) {
-        return [...matchingColorImages, ...commonImages, ...otherColorImages];
-      }
+    if (
+      preferredVariantImg &&
+      preferredVariantImg !== FALLBACK_IMAGE &&
+      !images.some((img) => normalizeExternalImageUrl(img.url) === preferredVariantImg)
+    ) {
+      return [
+        ...images,
+        {
+          url: preferredVariantImg,
+          altText: `${productTitle || "Product"} - ${selectedColor}`,
+          detectedColor: selectedColor,
+          angle: 1,
+        },
+      ];
     }
 
     return images;
-  }, [images, selectedColor, knownColorNames, activeVariantImageUrl, colorImages, colors, productTitle]);
+  }, [images, selectedColor, knownColorNames.length, activeVariantImageUrl, colorImages, colors, productTitle]);
 
   const [activeIndex, setActiveIndex] = useState(0);
   const [mainSrc, setMainSrc] = useState(
-    () => toGalleryCdnUrl(displayedImages?.[0]?.url || activeVariantImageUrl || images?.[0]?.url) || FALLBACK_IMAGE
+    () => toGalleryCdnUrl(activeVariantImageUrl || displayedImages?.[0]?.url || images?.[0]?.url) || FALLBACK_IMAGE
   );
   const [isVideoActive, setIsVideoActive] = useState(false);
   const [isIframeLoading, setIsIframeLoading] = useState(true);
 
   // 120 FPS Buttery-Smooth Zoom: Uses cached bounding rect & CSS variables
   const [isZoomed, setIsZoomed] = useState(false);
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
+  const [isLightboxZoomed, setIsLightboxZoomed] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const rafId = useRef<number | null>(null);
 
+  useBodyScrollLock(isLightboxOpen);
+
+  useEffect(() => {
+    if (!isLightboxOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsLightboxOpen(false);
+        setIsLightboxZoomed(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isLightboxOpen]);
+
   const videoEmbed = useMemo(() => getVideoEmbedInfo(videoUrl), [videoUrl]);
 
-  // Sync main image when activeVariantImageUrl changes (e.g. variant size/color change)
-  useEffect(() => {
-    if (activeVariantImageUrl) {
-      const clean = toGalleryCdnUrl(activeVariantImageUrl);
-      if (clean) setMainSrc(clean);
-    }
-  }, [activeVariantImageUrl]);
+  const pendingClickedUrlRef = useRef<string | null>(null);
+  const prevSelectedColorRef = useRef<string | undefined>(selectedColor);
+  const prevVariantUrlRef = useRef<string | undefined>(activeVariantImageUrl);
 
-  // When selectedColor changes, immediately reset to Angle 1 of that color (index 0 in displayedImages)
+  // Sync main image ONLY when selectedColor or activeVariantImageUrl actually changes from external variant/swatch selection.
+  // If the change originated from clicking/swiping a specific gallery image, preserve that exact image instead of snapping back!
   useEffect(() => {
+    const colorChanged =
+      normalizeForCompare(prevSelectedColorRef.current) !== normalizeForCompare(selectedColor);
+    const variantChanged =
+      normalizeExternalImageUrl(prevVariantUrlRef.current) !== normalizeExternalImageUrl(activeVariantImageUrl);
+
+    prevSelectedColorRef.current = selectedColor;
+    prevVariantUrlRef.current = activeVariantImageUrl;
+
+    if (!colorChanged && !variantChanged) return;
+
     setIsVideoActive(false);
-    setActiveIndex(0);
-    const colorTarget = colors?.find((c) => normalizeForCompare(c.name) === normalizeForCompare(selectedColor || ""))?.imageUrl;
+
+    const pendingUrl = pendingClickedUrlRef.current;
+    if (pendingUrl) {
+      pendingClickedUrlRef.current = null;
+      const matchedIdx = displayedImages.findIndex(
+        (img) => normalizeExternalImageUrl(img.url) === pendingUrl
+      );
+      setActiveIndex(matchedIdx >= 0 ? matchedIdx : 0);
+      const cdnPending = toGalleryCdnUrl(pendingUrl);
+      if (cdnPending && cdnPending !== FALLBACK_IMAGE) {
+        setMainSrc(cdnPending);
+      }
+      return;
+    }
+
+    const normSelected = normalizeForCompare(selectedColor || "");
+    const colorTarget = colors?.find(
+      (c) => normalizeForCompare(c.name) === normSelected
+    )?.imageUrl;
     const variantTarget = activeVariantImageUrl;
-    const targetUrl = toGalleryCdnUrl(variantTarget || colorTarget || displayedImages?.[0]?.url);
+    const resolvedRawTarget = normalizeExternalImageUrl(variantTarget || colorTarget);
+
+    let matchedIdx = resolvedRawTarget
+      ? displayedImages.findIndex((img) => normalizeExternalImageUrl(img.url) === resolvedRawTarget)
+      : -1;
+    if (matchedIdx < 0 && normSelected) {
+      matchedIdx = displayedImages.findIndex((img) => {
+        const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
+        return imgColor && normalizeForCompare(imgColor) === normSelected;
+      });
+    }
+
+    const nextIdx = matchedIdx >= 0 ? matchedIdx : 0;
+    setActiveIndex(nextIdx);
+    const targetUrl = toGalleryCdnUrl(variantTarget || colorTarget || displayedImages?.[nextIdx]?.url);
     if (targetUrl && targetUrl !== FALLBACK_IMAGE) {
       setMainSrc(targetUrl);
     }
-  }, [selectedColor, displayedImages, activeVariantImageUrl, colors]);
+  }, [selectedColor, activeVariantImageUrl, displayedImages, colors, knownColorNames]);
 
   const handleSelect = useCallback(
     (idx: number) => {
       setIsVideoActive(false);
       setActiveIndex(idx);
       const clickedImg = displayedImages[idx];
+      const normalizedClicked = normalizeExternalImageUrl(clickedImg?.url);
       const targetUrl = toGalleryCdnUrl(clickedImg?.url);
       if (targetUrl) {
         setMainSrc(targetUrl);
       }
 
-      // Dynamically detect and switch color when a thumbnail is clicked
+      // Dynamically detect and switch color when a thumbnail is clicked, while preserving the clicked image
       if (onColorChange && clickedImg) {
         const detected = clickedImg.detectedColor || detectImageColor(clickedImg, knownColorNames);
         if (detected && normalizeForCompare(detected) !== normalizeForCompare(selectedColor)) {
+          pendingClickedUrlRef.current = normalizedClicked || null;
           onColorChange(detected);
         }
       }
@@ -222,10 +254,10 @@ export const ProductGallery: React.FC<{
     setIsZoomed(false);
   }, []);
 
-  // 120 FPS Smooth Mouse Zoom: Caches rect on enter, updates CSS vars on RAF
+  // 120 FPS Smooth Mouse Zoom: Caches rect on enter, updates CSS vars on RAF (lg+ >= 1024px)
   const handleMouseEnter = useCallback(() => {
     if (isVideoActive) return;
-    if (typeof window !== "undefined" && window.innerWidth >= 1280) {
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
       if (containerRef.current) {
         rectRef.current = containerRef.current.getBoundingClientRect();
       }
@@ -267,27 +299,36 @@ export const ProductGallery: React.FC<{
   }, [isVideoActive]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const touchStartXRef = useRef<number | null>(null);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const goToAdjacentImage = useCallback(
+    (direction: "prev" | "next") => {
+      if (displayedImages.length <= 1) return;
+      const targetIdx =
+        direction === "next"
+          ? (activeIndex + 1) % displayedImages.length
+          : (activeIndex - 1 + displayedImages.length) % displayedImages.length;
+      handleSelect(targetIdx);
+    },
+    [activeIndex, displayedImages.length, handleSelect]
+  );
 
   const handleTouchStart = (e: React.TouchEvent) => {
     if (isVideoActive) return;
-    touchStartXRef.current = e.touches[0].clientX;
+    const touch = e.touches[0];
+    touchStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
-    if (isVideoActive || touchStartXRef.current === null) return;
-    const touchEndX = e.changedTouches[0].clientX;
-    const diff = touchStartXRef.current - touchEndX;
-    if (Math.abs(diff) > 40 && displayedImages.length > 1) {
-      if (diff > 0) {
-        const nextIdx = (activeIndex + 1) % displayedImages.length;
-        handleSelect(nextIdx);
-      } else {
-        const prevIdx = (activeIndex - 1 + displayedImages.length) % displayedImages.length;
-        handleSelect(prevIdx);
-      }
+    if (isVideoActive || !touchStartRef.current) return;
+    const touch = e.changedTouches[0];
+    const diffX = touchStartRef.current.x - touch.clientX;
+    const diffY = touchStartRef.current.y - touch.clientY;
+    // Only trigger swipe when horizontal movement is deliberate and dominates vertical scroll
+    if (Math.abs(diffX) > 40 && Math.abs(diffX) > Math.abs(diffY) && displayedImages.length > 1) {
+      goToAdjacentImage(diffX > 0 ? "next" : "prev");
     }
-    touchStartXRef.current = null;
+    touchStartRef.current = null;
   };
 
   const scroll = (direction: "left" | "right") => {
@@ -307,14 +348,20 @@ export const ProductGallery: React.FC<{
       {/* Main Large Viewer (Photo / Zoom / Video Player) — Exact same container, Flipkart style */}
       <div
         ref={containerRef}
-        className={`relative aspect-square w-full max-w-[500px] md:max-w-[580px] max-h-[500px] md:max-h-[580px] mx-auto lg:mx-0 bg-white rounded-xl border border-neutral-200 overflow-hidden will-change-transform ${
-          isVideoActive ? "cursor-default" : "cursor-default lg:cursor-none"
+        className={`relative aspect-square w-full max-w-[500px] md:max-w-[580px] max-h-[500px] md:max-h-[580px] mx-auto lg:mx-0 bg-white rounded-xl border border-neutral-200 overflow-hidden will-change-transform touch-pan-y ${
+          isVideoActive ? "cursor-default" : "cursor-zoom-in lg:cursor-none"
         }`}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onMouseMove={handleMouseMove}
         onTouchStart={handleTouchStart}
         onTouchEnd={handleTouchEnd}
+        onClick={() => {
+          if (!isVideoActive) {
+            setIsLightboxOpen(true);
+            setIsLightboxZoomed(false);
+          }
+        }}
       >
         {isVideoActive && videoEmbed ? (
           /* Active Video Player View ÔÇö Plays inline in the same div, zero modal popup */
@@ -424,6 +471,26 @@ export const ProductGallery: React.FC<{
                 />
               </>
             )}
+
+            {/* Mobile/Tablet Slide Indicator & Zoom Trigger */}
+            {displayedImages.length > 1 && (
+              <div className="lg:hidden absolute bottom-2.5 left-2.5 z-20 px-2 py-0.5 rounded-full bg-black/65 text-white text-[10px] font-bold tracking-wide pointer-events-none">
+                {activeIndex + 1} / {displayedImages.length}
+              </div>
+            )}
+            <button
+              type="button"
+              suppressHydrationWarning
+              aria-label="Zoom image"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsLightboxOpen(true);
+                setIsLightboxZoomed(false);
+              }}
+              className="lg:hidden absolute bottom-2.5 right-2.5 z-20 p-2 rounded-full bg-white/90 border border-neutral-200 text-neutral-700 shadow-sm active:scale-95 transition-transform touch-manipulation"
+            >
+              <ZoomIn className="w-4 h-4" />
+            </button>
           </>
         )}
       </div>
@@ -534,6 +601,85 @@ export const ProductGallery: React.FC<{
           <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 18 6-6-6-6"/></svg>
         </button>
       </div>
+
+      {/* Fullscreen Zoom Lightbox (Works on Phone, Tablet & Desktop) */}
+      {isLightboxOpen && !isVideoActive && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Product image zoom viewer"
+          className="fixed inset-0 z-50 bg-black/90 flex flex-col items-center justify-center p-3 sm:p-6"
+          onClick={() => {
+            setIsLightboxOpen(false);
+            setIsLightboxZoomed(false);
+          }}
+          onTouchStart={handleTouchStart}
+          onTouchEnd={handleTouchEnd}
+        >
+          <div className="w-full max-w-4xl flex items-center justify-between text-white mb-2 px-1">
+            <span className="text-xs font-bold tracking-wide text-white/80">
+              {displayedImages.length > 1 ? `${activeIndex + 1} / ${displayedImages.length} • ` : ""}
+              {isLightboxZoomed ? "Tap image to zoom out" : "Tap image to zoom 2x"}
+            </span>
+            <button
+              type="button"
+              aria-label="Close zoom"
+              onClick={(e) => {
+                e.stopPropagation();
+                setIsLightboxOpen(false);
+                setIsLightboxZoomed(false);
+              }}
+              className="p-2 rounded-full bg-white/15 hover:bg-white/25 text-white transition-colors cursor-pointer touch-manipulation"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div
+            className="relative w-full max-w-3xl aspect-square bg-white rounded-xl overflow-auto flex items-center justify-center"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsLightboxZoomed((z) => !z);
+            }}
+          >
+            <img
+              src={mainSrc}
+              alt={displayedImages[activeIndex]?.altText || productTitle || "Product zoomed image"}
+              referrerPolicy="no-referrer"
+              className={`max-w-full max-h-full object-contain transition-transform duration-200 select-none ${
+                isLightboxZoomed ? "scale-[2] cursor-zoom-out" : "scale-100 cursor-zoom-in"
+              }`}
+            />
+
+            {displayedImages.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Previous image"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goToAdjacentImage("prev");
+                  }}
+                  className="absolute left-2 sm:left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white transition-colors cursor-pointer touch-manipulation"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Next image"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    goToAdjacentImage("next");
+                  }}
+                  className="absolute right-2 sm:right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-black/60 hover:bg-black/80 text-white transition-colors cursor-pointer touch-manipulation"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

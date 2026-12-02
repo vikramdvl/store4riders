@@ -7,7 +7,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -252,6 +252,14 @@ export const CartPageModule = () => {
                 const selectedSize = isRealOption(product.selectedSize) ? product.selectedSize : "";
                 const itemKey = `${item.productId}-${item.variantId || idx}`;
                 const isNoteOpen = expandedNotes[itemKey] !== false;
+                const prodMeta = item.product as any;
+                const bounds = resolveOrderQuantityBounds({
+                  stock: prodMeta?.maxStock,
+                  minCartQty: prodMeta?.minCartQty,
+                  maxCartQty: prodMeta?.maxCartQty,
+                  allowBackorders: Boolean(prodMeta?.allowBackorders),
+                });
+                const atMinLimit = bounds.minQty > 1 && item.quantity <= bounds.minQty;
 
                 return (
                   <div key={itemKey} className="py-6 first:pt-0 last:pb-0 flex flex-col gap-3">
@@ -313,36 +321,60 @@ export const CartPageModule = () => {
                             </div>
                           </div>
 
-                          <div className="mt-2 inline-flex items-center border border-neutral-300 rounded-sm w-fit bg-white">
-                            <button
-                              onClick={() => updateQuantity(item.productId, item.quantity - 1, item.variantId)}
-                              aria-label="Decrease quantity"
-                              className="w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors"
-                            >
-                              <MinusIcon className="w-3 h-3 stroke-[2]" />
-                            </button>
-                            <span className="w-8 md:w-10 text-center text-xs md:text-sm font-bold text-neutral-900 select-none">
-                              {item.quantity}
-                            </span>
-                            <button
-                              onClick={() => {
-                                const maxStock = (item.product as any)?.maxStock;
-                                if (typeof maxStock === "number" && maxStock > 0 && item.quantity >= maxStock) {
-                                  toast.info(`Maximum available stock (${maxStock}) reached`);
-                                  return;
-                                }
-                                updateQuantity(item.productId, item.quantity + 1, item.variantId);
-                              }}
-                              disabled={
-                                typeof (item.product as any)?.maxStock === "number" &&
-                                (item.product as any).maxStock > 0 &&
-                                item.quantity >= (item.product as any).maxStock
-                              }
-                              aria-label="Increase quantity"
-                              className="w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              <PlusIcon className="w-3 h-3 stroke-[2]" />
-                            </button>
+                          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+                            <div className="inline-flex items-center border border-neutral-300 rounded-sm w-fit bg-white">
+                              <button
+                                onClick={() => {
+                                  if (atMinLimit) {
+                                    toast.info(`Minimum ${bounds.minQty} units per order (use Remove to delete)`);
+                                    return;
+                                  }
+                                  updateQuantity(item.productId, item.quantity - 1, item.variantId);
+                                }}
+                                aria-disabled={atMinLimit}
+                                title={atMinLimit ? `Minimum ${bounds.minQty} per order` : "Decrease quantity"}
+                                aria-label="Decrease quantity"
+                                className={`w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors ${
+                                  atMinLimit ? "opacity-40 cursor-not-allowed" : ""
+                                }`}
+                              >
+                                <MinusIcon className="w-3 h-3 stroke-[2]" />
+                              </button>
+                              <span className="w-8 md:w-10 text-center text-xs md:text-sm font-bold text-neutral-900 select-none">
+                                {item.quantity}
+                              </span>
+                              <button
+                                onClick={() => {
+                                  if (bounds.maxQty !== null && item.quantity >= bounds.maxQty) {
+                                    const isOrderLimitCap =
+                                      bounds.configuredMaxQty !== null &&
+                                      (typeof prodMeta?.maxStock !== "number" || bounds.configuredMaxQty <= prodMeta.maxStock);
+                                    toast.info(
+                                      isOrderLimitCap
+                                        ? `Maximum ${bounds.maxQty} unit${bounds.maxQty === 1 ? "" : "s"} allowed per order`
+                                        : `Maximum available stock (${bounds.maxQty}) reached`
+                                    );
+                                    return;
+                                  }
+                                  updateQuantity(item.productId, item.quantity + 1, item.variantId);
+                                }}
+                                aria-disabled={bounds.maxQty !== null && item.quantity >= bounds.maxQty}
+                                aria-label="Increase quantity"
+                                className={`w-7 h-7 md:w-8 md:h-8 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors ${
+                                  bounds.maxQty !== null && item.quantity >= bounds.maxQty ? "opacity-40 cursor-not-allowed" : ""
+                                }`}
+                              >
+                                <PlusIcon className="w-3 h-3 stroke-[2]" />
+                              </button>
+                            </div>
+                            {(() => {
+                              const limitLabel = formatOrderLimitLabel(bounds.minQty, bounds.configuredMaxQty);
+                              return limitLabel ? (
+                                <span className="text-[11px] font-semibold text-neutral-500">
+                                  {limitLabel}
+                                </span>
+                              ) : null;
+                            })()}
                           </div>
                         </div>
                       </div>

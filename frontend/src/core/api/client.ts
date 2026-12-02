@@ -19,6 +19,7 @@ export const getAdminLoginPath = (): string => {
 
 export const apiClient = axios.create({
   baseURL: API_URL,
+  timeout: 20000,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",

@@ -1,16 +1,17 @@
 "use client";
 
-import dynamic from "next/dynamic";
-
 import React, { useState, useEffect } from "react";
 import { StarIcon } from "@heroicons/react/24/solid";
 import { FunnelIcon, XMarkIcon } from "@heroicons/react/24/outline";
-const SidebarFilters = dynamic(
-  () => import("./SidebarFilters").then((mod) => mod.SidebarFilters)
-);
-import { useSearchParams, usePathname } from "next/navigation";
+import { SidebarFilters } from "./SidebarFilters";
+import { useSearchParams, usePathname, useParams } from "next/navigation";
 import { useUIStore } from "@/stores/useUIStore";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
+import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
+import { usePrefetchProductAggregations } from "@/core/hooks/useProducts";
+import { resolveCatalogAggregationParams } from "../utils/filterHelpers";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { CATALOG_SORT_OPTIONS } from "../constants/sortOptions";
 
 interface FloatingCatalogBarProps {
   totalCount?: number;
@@ -39,8 +40,25 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
 
   const [isFilterDrawerOpen, setIsFilterDrawerOpen] = useState(false);
   const pathname = usePathname();
+  const params = useParams();
   const searchParams = useSearchParams();
   const sortParam = searchParams.get("sort") || "";
+  const prefetchAggregations = usePrefetchProductAggregations();
+
+  const warmFilterFacets = React.useCallback(() => {
+    const aggParams = resolveCatalogAggregationParams(
+      searchParams,
+      params as Record<string, string | string[] | undefined>
+    );
+    prefetchAggregations(aggParams);
+  }, [searchParams, params, prefetchAggregations]);
+
+  // Idle-warm mobile filter facets after initial paint/LCP so Size/Brand/Color appear instantly on tap
+  useEffect(() => {
+    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    const timer = window.setTimeout(warmFilterFacets, 1500);
+    return () => window.clearTimeout(timer);
+  }, [warmFilterFacets]);
 
   // Count active filters from URL
   const activeFiltersCount = Array.from(searchParams.entries()).filter(
@@ -70,15 +88,30 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
     }
   }, [isMobileMenuOpen, isFilterDrawerOpen]);
 
-  // Prevent background scroll when mobile filter drawer is open
+  // Lock background scroll only while mobile filter drawer is open, restoring prior overflow on close/unmount
+  useBodyScrollLock(isFilterDrawerOpen);
+
+  // Close drawer on Escape key or when viewport expands to desktop (>= 1024px where lg:hidden hides the drawer)
   useEffect(() => {
-    if (isFilterDrawerOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
+    if (!isFilterDrawerOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setIsFilterDrawerOpen(false);
+      }
+    };
+
+    const handleResize = () => {
+      if (window.innerWidth >= 1024) {
+        setIsFilterDrawerOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", handleResize);
     return () => {
-      document.body.style.overflow = "";
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", handleResize);
     };
   }, [isFilterDrawerOpen]);
 
@@ -141,6 +174,8 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
         {/* 2. CATEGORY FILTER FLOATING BUTTON (Bottom) */}
         <button
           type="button"
+          onTouchStart={warmFilterFacets}
+          onMouseEnter={warmFilterFacets}
           onClick={() => setIsFilterDrawerOpen(true)}
           className="pointer-events-auto w-full bg-neutral-950 text-white font-black text-[13px] uppercase tracking-wider py-4 px-5 flex items-center justify-between border-t border-neutral-800 active:bg-neutral-900 transition-all cursor-pointer rounded-none pb-safe"
         >
@@ -169,19 +204,20 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
       {/* 3. MOBILE FILTER DRAWER (Slides up from bottom when bar is clicked) */}
       {isFilterDrawerOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end">
-          {/* Backdrop */}
+          {/* Backdrop (avoid expensive full-screen backdrop-blur on mobile for 60fps drawer animation) */}
           <div
+            data-testid="mobile-filter-backdrop"
             onClick={() => setIsFilterDrawerOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200 pointer-events-auto"
+            className="fixed inset-0 bg-black/55 transition-opacity animate-in fade-in duration-200 pointer-events-auto"
           />
 
           {/* Drawer Sheet */}
-          <div className="relative z-10 w-full max-h-[85vh] bg-white rounded-t-2xl shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-300 pointer-events-auto">
+          <div className="relative z-10 w-full sm:max-w-lg sm:mx-auto max-h-[85vh] bg-white rounded-t-2xl shadow-2xl flex flex-col overflow-hidden animate-in slide-in-from-bottom duration-200 will-change-transform pointer-events-auto">
             {/* Drawer Header */}
-            <div className="px-5 py-3.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/80">
+            <div className="px-4 py-2.5 border-b border-neutral-100 flex items-center justify-between bg-neutral-50/80">
               <div className="flex items-center gap-2">
                 <FunnelIcon className="w-4 h-4 text-[#FF5429]" />
-                <h3 className="font-extrabold text-xs uppercase tracking-wider text-neutral-900">
+                <h3 className="font-extrabold text-[11px] uppercase tracking-wider text-neutral-900">
                   Filter & Sort Products
                 </h3>
               </div>
@@ -189,15 +225,15 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
               <button
                 type="button"
                 onClick={() => setIsFilterDrawerOpen(false)}
-                className="p-1 rounded-full hover:bg-neutral-200 text-neutral-500 transition-colors"
+                className="p-1 rounded-full hover:bg-neutral-200 text-neutral-500 transition-colors touch-manipulation"
                 aria-label="Close filters"
               >
-                <XMarkIcon className="w-5 h-5 stroke-[2]" />
+                <XMarkIcon className="w-4 h-4 stroke-[2]" />
               </button>
             </div>
 
             {/* Drawer Body with Filters */}
-            <div className="flex-1 overflow-y-auto p-4 overscroll-contain">
+            <div className="flex-1 overflow-y-auto p-3.5 overscroll-contain">
               {sizeChart && (
                 <div className="mb-4 p-3 bg-red-50/60 rounded-xl border border-red-100 flex items-center justify-between">
                   <div className="flex items-center gap-2 min-w-0">
@@ -224,61 +260,48 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
               )}
 
               {/* Mobile Drawer Sort By */}
-              <div className="mb-4 pb-3.5 border-b border-neutral-200">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="font-bold text-[13px] uppercase tracking-wide text-neutral-900">
+              <div className="mb-3 pb-3 border-b border-neutral-200">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label htmlFor="mobile-drawer-sort" className="font-bold text-[11.5px] uppercase tracking-wide text-neutral-900">
                     Sort By
-                  </span>
+                  </label>
                   {sortParam && (
                     <button
                       type="button"
                       onClick={() => handleSortChange("")}
-                      className="text-[11px] font-semibold text-[#FF5429] hover:underline cursor-pointer"
+                      className="text-[10.5px] font-semibold text-[#FF5429] hover:underline cursor-pointer touch-manipulation"
                     >
                       Reset to Featured
                     </button>
                   )}
                 </div>
-                <select
+                <SearchableSelect
                   id="mobile-drawer-sort"
+                  searchable={false}
+                  options={CATALOG_SORT_OPTIONS}
                   value={sortParam}
-                  onChange={(e) => handleSortChange(e.target.value)}
-                  className="w-full text-xs font-semibold bg-neutral-50 hover:bg-neutral-100 border border-neutral-200 rounded-lg py-2.5 px-3 focus:outline-none focus:border-neutral-400 cursor-pointer text-neutral-800 shadow-xs transition-colors"
-                >
-                  <option value="">Featured</option>
-                  <option value="newest">Newest First</option>
-                  <option value="bestselling">Bestselling</option>
-                  <option value="price-asc">Price: Low to High</option>
-                  <option value="price-desc">Price: High to Low</option>
-                  <option value="rating">Top Rated</option>
-                </select>
+                  onChange={handleSortChange}
+                  className="w-full"
+                  buttonClassName="!rounded-lg !py-2 !px-3 !bg-neutral-50 hover:!bg-neutral-100 !border-neutral-200 !text-xs !font-semibold !text-neutral-800"
+                />
               </div>
 
-              <SidebarFilters 
-                isFetching={isFetching} 
-                sizeChart={sizeChart} 
-                onOpenSizeChart={() => {
-                  setIsFilterDrawerOpen(false);
-                  onOpenSizeChart?.();
-                }} 
+              <SidebarFilters
+                variant="drawer"
+                isFetching={isFetching}
               />
             </div>
 
             {/* Drawer Footer Action */}
-            <div className="p-4 border-t border-neutral-100 bg-white shadow-lg">
+            <div className="p-3 border-t border-neutral-100 bg-white shadow-lg">
               <button
                 type="button"
                 onClick={() => setIsFilterDrawerOpen(false)}
-                className="w-full bg-brand hover:bg-brand-dark text-white font-extrabold text-xs uppercase tracking-wider py-3 rounded-full transition-colors active:scale-95 flex items-center justify-center gap-2"
+                className="w-full bg-brand hover:bg-brand-dark text-white font-extrabold text-[11.5px] uppercase tracking-wider py-2.5 rounded-full transition-colors active:scale-95 touch-manipulation flex items-center justify-center"
               >
-                {isFetching ? (
-                  <>
-                    <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    <span>Loading Products...</span>
-                  </>
-                ) : (
-                  <span>Apply Filters {totalCount ? `(${totalCount} Products)` : ""}</span>
-                )}
+                <span>
+                  Apply Filters{typeof totalCount === "number" ? ` (${totalCount} Products)` : ""}
+                </span>
               </button>
             </div>
           </div>

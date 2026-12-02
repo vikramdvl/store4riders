@@ -6,16 +6,8 @@ import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 const Footer = dynamic(() => import("@/modules/homepage/components/Footer"));
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
-import { SearchableSelect, type Option } from "@/components/ui/SearchableSelect";
-
-const CATALOG_SORT_OPTIONS: Option[] = [
-  { value: "", label: "Featured" },
-  { value: "newest", label: "Newest First" },
-  { value: "bestselling", label: "Bestselling" },
-  { value: "price-asc", label: "Price: Low to High" },
-  { value: "price-desc", label: "Price: High to Low" },
-  { value: "rating", label: "Top Rated" },
-];
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
+import { CATALOG_SORT_OPTIONS } from "./constants/sortOptions";
 import { SubcategoryTiles } from "./components/SubcategoryTiles";
 import { CategorySEOAccordion } from "./components/CategorySEOAccordion";
 import { CategoryDescriptionBlock } from "./components/CategoryDescriptionBlock";
@@ -23,10 +15,26 @@ const FloatingCatalogBar = dynamic(
   () => import("./components/FloatingCatalogBar")
 );
 import { CatalogProps } from "./types/catalog.types";
+const SidebarSkeleton = () => (
+  <div className="w-full flex flex-col gap-3 animate-pulse" aria-hidden="true">
+    <div className="h-6 w-24 bg-neutral-200 rounded" />
+    <div className="border-t-2 border-neutral-200 w-10 mb-1" />
+    <div className="h-4 w-32 bg-neutral-200 rounded mb-2" />
+    {[1, 2, 3, 4].map((i) => (
+      <div key={i} className="border-b border-neutral-200 py-3 flex items-center justify-between">
+        <div className="h-3.5 w-20 bg-neutral-200 rounded" />
+        <div className="h-3.5 w-3.5 bg-neutral-200 rounded" />
+      </div>
+    ))}
+  </div>
+);
+
 const SidebarFilters = dynamic(
-  () => import("./components/SidebarFilters").then((mod) => mod.SidebarFilters)
+  () => import("./components/SidebarFilters").then((mod) => mod.SidebarFilters),
+  { loading: () => <SidebarSkeleton /> }
 );
 import { CatalogGrid } from "./components/CatalogGrid";
+import { ActiveFilterBar } from "./components/ActiveFilterBar";
 const StoreReviews = dynamic(
   () => import("@/modules/product-detail/components/StoreReviews").then((mod) => mod.StoreReviews),
   { ssr: false }
@@ -125,7 +133,8 @@ const CatalogContent: React.FC<{
     });
   }, [categoryNode]);
 
-  const cleanBrandLabel = brandParam ? (categoryNode?.name || brandParam.replace(/-/g, " ")) : "";
+  const formatSlugLabel = (slug: string) => slug.replace(/-/g, " ");
+  const cleanBrandLabel = brandParam ? (categoryNode?.name || formatSlugLabel(brandParam)) : "";
   const isQueryCoveredByBrand = Boolean(
     searchQuery &&
       cleanBrandLabel &&
@@ -139,11 +148,12 @@ const CatalogContent: React.FC<{
       : searchQuery
     : "";
 
-  let pageTitle = searchDisplayLabel
+  const activeNodeSlug = categoryParam || brandParam;
+  const pageTitle = searchDisplayLabel
     ? `RESULTS FOR "${searchDisplayLabel.toUpperCase()}"`
-    : (categoryParam ? categoryParam.replace(/-/g, " ").toUpperCase() 
-    
-        : (brandParam ? (categoryNode?.name || brandParam.replace(/-/g, " ")).toUpperCase() : "ALL PRODUCTS")); 
+    : activeNodeSlug
+    ? (categoryNode?.name || formatSlugLabel(activeNodeSlug)).toUpperCase()
+    : "ALL PRODUCTS";
 
 
 
@@ -159,8 +169,9 @@ const CatalogContent: React.FC<{
     let currentPath = "";
     slugArr.forEach((slug, idx) => {
       currentPath += `/${slug}`;
-      const label = slug.replace(/-/g, " ").toUpperCase();
-      if (idx === slugArr.length - 1) {
+      const isLast = idx === slugArr.length - 1;
+      const label = (isLast && categoryNode?.name ? categoryNode.name : formatSlugLabel(slug)).toUpperCase();
+      if (isLast) {
         breadcrumbItems.push({ label });
       } else {
         breadcrumbItems.push({ label, href: currentPath });
@@ -202,6 +213,11 @@ const CatalogContent: React.FC<{
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
   };
+
+  const hasCategoryDescription = Boolean(
+    typeof categoryNode?.description === "string" &&
+      categoryNode.description.replace(/<[^>]*>/g, "").trim().length > 0
+  );
 
   return (
     <>
@@ -278,11 +294,11 @@ const CatalogContent: React.FC<{
         )}
 
         {/* Category Description & Google Reviews Accordions */}
-        <div className={`w-full flex flex-col gap-2 ${categoryNode?.description ? "mb-6 mt-4" : "hidden md:flex mb-6 mt-4"}`}>
+        <div className={`w-full flex flex-col gap-2 ${hasCategoryDescription ? "mb-6 mt-4" : "hidden md:flex mb-6 mt-4"}`}>
           <CategorySEOAccordion 
             categoryName="Category Info & Reviews" 
             items={[
-              ...(categoryNode?.description ? [{
+              ...(hasCategoryDescription ? [{
                 id: 'cat-desc',
                 title: categoryParam ? 'Category Description' : (brandParam ? 'Brand Description' : 'Description'),
                 content: <CategoryDescriptionBlock description={categoryNode.description} pageTitle={pageTitle} />
@@ -317,24 +333,26 @@ const CatalogContent: React.FC<{
         </div>
 
         {/* 6. Product Grid + Desktop Sidebar Section */}
-        <div className="flex flex-col lg:flex-row gap-8 lg:gap-12 items-start mt-4">
+        <div className="flex flex-col lg:flex-row gap-6 xl:gap-10 items-start mt-4">
           
-          {/* Left Sidebar Filters — Desktop only (On mobile, accessed via bottom floating bar) */}
-          <aside className="hidden lg:block w-64 xl:w-72 shrink-0 lg:sticky lg:top-[90px] self-start max-h-[calc(100vh-120px)] overflow-y-auto hide-scrollbar">
-            {isDesktop && (
+          {/* Left Sidebar Filters — Desktop only (On mobile/tablet, accessed via bottom floating bar) */}
+          <aside className="hidden lg:block w-64 xl:w-[272px] shrink-0 lg:sticky lg:top-24 self-start max-h-[calc(100vh-112px)] overflow-y-auto scrollbar-thin pr-2">
+            {isDesktop ? (
               <SidebarFilters 
                 isFetching={isFetching} 
                 sizeChart={activeSizeChart} 
                 onOpenSizeChart={() => setShowSizeChart(true)} 
               />
+            ) : (
+              <SidebarSkeleton />
             )}
           </aside>
 
           {/* Right Product Grid (2 columns on mobile with dark gradient name & price overlay) */}
           <section className="flex-1 w-full min-w-0">
-            {/* Sort & Count Header (Responsive: Visible on both Mobile & Desktop) */}
-            <div className="flex items-center justify-between pb-3 sm:pb-4 border-b border-neutral-100 mb-4 sm:mb-6">
-              <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            {/* Sort & Count Header (Responsive: Visible on both Mobile & Desktop; Desktop also utilizes middle space for active filter pills) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-neutral-100 mb-4 sm:mb-6">
+              <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
                 <span className="text-[11px] sm:text-xs font-bold text-neutral-400 uppercase tracking-wider truncate">
                   {totalCount !== undefined ? `${totalCount.toLocaleString()} ${totalCount === 1 ? "Product" : "Products"}` : "Products Overview"}
                 </span>
@@ -344,6 +362,10 @@ const CatalogContent: React.FC<{
                     <span className="hidden min-[420px]:inline text-[10px] sm:text-[11px] font-semibold text-neutral-500 tracking-normal">Filtering...</span>
                   </span>
                 )}
+              </div>
+
+              <div className="hidden lg:flex flex-1 min-w-0 items-center">
+                <ActiveFilterBar variant="inline" />
               </div>
 
               <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">

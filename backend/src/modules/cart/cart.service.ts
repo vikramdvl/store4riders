@@ -2,7 +2,8 @@ import { CartRepository } from "./cart.repository";
 import { ProductRepository } from "../product/product.repository";
 import { SettingRepository } from "../settings/setting.repository";
 import { ICart, ICartItem } from "@store4riders/shared-types";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
+import { ValidationError } from "@/core/errors/AppError";
 
 /**
  * @class CartService
@@ -13,6 +14,58 @@ import { calculateTax, calculateInclusiveTax, getTaxRateFromClass } from "@store
  * - Dynamically recalculates totals, GST tax, and shipping on every action.
  */
 export class CartService {
+
+  private static async validateItemQuantityBounds(
+    productId: string,
+    variantId: string | null | undefined,
+    targetQuantity: number
+  ): Promise<void> {
+    if (!productId) return;
+    const product = await ProductRepository.findById(productId);
+    if (!product) return;
+
+    const normVariant = (variantId || "").trim().toLowerCase();
+    const matchedVariant = normVariant
+      ? product.variants?.find(
+          (v: any) =>
+            String(v.id || "").trim().toLowerCase() === normVariant ||
+            String(v.sku || "").trim().toLowerCase() === normVariant
+        )
+      : undefined;
+
+    const stock = matchedVariant
+      ? Number(matchedVariant.stock)
+      : typeof (product as any).qty === "number"
+        ? Number((product as any).qty)
+        : product.stockStatus === 0
+          ? 0
+          : null;
+
+    const bounds = resolveOrderQuantityBounds({
+      stock,
+      minCartQty: (product as any).minCartQty,
+      maxCartQty: (product as any).maxCartQty,
+      allowBackorders: product.allowBackorders,
+    });
+
+    if (bounds.maxQty !== null && targetQuantity > bounds.maxQty) {
+      const isOrderLimitCap =
+        bounds.configuredMaxQty !== null && (stock === null || bounds.configuredMaxQty <= stock);
+      throw new ValidationError(
+        isOrderLimitCap
+          ? `Maximum ${bounds.maxQty} unit${bounds.maxQty === 1 ? "" : "s"} allowed per order for ${product.name}`
+          : bounds.maxQty === 0
+            ? `${product.name} is currently out of stock`
+            : `Only ${bounds.maxQty} unit${bounds.maxQty === 1 ? "" : "s"} available in stock for ${product.name}`
+      );
+    }
+
+    if (targetQuantity < bounds.minQty) {
+      throw new ValidationError(
+        `Minimum order quantity for ${product.name} is ${bounds.minQty} units`
+      );
+    }
+  }
   
   static async getCart(userId: string): Promise<ICart> {
     let cart = await CartRepository.findByUserId(userId);
@@ -52,7 +105,9 @@ export class CartService {
     });
 
     if (existingIndex > -1) {
-      cart.items[existingIndex].quantity += item.quantity;
+      const nextQuantity = cart.items[existingIndex].quantity + item.quantity;
+      await this.validateItemQuantityBounds(itemProdId || cart.items[existingIndex].productId, item.variantId || cart.items[existingIndex].variantId, nextQuantity);
+      cart.items[existingIndex].quantity = nextQuantity;
       if (item.product) {
         cart.items[existingIndex].product = {
           ...(cart.items[existingIndex].product || {}),
@@ -60,6 +115,7 @@ export class CartService {
         };
       }
     } else {
+      await this.validateItemQuantityBounds(itemProdId || item.productId, item.variantId, item.quantity);
       item.id = item.id || crypto.randomUUID();
       cart.items.push(item);
     }
@@ -90,6 +146,7 @@ export class CartService {
     } else {
       const item = cart.items.find((i) => matchesItem(i));
       if (item) {
+        await this.validateItemQuantityBounds(item.productId, item.variantId, quantity);
         item.quantity = quantity;
       }
     }
@@ -144,7 +201,37 @@ export class CartService {
         (i) => i.productId === localItem.productId && (i.variantId || "") === normVariantId
       );
       if (existingIndex > -1) {
-        cart.items[existingIndex].quantity += localItem.quantity;
+        let mergedQty = cart.items[existingIndex].quantity + localItem.quantity;
+        const syncedProd = await ProductRepository.findById(localItem.productId);
+        if (syncedProd) {
+          const matchedVariant = normVariantId
+            ? syncedProd.variants?.find(
+                (v: any) =>
+                  String(v.id || "").trim().toLowerCase() === normVariantId.toLowerCase() ||
+                  String(v.sku || "").trim().toLowerCase() === normVariantId.toLowerCase()
+              )
+            : undefined;
+          const stock = matchedVariant
+            ? Number(matchedVariant.stock)
+            : typeof (syncedProd as any).qty === "number"
+              ? Number((syncedProd as any).qty)
+              : syncedProd.stockStatus === 0
+                ? 0
+                : null;
+          const bounds = resolveOrderQuantityBounds({
+            stock,
+            minCartQty: (syncedProd as any).minCartQty,
+            maxCartQty: (syncedProd as any).maxCartQty,
+            allowBackorders: syncedProd.allowBackorders,
+          });
+          if (bounds.maxQty !== null && bounds.maxQty > 0 && mergedQty > bounds.maxQty) {
+            mergedQty = bounds.maxQty;
+          }
+          if (mergedQty < bounds.minQty) {
+            mergedQty = bounds.maxQty !== null && bounds.maxQty > 0 ? Math.min(bounds.minQty, bounds.maxQty) : bounds.minQty;
+          }
+        }
+        cart.items[existingIndex].quantity = mergedQty;
         if (localItem.product) {
           cart.items[existingIndex].product = {
             ...(cart.items[existingIndex].product || {}),
@@ -186,12 +273,16 @@ export class CartService {
             price = product.specialPrice;
           }
         }
+        let matchedVariantStock: number | undefined;
         if (item.variantId && product.variants?.length) {
           const variant = product.variants.find(
             (v) => v.id === item.variantId || v.sku === item.variantId
           );
-          if (variant && variant.price) {
-            price = variant.price;
+          if (variant) {
+            if (typeof variant.stock === "number") matchedVariantStock = variant.stock;
+            if (variant.price) {
+              price = variant.price;
+            }
           }
         }
         subtotal += price * item.quantity;
@@ -219,6 +310,9 @@ export class CartService {
           slug: product.slug,
           taxClassName: product.taxClassName,
           allowBackorders: product.allowBackorders,
+          minCartQty: (product as any).minCartQty,
+          maxCartQty: (product as any).maxCartQty,
+          maxStock: matchedVariantStock ?? (typeof (product as any).qty === "number" ? (product as any).qty : undefined),
           weight: product.weight,
           weightUnit: (product as any).weightUnit || "kg",
           ...(item.product || {}),

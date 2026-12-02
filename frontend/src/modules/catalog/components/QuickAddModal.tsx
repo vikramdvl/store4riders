@@ -14,7 +14,7 @@ import {
   CheckBadgeIcon
 } from "@heroicons/react/24/solid";
 import { toast } from "sonner";
-import { formatPrice, sortSizes } from "@store4riders/shared-utils";
+import { formatPrice, sortSizes, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
 import { useCartStore } from "@/stores/useCartStore";
 import { useProductBySlug, IBackendProduct } from "@/core/hooks/useProducts";
 import { CatalogProduct } from "../types/catalog.types";
@@ -304,6 +304,35 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     return activeProduct?.stockStatus === 0;
   }, [selectedSize, sizeAvailability, activeProduct?.stockStatus]);
 
+  const variantStock = useMemo(() => {
+    if (activeProduct?.allowBackorders) return null;
+    if (activeVariant && typeof activeVariant.stock === "number") return Math.max(0, activeVariant.stock);
+    if (activeProduct?.stockStatus === 0) return 0;
+    if (typeof activeProduct?.qty === "number") return Math.max(0, activeProduct.qty);
+    return null;
+  }, [activeProduct, activeVariant]);
+
+  const quantityBounds = useMemo(() => {
+    return resolveOrderQuantityBounds({
+      stock: variantStock,
+      minCartQty: activeProduct?.minCartQty,
+      maxCartQty: activeProduct?.maxCartQty,
+      allowBackorders: Boolean(activeProduct?.allowBackorders),
+    });
+  }, [variantStock, activeProduct?.minCartQty, activeProduct?.maxCartQty, activeProduct?.allowBackorders]);
+
+  useEffect(() => {
+    const upper = quantityBounds.maxQty !== null && quantityBounds.maxQty > 0 ? quantityBounds.maxQty : null;
+    if (upper !== null && quantity > upper) {
+      setQuantity(upper);
+      return;
+    }
+    const lower = upper !== null ? Math.min(quantityBounds.minQty, upper) : quantityBounds.minQty;
+    if (quantity < lower) {
+      setQuantity(lower);
+    }
+  }, [quantityBounds.minQty, quantityBounds.maxQty, quantity]);
+
   // Keyboard ESC and body scroll lock
   useEffect(() => {
     if (!isOpen) return;
@@ -338,9 +367,17 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       return;
     }
 
-    // Stock check
-    if (isSelectedOutOfStock) {
+    // Stock & order quantity limit check
+    if (isSelectedOutOfStock || (quantityBounds.maxQty !== null && quantityBounds.maxQty <= 0)) {
       toast.error("This variant is currently out of stock");
+      return;
+    }
+    if (quantity < quantityBounds.minQty) {
+      toast.error(`Minimum order quantity is ${quantityBounds.minQty} units`);
+      return;
+    }
+    if (quantityBounds.maxQty !== null && quantity > quantityBounds.maxQty) {
+      toast.error(`Maximum ${quantityBounds.maxQty} unit${quantityBounds.maxQty === 1 ? "" : "s"} allowed`);
       return;
     }
 
@@ -365,6 +402,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         slug: product.rawSlug || product.productUrl.replace(/^\//, "").split("?")[0],
         selectedColor: hasColor ? selectedColor : undefined,
         selectedSize: hasSize ? selectedSize : undefined,
+        maxStock: variantStock ?? undefined,
+        minCartQty: activeProduct?.minCartQty,
+        maxCartQty: activeProduct?.maxCartQty,
+        allowBackorders: Boolean(activeProduct?.allowBackorders),
         isFreeShipping: Boolean((product as any).isFreeShipping),
         weight: (product as any).weight,
       } as any,
@@ -565,9 +606,19 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               <div className="inline-flex items-center border border-neutral-200 rounded-lg overflow-hidden bg-neutral-50 shadow-2xs">
                 <button
                   type="button"
-                  disabled={quantity <= 1}
-                  onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                  className="p-2 hover:bg-neutral-200 disabled:opacity-30 disabled:hover:bg-neutral-50 transition-colors"
+                  aria-disabled={quantity <= quantityBounds.minQty}
+                  onClick={() => {
+                    if (quantity <= quantityBounds.minQty) {
+                      if (quantityBounds.minQty > 1) {
+                        toast.info(`Minimum ${quantityBounds.minQty} units required per order`);
+                      }
+                      return;
+                    }
+                    setQuantity((q) => Math.max(quantityBounds.minQty, q - 1));
+                  }}
+                  className={`p-2 hover:bg-neutral-200 transition-colors ${
+                    quantity <= quantityBounds.minQty ? "opacity-35 cursor-not-allowed hover:bg-neutral-50" : ""
+                  }`}
                   aria-label="Decrease quantity"
                 >
                   <MinusIcon className="w-3.5 h-3.5 text-neutral-700" />
@@ -577,14 +628,37 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  disabled={quantity >= 10}
-                  onClick={() => setQuantity((q) => Math.min(10, q + 1))}
-                  className="p-2 hover:bg-neutral-200 disabled:opacity-30 disabled:hover:bg-neutral-50 transition-colors"
+                  aria-disabled={quantityBounds.maxQty !== null && quantity >= quantityBounds.maxQty}
+                  onClick={() => {
+                    if (quantityBounds.maxQty !== null && quantity >= quantityBounds.maxQty) {
+                      const isOrderLimitCap =
+                        quantityBounds.configuredMaxQty !== null &&
+                        (variantStock === null || quantityBounds.configuredMaxQty <= variantStock);
+                      toast.info(
+                        isOrderLimitCap
+                          ? `Maximum ${quantityBounds.maxQty} unit${quantityBounds.maxQty === 1 ? "" : "s"} allowed per order`
+                          : `Only ${quantityBounds.maxQty} unit${quantityBounds.maxQty === 1 ? "" : "s"} available in stock`
+                      );
+                      return;
+                    }
+                    setQuantity((q) => q + 1);
+                  }}
+                  className={`p-2 hover:bg-neutral-200 transition-colors ${
+                    quantityBounds.maxQty !== null && quantity >= quantityBounds.maxQty ? "opacity-35 cursor-not-allowed hover:bg-neutral-50" : ""
+                  }`}
                   aria-label="Increase quantity"
                 >
                   <PlusIcon className="w-3.5 h-3.5 text-neutral-700" />
                 </button>
               </div>
+              {(() => {
+                const limitLabel = formatOrderLimitLabel(quantityBounds.minQty, quantityBounds.configuredMaxQty);
+                return limitLabel ? (
+                  <span className="text-[11px] font-semibold text-neutral-500">
+                    {limitLabel}
+                  </span>
+                ) : null;
+              })()}
             </div>
 
             {/* Live Stock Badge */}

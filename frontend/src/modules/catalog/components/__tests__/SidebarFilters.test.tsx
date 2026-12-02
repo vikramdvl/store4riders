@@ -1,0 +1,147 @@
+import React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent } from "@testing-library/react";
+import { SidebarFilters } from "../SidebarFilters";
+import { ActiveFilterBar } from "../ActiveFilterBar";
+
+let currentSearchParams = new URLSearchParams();
+const mockUpdateQueryUrlShallow = vi.fn((url: string) => {
+  const [, qs = ""] = url.split("?");
+  currentSearchParams = new URLSearchParams(qs);
+});
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
+  useParams: () => ({ categorySlug: ["riding-gears", "riding-jackets"] }),
+  usePathname: () => "/riding-gears/riding-jackets",
+  useSearchParams: () => currentSearchParams,
+}));
+
+vi.mock("@/core/utils/shallowUrl", () => ({
+  updateQueryUrlShallow: (url: string, opts?: { replace?: boolean }) =>
+    mockUpdateQueryUrlShallow(url),
+}));
+
+const MOCK_AGGREGATIONS = {
+  isLoading: false,
+  data: {
+    priceStats: { min: 1500, max: 15000 },
+    brands: [
+      { name: "Rynox", count: 12 },
+      { name: "Viaterra", count: 8 },
+    ],
+    sizes: [
+      { name: "M", count: 5 },
+      { name: "L", count: 7 },
+    ],
+    colors: [
+      { name: "Black", count: 10 },
+      { name: "Red", count: 4 },
+    ],
+    categories: [],
+    dynamicAttributes: {},
+  },
+};
+
+const mockUseProductAggregations = vi.fn((_params?: any) => MOCK_AGGREGATIONS);
+
+vi.mock("@/core/hooks/useProducts", () => ({
+  useProductAggregations: (params?: any) => mockUseProductAggregations(params),
+}));
+
+describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
+  beforeEach(() => {
+    currentSearchParams = new URLSearchParams();
+    mockUpdateQueryUrlShallow.mockClear();
+    mockUseProductAggregations.mockClear();
+  });
+
+  it("applies Price, Size, Brand, and Color filters via URL query params", () => {
+    const { rerender } = render(<SidebarFilters />);
+
+    // Price filter
+    fireEvent.click(screen.getByText("₹3,000.00 - ₹5,999.99"));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?minPrice=3000&maxPrice=6000"
+    );
+    rerender(<SidebarFilters />);
+
+    // Size filter
+    fireEvent.click(screen.getByLabelText("M"));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?minPrice=3000&maxPrice=6000&size=M"
+    );
+    rerender(<SidebarFilters />);
+
+    // Brand filter
+    fireEvent.click(screen.getByLabelText("Rynox"));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?minPrice=3000&maxPrice=6000&size=M&brand=Rynox"
+    );
+    rerender(<SidebarFilters />);
+
+    // Color filter
+    fireEvent.click(screen.getByLabelText("Black"));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?minPrice=3000&maxPrice=6000&size=M&brand=Rynox&colour=Black"
+    );
+  });
+
+  it("displays active filter tags under Now Shopping By and removes individual tags cleanly", () => {
+    currentSearchParams = new URLSearchParams(
+      "minPrice=3000&maxPrice=6000&size=M&brand=Rynox&color=Black"
+    );
+
+    render(
+      <>
+        <SidebarFilters />
+        <ActiveFilterBar />
+      </>
+    );
+
+    expect(screen.getByText("Now Shopping By:")).toBeInTheDocument();
+    expect(screen.getByText("₹3k – ₹6k")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove Price ₹3k – ₹6k")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove Size M")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove Brand Rynox")).toBeInTheDocument();
+    expect(screen.getByLabelText("Remove Color Black")).toBeInTheDocument();
+
+    // Remove Color tag (and normalize ?color=Black cleanly)
+    fireEvent.click(screen.getByLabelText("Remove Color Black"));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?minPrice=3000&maxPrice=6000&size=M&brand=Rynox"
+    );
+    expect(mockUseProductAggregations).toHaveBeenCalledWith(
+      expect.objectContaining({
+        category: "riding-jackets",
+        brand: "Rynox",
+        size: "M",
+        colour: "Black",
+      })
+    );
+  });
+
+  it("clears all attribute filters while preserving active sort", () => {
+    currentSearchParams = new URLSearchParams(
+      "sort=price-asc&minPrice=3000&maxPrice=6000&size=M&brand=Rynox&colour=Black"
+    );
+
+    render(<SidebarFilters />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Clear All/i }));
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith(
+      "/riding-gears/riding-jackets?sort=price-asc"
+    );
+  });
+
+  it("renders compact drawer variant with horizontal active filter pills and tick checkboxes", () => {
+    currentSearchParams = new URLSearchParams("minPrice=3000&maxPrice=6000&size=M");
+    render(<SidebarFilters variant="drawer" />);
+
+    expect(screen.getByText(/Active Filters \(2\)/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Price ₹3k – ₹6k" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Size M" })).toBeInTheDocument();
+    expect(screen.getByText("₹3,000.00 - ₹5,999.99")).toBeInTheDocument();
+    expect(screen.getByLabelText("M")).toBeChecked();
+  });
+});

@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import Image from "next/image";
 import { IInstagramReel } from "@store4riders/shared-types";
 import { isDirectVideoUrl } from "@store4riders/shared-utils";
+import { apiClient } from "@/core/api/client";
 import {
   XMarkIcon,
   ChevronUpIcon,
@@ -35,6 +36,7 @@ interface ReelSlideProps {
   reel: IInstagramReel;
   index: number;
   isActive: boolean;
+  isNext: boolean;
   isNearActive: boolean;
   isMuted: boolean;
   onToggleMute: () => void;
@@ -49,6 +51,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   reel,
   index,
   isActive,
+  isNext,
   isNearActive,
   isMuted,
   onToggleMute,
@@ -64,15 +67,27 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   const [showPlayIconFeedback, setShowPlayIconFeedback] = useState<boolean>(false);
   const [isCaptionExpanded, setIsCaptionExpanded] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
+  const [useProxyFallback, setUseProxyFallback] = useState<boolean>(false);
 
-  // Reset error state whenever the reel or its video URL changes
+  // Reset error & proxy state whenever the reel or its video URL changes
   useEffect(() => {
     setVideoError(false);
-  }, [reel.id, reel.videoUrl]);
+    setUseProxyFallback(false);
+  }, [reel.id, reel._id, reel.videoUrl]);
+
+  const reelStreamId = reel.id || reel._id;
+  const proxyVideoUrl = useMemo(() => {
+    if (!reelStreamId) return null;
+    const base = (apiClient.defaults.baseURL || "/api/v1").replace(/\/$/, "");
+    return `${base}/homepage/reel-video/${encodeURIComponent(String(reelStreamId))}`;
+  }, [reelStreamId]);
+
+  const effectiveVideoUrl =
+    useProxyFallback && proxyVideoUrl ? proxyVideoUrl : reel.videoUrl;
 
   const isUploadedVideo =
     !videoError &&
-    Boolean(reel.videoUrl) &&
+    Boolean(effectiveVideoUrl) &&
     (reel.videoType === "upload" || isDirectVideoUrl(reel.videoUrl));
 
   const attemptPlay = useCallback(() => {
@@ -128,12 +143,22 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   // Single tap directly toggles Play / Pause instantly
   const handleVideoClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!videoRef.current) return;
-    if (videoRef.current.paused) {
-      videoRef.current.play();
-      setIsPlaying(true);
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    if (videoEl.paused) {
+      videoEl
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => {
+          videoEl.muted = true;
+          onForceMute();
+          videoEl
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        });
     } else {
-      videoRef.current.pause();
+      videoEl.pause();
       setIsPlaying(false);
     }
     setShowPlayIconFeedback(true);
@@ -163,10 +188,13 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
 
             <video
               ref={videoRef}
-              src={isActive || isNearActive ? reel.videoUrl : undefined}
-              preload={isActive ? "auto" : isNearActive ? "metadata" : "none"}
+              src={isActive || isNearActive ? effectiveVideoUrl : undefined}
+              preload={isActive || isNext ? "auto" : isNearActive ? "metadata" : "none"}
               poster={reel.thumbnailUrl}
+              autoPlay={isActive}
               playsInline
+              disablePictureInPicture
+              controlsList="nodownload noplaybackrate"
               loop
               muted={isMuted}
               onCanPlay={() => {
@@ -175,7 +203,13 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
                 }
               }}
               onTimeUpdate={handleTimeUpdate}
-              onError={() => setVideoError(true)}
+              onError={() => {
+                if (!useProxyFallback && proxyVideoUrl) {
+                  setUseProxyFallback(true);
+                } else {
+                  setVideoError(true);
+                }
+              }}
               className="w-full h-full object-cover"
             />
 
@@ -231,10 +265,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
                 onClick={(e) => {
                   e.stopPropagation();
                   setVideoError(false);
-                  if (videoRef.current) {
-                    videoRef.current.load();
-                    attemptPlay();
-                  }
+                  setUseProxyFallback(false);
                 }}
                 className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 text-white font-medium text-xs flex items-center gap-1.5 backdrop-blur-md border border-white/20 transition-all cursor-pointer"
               >
@@ -462,10 +493,6 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
   instagramProfileUrl = "https://www.instagram.com/store4riders/",
   profileAvatarUrl,
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const [activeIndex, setActiveIndex] = useState<number>(0);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
-
   // Active index lookup
   const initialIndex = useMemo(() => {
     if (!activeReel || !reels || reels.length === 0) return 0;
@@ -479,19 +506,20 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
     return idx >= 0 ? idx : 0;
   }, [activeReel, reels]);
 
-  // Initial scroll to target reel on open
-  useEffect(() => {
-    if (isOpen) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const wasOpenRef = useRef<boolean>(false);
+  const [activeIndex, setActiveIndex] = useState<number>(initialIndex);
+  const [isMuted, setIsMuted] = useState<boolean>(true);
+
+  // Synchronously position the snap container on the clicked reel before paint (no reel #0 flash)
+  useLayoutEffect(() => {
+    if (isOpen && !wasOpenRef.current) {
       setActiveIndex(initialIndex);
-      // Allow DOM to render then scroll
-      const timer = setTimeout(() => {
-        if (containerRef.current) {
-          const targetTop = initialIndex * containerRef.current.clientHeight;
-          containerRef.current.scrollTo({ top: targetTop, behavior: "instant" });
-        }
-      }, 50);
-      return () => clearTimeout(timer);
+      if (containerRef.current) {
+        containerRef.current.scrollTop = initialIndex * containerRef.current.clientHeight;
+      }
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, initialIndex]);
 
   // Handle vertical scroll with IntersectionObserver
@@ -688,6 +716,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
             reel={reel}
             index={idx}
             isActive={idx === activeIndex}
+            isNext={idx === activeIndex + 1}
             isNearActive={Math.abs(idx - activeIndex) <= 1}
             isMuted={isMuted}
             onToggleMute={() => setIsMuted(!isMuted)}

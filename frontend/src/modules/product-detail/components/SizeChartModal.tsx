@@ -197,27 +197,29 @@ export const SizeChartModal: React.FC<SizeChartModalProps> = ({
         </div>
 
         {/* Modal Scrollable Content */}
-        <div className="p-4 sm:p-6 overflow-y-auto overflow-x-auto min-h-0 w-full flex-1 min-w-0">
-          {/* Subtle Mobile Horizontal Swipe Cue */}
-          <div className="sm:hidden flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 bg-neutral-100/80 px-2.5 py-1.5 rounded-lg mb-3 w-fit select-none border border-neutral-200/50">
-            <svg
-              xmlns="http://www.w3.org/2000/svg"
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-neutral-400 shrink-0"
-            >
-              <path d="M18 8L22 12L18 16" />
-              <path d="M6 8L2 12L6 16" />
-              <path d="M2 12H22" />
-            </svg>
-            <span>Scroll horizontally if chart extends past screen</span>
-          </div>
+        <div className="p-4 sm:p-6 overflow-y-auto overflow-x-hidden scrollbar-thin min-h-0 w-full flex-1 min-w-0">
+          {/* Subtle Mobile Horizontal Swipe Cue (HTML tables only) */}
+          {isHtml && (
+            <div className="sm:hidden flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 bg-neutral-100/80 px-2.5 py-1.5 rounded-lg mb-3 w-fit select-none border border-neutral-200/50">
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="13"
+                height="13"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="text-neutral-400 shrink-0"
+              >
+                <path d="M18 8L22 12L18 16" />
+                <path d="M6 8L2 12L6 16" />
+                <path d="M2 12H22" />
+              </svg>
+              <span>Scroll horizontally if chart extends past screen</span>
+            </div>
+          )}
 
           {isHtml ? (
             <div

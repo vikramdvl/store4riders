@@ -62,6 +62,8 @@ export function slimCategoryNodeForClient(categoryNode: any, tree: any[] = []): 
     name: categoryNode.name,
     slug: categoryNode.slug,
     parentId: categoryNode.parentId,
+    image: categoryNode.image,
+    bannerImage: categoryNode.bannerImage,
     description: categoryNode.description,
     topAccordions: categoryNode.topAccordions,
     faqs: categoryNode.faqs,

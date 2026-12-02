@@ -591,6 +591,11 @@ export function mapCsvRowToProductData(
   const allowBackorders = rawBackorders === "1" || rawBackorders?.toLowerCase() === "true";
   const rawFreeShipping = getCsvColumnValue(row, ["free_shipping"]);
   const isFreeShipping = rawFreeShipping === "1" || rawFreeShipping?.toLowerCase() === "true";
+
+  const rawMinCartQty = parseCsvInt(getCsvColumnValue(row, ["min_cart_qty", "minCartQty", "min_sale_qty"]));
+  const minCartQty = rawMinCartQty !== undefined && rawMinCartQty >= 1 ? rawMinCartQty : undefined;
+  const rawMaxCartQty = parseCsvInt(getCsvColumnValue(row, ["max_cart_qty", "maxCartQty", "max_sale_qty"]));
+  const maxCartQty = rawMaxCartQty !== undefined && rawMaxCartQty >= 1 ? rawMaxCartQty : undefined;
   const parsedDims = extractProductDimensions(row, attributes);
 
   const rawRelated = getCsvColumnValue(row, ["related_skus"]);
@@ -710,6 +715,8 @@ export function mapCsvRowToProductData(
     dimensionUnit: parsedDims.dimensionUnit || "cm",
     stockStatus,
     qty,
+    minCartQty,
+    maxCartQty,
     allowBackorders,
     isFreeShipping,
     productType: getCsvColumnValue(row, ["product_type"]) || "simple",

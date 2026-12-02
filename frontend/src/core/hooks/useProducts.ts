@@ -411,16 +411,36 @@ export function useBulkUpdateProducts() {
   });
 }
 
+export function getProductAggregationsQueryKey(params?: any) {
+  return ["product_aggregations", params] as const;
+}
+
+export async function fetchProductAggregations(params?: any) {
+  const response = await apiClient.get("/products/aggregations", { params });
+  return response.data.data;
+}
+
 export function useProductAggregations(params?: any) {
   return useQuery({
-    queryKey: ["product_aggregations", params],
-    queryFn: async () => {
-      const response = await apiClient.get("/products/aggregations", { params });
-      return response.data.data;
-    },
+    queryKey: getProductAggregationsQueryKey(params),
+    queryFn: () => fetchProductAggregations(params),
     staleTime: 1000 * 60 * 5, // 5 minutes cache since it depends on params now
     placeholderData: keepPreviousData, // PREVENTS SIDEBAR FLICKERING/RELOADING
   });
+}
+
+export function usePrefetchProductAggregations() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (params?: any) => {
+      return queryClient.prefetchQuery({
+        queryKey: getProductAggregationsQueryKey(params),
+        queryFn: () => fetchProductAggregations(params),
+        staleTime: 1000 * 60 * 5,
+      });
+    },
+    [queryClient]
+  );
 }
 
 export function useCreateProduct() {

@@ -20,6 +20,7 @@ import { detectImageColor, getPreferredInStockColor, getProductThumbnailUrl, isU
 import { ProductInfo } from "./components/ProductInfo";
 import { StickyFooterBar } from "./components/StickyFooterBar";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
+import { resolveOrderQuantityBounds } from "@store4riders/shared-utils";
 
 // Lazy-load below-fold components — don't block initial page render
 const CompleteKitSlider = dynamic(() => import("./components/CompleteKitSlider").then(m => ({ default: m.CompleteKitSlider })), { ssr: false });
@@ -439,8 +440,15 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
   const existingInCartQty = isSelectionComplete
     ? getCartQuantityForSelection(selectedColor, selectedSize, activeVariant?.sku)
     : 0;
-  const maxAddableStock =
-    availableStock === null ? null : Math.max(0, availableStock - existingInCartQty);
+  const quantityBounds = resolveOrderQuantityBounds({
+    stock: availableStock,
+    minCartQty: product.minCartQty,
+    maxCartQty: product.maxCartQty,
+    allowBackorders: product.allowBackorders,
+  });
+  const effectiveMinAddQty = Math.max(1, quantityBounds.minQty - existingInCartQty);
+  const maxAddableQty =
+    quantityBounds.maxQty === null ? null : Math.max(0, quantityBounds.maxQty - existingInCartQty);
 
   const handleAddToCart = (color: string, size: string, requestedQty = 1): boolean => {
     if (product.colors && product.colors.length > 0 && !color) {
@@ -458,23 +466,41 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
 
     const matchingVariant = findMatchingVariant(color, size);
     const variantMaxStock = resolveVariantMaxStock(matchingVariant);
+    const variantBounds = resolveOrderQuantityBounds({
+      stock: variantMaxStock,
+      minCartQty: product.minCartQty,
+      maxCartQty: product.maxCartQty,
+      allowBackorders: product.allowBackorders,
+    });
     const resolvedVariantId = matchingVariant?.sku?.trim() || (hasColor || hasSize ? `${color.trim()}-${size.trim()}` : product.id);
     const alreadyInCart = getCartQuantityForSelection(color, size, resolvedVariantId);
 
-    if (variantMaxStock !== null) {
-      if (variantMaxStock <= 0) {
+    if (variantBounds.maxQty !== null) {
+      if (variantBounds.maxQty <= 0) {
         toast.error("Selected option is currently out of stock");
         return false;
       }
-      if (alreadyInCart + safeQty > variantMaxStock) {
-        const remaining = Math.max(0, variantMaxStock - alreadyInCart);
+      if (alreadyInCart + safeQty > variantBounds.maxQty) {
+        const remaining = Math.max(0, variantBounds.maxQty - alreadyInCart);
+        const isOrderLimitCap =
+          variantBounds.configuredMaxQty !== null &&
+          (variantMaxStock === null || variantBounds.configuredMaxQty <= variantMaxStock);
         toast.error(
-          remaining === 0
-            ? `Maximum available stock (${variantMaxStock}) already in your cart`
-            : `Only ${remaining} more unit${remaining === 1 ? "" : "s"} available in stock`
+          isOrderLimitCap
+            ? remaining === 0
+              ? `Maximum per-order limit (${variantBounds.maxQty}) already in your cart`
+              : `You can add at most ${remaining} more unit${remaining === 1 ? "" : "s"} (limit ${variantBounds.maxQty} per order)`
+            : remaining === 0
+              ? `Maximum available stock (${variantBounds.maxQty}) already in your cart`
+              : `Only ${remaining} more unit${remaining === 1 ? "" : "s"} available in stock`
         );
         return false;
       }
+    }
+
+    if (alreadyInCart + safeQty < variantBounds.minQty) {
+      toast.error(`Minimum order quantity is ${variantBounds.minQty} units`);
+      return false;
     }
 
     const variantImageUrl = resolveProductImageForSelection(product, color, matchingVariant);
@@ -504,6 +530,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         selectedColor: hasColor ? color.trim() : undefined,
         selectedSize: hasSize ? size.trim() : undefined,
         maxStock: variantMaxStock ?? undefined,
+        minCartQty: product.minCartQty,
+        maxCartQty: product.maxCartQty,
         isFreeShipping: isFreeShipping,
         shippingFee: (product as any).shippingFee || Number(product.attributes?.ship_cost || (product.attributes instanceof Map ? product.attributes.get("ship_cost") : 0)) || undefined,
         weight: product.weight,
@@ -543,7 +571,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               images={product.images} 
               selectedColor={selectedColor}
               selectedSize={selectedSize}
-              activeVariantImageUrl={activeVariant?.imageUrl}
+              activeVariantImageUrl={selectedColor && (product.colors?.length ?? 0) > 1 ? activeVariant?.imageUrl : undefined}
               colorImages={product.colorImages}
               colors={product.colors}
               productTitle={product.name}
@@ -578,6 +606,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               availableStock={availableStock}
               stockStatus={product.stockStatus}
               allowBackorders={product.allowBackorders}
+              minCartQty={quantityBounds.minQty > 1 ? quantityBounds.minQty : undefined}
+              maxCartQty={quantityBounds.configuredMaxQty ?? undefined}
               onColorChange={setSelectedColor}
               onSizeChange={setSelectedSize}
             />
@@ -677,7 +707,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         onColorChange={setSelectedColor}
         onSizeChange={setSelectedSize}
         onAddToCart={handleAddToCart}
-        maxStock={maxAddableStock}
+        minQty={effectiveMinAddQty}
+        maxStock={maxAddableQty}
         stockStatus={product.stockStatus}
         allowBackorders={product.allowBackorders}
         googleRating={publicSettings?.googleRating}

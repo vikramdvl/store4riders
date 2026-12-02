@@ -77,6 +77,40 @@ export class HomepageController {
   }
 
   /**
+   * Public endpoint to stream a synced reel MP4 with Range support when direct CDN is blocked by client.
+   */
+  static async streamReelVideo(req: any, reelId: string) {
+    const videoUrl = await HomepageService.getReelVideoUrlById(reelId);
+    const rangeHeader = req.headers?.get?.("range");
+
+    const upstream = await fetch(videoUrl, {
+      headers: rangeHeader ? { Range: rangeHeader } : undefined,
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return ApiResponse.error("Upstream reel video unavailable", 502);
+    }
+
+    const headers = new Headers();
+    headers.set("Content-Type", upstream.headers.get("content-type") || "video/mp4");
+    headers.set("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
+    headers.set("Cache-Control", "public, max-age=3600");
+    headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+
+    const contentRange = upstream.headers.get("content-range");
+    if (contentRange) headers.set("Content-Range", contentRange);
+
+    const contentLength = upstream.headers.get("content-length");
+    if (contentLength) headers.set("Content-Length", contentLength);
+
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers,
+    });
+  }
+
+  /**
    * Meta Real-Time Webhook (GET handshake verification + POST real-time post trigger).
    */
   static async handleWebhook(req: any) {

@@ -660,6 +660,8 @@ const mapProductToPDP = (
     isFreeShipping,
     stockStatus: product.stockStatus ?? 1,
     qty: typeof (product as any).qty === "number" ? (product as any).qty : undefined,
+    minCartQty: typeof product.minCartQty === "number" && product.minCartQty >= 1 ? product.minCartQty : undefined,
+    maxCartQty: typeof product.maxCartQty === "number" && product.maxCartQty >= 1 ? product.maxCartQty : undefined,
     allowBackorders: product.allowBackorders ?? false,
     weight: product.weight,
     videoUrl: product.videoUrl,

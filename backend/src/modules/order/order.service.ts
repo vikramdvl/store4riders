@@ -14,7 +14,7 @@ import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/gue
 import { addEmailJob } from "../../core/queue/email.queue";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
 import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
 import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
@@ -210,6 +210,23 @@ export class OrderService {
     for (const item of cartItems) {
       const product = await ProductRepository.findById(item.productId);
       if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
+
+      const orderBounds = resolveOrderQuantityBounds({
+        stock: null,
+        minCartQty: (product as any).minCartQty,
+        maxCartQty: (product as any).maxCartQty,
+        allowBackorders: product.allowBackorders,
+      });
+      if (orderBounds.maxQty !== null && item.quantity > orderBounds.maxQty) {
+        throw new ValidationError(
+          `Maximum ${orderBounds.maxQty} unit${orderBounds.maxQty === 1 ? "" : "s"} allowed per order for ${product.name}`
+        );
+      }
+      if (item.quantity < orderBounds.minQty) {
+        throw new ValidationError(
+          `Minimum order quantity for ${product.name} is ${orderBounds.minQty} units`
+        );
+      }
 
       let unitPrice = product.basePrice;
       if (product.specialPrice) {

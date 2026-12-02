@@ -348,5 +348,39 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       // No BUY NOW button should exist in the document
       expect(screen.queryByRole("button", { name: /buy now/i })).toBeNull();
     });
+
+    it("enforces minQty and maxStock bounds on quantity steppers", () => {
+      const onAddToCart = vi.fn().mockReturnValue(true);
+
+      render(
+        <StickyFooterBar
+          productName="Twin Pack Chain Lube"
+          priceFormatted="₹500"
+          unitPrice={500}
+          colors={[]}
+          sizes={[]}
+          minQty={2}
+          maxStock={3}
+          onAddToCart={onAddToCart}
+        />
+      );
+
+      const decreaseButtons = screen.getAllByRole("button", { name: /decrease quantity/i });
+      const increaseButtons = screen.getAllByRole("button", { name: /increase quantity/i });
+
+      // Starts at minQty=2 so decrease is aria-disabled and clicking it keeps qty at 2
+      expect(decreaseButtons[0].getAttribute("aria-disabled")).toBe("true");
+      expect(increaseButtons[0].getAttribute("aria-disabled")).toBe("false");
+      fireEvent.click(decreaseButtons[0]);
+
+      // Step up to 3 (maxStock=3), then increase becomes aria-disabled and clamps at 3
+      fireEvent.click(increaseButtons[0]);
+      expect(increaseButtons[0].getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(increaseButtons[0]);
+
+      const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
+      fireEvent.click(addButtons[0]);
+      expect(onAddToCart).toHaveBeenCalledWith("", "", 3);
+    });
   });
 });

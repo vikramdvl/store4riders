@@ -25,7 +25,6 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
   const router = useRouter();
   const searchParams = useSearchParams();
   const pathname = usePathname();
-  const [jumpInput, setJumpInput] = React.useState("");
 
   const parsedPage = parseInt(searchParams.get("page") || "1", 10);
   const rawCurrentPage = Number.isFinite(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
@@ -51,15 +50,6 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 120, behavior: "smooth" });
     }
-  };
-
-  const handleJumpSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsedTarget = parseInt(jumpInput.trim(), 10);
-    if (!Number.isFinite(parsedTarget) || parsedTarget < 1) return;
-    const clampedTarget = Math.min(parsedTarget, totalPages);
-    setJumpInput("");
-    handlePageChange(clampedTarget);
   };
 
   const startItem = totalCount === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
@@ -151,17 +141,27 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
             </div>
           </div>
 
-          {/* Center: Numbered pagination controls */}
-          <nav aria-label="Catalog pagination" className="flex flex-col items-center gap-4">
-            
-            <div className="flex items-center justify-center gap-1.5 sm:gap-4">
-              {/* Numbered Pills */}
+          {/* Center: Single-row enterprise pagination controls (< 1 [2] 3 ... 11 >) */}
+          <nav aria-label="Catalog pagination" className="flex items-center justify-center gap-1 sm:gap-2">
+            <button
+              type="button"
+              disabled={currentPage <= 1}
+              onClick={() => handlePageChange(currentPage - 1)}
+              onMouseEnter={() => currentPage > 1 && onPrefetchPage?.(currentPage - 1)}
+              onFocus={() => currentPage > 1 && onPrefetchPage?.(currentPage - 1)}
+              aria-label="Previous page"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white border border-neutral-200 text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 disabled:opacity-35 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center justify-center gap-1 sm:gap-1.5">
               {paginationRange.map((page, idx) => {
                 if (page === "...") {
                   return (
-                    <span 
-                      key={`ellipsis-${idx}`} 
-                      className="w-8 h-8 sm:w-10 sm:h-10 flex items-center justify-center text-xs sm:text-sm font-bold text-neutral-400 select-none"
+                    <span
+                      key={`ellipsis-${idx}`}
+                      className="w-7 h-8 sm:w-8 sm:h-9 flex items-center justify-center text-xs font-bold text-neutral-400 select-none"
                     >
                       ...
                     </span>
@@ -174,6 +174,7 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
                 return (
                   <button
                     key={pageNum}
+                    type="button"
                     onClick={() => handlePageChange(pageNum)}
                     onMouseEnter={() => {
                       if (pageNum !== currentPage) onPrefetchPage?.(pageNum);
@@ -182,10 +183,10 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
                       if (pageNum !== currentPage) onPrefetchPage?.(pageNum);
                     }}
                     aria-current={isActive ? "page" : undefined}
-                    className={`w-8 h-8 rounded-lg text-[13px] sm:w-10 sm:h-10 sm:rounded-xl sm:text-[15px] font-bold transition-all cursor-pointer flex items-center justify-center ${
+                    className={`min-w-8 h-8 px-2 rounded-lg text-[13px] sm:min-w-9 sm:h-9 sm:text-sm font-bold transition-all cursor-pointer flex items-center justify-center ${
                       isActive
-                        ? "bg-neutral-900 text-white shadow-md"
-                        : "text-neutral-600 hover:text-neutral-900 hover:bg-neutral-50"
+                        ? "bg-neutral-900 text-white shadow-sm"
+                        : "text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100"
                     }`}
                   >
                     {pageNum}
@@ -194,72 +195,17 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
               })}
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3 mt-1 sm:mt-2">
-              {/* Previous Button */}
-              {currentPage > 1 && (
-                <button
-                  onClick={() => handlePageChange(currentPage - 1)}
-                  onMouseEnter={() => onPrefetchPage?.(currentPage - 1)}
-                  onFocus={() => onPrefetchPage?.(currentPage - 1)}
-                  aria-label="Previous page"
-                  className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-lg sm:rounded-xl bg-white border border-neutral-200 text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 transition-all cursor-pointer shadow-xs"
-                >
-                  <ChevronLeft className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
-              )}
-
-              {/* Next Button */}
-              {currentPage < totalPages && (
-                <button
-                  onClick={() => handlePageChange(currentPage + 1)}
-                  onMouseEnter={() => onPrefetchPage?.(currentPage + 1)}
-                  onFocus={() => onPrefetchPage?.(currentPage + 1)}
-                  aria-label="Next page"
-                  className="w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center rounded-lg sm:rounded-xl bg-white border border-neutral-200 text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 transition-all cursor-pointer shadow-xs"
-                >
-                  <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
-                </button>
-              )}
-            </div>
-
-            {/* Direct Page Jump for large catalogs (e.g. jumping straight to page 80 of 90) */}
-            {totalPages > 7 && (
-              <form
-                onSubmit={handleJumpSubmit}
-                className="flex items-center justify-center gap-2 pt-1"
-                aria-label="Jump to page"
-              >
-                <label htmlFor="catalog-page-jump" className="text-xs font-medium text-neutral-500">
-                  Go to page
-                </label>
-                <input
-                  id="catalog-page-jump"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={totalPages}
-                  value={jumpInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setJumpInput(val);
-                    const parsed = parseInt(val.trim(), 10);
-                    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= totalPages && parsed !== currentPage) {
-                      onPrefetchPage?.(parsed);
-                    }
-                  }}
-                  placeholder={String(currentPage)}
-                  aria-label="Page number"
-                  className="w-16 h-8 px-2 text-center text-xs font-bold text-neutral-900 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:border-neutral-400"
-                />
-                <span className="text-xs text-neutral-400 font-medium">/ {totalPages}</span>
-                <button
-                  type="submit"
-                  className="h-8 px-3 rounded-lg bg-neutral-900 text-white text-xs font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
-                >
-                  Go
-                </button>
-              </form>
-            )}
+            <button
+              type="button"
+              disabled={currentPage >= totalPages}
+              onClick={() => handlePageChange(currentPage + 1)}
+              onMouseEnter={() => currentPage < totalPages && onPrefetchPage?.(currentPage + 1)}
+              onFocus={() => currentPage < totalPages && onPrefetchPage?.(currentPage + 1)}
+              aria-label="Next page"
+              className="w-8 h-8 sm:w-9 sm:h-9 flex items-center justify-center rounded-lg bg-white border border-neutral-200 text-neutral-700 hover:border-neutral-300 hover:text-neutral-900 disabled:opacity-35 disabled:pointer-events-none transition-all cursor-pointer shadow-2xs"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
           </nav>
         </div>
       )}

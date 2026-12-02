@@ -185,6 +185,19 @@ export const ProductsPageModule = ({
     [page, prefetchProducts, productQueryParams]
   );
 
+  // Warm Page N+1 only after initial load/paint settles (idle-deferred so LCP & PageSpeed are never impacted)
+  useEffect(() => {
+    if (isLoading || isFetching || !data?.totalCount) return;
+    const totalPages = Math.ceil(data.totalCount / 12);
+    if (page >= totalPages) return;
+
+    const timer = window.setTimeout(() => {
+      prefetchProducts({ ...productQueryParams, page: page + 1 });
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [isLoading, isFetching, data?.totalCount, page, prefetchProducts, productQueryParams]);
+
   const mappedProducts: CatalogProduct[] = useMemo(() => {
     const productsList = data?.items || [];
 

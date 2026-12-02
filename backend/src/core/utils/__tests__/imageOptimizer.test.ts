@@ -19,14 +19,14 @@ describe("optimizeToWebpUnderMaxBytes", () => {
     expect(largePng.length).toBeGreaterThan(100 * 1024);
 
     const result = await optimizeToWebpUnderMaxBytes(largePng, {
-      maxBytes: 100 * 1024,
-      maxWidth: 600,
+      maxBytes: 45 * 1024,
+      maxWidth: 480,
     });
 
     const outMeta = await sharp(result.buffer).metadata();
     expect(outMeta.format).toBe("webp");
-    expect(result.size).toBeLessThanOrEqual(100 * 1024);
-    expect(result.width).toBeLessThanOrEqual(600);
+    expect(result.size).toBeLessThanOrEqual(45 * 1024);
+    expect(result.width).toBeLessThanOrEqual(480);
     expect(result.skippedRecompression).toBe(false);
   });
 

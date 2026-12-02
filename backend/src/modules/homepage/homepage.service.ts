@@ -21,10 +21,14 @@ import {
   isDirectVideoUrl,
 } from "@store4riders/shared-utils";
 import { getCache, setCache, deleteCache } from "@/core/cache/redis";
-import { uploadBufferToS3 } from "@/core/storage/s3";
+import {
+  uploadBufferToS3,
+  isS3Configured,
+  deleteS3ObjectsByUrls,
+} from "@/core/storage/s3";
 import { optimizeToWebpUnderMaxBytes } from "@/core/utils/imageOptimizer";
 import { logger } from "@/core/utils/logger";
-import { AppError, ValidationError } from "../../core/errors/AppError";
+import { AppError, NotFoundError, ValidationError } from "../../core/errors/AppError";
 
 const LEGACY_HOMEPAGE_CACHE_KEY = "cache:homepage:config";
 const HOMEPAGE_CACHE_KEY = "cache:homepage:config:v2";
@@ -65,6 +69,10 @@ const KNOWN_SINGLE_SEGMENT_ROUTES = new Set([
   "riding-gear-for-women",
   "merchandise",
 ]);
+
+const MAX_REEL_THUMBNAIL_BYTES = 45 * 1024; // 45 KB target for crisp, fast-loading WebP covers
+const MAX_REEL_THUMBNAIL_WIDTH = 480;
+const MAX_REEL_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB safety cap per reel MP4
 
 function formatCompactCount(num: number): string {
   if (num >= 1000000) {
@@ -496,8 +504,8 @@ export class HomepageService {
 
       try {
         const optimized = await optimizeToWebpUnderMaxBytes(rawBuffer, {
-          maxBytes: 100 * 1024,
-          maxWidth: 600,
+          maxBytes: MAX_REEL_THUMBNAIL_BYTES,
+          maxWidth: MAX_REEL_THUMBNAIL_WIDTH,
         });
         uploadBuffer = optimized.buffer;
         uploadExt = "webp";
@@ -522,6 +530,60 @@ export class HomepageService {
       return hostedUrl;
     } catch (err: any) {
       logger.warn(`Failed to mirror Instagram thumbnail for reel ${reelId}`, {
+        error: err?.message,
+      });
+      return sourceUrl;
+    }
+  }
+
+  /**
+   * Mirrors a temporary Meta CDN MP4 stream directly to AWS S3 / CloudFront (no local disk writes)
+   * when S3 is configured and the file is within MAX_REEL_VIDEO_BYTES.
+   */
+  static async mirrorInstagramVideo(
+    sourceUrl: string,
+    reelId: string
+  ): Promise<string> {
+    if (!sourceUrl || !sourceUrl.startsWith("http")) return sourceUrl;
+    if (!HomepageService.isMetaCdnUrl(sourceUrl)) return sourceUrl;
+    if (!isS3Configured()) return sourceUrl;
+
+    try {
+      const videoRes = await fetch(sourceUrl, {
+        headers: { Accept: "video/mp4,video/*;q=0.9,*/*;q=0.8" },
+        signal: AbortSignal.timeout(20000),
+      });
+
+      if (!videoRes.ok) return sourceUrl;
+
+      const contentLength = Number(videoRes.headers.get("content-length") || 0);
+      if (contentLength > MAX_REEL_VIDEO_BYTES) {
+        logger.warn(`Skipping S3 video mirror for reel ${reelId}: exceeds size cap`, {
+          contentLength,
+        });
+        return sourceUrl;
+      }
+
+      const arrayBuffer = await videoRes.arrayBuffer();
+      const videoBuffer = Buffer.from(arrayBuffer);
+      if (videoBuffer.length === 0 || videoBuffer.length > MAX_REEL_VIDEO_BYTES) {
+        return sourceUrl;
+      }
+
+      const hostedUrl = await uploadBufferToS3(
+        videoBuffer,
+        `reel-${reelId}.mp4`,
+        "video/mp4"
+      );
+
+      logger.info(`Successfully mirrored Instagram reel ${reelId} video to CloudFront/S3`, {
+        url: hostedUrl,
+        bytes: videoBuffer.length,
+      });
+
+      return hostedUrl;
+    } catch (err: any) {
+      logger.warn(`Failed to mirror Instagram video for reel ${reelId}`, {
         error: err?.message,
       });
       return sourceUrl;
@@ -636,11 +698,25 @@ export class HomepageService {
 
     const existingMirroredThumbById = new Map<string, string>();
     const existingMirroredThumbByUrl = new Map<string, string>();
+    const existingMirroredVideoById = new Map<string, string>();
+    const existingMirroredVideoByUrl = new Map<string, string>();
     for (const r of rawExistingReels) {
       if (r.thumbnailUrl && !HomepageService.isMetaCdnUrl(r.thumbnailUrl) && r.thumbnailUrl.startsWith("http")) {
         if (r.id) existingMirroredThumbById.set(r.id, r.thumbnailUrl);
         if (r.instagramUrl) {
           existingMirroredThumbByUrl.set(r.instagramUrl.replace(/\/$/, ""), r.thumbnailUrl);
+        }
+      }
+      if (
+        r.videoType === "upload" &&
+        r.videoUrl &&
+        !HomepageService.isMetaCdnUrl(r.videoUrl) &&
+        r.videoUrl.startsWith("http") &&
+        isDirectVideoUrl(r.videoUrl)
+      ) {
+        if (r.id) existingMirroredVideoById.set(r.id, r.videoUrl);
+        if (r.instagramUrl) {
+          existingMirroredVideoByUrl.set(r.instagramUrl.replace(/\/$/, ""), r.videoUrl);
         }
       }
     }
@@ -785,6 +861,18 @@ export class HomepageService {
             }
 
             const isUploadedVideo = isDirectStream && Boolean(videoUrl);
+            if (isUploadedVideo) {
+              const existingMirroredVideo =
+                (item.id && existingMirroredVideoById.get(item.id)) ||
+                (item.permalink &&
+                  existingMirroredVideoByUrl.get(item.permalink.replace(/\/$/, "")));
+              videoUrl = existingMirroredVideo
+                ? existingMirroredVideo
+                : await HomepageService.mirrorInstagramVideo(
+                    videoUrl,
+                    item.id || `reel-${idx}`
+                  );
+            }
             const caption = item.caption
               ? item.caption.split("\n")[0].slice(0, 100)
               : `Store4Riders Reel #${idx + 1}`;
@@ -996,9 +1084,46 @@ export class HomepageService {
       socialMedia: updatedSocial,
     });
 
+    // Auto-clean S3 objects belonging to reels evicted from the active sliding window
+    const retainedUrls = new Set<string>();
+    for (const r of updatedSocial.reels || []) {
+      if (r.thumbnailUrl) retainedUrls.add(r.thumbnailUrl);
+      if (r.videoUrl) retainedUrls.add(r.videoUrl);
+    }
+    const evictedS3Urls: string[] = [];
+    for (const oldReel of rawExistingReels) {
+      if (oldReel.thumbnailUrl && !retainedUrls.has(oldReel.thumbnailUrl) && !HomepageService.isMetaCdnUrl(oldReel.thumbnailUrl)) {
+        evictedS3Urls.push(oldReel.thumbnailUrl);
+      }
+      if (oldReel.videoUrl && !retainedUrls.has(oldReel.videoUrl) && !HomepageService.isMetaCdnUrl(oldReel.videoUrl)) {
+        evictedS3Urls.push(oldReel.videoUrl);
+      }
+    }
+    if (evictedS3Urls.length > 0) {
+      deleteS3ObjectsByUrls(evictedS3Urls, ["uploads/reel-", "reels/"]).catch(() => {});
+    }
+
     await this.invalidateCache();
     await setCache(INSTAGRAM_LAST_SYNC_KEY, Date.now(), INSTAGRAM_AUTO_SYNC_TTL).catch(() => {});
     return updatedConfig;
+  }
+
+  /**
+   * Resolves a stored direct video stream URL for a reel by its ID (SSRF-safe lookup).
+   */
+  static async getReelVideoUrlById(reelId: string): Promise<string> {
+    if (!reelId) {
+      throw new NotFoundError("Reel video");
+    }
+    const config = await this.getPublicConfig();
+    const reels = config?.sections?.socialMedia?.reels || [];
+    const match = reels.find(
+      (r: any) => String(r.id || "") === reelId || String(r._id || "") === reelId
+    );
+    if (!match?.videoUrl || !match.videoUrl.startsWith("https://") || !isDirectVideoUrl(match.videoUrl)) {
+      throw new NotFoundError("Reel video");
+    }
+    return match.videoUrl;
   }
 
   /**

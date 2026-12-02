@@ -87,5 +87,10 @@ describe("Regression: CatalogProductCard Badge Priority & UI", () => {
     );
 
     expect(screen.getAllByText("SALE • 67% OFF").length).toBeGreaterThan(0);
+    expect(screen.getAllByAltText(baseProduct.name).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(baseProduct.name);
+    expect(screen.getAllByText(baseProduct.priceFormatted).length).toBeGreaterThan(0);
+    const strikePrices = screen.getAllByText(baseProduct.originalPriceFormatted!);
+    expect(strikePrices[0]).toHaveClass("line-through");
   });
 });

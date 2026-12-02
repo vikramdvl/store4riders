@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { logger } from "../utils/logger";
 import { AppError } from "../errors/AppError";
@@ -134,5 +134,72 @@ export const uploadBufferToS3 = async (
   } catch (localErr: any) {
     logger.error({ localErr }, "Failed to write image buffer to local uploads directory");
     throw new AppError("Failed to save image on server storage", 500);
+  }
+};
+
+/**
+ * Returns true when AWS S3 client is initialized with valid credentials.
+ */
+export const isS3Configured = (): boolean => Boolean(s3Client && BUCKET);
+
+/**
+ * Extracts the S3 object key from a hosted CloudFront or S3 URL.
+ */
+export const extractS3KeyFromUrl = (url?: string): string | null => {
+  if (!url || !url.startsWith("http")) return null;
+  const cdnBase = (
+    process.env.CDN_URL?.trim() ||
+    process.env.NEXT_PUBLIC_CDN_URL?.trim() ||
+    "https://d2zuvpvc0pfkya.cloudfront.net"
+  ).replace(/\/$/, "");
+
+  if (url.startsWith(`${cdnBase}/`)) {
+    return decodeURIComponent(url.slice(cdnBase.length + 1).split("?")[0] || "");
+  }
+
+  const s3Match = url.match(/^https:\/\/[^/]+\.s3\.[^/]+\.amazonaws\.com\/(.+)$/i);
+  if (s3Match?.[1]) {
+    return decodeURIComponent(s3Match[1].split("?")[0] || "");
+  }
+  return null;
+};
+
+/**
+ * Deletes hosted S3 objects by their CloudFront/S3 URLs (best-effort cleanup for evicted media).
+ * Optional `allowedPrefixes` restricts deletion strictly to specific S3 key prefixes (defense in depth).
+ */
+export const deleteS3ObjectsByUrls = async (
+  urls: string[],
+  allowedPrefixes: string[] = []
+): Promise<number> => {
+  if (!s3Client || !BUCKET || urls.length === 0) return 0;
+
+  const keys = Array.from(
+    new Set(
+      urls
+        .map((u) => extractS3KeyFromUrl(u))
+        .filter((k): k is string => {
+          if (!k) return false;
+          if (allowedPrefixes.length === 0) return true;
+          return allowedPrefixes.some((prefix) => k.startsWith(prefix));
+        })
+    )
+  );
+  if (keys.length === 0) return 0;
+
+  try {
+    await s3Client.send(
+      new DeleteObjectsCommand({
+        Bucket: BUCKET,
+        Delete: {
+          Objects: keys.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      })
+    );
+    return keys.length;
+  } catch (err: any) {
+    logger.warn({ err: err?.message, count: keys.length }, "Failed to delete evicted S3 objects");
+    return 0;
   }
 };

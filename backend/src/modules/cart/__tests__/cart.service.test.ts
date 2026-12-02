@@ -122,4 +122,53 @@ describe("CartService", () => {
     expect(parsed.variantId).toBeNull();
     expect(parsed.quantity).toBe(3);
   });
+
+  it("should reject addItem when quantity exceeds product maxCartQty limit", async () => {
+    vi.mocked(CartRepository.findByUserId).mockResolvedValue({
+      _id: "cart-doc-123",
+      userId: "user-1",
+      items: [],
+      summary: { subtotal: 0, tax: 0, shipping: 0, total: 0 },
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValue({
+      _id: "prod-capped",
+      id: "prod-capped",
+      name: "Limited Helmet",
+      basePrice: 5000,
+      qty: 50,
+      maxCartQty: 2,
+      minCartQty: 1,
+      allowBackorders: false,
+    } as any);
+
+    await expect(
+      CartService.addItem("user-1", {
+        id: "item-1",
+        productId: "prod-capped",
+        quantity: 3,
+      } as any)
+    ).rejects.toThrow("Maximum 2 units allowed per order");
+  });
+
+  it("should reject updateQuantity when quantity is below product minCartQty limit", async () => {
+    vi.mocked(CartRepository.findByUserId).mockResolvedValue({
+      _id: "cart-doc-123",
+      userId: "user-1",
+      items: [{ id: "item-1", productId: "prod-min", variantId: "var-1", quantity: 3 }],
+      summary: { subtotal: 15000, tax: 0, shipping: 0, total: 15000 },
+    } as any);
+    vi.mocked(ProductRepository.findById).mockResolvedValue({
+      _id: "prod-min",
+      id: "prod-min",
+      name: "Twin Pack Visor",
+      basePrice: 1000,
+      qty: 20,
+      minCartQty: 2,
+      allowBackorders: false,
+    } as any);
+
+    await expect(
+      CartService.updateQuantity("user-1", "prod-min", 1, "var-1")
+    ).rejects.toThrow("Minimum order quantity for Twin Pack Visor is 2 units");
+  });
 });

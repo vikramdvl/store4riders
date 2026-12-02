@@ -81,7 +81,7 @@ describe("CatalogGrid Pagination Performance", () => {
     pushStateSpy.mockRestore();
   });
 
-  it("allows jumping directly to page 80 out of 90 with prefetching and shallow navigation", () => {
+  it("renders single-row pagination with disabled Previous on page 1 and direct last-page pill", () => {
     const pushStateSpy = vi.spyOn(window.history, "pushState");
     const onPrefetchPage = vi.fn();
 
@@ -95,35 +95,15 @@ describe("CatalogGrid Pagination Performance", () => {
       />
     );
 
-    const input = screen.getByLabelText("Page number");
-    fireEvent.change(input, { target: { value: "80" } });
-    expect(onPrefetchPage).toHaveBeenCalledWith(80);
+    expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled();
+    expect(screen.queryByLabelText("Page number")).not.toBeInTheDocument();
 
-    fireEvent.submit(input.closest("form")!);
+    const lastPageBtn = screen.getByRole("button", { name: "90" });
+    fireEvent.mouseEnter(lastPageBtn);
+    expect(onPrefetchPage).toHaveBeenCalledWith(90);
 
-    expect(pushStateSpy).toHaveBeenCalledWith(null, "", "/motorcycle-helmets?category=helmets&page=80");
-    expect(mockRouterPush).not.toHaveBeenCalled();
-    expect(mockRouterReplace).not.toHaveBeenCalled();
-
-    pushStateSpy.mockRestore();
-  });
-
-  it("clamps out-of-range jump input to totalPages", () => {
-    const pushStateSpy = vi.spyOn(window.history, "pushState");
-
-    render(
-      <CatalogGrid
-        products={sampleProducts}
-        totalCount={1080}
-        isLoading={false}
-        isFetching={false}
-      />
-    );
-
-    const input = screen.getByLabelText("Page number");
-    fireEvent.change(input, { target: { value: "999" } });
-    fireEvent.submit(input.closest("form")!);
-
+    fireEvent.click(lastPageBtn);
     expect(pushStateSpy).toHaveBeenCalledWith(null, "", "/motorcycle-helmets?category=helmets&page=90");
 
     pushStateSpy.mockRestore();

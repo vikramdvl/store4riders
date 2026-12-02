@@ -52,6 +52,17 @@ import { UserService } from "../user/user.service";
  *     tags: [Homepage]
  *     security:
  *       - BearerAuth: []
+ *
+ * /api/v1/homepage/reel-video/{id}:
+ *   get:
+ *     summary: Stream a synced reel video with Range support
+ *     tags: [Homepage]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
  */
 export async function homepageRouter(req: any, routePath: string) {
   const method = req.method;
@@ -59,6 +70,12 @@ export async function homepageRouter(req: any, routePath: string) {
   // Webhook: Meta Real-Time Instagram updates (/homepage/webhook/instagram or /homepage/webhook)
   if (routePath === "webhook/instagram" || routePath === "webhook") {
     return HomepageController.handleWebhook(req);
+  }
+
+  // GET /homepage/reel-video/:id
+  if (method === "GET" && routePath.startsWith("reel-video/")) {
+    const reelId = decodeURIComponent(routePath.slice("reel-video/".length).split("/")[0] || "");
+    return HomepageController.streamReelVideo(req, reelId);
   }
 
   // GET /homepage/public

@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
 import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
 import { 
   XMarkIcon, 
@@ -156,6 +156,14 @@ export const CartDrawer: React.FC = () => {
                   Boolean(v && !["standard", "default", "none", "n/a", "na", "-", "--"].includes(v.trim().toLowerCase()));
                 const selectedColor = isRealOption(product.selectedColor) ? product.selectedColor : "";
                 const selectedSize = isRealOption(product.selectedSize) ? product.selectedSize : "";
+                const prodMeta = item.product as any;
+                const bounds = resolveOrderQuantityBounds({
+                  stock: prodMeta?.maxStock,
+                  minCartQty: prodMeta?.minCartQty,
+                  maxCartQty: prodMeta?.maxCartQty,
+                  allowBackorders: Boolean(prodMeta?.allowBackorders),
+                });
+                const atMinLimit = bounds.minQty > 1 && item.quantity <= bounds.minQty;
 
                 return (
                   <div key={`${item.productId}-${item.variantId || idx}`} className="pt-4 first:pt-0 flex gap-3.5 items-start">
@@ -200,11 +208,14 @@ export const CartDrawer: React.FC = () => {
 
                       {/* Quantity Stepper & Delete */}
                       <div className="flex items-center justify-between mt-2 pt-1">
-                        <div className="inline-flex items-center border border-neutral-300 rounded-sm bg-white">
+                        <div className="flex items-center gap-2">
+                          <div className="inline-flex items-center border border-neutral-300 rounded-sm bg-white">
                           <button
-                            onClick={() => updateQuantity(item.productId, item.quantity - 1, item.variantId)}
+                            onClick={() => { if (atMinLimit) { toast.info(`Minimum ${bounds.minQty} units per order (use trash icon to remove)`); return; } updateQuantity(item.productId, item.quantity - 1, item.variantId); }}
+                            aria-disabled={atMinLimit}
+                            title={atMinLimit ? `Minimum ${bounds.minQty} per order` : "Decrease quantity"}
                             aria-label="Decrease quantity"
-                            className="w-6 h-6 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors"
+                            className={`w-6 h-6 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors ${atMinLimit ? "opacity-35 cursor-not-allowed" : ""}`}
                           >
                             <MinusIcon className="w-2.5 h-2.5 stroke-[2.5]" />
                           </button>
@@ -213,18 +224,26 @@ export const CartDrawer: React.FC = () => {
                           </span>
                           <button
                             onClick={() => {
-                              const itemMaxStock = (item.product as any)?.maxStock;
-                              if (typeof itemMaxStock === "number" && item.quantity >= itemMaxStock) {
-                                toast.error(`Only ${itemMaxStock} unit${itemMaxStock === 1 ? "" : "s"} available in stock`);
+                              if (bounds.maxQty !== null && item.quantity >= bounds.maxQty) {
+                                const isOrderLimitCap =
+                                  bounds.configuredMaxQty !== null &&
+                                  (typeof prodMeta?.maxStock !== "number" || bounds.configuredMaxQty <= prodMeta.maxStock);
+                                toast.error(
+                                  isOrderLimitCap
+                                    ? `Maximum ${bounds.maxQty} unit${bounds.maxQty === 1 ? "" : "s"} allowed per order`
+                                    : `Only ${bounds.maxQty} unit${bounds.maxQty === 1 ? "" : "s"} available in stock`
+                                );
                                 return;
                               }
                               updateQuantity(item.productId, item.quantity + 1, item.variantId);
                             }}
                             aria-label="Increase quantity"
-                            className="w-6 h-6 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors"
+                            className={`w-6 h-6 flex items-center justify-center text-neutral-600 hover:bg-neutral-100 transition-colors ${atMinLimit ? "opacity-35 cursor-not-allowed" : ""}`}
                           >
                             <PlusIcon className="w-2.5 h-2.5 stroke-[2.5]" />
                           </button>
+                        </div>
+                        {(() => { const limitLabel = formatOrderLimitLabel(bounds.minQty, bounds.configuredMaxQty); return limitLabel ? <span className="text-[10px] font-semibold text-neutral-500 whitespace-nowrap">{limitLabel}</span> : null; })()}
                         </div>
 
                         <button

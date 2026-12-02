@@ -34,10 +34,39 @@ interface StickyFooterBarProps {
   sizeChart?: string;
   onAddToCart: (color: string, size: string, qty?: number) => boolean | void;
   onBuyNow?: (color: string, size: string, qty?: number) => boolean | void;
+  minQty?: number;
   maxStock?: number | null;
   stockStatus?: number;
   allowBackorders?: boolean;
 }
+
+const MobileSelectorTrigger: React.FC<{
+  label: string;
+  isOpen: boolean;
+  hasError: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}> = ({ label, isOpen, hasError, onClick, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`border rounded-lg px-2 flex flex-col flex-1 basis-0 min-w-0 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
+      hasError
+        ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
+        : isOpen
+        ? "border-brand bg-orange-50/50 ring-1 ring-brand"
+        : "border-neutral-300 bg-white active:bg-neutral-50"
+    }`}
+  >
+    <div className="flex items-center justify-between w-full text-[8.5px] sm:text-[9px] font-bold text-neutral-500 uppercase leading-none mb-1">
+      <span className="truncate">{label}</span>
+      <ChevronDownIcon className="w-2.5 h-2.5 text-neutral-400 shrink-0 ml-0.5" />
+    </div>
+    <div className="w-full flex justify-center items-center leading-none min-w-0">
+      {children}
+    </div>
+  </button>
+);
 
 export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   productName,
@@ -60,10 +89,12 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   sizeChart,
   onAddToCart,
   onBuyNow,
+  minQty = 1,
   maxStock,
   stockStatus = 1,
   allowBackorders = false,
 }) => {
+  const effectiveMin = Math.max(1, Math.floor(minQty || 1));
   const router = useRouter();
   const { data: publicSettings } = usePublicSettings();
   const googleRating = propGoogleRating ?? publicSettings?.googleRating;
@@ -75,7 +106,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const [sizeError, setSizeError] = useState(false);
   const [colorError, setColorError] = useState(false);
   const [modalImgError, setModalImgError] = useState(false);
-  const [quantity, setQuantity] = useState<number>(1);
+  const [quantity, setQuantity] = useState<number>(effectiveMin);
   
   const cartItems = useCartStore((state) => state.items);
   const cartCount = cartItems.reduce((acc, item) => acc + (item.quantity || 1), 0);
@@ -107,6 +138,19 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
     setModalImgError(false);
   }, [productImage]);
 
+  // Clamp selected quantity into [effectiveMin, maxStock] when variant/cart limits change
+  useEffect(() => {
+    const upperBound = typeof maxStock === "number" && maxStock > 0 ? maxStock : null;
+    if (upperBound !== null && quantity > upperBound) {
+      setQuantity(upperBound);
+      return;
+    }
+    const lowerBound = upperBound !== null ? Math.min(effectiveMin, upperBound) : effectiveMin;
+    if (quantity < lowerBound) {
+      setQuantity(lowerBound);
+    }
+  }, [maxStock, effectiveMin, quantity]);
+
   const hasColors = Boolean(colors && colors.length > 0);
   const hasSizes = Boolean(sizes && sizes.length > 0);
 
@@ -134,12 +178,18 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   }, [disabledSizes, onSizeChange, isSizePromptModal]);
 
   const handleDecreaseQuantity = React.useCallback(() => {
-    setQuantity((q) => Math.max(1, q - 1));
-  }, []);
+    if (quantity <= effectiveMin) {
+      if (effectiveMin > 1) {
+        toast.error(`Minimum ${effectiveMin} units required per order`);
+      }
+      return;
+    }
+    setQuantity((q) => Math.max(effectiveMin, q - 1));
+  }, [effectiveMin, quantity]);
 
   const handleIncreaseQuantity = React.useCallback(() => {
     if (typeof maxStock === "number" && quantity >= maxStock) {
-      toast.error(`Only ${maxStock} unit${maxStock === 1 ? "" : "s"} available in stock`);
+      toast.error(`Maximum ${maxStock} unit${maxStock === 1 ? "" : "s"} allowed per order`);
       return;
     }
     setQuantity((q) => q + 1);
@@ -299,8 +349,10 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleDecreaseQuantity}
-                  disabled={quantity <= 1}
-                  className="w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 disabled:opacity-30 disabled:cursor-not-allowed font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95"
+                  aria-disabled={quantity <= effectiveMin}
+                  className={`w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95 ${
+                    quantity <= effectiveMin ? "opacity-35 cursor-not-allowed" : ""
+                  }`}
                   aria-label="Decrease quantity"
                 >
                   -
@@ -311,8 +363,10 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 <button
                   type="button"
                   onClick={handleIncreaseQuantity}
-                  disabled={typeof maxStock === "number" && quantity >= maxStock}
-                  className="w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 disabled:opacity-30 disabled:cursor-not-allowed font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95"
+                  aria-disabled={typeof maxStock === "number" && quantity >= maxStock}
+                  className={`w-5 h-5 flex items-center justify-center text-neutral-700 hover:text-neutral-900 font-black text-xs rounded bg-white border border-neutral-200 shadow-2xs active:scale-95 ${
+                    typeof maxStock === "number" && quantity >= maxStock ? "opacity-35 cursor-not-allowed" : ""
+                  }`}
                   aria-label="Increase quantity"
                 >
                   +
@@ -347,76 +401,52 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
           <div className="flex items-center justify-between w-full gap-1.5 sm:gap-2 relative">
             {/* Triggers in bottom bar */}
             {(hasSizes || hasColors) && (
-              <div className="flex flex-1 items-center gap-1.5 sm:gap-2 h-[40px] sm:h-[44px]">
-                {/* SIZE BUTTON */}
+              <div className="flex flex-1 min-w-0 items-center gap-1.5 sm:gap-2 h-[44px]">
                 {hasSizes && (
-                  <button 
-                    type="button"
+                  <MobileSelectorTrigger
+                    label={sizeLabel}
+                    isOpen={openDropdown === "size"}
+                    hasError={Boolean(sizeError && !activeSize)}
                     onClick={() => {
                       setIsSizePromptModal(false);
                       setOpenDropdown(openDropdown === "size" ? null : "size");
                     }}
-                    className={`border rounded-md px-1.5 sm:px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
-                      sizeError && !activeSize
-                        ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
-                        : openDropdown === "size"
-                        ? "border-brand bg-orange-50/50 ring-1 ring-brand"
-                        : "border-neutral-300 bg-white active:bg-neutral-50"
-                    }`}
                   >
-                    <div className="flex items-center justify-between w-full text-[8.5px] sm:text-[9px] font-bold text-neutral-500 uppercase leading-none mb-1">
-                      <span className="truncate max-w-[85%]">{sizeLabel}</span>
-                      <ChevronDownIcon className="w-2.5 h-2.5 text-neutral-400 shrink-0" />
-                    </div>
-                    <div className="w-full flex justify-center items-center leading-none">
-                      <span className={`text-[12px] sm:text-[13px] font-black leading-none ${
-                        activeSize ? "text-neutral-900" : sizeError ? "text-red-600" : "text-banner"
-                      }`}>
-                        {activeSize || "Select"}
-                      </span>
-                    </div>
-                  </button>
+                    <span className={`text-[12px] sm:text-[13px] font-black leading-none truncate ${
+                      activeSize ? "text-neutral-900" : sizeError ? "text-red-600" : "text-banner"
+                    }`}>
+                      {activeSize || "Select"}
+                    </span>
+                  </MobileSelectorTrigger>
                 )}
 
-                {/* COLOR BUTTON */}
                 {hasColors && (
-                  <button 
-                    type="button"
+                  <MobileSelectorTrigger
+                    label="COLOR"
+                    isOpen={openDropdown === "color"}
+                    hasError={Boolean(colorError && !activeColor)}
                     onClick={() => {
                       setIsSizePromptModal(false);
                       setOpenDropdown(openDropdown === "color" ? null : "color");
                     }}
-                    className={`border rounded-md px-1.5 sm:px-2 flex flex-col flex-1 items-start justify-center shadow-2xs transition-transform active:scale-95 duration-100 h-full select-none ${
-                      colorError && !activeColor
-                        ? "border-red-500 bg-red-50/70 ring-1 ring-red-500"
-                        : openDropdown === "color"
-                        ? "border-brand bg-orange-50/50 ring-1 ring-brand"
-                        : "border-neutral-300 bg-white active:bg-neutral-50"
-                    }`}
                   >
-                    <div className="flex items-center justify-between w-full text-[8.5px] sm:text-[9px] font-bold text-neutral-500 uppercase leading-none mb-1">
-                      <span>COLOR</span>
-                      <ChevronDownIcon className="w-2.5 h-2.5 text-neutral-400 shrink-0" />
-                    </div>
                     {activeColor ? (
-                      <div className="flex items-center justify-center gap-1.5 leading-none w-full">
+                      <div className="flex items-center justify-center gap-1 leading-none w-full min-w-0">
                         <span className="w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full border border-neutral-300 shrink-0" style={{ background: colors.find(c => c.name === activeColor)?.background || '#111' }} />
-                        <span className="text-[12px] sm:text-[13px] font-black text-neutral-900 truncate leading-tight mt-px pb-px">{activeColor}</span>
+                        <span className="text-[12px] sm:text-[13px] font-black text-neutral-900 truncate leading-tight">{activeColor}</span>
                       </div>
                     ) : (
-                      <div className="w-full flex justify-center items-center leading-none">
-                        <span className={`text-[12px] sm:text-[13px] font-black leading-none ${colorError ? "text-red-600" : "text-banner"}`}>
-                          Select
-                        </span>
-                      </div>
+                      <span className={`text-[12px] sm:text-[13px] font-black leading-none truncate ${colorError ? "text-red-600" : "text-banner"}`}>
+                        Select
+                      </span>
                     )}
-                  </button>
+                  </MobileSelectorTrigger>
                 )}
               </div>
             )}
 
             {/* ACTION BUTTONS (MOBILE) - ADD TO CART ONLY */}
-            <div className={`${(hasSizes || hasColors) ? "flex-[1.2] shrink-0" : "w-full flex-1"} flex items-center h-[40px] sm:h-[44px]`}>
+            <div className={`${(hasSizes || hasColors) ? "w-[132px] sm:w-[160px] shrink-0" : "w-full flex-1"} flex items-center h-[44px]`}>
               {hasAdded ? (
                 <button 
                   type="button"
@@ -580,9 +610,11 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleDecreaseQuantity}
-                    disabled={quantity <= 1}
+                    aria-disabled={quantity <= effectiveMin}
                     aria-label="Decrease quantity"
-                    className="w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm font-black"
+                    className={`w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 transition-colors text-sm font-black ${
+                      quantity <= effectiveMin ? "opacity-35 cursor-not-allowed" : ""
+                    }`}
                   >
                     -
                   </button>
@@ -592,9 +624,11 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                   <button
                     type="button"
                     onClick={handleIncreaseQuantity}
-                    disabled={typeof maxStock === "number" && quantity >= maxStock}
+                    aria-disabled={typeof maxStock === "number" && quantity >= maxStock}
                     aria-label="Increase quantity"
-                    className="w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 disabled:opacity-30 disabled:cursor-not-allowed transition-colors text-sm font-black"
+                    className={`w-8 h-full flex items-center justify-center text-neutral-600 hover:text-neutral-900 hover:bg-neutral-200/70 transition-colors text-sm font-black ${
+                      typeof maxStock === "number" && quantity >= maxStock ? "opacity-35 cursor-not-allowed" : ""
+                    }`}
                   >
                     +
                   </button>

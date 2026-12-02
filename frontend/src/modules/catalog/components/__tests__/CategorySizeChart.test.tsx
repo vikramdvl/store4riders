@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/core/hooks/useProducts", () => ({
+  usePrefetchProductAggregations: () => vi.fn(),
   useProductAggregations: () => ({
     data: {
       categories: [],

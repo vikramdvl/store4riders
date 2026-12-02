@@ -46,8 +46,14 @@ export async function connectToDatabase() {
     }
   }
 
-  if (cached.conn) {
+  if (cached.conn && mongoose.connection.readyState === 1) {
     return cached.conn;
+  }
+
+  // If connection dropped/disconnected, clear stale handle so Mongoose reconnects cleanly instead of throwing 500
+  if (cached.conn && mongoose.connection.readyState !== 2) {
+    cached.conn = null;
+    cached.promise = null;
   }
 
   if (!cached.promise) {
@@ -56,26 +62,29 @@ export async function connectToDatabase() {
       maxPoolSize: 20,
       minPoolSize: 2,
       maxIdleTimeMS: 30000,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
     };
 
     logger.info("Connecting to MongoDB...");
-    cached.promise = mongoose.connect(uri, opts).then(async (mongooseInstance) => {
+    cached.promise = mongoose.connect(uri, opts).then((mongooseInstance) => {
       logger.info("Successfully connected to MongoDB");
-      
-      // Initialize Background Workers and Cron Jobs ONLY on dedicated Node.js server (VPS / Docker / PM2),
-      // NEVER inside Serverless environments (like Vercel functions) or test suites.
-      if (process.env.NODE_ENV !== "test" && !isServerless) {
-        try {
-          const { initCronJobs } = await import("../cron/order.cron");
-          await import("../queue/email.worker");
-          await import("../queue/migration.worker");
-          initCronJobs();
-          logger.info("Enterprise Background Workers and Cron Jobs successfully initialized!");
-        } catch (workerErr) {
-          logger.error(workerErr, "Failed to initialize background workers");
-        }
+
+      // Initialize Background Workers and Cron Jobs asynchronously so the first HTTP request is never blocked
+      if (process.env.NODE_ENV !== "test" && !isServerless && !cached.workersInitialized) {
+        cached.workersInitialized = true;
+        setImmediate(async () => {
+          try {
+            const { initCronJobs } = await import("../cron/order.cron");
+            await import("../queue/email.worker");
+            await import("../queue/migration.worker");
+            initCronJobs();
+            logger.info("Enterprise Background Workers and Cron Jobs successfully initialized!");
+          } catch (workerErr) {
+            cached.workersInitialized = false;
+            logger.error(workerErr, "Failed to initialize background workers");
+          }
+        });
       }
 
       return mongooseInstance;
