@@ -89,7 +89,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                 {!logoError ? (
                   <div className="relative h-[42.32px] w-[184px]">
                     <Image
-                      src="/Store4riders-Logo.jpg"
+                      src="/Store4riders-Logo.webp"
                       alt="Store4Riders"
                       fill
                       priority

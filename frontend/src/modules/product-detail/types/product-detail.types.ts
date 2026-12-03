@@ -82,6 +82,8 @@ export interface PDPData {
     imageUrl?: string;
   }>;
   isFreeShipping?: boolean;
+  shippingFee?: number;
+  taxClassName?: string;
   allowBackorders?: boolean;
   weight?: number;
   stockStatus?: number;

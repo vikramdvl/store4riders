@@ -79,6 +79,63 @@ export function clearPendingPaymentOrder(): void {
   }
 }
 
+export const GUEST_CHECKOUT_DRAFT_KEY = "s4r_guest_checkout_draft";
+
+export interface GuestCheckoutDraft {
+  address: string;
+  city: string;
+  state: string;
+  pinCode: string;
+  country: string;
+  isB2b?: boolean;
+  businessName?: string;
+  customerGstin?: string;
+}
+
+/**
+ * Persists guest shipping address & B2B fields in sessionStorage across external gateway redirects
+ * so a declined or cancelled payment lets the guest retry immediately on Step 2 without re-entering their address.
+ */
+export function saveGuestCheckoutDraft(draft: GuestCheckoutDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(GUEST_CHECKOUT_DRAFT_KEY, JSON.stringify(draft));
+  } catch {
+    // Ignore storage quota or private-browsing errors cleanly
+  }
+}
+
+export function loadGuestCheckoutDraft(): GuestCheckoutDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(GUEST_CHECKOUT_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GuestCheckoutDraft> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      address: typeof parsed.address === "string" ? parsed.address : "",
+      city: typeof parsed.city === "string" ? parsed.city : "",
+      state: typeof parsed.state === "string" ? parsed.state : "",
+      pinCode: typeof parsed.pinCode === "string" ? parsed.pinCode : "",
+      country: typeof parsed.country === "string" && parsed.country ? parsed.country : "IN",
+      isB2b: Boolean(parsed.isB2b),
+      businessName: typeof parsed.businessName === "string" ? parsed.businessName : "",
+      customerGstin: typeof parsed.customerGstin === "string" ? parsed.customerGstin : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearGuestCheckoutDraft(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(GUEST_CHECKOUT_DRAFT_KEY);
+  } catch {
+    // Ignore storage cleanup errors
+  }
+}
+
 /**
  * Progressive backoff delays (ms) after the initial immediate S2S verification check.
  * Covers a ~30s bank/UPI settlement window across PayU, CCAvenue, and Snapmint without flooding the API.
@@ -256,6 +313,10 @@ export interface ConfirmedOrderPricing {
   subtotal: number;
   shippingCost: number;
   discount: number;
+  codHandlingFee?: number;
+  tax?: number;
+  isGstExclusive?: boolean;
+  taxRateLabel?: string;
   total: number;
 }
 

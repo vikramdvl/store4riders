@@ -15,6 +15,7 @@ import {
   useAdminCompleteExchange,
 } from "@/core/hooks/useAdminOrders";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { format } from "date-fns";
 import {
   MagnifyingGlassIcon,
@@ -115,6 +116,13 @@ export const ExchangeRequestsModule = () => {
 
   const handleReturnMutation = useAdminHandleReturn();
   const completeMutation = useAdminCompleteExchange();
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
 
   const { data, isLoading, isFetching } = useAdminOrders({
     page,
@@ -605,9 +613,15 @@ export const ExchangeRequestsModule = () => {
                               type="button"
                               disabled={completeMutation.isPending}
                               onClick={() => {
-                                if (window.confirm(`Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`)) {
-                                  completeMutation.mutate({ orderId, exchangeId: exState.exchangeId });
-                                }
+                                askConfirm({
+                                  title: "Complete Exchange",
+                                  message: `Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`,
+                                  confirmLabel: "Mark Delivered",
+                                  variant: "primary",
+                                  onConfirm: () => {
+                                    completeMutation.mutate({ orderId, exchangeId: exState.exchangeId });
+                                  },
+                                });
                               }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-neutral-900 text-white rounded-md text-[11px] font-bold uppercase hover:bg-black transition-colors shadow-2xs disabled:opacity-50 cursor-pointer"
                             >
@@ -1059,6 +1073,13 @@ export const ExchangeRequestsModule = () => {
         </div>,
         document.body
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 };

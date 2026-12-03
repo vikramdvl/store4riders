@@ -1,13 +1,34 @@
+import { ENV } from "../config/env";
+
 /**
  * Store4Riders Centralized Transactional Email Templates
  * Premium motorcycle riding gear branding, mobile responsive, clean typography.
  */
 
+function getEmailBrandUrls() {
+  const rawFrontend = (ENV.FRONTEND_URL || "").trim().replace(/\/+$/, "");
+  const isPublicHttps =
+    rawFrontend.startsWith("https://") &&
+    !rawFrontend.includes("localhost") &&
+    !rawFrontend.includes("127.0.0.1");
+  const siteUrl = isPublicHttps ? rawFrontend : "https://store4riders.com";
+  const logoUrl =
+    (process.env.EMAIL_LOGO_URL || "").trim() ||
+    (isPublicHttps
+      ? `${siteUrl}/Store4riders-Logo.jpg`
+      : "https://store4riders-media.s3.ap-south-1.amazonaws.com/branding/Store4riders-Logo.jpg");
+  return { siteUrl, logoUrl };
+}
+
 export const EmailSubjects = {
   orderConfirmed: (orderNumber: string) =>
     `Order Confirmed: #${orderNumber} — Official Tax Invoice Attached | Store4Riders`,
+  orderConfirmedOnline: (orderNumber: string) =>
+    `Order Confirmed: #${orderNumber} | Store4Riders`,
   orderConfirmedCod: (orderNumber: string) =>
     `Order Confirmed (Cash on Delivery): #${orderNumber} — Tax Invoice Attached | Store4Riders`,
+  orderConfirmedCodSummary: (orderNumber: string) =>
+    `Order Confirmed (Cash on Delivery): #${orderNumber} | Store4Riders`,
   shipmentDispatched: (orderNumber: string, awb?: string) =>
     `Your Gear Has Shipped! Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""} | Store4Riders`,
   orderDelivered: (orderNumber: string) =>
@@ -23,7 +44,7 @@ export const EmailSubjects = {
   resendInvoice: (orderNumber: string) =>
     `Tax Invoice for Order #${orderNumber} | Store4Riders`,
   newsletterWelcome: () =>
-    `Welcome to the Inner Circle — Premium Riding Gear & VIP Access 🏍️ | Store4Riders`,
+    `Welcome to Store4Riders | Riding Gear Drops & Exclusive Offers`,
 };
 
 export interface OrderEmailData {
@@ -42,6 +63,7 @@ export interface OrderEmailData {
     tax?: number;
     discount?: number;
     couponCode?: string;
+    codHandlingFee?: number;
     total: number;
     codPartialPaymentAmount?: number;
     codAmountToCollect?: number;
@@ -57,15 +79,30 @@ export interface OrderEmailData {
   };
   paymentMethod?: string;
   invoiceUrl?: string;
+  invoiceAttached?: boolean;
   returnWindowDays?: number;
 }
 
-export const emailWrapper = (content: string): string => `
+function escapeEmailHtml(val?: string | null): string {
+  if (!val) return "";
+  return String(val)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export const emailWrapper = (content: string): string => {
+  const { siteUrl, logoUrl } = getEmailBrandUrls();
+  return `
 <!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <meta name="supported-color-schemes" content="light">
   <title>Store4Riders Notification</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; -webkit-font-smoothing: antialiased;">
@@ -73,19 +110,20 @@ export const emailWrapper = (content: string): string => `
     <tr>
       <td align="center">
         <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #ffffff; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0;">
-          <!-- Header with Official Store4Riders Logo -->
+          <!-- Header with Official Store4Riders Logo on matching dark surface (prevents white flash) -->
           <tr>
-            <td style="background-color: #ffffff; padding: 24px 30px 18px 30px; text-align: center; border-bottom: 3px solid #AB1509;">
-              <a href="https://store4riders.com" target="_blank" style="text-decoration: none; display: inline-block;">
+            <td style="background-color: #161616; padding: 20px 30px; text-align: center; border-bottom: 3px solid #AB1509;">
+              <a href="${siteUrl}" target="_blank" style="text-decoration: none; display: inline-block; background-color: #161616;">
                 <img 
-                  src="https://store4riders-media.s3.ap-south-1.amazonaws.com/branding/Store4riders-Logo.jpg" 
-                  alt="Store4Riders Logo" 
-                  width="200" 
-                  style="display: block; width: 200px; max-width: 100%; height: auto; margin: 0 auto; border: 0;"
+                  src="${logoUrl}" 
+                  alt="Store4Riders" 
+                  width="180" 
+                  height="49"
+                  style="display: block; width: 180px; max-width: 100%; height: auto; margin: 0 auto; border: 0; color: #ffffff; font-size: 18px; font-weight: 800; letter-spacing: 0.5px; background-color: #161616;"
                 />
               </a>
-              <p style="margin: 8px 0 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: 2px; color: #64748b; font-weight: 600;">
-                Premium Motorcycle Riding Gear
+              <p style="margin: 8px 0 0 0; font-size: 10px; text-transform: uppercase; letter-spacing: 2px; color: #94a3b8; font-weight: 600;">
+                Motorcycle Riding Gear &amp; Accessories
               </p>
             </td>
           </tr>
@@ -118,6 +156,7 @@ export const emailWrapper = (content: string): string => `
 </body>
 </html>
 `;
+};
 
 /**
  * 1. Order Confirmation & Official Tax Invoice Template (Direct PDF Attachment Notice)
@@ -141,28 +180,36 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
   const itemsHtml = (data.items || []).map((item) => `
     <tr>
       <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #1e293b;">
-        <strong>${item.name}</strong>
-        ${item.variantName ? `<br><span style="font-size: 11px; color: #64748b;">${item.variantName}</span>` : ""}
-        ${item.sku ? `<br><span style="font-size: 10px; color: #94a3b8;">SKU: ${item.sku}</span>` : ""}
+        <strong>${escapeEmailHtml(item.name)}</strong>
+        ${item.variantName ? `<br><span style="font-size: 11px; color: #64748b;">${escapeEmailHtml(item.variantName)}</span>` : ""}
+        ${item.sku ? `<br><span style="font-size: 10px; color: #94a3b8;">SKU: ${escapeEmailHtml(item.sku)}</span>` : ""}
       </td>
       <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #64748b; text-align: center;">
         ${item.quantity}
       </td>
       <td style="padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; font-weight: 600; color: #1e293b; text-align: right;">
-        ₹${(item.price * item.quantity).toFixed(2)}
+        ₹${((Number(item.price) || 0) * (Number(item.quantity) || 1)).toFixed(2)}
       </td>
     </tr>
   `).join("");
+
+  const subtotalVal = typeof data.pricing?.subtotal === "number" ? data.pricing.subtotal : undefined;
+  const discountVal = Number(data.pricing?.discount || 0);
+  const shippingVal = typeof data.pricing?.shipping === "number" ? data.pricing.shipping : undefined;
+  const codHandlingVal = Number(data.pricing?.codHandlingFee || 0);
+  const taxVal = Number(data.pricing?.tax || 0);
+  const totalVal = Number(data.pricing?.total || 0);
 
   const content = `
     <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
       Order Confirmed! 🎉
     </h2>
     <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
-      Hello <strong>${data.customerName || data.shippingAddress?.fullName || "Rider"}</strong>,<br>
-      Thank you for shopping at Store4Riders. We have received your order <strong>#${data.orderNumber}</strong> and it is being prepared for dispatch.
+      Hello <strong>${escapeEmailHtml(data.customerName || data.shippingAddress?.fullName || "Rider")}</strong>,<br>
+      Thank you for shopping at Store4Riders. We have received your order <strong>#${escapeEmailHtml(data.orderNumber)}</strong> and it is being prepared for dispatch.
     </p>
 
+    ${data.invoiceAttached !== false ? `
     <!-- Attached PDF Highlight Banner -->
     <div style="background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px 18px; margin-bottom: 24px;">
       <table width="100%" cellpadding="0" cellspacing="0">
@@ -177,6 +224,7 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
         </tr>
       </table>
     </div>
+    ` : ""}
 
     <!-- Order Items Table -->
     <table width="100%" cellpadding="0" cellspacing="0" style="margin-bottom: 20px;">
@@ -195,13 +243,43 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
     <!-- Pricing Summary Card -->
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 24px;">
       <table width="100%" cellpadding="0" cellspacing="0" style="font-size: 13px;">
+        ${subtotalVal !== undefined ? `
         <tr>
-          <td style="padding: 4px 0; color: #64748b;">Order Total:</td>
-          <td style="padding: 4px 0; font-weight: 700; color: #0f172a; text-align: right;">₹${data.pricing?.total?.toFixed(2)}</td>
+          <td style="padding: 4px 0; color: #64748b;">Subtotal:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #334155; text-align: right;">₹${subtotalVal.toFixed(2)}</td>
+        </tr>
+        ` : ""}
+        ${discountVal > 0 ? `
+        <tr>
+          <td style="padding: 4px 0; color: #15803d;">Discount${data.pricing?.couponCode ? ` (${escapeEmailHtml(data.pricing.couponCode)})` : ""}:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #15803d; text-align: right;">-₹${discountVal.toFixed(2)}</td>
+        </tr>
+        ` : ""}
+        ${shippingVal !== undefined ? `
+        <tr>
+          <td style="padding: 4px 0; color: #64748b;">Shipping:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: ${shippingVal === 0 ? "#15803d" : "#334155"}; text-align: right;">${shippingVal === 0 ? "FREE" : `₹${shippingVal.toFixed(2)}`}</td>
+        </tr>
+        ` : ""}
+        ${codHandlingVal > 0 ? `
+        <tr>
+          <td style="padding: 4px 0; color: #64748b;">COD Handling Fee:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #334155; text-align: right;">₹${codHandlingVal.toFixed(2)}</td>
+        </tr>
+        ` : ""}
+        ${taxVal > 0 ? `
+        <tr>
+          <td style="padding: 4px 0; color: #64748b;">GST / Tax:</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #334155; text-align: right;">₹${taxVal.toFixed(2)}</td>
+        </tr>
+        ` : ""}
+        <tr style="border-top: 1px solid #e2e8f0;">
+          <td style="padding: 8px 0 4px 0; color: #0f172a; font-weight: 700;">Order Total:</td>
+          <td style="padding: 8px 0 4px 0; font-weight: 800; color: #0f172a; text-align: right;">₹${totalVal.toFixed(2)}</td>
         </tr>
         <tr>
           <td style="padding: 4px 0; color: #64748b;">Payment Method:</td>
-          <td style="padding: 4px 0; font-weight: 600; color: #0f172a; text-align: right;">${isCod ? "Cash on Delivery (COD)" : (data.paymentMethod || "Online Payment").toUpperCase()}</td>
+          <td style="padding: 4px 0; font-weight: 600; color: #0f172a; text-align: right;">${isCod ? "Cash on Delivery (COD)" : escapeEmailHtml((data.paymentMethod || "Online Payment").toUpperCase())}</td>
         </tr>
         ${isCod ? `
           <tr>
@@ -225,10 +303,10 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
     ${data.shippingAddress ? `
       <div style="margin-bottom: 24px; font-size: 13px; color: #475569; line-height: 1.5;">
         <strong style="color: #0f172a;">Shipping To:</strong><br>
-        ${data.shippingAddress.fullName || ""}<br>
-        ${data.shippingAddress.addressLine1 || ""}${data.shippingAddress.addressLine2 ? `, ${data.shippingAddress.addressLine2}` : ""}<br>
-        ${data.shippingAddress.city || ""}, ${data.shippingAddress.state || ""} - ${data.shippingAddress.postalCode || ""}<br>
-        ${data.shippingAddress.phone ? `Phone: ${data.shippingAddress.phone}` : ""}
+        ${escapeEmailHtml(data.shippingAddress.fullName)}<br>
+        ${escapeEmailHtml(data.shippingAddress.addressLine1)}${data.shippingAddress.addressLine2 ? `, ${escapeEmailHtml(data.shippingAddress.addressLine2)}` : ""}<br>
+        ${escapeEmailHtml(data.shippingAddress.city)}, ${escapeEmailHtml(data.shippingAddress.state)} - ${escapeEmailHtml(data.shippingAddress.postalCode)}<br>
+        ${data.shippingAddress.phone ? `Phone: ${escapeEmailHtml(data.shippingAddress.phone)}` : ""}
       </div>
     ` : ""}
 
@@ -357,32 +435,113 @@ export function renderRefundProcessedEmail(data: {
  * 5. Newsletter Subscription Welcome Email
  */
 export function renderNewsletterWelcomeEmail(email: string): string {
+  const { siteUrl } = getEmailBrandUrls();
   const content = `
     <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
-      Welcome to the Store4Riders Crew! 🏍️🔥
+      Welcome to Store4Riders
     </h2>
-    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.5;">
-      Hello Rider,<br>
-      Thank you for subscribing to Store4Riders updates! You're now on the VIP list for:
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hello,<br>
+      Thank you for subscribing to Store4Riders. Your email address (<strong>${escapeEmailHtml(email)}</strong>) is now registered for priority updates:
     </p>
 
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 18px; margin-bottom: 24px;">
-      <ul style="margin: 0; padding-left: 20px; font-size: 13px; color: #334155; line-height: 1.8;">
-        <li><strong>New Riding Gear Drops:</strong> Premium ECE 22.06 helmets, CE-certified riding jackets, pants, boots & gloves.</li>
-        <li><strong>Exclusive Rider Discounts:</strong> VIP promo coupons and seasonal warehouse sales.</li>
-        <li><strong>Track & Touring Gear Guides:</strong> Expert maintenance and fitting tips from seasoned riders.</li>
+      <ul style="margin: 0; padding-left: 18px; font-size: 13px; color: #334155; line-height: 1.8;">
+        <li><strong>New Gear Launches:</strong> Early access to ECE 22.06 helmets, CE-certified riding jackets, boots &amp; gloves.</li>
+        <li><strong>Subscriber Offers:</strong> Seasonal promotions and exclusive member coupon codes.</li>
+        <li><strong>Rider Guides:</strong> Gear sizing advice, care tips, and touring essentials.</li>
       </ul>
     </div>
 
     <div style="text-align: center; margin-bottom: 24px;">
-      <a href="https://store4riders.com" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+      <a href="${siteUrl}/products" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
         Explore Riding Gear &rarr;
       </a>
     </div>
 
     <p style="margin: 0; font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.5;">
-      You received this because you subscribed at store4riders.com with ${email}. If this was a mistake, you can unsubscribe at any time.
+      You received this confirmation because you subscribed at Store4Riders. To unsubscribe at any time, contact <a href="mailto:support@store4riders.com" style="color: #64748b; text-decoration: underline;">support@store4riders.com</a>.
     </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 6. Support Ticket Confirmation Email
+ */
+export function renderSupportTicketReceivedEmail(data: {
+  customerName: string;
+  ticketId: string;
+  subject: string;
+  orderNumber?: string;
+}): string {
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Support Request Received
+    </h2>
+    <p style="margin: 0 0 18px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hello <strong>${escapeEmailHtml(data.customerName)}</strong>,<br>
+      Thank you for contacting Store4Riders Customer Care. We have logged your support request and our team will respond shortly.
+    </p>
+
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #AB1509; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-size: 13px; color: #334155; line-height: 1.6;">
+      <p style="margin: 0 0 4px 0; font-size: 15px; font-weight: 700; color: #0f172a;">Ticket ID: ${escapeEmailHtml(data.ticketId)}</p>
+      <p style="margin: 0 0 4px 0;"><strong>Subject:</strong> ${escapeEmailHtml(data.subject)}</p>
+      ${data.orderNumber ? `<p style="margin: 0;"><strong>Related Order:</strong> #${escapeEmailHtml(data.orderNumber)}</p>` : ""}
+    </div>
+
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      Please keep your Ticket ID handy for any follow-up on this request.
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 7. Generic Branded Order / Exchange Transactional Notice Email
+ */
+export function renderTransactionalNoticeEmail(data: {
+  title: string;
+  customerName?: string;
+  paragraphs: string[];
+  highlightBox?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  tone?: "neutral" | "success" | "warning" | "danger";
+}): string {
+  const toneStyles = {
+    neutral: "background-color: #f8fafc; border: 1px solid #e2e8f0; color: #334155;",
+    success: "background-color: #f0fdf4; border: 1px solid #bbf7d0; color: #166534;",
+    warning: "background-color: #fffbeb; border: 1px solid #fde68a; color: #92400e;",
+    danger: "background-color: #fff1f2; border: 1px solid #fecdd3; color: #9f1239;",
+  }[data.tone || "neutral"];
+
+  const paragraphsHtml = data.paragraphs
+    .map((p) => `<p style="margin: 0 0 12px 0; font-size: 14px; color: #475569; line-height: 1.6;">${escapeEmailHtml(p)}</p>`)
+    .join("");
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      ${escapeEmailHtml(data.title)}
+    </h2>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hello <strong>${escapeEmailHtml(data.customerName || "Customer")}</strong>,
+    </p>
+    ${paragraphsHtml}
+    ${data.highlightBox ? `
+      <div style="${toneStyles} border-radius: 8px; padding: 14px 16px; margin: 16px 0 20px 0; font-size: 13px; line-height: 1.6;">
+        ${escapeEmailHtml(data.highlightBox)}
+      </div>
+    ` : ""}
+    ${data.ctaLabel && data.ctaUrl ? `
+      <div style="text-align: center; margin: 22px 0 8px 0;">
+        <a href="${escapeEmailHtml(data.ctaUrl)}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+          ${escapeEmailHtml(data.ctaLabel)}
+        </a>
+      </div>
+    ` : ""}
   `;
 
   return emailWrapper(content);

@@ -301,7 +301,8 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
 
     expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledTimes(7);
     expect(screen.getByText(/Bank Confirmation Still Processing/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Re-check Payment Status with Bank/i })).toBeInTheDocument();
+    expect(screen.getByText(/please do not pay again/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Re-check Payment Status with Bank/i })).not.toBeInTheDocument();
     expect(mockClearCart).not.toHaveBeenCalled();
   });
 

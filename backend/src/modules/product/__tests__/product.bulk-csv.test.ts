@@ -128,4 +128,24 @@ describe("ProductService.bulkUpdateFromCsv - Partial CSV Protection", () => {
       null,
     ]);
   });
+
+  it("parses ship_cost / shippingFee from CSV and forces isFreeShipping to false when > 0", async () => {
+    const csv = [
+      "sku,free_shipping,ship_cost",
+      "HEAVY-STAND-01,1,350",
+    ].join("\n");
+
+    const report = await ProductService.bulkUpdateFromCsv(csv);
+
+    expect(report.successCount).toBe(1);
+    expect(report.errorRows).toEqual([]);
+    expect(mockUpdateBySku).toHaveBeenCalledWith(
+      "HEAVY-STAND-01",
+      {
+        isFreeShipping: false,
+        "attributes.ship_cost": "350",
+      },
+      null
+    );
+  });
 });

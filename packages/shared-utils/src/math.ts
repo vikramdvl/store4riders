@@ -40,3 +40,134 @@ export const calculateInclusiveTax = (totalAmount: number, rate: number): { taxa
   const taxAmount = Math.round((totalAmount - taxableAmount) * 100) / 100;
   return { taxableAmount, taxAmount };
 };
+
+export interface CheckoutPricingItemInput {
+  lineTotal: number;
+  taxClassName?: string;
+  isFreeShipping?: boolean;
+  shippingFee?: number;
+}
+
+export interface CheckoutPricingInput {
+  items: CheckoutPricingItemInput[];
+  couponDiscount?: number;
+  gstPricingMode?: "inclusive" | "exclusive";
+  defaultTaxRate?: number;
+  baseShippingFee?: number;
+  freeShippingThreshold?: number;
+  isCod?: boolean;
+  codHandlingFeeEnabled?: boolean;
+  codHandlingFeeThreshold?: number;
+  codHandlingFeeTier1Amount?: number;
+  codHandlingFeeTier2Amount?: number;
+}
+
+export interface CheckoutPricingResult {
+  subtotal: number;
+  discountedSubtotal: number;
+  qualifiesForFreeShipping: boolean;
+  hasHeavyItemSurcharge: boolean;
+  shippingCost: number;
+  taxAmount: number;
+  taxRateLabel: string;
+  codHandlingFee: number;
+  codHandlingFeePreview: number;
+  totalAmount: number;
+}
+
+/**
+ * Computes checkout shipping, GST tax (with per-item taxClassName + coupon pro-rating),
+ * COD handling fee, and total payable using the exact same rules as OrderService.
+ */
+export const calculateCheckoutPricing = (input: CheckoutPricingInput): CheckoutPricingResult => {
+  const {
+    items,
+    couponDiscount = 0,
+    gstPricingMode = "inclusive",
+    defaultTaxRate = 18,
+    baseShippingFee = 0,
+    freeShippingThreshold = 0,
+    isCod = false,
+    codHandlingFeeEnabled = true,
+    codHandlingFeeThreshold = 5000,
+    codHandlingFeeTier1Amount = 100,
+    codHandlingFeeTier2Amount = 200,
+  } = input;
+
+  const isInclusive = gstPricingMode !== "exclusive";
+  let subtotal = 0;
+  let totalTax = 0;
+  let maxItemShippingSurcharge = 0;
+  const uniqueTaxRates = new Set<number>();
+
+  for (const item of items) {
+    const lineTotal = Math.max(0, Number(item.lineTotal) || 0);
+    subtotal += lineTotal;
+
+    const itemTaxRate = getTaxRateFromClass(item.taxClassName, defaultTaxRate);
+    uniqueTaxRates.add(itemTaxRate);
+
+    const itemTax = isInclusive
+      ? calculateInclusiveTax(lineTotal, itemTaxRate).taxAmount
+      : calculateTax(lineTotal, itemTaxRate);
+    totalTax += itemTax;
+
+    const itemShipCost = Math.max(0, Number(item.shippingFee) || 0);
+    if (itemShipCost > maxItemShippingSurcharge) {
+      maxItemShippingSurcharge = itemShipCost;
+    }
+  }
+
+  const safeCouponDiscount = Math.min(subtotal, Math.max(0, Number(couponDiscount) || 0));
+  const discountedSubtotal = Math.max(0, subtotal - safeCouponDiscount);
+
+  if (subtotal > 0 && safeCouponDiscount > 0) {
+    totalTax = totalTax * (1 - safeCouponDiscount / subtotal);
+  }
+  const taxAmount = Math.round(totalTax * 100) / 100;
+
+  const allFreeShipping = items.length > 0 && items.every((item) => {
+    const itemShipCost = Math.max(0, Number(item.shippingFee) || 0);
+    return itemShipCost > 0 ? false : Boolean(item.isFreeShipping);
+  });
+  const qualifiesForFreeShipping =
+    allFreeShipping || (freeShippingThreshold > 0 && discountedSubtotal >= freeShippingThreshold);
+
+  const applicableStandardFee = Math.max(baseShippingFee, maxItemShippingSurcharge);
+  const shippingCost = qualifiesForFreeShipping
+    ? (maxItemShippingSurcharge > 0 ? maxItemShippingSurcharge : 0)
+    : (discountedSubtotal > 0 ? applicableStandardFee : 0);
+
+  const codHandlingFeePreview = codHandlingFeeEnabled
+    ? (discountedSubtotal <= codHandlingFeeThreshold ? codHandlingFeeTier1Amount : codHandlingFeeTier2Amount)
+    : 0;
+  const codHandlingFee = isCod ? codHandlingFeePreview : 0;
+
+  const totalAmount =
+    Math.round(
+      (isInclusive
+        ? discountedSubtotal + shippingCost + codHandlingFee
+        : discountedSubtotal + taxAmount + shippingCost + codHandlingFee) * 100
+    ) / 100;
+
+  let taxRateLabel = defaultTaxRate === 0 ? "0% - Exempt" : `${defaultTaxRate}%`;
+  if (uniqueTaxRates.size === 1) {
+    const [onlyRate] = Array.from(uniqueTaxRates);
+    taxRateLabel = onlyRate === 0 ? "0% - Exempt" : `${onlyRate}%`;
+  } else if (uniqueTaxRates.size > 1) {
+    taxRateLabel = "GST";
+  }
+
+  return {
+    subtotal,
+    discountedSubtotal,
+    qualifiesForFreeShipping,
+    hasHeavyItemSurcharge: maxItemShippingSurcharge > 0 && shippingCost === maxItemShippingSurcharge,
+    shippingCost,
+    taxAmount,
+    taxRateLabel,
+    codHandlingFee,
+    codHandlingFeePreview,
+    totalAmount,
+  };
+};

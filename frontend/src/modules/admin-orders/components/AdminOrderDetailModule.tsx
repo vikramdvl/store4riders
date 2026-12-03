@@ -23,6 +23,7 @@ import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
 import { useOrderShipments } from "@/core/hooks/useShipments";
 import { usePushToShiprocket } from "@/core/hooks/useAdminShipments";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
   ExchangeWorkflowModals,
   resolveOrderExchangeState,
@@ -266,14 +267,28 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
     });
   };
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleDeleteOrder = () => {
-    if (window.confirm("Are you sure you want to completely delete this order? This cannot be undone.")) {
-      deleteOrderMutation.mutate(orderId, {
-        onSuccess: () => {
-          router.push("/admin/orders");
-        }
-      });
-    }
+    askConfirm({
+      title: "Delete Order",
+      message: "Are you sure you want to completely delete this order? This cannot be undone.",
+      confirmLabel: "Delete Order",
+      variant: "danger",
+      onConfirm: () => {
+        deleteOrderMutation.mutate(orderId, {
+          onSuccess: () => {
+            router.push("/admin/orders");
+          },
+        });
+      },
+    });
   };
 
   const handleShareWhatsApp = () => {
@@ -1133,11 +1148,17 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                               type="button"
                               disabled={completeExchangeMutation.isPending}
                               onClick={() => {
-                                if (window.confirm(`Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`)) {
-                                  completeExchangeMutation.mutate(
-                                    currentExchangeId ? { orderId, exchangeId: currentExchangeId } : orderId
-                                  );
-                                }
+                                askConfirm({
+                                  title: "Complete Exchange",
+                                  message: `Mark replacement delivered and complete exchange for Order #${order.orderNumber}?`,
+                                  confirmLabel: "Mark Delivered",
+                                  variant: "primary",
+                                  onConfirm: () => {
+                                    completeExchangeMutation.mutate(
+                                      currentExchangeId ? { orderId, exchangeId: currentExchangeId } : orderId
+                                    );
+                                  },
+                                });
                               }}
                               className="w-full py-2 bg-neutral-900 hover:bg-black text-white font-bold text-xs uppercase rounded shadow-2xs disabled:opacity-50 cursor-pointer"
                             >
@@ -1312,6 +1333,12 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
           <div className="p-5 sm:p-6 flex-1 overflow-y-auto overscroll-contain space-y-6 [will-change:scroll-position]">
             {mainContent}
           </div>
+          <ConfirmModal
+            state={confirmState}
+            isLoading={isConfirmLoading}
+            onClose={closeConfirm}
+            onConfirm={handleConfirm}
+          />
         </div>
       </div>,
       document.body
@@ -1331,6 +1358,13 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       </div>
 
       {mainContent}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 };

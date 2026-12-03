@@ -12,6 +12,12 @@ import { IOrder, IPayment, IExchangeDetails, IExchangeItem } from "@store4riders
 import { AppError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
+import { renderOrderConfirmedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
+import {
+  sendExchangeUpdateWhatsApp,
+  sendOrderConfirmedWhatsApp,
+  sendPaymentFailedWhatsApp,
+} from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
 import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
@@ -20,7 +26,77 @@ import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
 
 export class OrderService {
-  
+  /**
+   * Builds a unified branded Order Confirmation email with order number, itemized summary,
+   * full pricing breakdown, payment method, and delivery address.
+   */
+  private static buildOrderConfirmationEmail(
+    order: any,
+    user?: any
+  ): { subject: string; html: string } {
+    const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    const isCod = String(order?.paymentMethod || "").toLowerCase() === "cod";
+    const subject = isCod
+      ? EmailSubjects.orderConfirmedCodSummary(orderNumber)
+      : EmailSubjects.orderConfirmedOnline(orderNumber);
+
+    const userDisplayName = user
+      ? [user.firstName, user.lastName].filter(Boolean).join(" ").trim() || user.name
+      : undefined;
+    const addr = order?.shippingAddress || {};
+    const html = renderOrderConfirmedEmail({
+      orderNumber,
+      customerName: userDisplayName || addr.fullName || addr.name,
+      items: Array.isArray(order?.items)
+        ? order.items.map((item: any) => ({
+            name: item?.name || "Riding Gear",
+            variantName: item?.variantName || item?.attributes?.size || item?.attributes?.color,
+            sku: item?.sku,
+            quantity: Number(item?.quantity || 1),
+            price: Number(item?.price || 0),
+          }))
+        : [],
+      pricing: order?.pricing
+        ? {
+            subtotal: order.pricing.subtotal,
+            shipping: order.pricing.shipping ?? order.pricing.shippingCost,
+            tax: order.pricing.tax,
+            discount: order.pricing.discount,
+            couponCode: order.pricing.couponCode,
+            codHandlingFee: order.pricing.codHandlingFee,
+            total: Number(order.pricing.total || 0),
+            codPartialPaymentAmount: order.pricing.codPartialPaymentAmount,
+            codAmountToCollect: order.pricing.codAmountToCollect,
+          }
+        : { total: 0 },
+      shippingAddress: addr
+        ? {
+            fullName: addr.fullName || addr.name,
+            addressLine1: addr.addressLine1 || addr.street,
+            addressLine2: addr.addressLine2,
+            city: addr.city,
+            state: addr.state,
+            postalCode: addr.postalCode || addr.pinCode,
+            phone: addr.phone,
+          }
+        : undefined,
+      paymentMethod: order?.paymentMethod,
+      invoiceAttached: false,
+    });
+
+    return { subject, html };
+  }
+
+  private static resolveOrderEmailRecipient(order: any, user?: any): string | undefined {
+    const candidate =
+      user?.email ||
+      order?.guestEmail ||
+      order?.customerEmail ||
+      order?.shippingAddress?.email;
+    const cleaned = candidate ? String(candidate).trim() : "";
+    return cleaned || undefined;
+  }
+
   static async generateOrderNumber(): Promise<string> {
     const now = new Date();
     const yy = String(now.getFullYear()).slice(-2);
@@ -444,11 +520,13 @@ export class OrderService {
 
     let resultData: any;
     let postCommitEmails: Array<[string, string, string]> = [];
+    let postCommitWhatsApps: Array<{ order: any; user?: any }> = [];
     // Cache gateway session across MongoDB TransientTransactionError retries so S2S gateways (Snapmint) are called at most once
     let cachedGatewayResult: { gatewayOrderId: string; gatewayResponse: any } | null = null;
     try {
       resultData = await withTransactionSafe(async (session) => {
       postCommitEmails = [];
+      postCommitWhatsApps = [];
       // If guestEmail was explicitly provided and does not match the active session user,
       // save it as a guest order so it can be claimed/linked by the guest upon register/login
       const isMismatchedUser = Boolean(userId && user && cleanGuestEmail && user.email?.toLowerCase().trim() !== cleanGuestEmail);
@@ -539,10 +617,22 @@ export class OrderService {
         if (userId) {
           await CartService.clearCart(userId, session);
         }
-        if (user?.email || guestEmail) {
-          const emailTarget = user?.email || guestEmail;
-          postCommitEmails.push([emailTarget, "Order Confirmed (Cash on Delivery)", `Your order #${orderNumber} has been placed successfully via Cash on Delivery.`]);
+        const confirmedOrderPayload = {
+          orderNumber,
+          items: orderItems,
+          pricing,
+          shippingAddress: shippingAddressSnapshot,
+          paymentMethod,
+        };
+        const confirmedUser = effectiveUserId ? user : undefined;
+        const emailTarget =
+          resolvedCustomerEmail ||
+          this.resolveOrderEmailRecipient(order, confirmedUser);
+        if (emailTarget) {
+          const { subject, html } = this.buildOrderConfirmationEmail(confirmedOrderPayload, confirmedUser);
+          postCommitEmails.push([emailTarget, subject, html]);
         }
+        postCommitWhatsApps.push({ order: confirmedOrderPayload, user: confirmedUser });
       }
 
       if (gatewayOrderId) {
@@ -589,6 +679,9 @@ export class OrderService {
 
     for (const [to, subject, body] of postCommitEmails) {
       addEmailJob(to, subject, body);
+    }
+    for (const entry of postCommitWhatsApps) {
+      void sendOrderConfirmedWhatsApp(entry.order, entry.user).catch(() => {});
     }
 
     if (resultData) {
@@ -654,12 +747,21 @@ export class OrderService {
           logger.error(`[${contextLabel}] Refund succeeded (${refundId}) but failed persisting refund metadata: ${persistErr.message}`);
         }
 
-        const emailTarget = order?.guestEmail || order?.customerEmail;
+        const emailTarget = this.resolveOrderEmailRecipient(order);
         if (emailTarget) {
           addEmailJob(
             emailTarget,
             `Automatic Refund Initiated — Order #${order.orderNumber}`,
-            `Your payment of INR ${payment.amount} was captured, but one or more items went out of stock. An automatic refund (Ref: ${refundId}) has been initiated and will credit back per RBI TAT (1-5 business days).`
+            renderTransactionalNoticeEmail({
+              title: "Automatic Refund Initiated",
+              customerName: order?.shippingAddress?.fullName,
+              tone: "warning",
+              paragraphs: [
+                `Your payment of INR ${payment.amount} for Order #${order.orderNumber} was received, however one or more items became unavailable.`,
+                `An automatic refund (Reference: ${refundId}) has been initiated and will be credited back to your original payment method within 1–5 business days.`,
+              ],
+              highlightBox: `Order: #${order.orderNumber} | Refund Reference: ${refundId}`,
+            })
           );
         }
 
@@ -685,12 +787,21 @@ export class OrderService {
             timestamp: new Date(),
           });
         }
-        const emailTarget = order?.guestEmail || order?.customerEmail;
+        const emailTarget = this.resolveOrderEmailRecipient(order);
         if (emailTarget) {
           addEmailJob(
             emailTarget,
             `Order Stock Update & Refund Pending — Order #${order?.orderNumber || orderIdStr}`,
-            `We received your payment of INR ${payment?.amount || 0}, however one or more items went out of stock. Our finance team has been alerted to process your refund manually (1-5 business days). Order Ref: #${order?.orderNumber || orderIdStr}.`
+            renderTransactionalNoticeEmail({
+              title: "Order Stock Update & Refund Pending",
+              customerName: order?.shippingAddress?.fullName,
+              tone: "warning",
+              paragraphs: [
+                `We received your payment of INR ${payment?.amount || 0} for Order #${order?.orderNumber || orderIdStr}, however one or more items went out of stock.`,
+                `Our finance team has been alerted to process your refund manually within 1–5 business days.`,
+              ],
+              highlightBox: `Order Reference: #${order?.orderNumber || orderIdStr}`,
+            })
           );
         }
       } catch {}
@@ -833,14 +944,13 @@ export class OrderService {
           await CartService.clearCart(order.userId, session);
         }
 
-        if (order.userId) {
-          const user = await UserRepository.findById(order.userId);
-          if (user) {
-            postCommitEmails.push([user.email, "Order Confirmed", `Your payment of ${paymentId} was successful.`]);
-          }
-        } else if (order.guestEmail) {
-          postCommitEmails.push([order.guestEmail, "Order Confirmed", `Your payment of ${paymentId} was successful.`]);
+        const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
+        const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+        if (emailTarget) {
+          const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
+          postCommitEmails.push([emailTarget, subject, html]);
         }
+        void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
       }
     });
 
@@ -1117,14 +1227,13 @@ export class OrderService {
             await CartService.clearCart(order.userId, session);
           }
 
-          if (order.userId) {
-            const user = await UserRepository.findById(order.userId);
-            if (user) {
-              postCommitEmails.push([user.email, "Order Confirmed", `Your payment was successfully captured.`]);
-            }
-          } else if (order.guestEmail) {
-            postCommitEmails.push([order.guestEmail, "Order Confirmed", `Your payment was successfully captured.`]);
+          const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
+          const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+          if (emailTarget) {
+            const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
+            postCommitEmails.push([emailTarget, subject, html]);
           }
+          void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
           logger.info(`Webhook successfully processed order ${orderIdStr}`);
         } 
         else if (eventName === "payment.pending") {
@@ -1144,14 +1253,12 @@ export class OrderService {
           await OrderRepository.updateStatus(orderIdStr, "failed", { failureReason }, session);
           await PaymentRepository.atomicStatusTransition(paymentIdStr, ["created", "pending"], "failed", {}, session);
           
-          if (order.userId) {
-            const user = await UserRepository.findById(order.userId);
-            if (user) {
-              postCommitEmails.push([user.email, "Payment Failed", `Your payment attempt failed: ${failureReason}. Please try again.`]);
-            }
-          } else if (order.guestEmail) {
-            postCommitEmails.push([order.guestEmail, "Payment Failed", `Your payment attempt failed: ${failureReason}. Please try again.`]);
+          const resolvedFailUser = order.userId ? await UserRepository.findById(order.userId) : null;
+          const failEmailTarget = this.resolveOrderEmailRecipient(order, resolvedFailUser);
+          if (failEmailTarget) {
+            postCommitEmails.push([failEmailTarget, "Payment Failed", `Your payment attempt failed: ${failureReason}. Please try again.`]);
           }
+          void sendPaymentFailedWhatsApp(order, failureReason, resolvedFailUser).catch(() => {});
           logger.info(`Webhook processed failure for order ${orderIdStr}: ${failureReason}`);
         }
         else if (eventName === "refund.processed") {
@@ -1658,14 +1765,13 @@ export class OrderService {
             if (order.userId) {
               await CartService.clearCart(order.userId, session);
             }
-            if (order.userId) {
-              const user = await UserRepository.findById(order.userId);
-              if (user?.email) {
-                syncPostCommitEmails.push([user.email, "Order Confirmed", `Your payment of ${gatewayPaymentId || order.orderNumber} was successful.`]);
-              }
-            } else if (order.guestEmail) {
-              syncPostCommitEmails.push([order.guestEmail, "Order Confirmed", `Your payment of ${gatewayPaymentId || order.orderNumber} was successful.`]);
+            const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
+            const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+            if (emailTarget) {
+              const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
+              syncPostCommitEmails.push([emailTarget, subject, html]);
             }
+            void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
           } else {
             await OrderRepository.updateStatus(orderIdStr, "confirmed", { paymentId: gatewayPaymentId }, session);
           }
@@ -2470,14 +2576,27 @@ export class OrderService {
     );
     await this.invalidateAdminCountsCache();
 
-    const customerEmail = order.guestEmail || order.customerEmail;
+    const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail) {
       addEmailJob(
         customerEmail,
         `Exchange Shipping Fee Received — Order #${order.orderNumber}`,
-        `<p>Hello ${order.shippingAddress?.fullName || "Rider"},</p><p>We have received your 2-way exchange shipping fee of <strong>Rs. ${updatedExchange.shippingFee}</strong> for Order <strong>#${order.orderNumber}</strong> (Ref: ${gatewayPaymentId}).</p><p>Our warehouse team is now packing your replacement and will share tracking details shortly.</p>`
+        renderTransactionalNoticeEmail({
+          title: "Exchange Shipping Fee Received",
+          customerName: order.shippingAddress?.fullName,
+          tone: "success",
+          paragraphs: [
+            `We have received your 2-way exchange shipping fee of Rs. ${updatedExchange.shippingFee} for Order #${order.orderNumber}.`,
+            `Our warehouse team is preparing your replacement parcel and will share tracking details once dispatched.`,
+          ],
+          highlightBox: `Order: #${order.orderNumber} | Payment Ref: ${gatewayPaymentId}`,
+        })
       );
     }
+    void sendExchangeUpdateWhatsApp(order, {
+      stageLabel: "Exchange Fee Received",
+      details: `Rs. ${updatedExchange.shippingFee} received (Ref: ${gatewayPaymentId})`,
+    }).catch(() => {});
 
     return updated;
   }
@@ -2906,14 +3025,27 @@ export class OrderService {
       });
       await this.invalidateAdminCountsCache();
 
-      const customerEmail = order.guestEmail || order.customerEmail;
+      const customerEmail = this.resolveOrderEmailRecipient(order);
       if (customerEmail) {
         addEmailJob(
           customerEmail,
           `Exchange Quality Inspection Update — Order #${order.orderNumber}`,
-          `<p>Hello ${order.shippingAddress?.fullName || "Rider"},</p><p>Your exchange parcel for Order <strong>#${order.orderNumber}</strong> did not pass warehouse quality inspection.</p><p><strong>Reason:</strong> ${payload.qcNotes}</p><p>Our support team will reach out regarding re-shipping the parcel back to you.</p>`
+          renderTransactionalNoticeEmail({
+            title: "Exchange Quality Inspection Update",
+            customerName: order.shippingAddress?.fullName,
+            tone: "danger",
+            paragraphs: [
+              `Your exchange parcel for Order #${order.orderNumber} did not pass our warehouse quality inspection.`,
+              `Our support team will contact you shortly regarding the next steps for returning your parcel.`,
+            ],
+            highlightBox: `Inspection Note: ${payload.qcNotes}`,
+          })
         );
       }
+      void sendExchangeUpdateWhatsApp(order, {
+        stageLabel: "Exchange QC Update",
+        details: payload.qcNotes || "Did not pass warehouse inspection",
+      }).catch(() => {});
 
       return updated;
     }
@@ -2978,14 +3110,31 @@ export class OrderService {
     });
     await this.invalidateAdminCountsCache();
 
-    const customerEmail = order.guestEmail || order.customerEmail;
+    const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail && finalFeeStatus === "pending" && effectiveFee > 0) {
       const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(dbId)}`;
       addEmailJob(
         customerEmail,
         `QC Passed! Pay Rs. ${effectiveFee} Shipping Fee for Exchange #${order.orderNumber}`,
-        `<p>Hello ${order.shippingAddress?.fullName || "Rider"},</p><p>Good news! Your exchange gear for Order <strong>#${order.orderNumber}</strong> passed our warehouse quality inspection.</p><p>Please settle the 2-way pickup &amp; replacement shipping fee of <strong>Rs. ${effectiveFee}</strong> online inside your order page via PayU / UPI / Card to unlock immediate replacement dispatch.</p><p><a href="${orderUrl}">Pay Shipping Fee Online</a></p>`
+        renderTransactionalNoticeEmail({
+          title: "Exchange Quality Check Passed",
+          customerName: order.shippingAddress?.fullName,
+          tone: "success",
+          paragraphs: [
+            `Good news! Your exchange gear for Order #${order.orderNumber} passed our warehouse quality inspection.`,
+            `Please complete the 2-way pickup and replacement shipping fee of Rs. ${effectiveFee} online to proceed with immediate dispatch.`,
+          ],
+          highlightBox: `Order: #${order.orderNumber} | Shipping Fee Due: Rs. ${effectiveFee}`,
+          ctaLabel: "Pay Shipping Fee Online",
+          ctaUrl: orderUrl,
+        })
       );
+    }
+    if (finalFeeStatus === "pending" && effectiveFee > 0) {
+      void sendExchangeUpdateWhatsApp(order, {
+        stageLabel: "Exchange QC Passed",
+        details: `Pay Rs. ${effectiveFee} shipping fee to dispatch replacement`,
+      }).catch(() => {});
     }
 
     return updated;
@@ -3086,14 +3235,30 @@ export class OrderService {
     });
     await this.invalidateAdminCountsCache();
 
-    const customerEmail = order.guestEmail || order.customerEmail;
+    const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail && isOnlinePending) {
       const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(dbId)}`;
       addEmailJob(
         customerEmail,
         `Pay Rs. ${effectiveFee} Exchange Shipping Fee — Order #${order.orderNumber}`,
-        `<p>Hello ${order.shippingAddress?.fullName || "Rider"},</p><p>Online payment of <strong>Rs. ${effectiveFee}</strong> is now open for your gear exchange on Order <strong>#${order.orderNumber}</strong>.</p><p><a href="${orderUrl}">Click here to Pay via PayU / UPI / Card</a></p>`
+        renderTransactionalNoticeEmail({
+          title: "Exchange Shipping Fee Payment Ready",
+          customerName: order.shippingAddress?.fullName,
+          tone: "neutral",
+          paragraphs: [
+            `Online payment of Rs. ${effectiveFee} is now open for your gear exchange on Order #${order.orderNumber}.`,
+          ],
+          highlightBox: `Order: #${order.orderNumber} | Amount: Rs. ${effectiveFee}`,
+          ctaLabel: "Pay Shipping Fee Online",
+          ctaUrl: orderUrl,
+        })
       );
+    }
+    if (isOnlinePending) {
+      void sendExchangeUpdateWhatsApp(order, {
+        stageLabel: "Exchange Shipping Fee Ready",
+        details: `Pay Rs. ${effectiveFee} shipping fee online to dispatch replacement`,
+      }).catch(() => {});
     }
 
     return updated;
@@ -3276,14 +3441,31 @@ export class OrderService {
     });
     await this.invalidateAdminCountsCache();
 
-    const customerEmail = order.guestEmail || order.customerEmail;
+    const customerEmail = this.resolveOrderEmailRecipient(order);
     if (customerEmail) {
       addEmailJob(
         customerEmail,
         `Replacement Dispatched for Order #${order.orderNumber} — Store4Riders`,
-        `<p>Hello ${order.shippingAddress?.fullName || "Rider"},</p><p>Your replacement gear (<strong>${updatedExchange.desiredReplacement || "Replacement"}</strong>) for Order <strong>#${order.orderNumber}</strong> has been dispatched via <strong>${updatedExchange.replacementCourier}</strong>.</p>${updatedExchange.replacementAwb ? `<p><strong>Tracking AWB:</strong> ${updatedExchange.replacementAwb}</p>` : ""}${isCodFee ? `<p><strong>Note:</strong> Courier will collect <strong>Rs. ${details.shippingFee}</strong> (2-way exchange shipping fee) upon delivery.</p>` : ""}`
+        renderTransactionalNoticeEmail({
+          title: "Replacement Gear Dispatched",
+          customerName: order.shippingAddress?.fullName,
+          tone: "success",
+          paragraphs: [
+            `Your replacement gear (${updatedExchange.desiredReplacement || "Replacement"}) for Order #${order.orderNumber} has been dispatched via ${updatedExchange.replacementCourier}.`,
+            ...(isCodFee
+              ? [`Please keep Rs. ${details.shippingFee} ready for the 2-way exchange shipping fee upon delivery.`]
+              : []),
+          ],
+          highlightBox: updatedExchange.replacementAwb
+            ? `Courier: ${updatedExchange.replacementCourier} | Tracking AWB: ${updatedExchange.replacementAwb}`
+            : `Courier: ${updatedExchange.replacementCourier}`,
+        })
       );
     }
+    void sendExchangeUpdateWhatsApp(order, {
+      stageLabel: "Replacement Dispatched",
+      details: `${updatedExchange.replacementCourier || "Courier"}${updatedExchange.replacementAwb ? ` (AWB: ${updatedExchange.replacementAwb})` : ""}`,
+    }).catch(() => {});
 
     return updated;
   }

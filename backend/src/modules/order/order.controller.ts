@@ -73,7 +73,10 @@ export class OrderController {
     const userId = OrderValidator.extractUserId(req);
     try {
       const { UserModel } = await import("../user/user.model");
-      const userDoc: any = await UserModel.findById(userId).select("email phone addresses isEmailVerified").lean().exec();
+      const userDoc: any = await UserModel.findById(userId)
+        .select("email phone addresses isEmailVerified skipOrderAddressSync")
+        .lean()
+        .exec();
       if (userDoc?.email && userDoc.isEmailVerified !== false) {
         await OrderRepository.linkGuestOrders(userDoc.email, userId);
         const { AuthService } = await import("../auth/auth.service");

@@ -14,6 +14,7 @@ import { OFFICIAL_PAGE_DEFINITIONS } from "./AdminPolicyPagesSettings.defaults";
 import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/utils/navCategories";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
   ArrowRight,
   CheckCircle2,
@@ -207,18 +208,32 @@ export function AdminUrlRedirectsManager() {
     }
   };
 
-  const handleDelete = async (item: IUrlRedirect) => {
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
+  const handleDelete = (item: IUrlRedirect) => {
     if (!item._id) return;
-    if (!window.confirm(`Delete redirect rule "${item.fromPath} → ${item.toPath}"?`)) {
-      return;
-    }
-    try {
-      await deleteMutation.mutateAsync(item._id);
-      toast.success(`Redirect for "${item.fromPath}" deleted`);
-      refetch();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete redirect");
-    }
+    const id = item._id;
+    askConfirm({
+      title: "Delete Redirect Rule",
+      message: `Delete redirect rule "${item.fromPath} → ${item.toPath}"?`,
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: async () => {
+        try {
+          await deleteMutation.mutateAsync(id);
+          toast.success(`Redirect for "${item.fromPath}" deleted`);
+          refetch();
+        } catch (err: any) {
+          toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete redirect");
+        }
+      },
+    });
   };
 
   const items = data?.items || [];
@@ -667,6 +682,13 @@ export function AdminUrlRedirectsManager() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

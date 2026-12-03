@@ -47,7 +47,7 @@ export default function ResetPasswordForm({ token }: { token: string }) {
   };
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+    <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-6">
       <div>
         <label htmlFor="password" className="block text-sm font-medium text-neutral-700">
           New Password

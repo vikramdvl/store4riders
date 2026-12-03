@@ -25,6 +25,7 @@ import { SearchableSelect, Option } from "@/components/ui/SearchableSelect";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
   useAdminProducts,
   useDeleteProduct,
@@ -76,6 +77,13 @@ export function AdminProducts() {
   const [filterType, setFilterType] = useState("all");
   const [filterPriceFrom, setFilterPriceFrom] = useState("");
   const [filterPriceTo, setFilterPriceTo] = useState("");
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
 
   // Categories Tree for hierarchical filtering
   const { data: categoryTree = [] } = useCategoryTree();
@@ -618,15 +626,21 @@ export function AdminProducts() {
                           <button
                             type="button"
                             onClick={() => {
-                              if (confirm(`Are you sure you want to delete "${product.name}"?`)) {
-                                deleteProduct.mutate(product._id, {
-                                  onSuccess: () => toast.success("Product deleted successfully"),
-                                  onError: (err: any) =>
-                                    toast.error(
-                                      err.response?.data?.error || "Failed to delete product"
-                                    ),
-                                });
-                              }
+                              askConfirm({
+                                title: "Delete Product",
+                                message: `Are you sure you want to delete "${product.name}"?`,
+                                confirmLabel: "Delete",
+                                variant: "danger",
+                                onConfirm: () => {
+                                  deleteProduct.mutate(product._id, {
+                                    onSuccess: () => toast.success("Product deleted successfully"),
+                                    onError: (err: any) =>
+                                      toast.error(
+                                        err.response?.data?.error || "Failed to delete product"
+                                      ),
+                                  });
+                                },
+                              });
                             }}
                             className="p-1.5 text-slate-400 hover:text-red-600 transition-colors rounded-lg hover:bg-red-50 cursor-pointer"
                             title="Delete Product"
@@ -744,6 +758,13 @@ export function AdminProducts() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

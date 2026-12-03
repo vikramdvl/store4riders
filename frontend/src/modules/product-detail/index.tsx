@@ -21,6 +21,7 @@ import { ProductInfo } from "./components/ProductInfo";
 import { StickyFooterBar } from "./components/StickyFooterBar";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { resolveOrderQuantityBounds } from "@store4riders/shared-utils";
+import { resolveActiveProductPricing } from "./utils/variantPricing";
 
 // Lazy-load below-fold components — don't block initial page render
 const CompleteKitSlider = dynamic(() => import("./components/CompleteKitSlider").then(m => ({ default: m.CompleteKitSlider })), { ssr: false });
@@ -314,45 +315,34 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
     return colorMatch && sizeMatch;
   });
 
-  const baseNumericPrice = parseFloat(product.priceFormatted.replace(/[^0-9.]/g, "")) || 0;
-  
-  let activePrice = baseNumericPrice;
-  let activeOriginalPriceFormatted = product.originalPriceFormatted;
-  let activeDiscountBadge = product.discountBadge;
+  const isSelectionComplete =
+    (!product.colors?.length || Boolean(selectedColor)) &&
+    (!product.sizes?.length || Boolean(selectedSize));
 
-  if (activeVariant && activeVariant.price > 0) {
-    const vBase = activeVariant.price;
-    const vSpecial = activeVariant.specialPrice;
-    if (vSpecial && vSpecial > 0 && vSpecial < vBase) {
-      activePrice = vSpecial;
-      activeOriginalPriceFormatted = new Intl.NumberFormat("en-IN", {
-        style: "currency", currency: "INR", minimumFractionDigits: 0, maximumFractionDigits: 0,
-      }).format(vBase);
-      activeDiscountBadge = `${Math.round(((vBase - vSpecial) / vBase) * 100)}%`;
-    } else {
-      activePrice = vBase;
-      activeOriginalPriceFormatted = undefined;
-      activeDiscountBadge = undefined;
-    }
-  }
-
-  const activePriceFormatted = activePrice > 0 
-    ? new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        minimumFractionDigits: 0,
-        maximumFractionDigits: 0,
-      }).format(activePrice)
-    : product.priceFormatted;
+  const {
+    activePrice,
+    activePriceFormatted,
+    activeOriginalPriceFormatted,
+    activeDiscountBadge,
+  } = resolveActiveProductPricing({
+    isSelectionComplete,
+    activeVariant,
+    parentPriceFormatted: product.priceFormatted,
+    parentOriginalPriceFormatted: product.originalPriceFormatted,
+    parentDiscountBadge: product.discountBadge,
+  });
 
   const activeProductImage = React.useMemo(
     () => resolveProductImageForSelection(product, selectedColor, activeVariant),
     [product, selectedColor, activeVariant]
   );
 
-  // Real-time Free Shipping evaluation strictly based on Admin Settings and active variant price
+  // Real-time Free Shipping evaluation strictly based on Admin Settings, shippingFee override, and active variant price
   const adminFreeThreshold = publicSettings?.freeShippingThreshold != null ? Number(publicSettings.freeShippingThreshold) : 0;
-  const isFreeShipping = Boolean(product.isFreeShipping) || (adminFreeThreshold > 0 && activePrice >= adminFreeThreshold);
+  const productShippingFee = Number(product.shippingFee) || Number(product.attributes?.ship_cost) || 0;
+  const isFreeShipping = productShippingFee > 0
+    ? false
+    : (Boolean(product.isFreeShipping) || (adminFreeThreshold > 0 && activePrice >= adminFreeThreshold));
 
   const findMatchingVariant = (color: string, size: string) => {
     return (
@@ -388,10 +378,6 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
     if (typeof product.qty === "number") return Math.max(0, product.qty);
     return null;
   };
-
-  const isSelectionComplete =
-    (!product.colors?.length || Boolean(selectedColor)) &&
-    (!product.sizes?.length || Boolean(selectedSize));
 
   const hasVariants = Boolean(product.rawVariants && product.rawVariants.length > 0);
   const displaySku = isSelectionComplete && activeVariant?.sku?.trim() ? activeVariant.sku.trim() : product.sku;
@@ -516,6 +502,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
       id: crypto.randomUUID(),
       productId: product.id,
       quantity: safeQty,
+      price: activePrice,
       variantId: resolvedVariantId,
       image: variantImageUrl,
       product: {
@@ -537,7 +524,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         minCartQty: product.minCartQty,
         maxCartQty: product.maxCartQty,
         isFreeShipping: isFreeShipping,
-        shippingFee: (product as any).shippingFee || Number(product.attributes?.ship_cost || (product.attributes instanceof Map ? product.attributes.get("ship_cost") : 0)) || undefined,
+        shippingFee: productShippingFee > 0 ? productShippingFee : undefined,
+        taxClassName: product.taxClassName,
         weight: product.weight,
       } as any,
     });

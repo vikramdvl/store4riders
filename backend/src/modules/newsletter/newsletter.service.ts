@@ -1,7 +1,7 @@
 import { NewsletterRepository } from "./newsletter.repository";
 import { ValidationError } from "../../core/errors/AppError";
 import { addEmailJob } from "../../core/queue/email.queue";
-import { renderNewsletterWelcomeEmail } from "../../core/email/emailTemplates";
+import { renderNewsletterWelcomeEmail, EmailSubjects } from "../../core/email/emailTemplates";
 import { logger } from "../../core/utils/logger";
 
 export class NewsletterService {
@@ -22,7 +22,7 @@ export class NewsletterService {
     // Send Welcome Email if this is a newly subscribed user
     if (isNew) {
       try {
-        const welcomeSubject = "Welcome to the Store4Riders Crew! 🏍️ VIP Updates & Gear Drops";
+        const welcomeSubject = EmailSubjects.newsletterWelcome();
         const welcomeHtml = renderNewsletterWelcomeEmail(trimmed);
         await addEmailJob(trimmed, welcomeSubject, welcomeHtml);
         logger.info(`[NewsletterService] Welcome email enqueued for new subscriber: ${trimmed}`);

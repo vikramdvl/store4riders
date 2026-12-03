@@ -331,7 +331,7 @@ export function ProductMediaTab() {
         )}
       </div>
 
-      {/* Smart URL Importer Box (Pehle Preview, Fir Upload) */}
+      {/* Smart URL Importer Box (Preview First, Then Upload) */}
       <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div className="flex items-center gap-2">
@@ -398,7 +398,7 @@ export function ProductMediaTab() {
         <div className="text-[11px] text-slate-600 bg-white/80 border border-slate-200/90 p-2.5 rounded-lg flex items-start gap-2">
           <Sparkles size={14} className="text-brand shrink-0 mt-0.5" />
           <span>
-            <strong>Pehle Preview, Fir Upload:</strong> Click karne par pehle saare photo thumbnails preview modal me khulenge. Aap jo photo chahiye select karke unka Alt text (jaise Sole, Safety) de sakte hain, aur phir alag se <strong>"Upload to S3"</strong> button dabakar WebP me upload kar sakte hain. Pehle se optimized photos re-compress nahi hongi.
+            <strong>Preview First, Then Upload:</strong> Clicking fetch opens all photo thumbnails in a preview modal first. You can select the images you want, set their Alt text (e.g. Sole, Safety), and then click <strong>&quot;Upload to S3&quot;</strong> to upload them in WebP format. Already-optimized images will not be re-compressed.
           </span>
         </div>
       </div>

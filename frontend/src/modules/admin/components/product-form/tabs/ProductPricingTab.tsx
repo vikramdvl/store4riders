@@ -141,7 +141,7 @@ export function ProductPricingTab() {
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand"
           />
           <p className="text-[11px] text-slate-500 mt-1">
-            Brand ki legal minimum advertising price (e.g. Cardo/Sena). Is price se niche public website par discount advertise nahi kar sakte.
+            Brand&apos;s Minimum Advertised Price (e.g. Cardo/Sena). Public discounts cannot be advertised below this price.
           </p>
         </div>
 
@@ -161,7 +161,7 @@ export function ProductPricingTab() {
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand"
           />
           <p className="text-[11px] text-slate-500 mt-1">
-            Brand ka recommended retail price / official benchmark. Customer ko strikethrough (~~MRP~~) discount compare karne ke liye use hota hai.
+            Brand&apos;s Manufacturer Suggested Retail Price / official benchmark, used to show strikethrough (~~MRP~~) discount comparisons.
           </p>
         </div>
 
@@ -237,10 +237,10 @@ export function ProductPricingTab() {
               if (e.key === "-" || e.key === "e" || e.key === "E" || e.key === "+") e.preventDefault();
             }}
             onChange={(e) => setMaxCartQty(e.target.value === "" ? "" : Math.max(1, Number(e.target.value)))}
-            placeholder="Default: 10"
+            placeholder="No limit"
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand"
           />
-          <p className="text-[11px] text-slate-400 mt-1">Maximum units a customer can purchase in one order.</p>
+          <p className="text-[11px] text-slate-400 mt-1">Maximum units a customer can purchase in one order (leave blank for no limit).</p>
         </div>
 
         <div className="flex items-center pt-2">

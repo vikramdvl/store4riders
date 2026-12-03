@@ -188,7 +188,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <div className="relative h-[31.74px] w-[119.6px] sm:h-[36.8px] sm:w-[138px] md:h-[41.4px] md:w-[155px] lg:h-[34px] lg:w-[128px] xl:h-[42px] xl:w-[158px] 2xl:h-[46px] 2xl:w-[175px] transition-transform duration-300 group-hover:scale-105 will-change-transform rounded-xs overflow-hidden">
               <Image
-                src="/Store4riders-Logo.jpg"
+                src="/Store4riders-Logo.webp"
                 alt={logoText || "Store4Riders Logo"}
                 fill
                 className="object-contain object-left"

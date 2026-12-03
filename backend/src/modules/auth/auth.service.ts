@@ -500,7 +500,15 @@ export class AuthService {
 
       // 3. Sync delivery address if missing on user (unless user explicitly managed/deleted addresses)
       const latestWithAddr = linkedOrders.find((o: any) => o.shippingAddress?.street);
-      if (!(userDoc as any).skipOrderAddressSync && (!userDoc.addresses || userDoc.addresses.length === 0) && latestWithAddr?.shippingAddress) {
+      let skipOrderAddressSync = Boolean((userDoc as any).skipOrderAddressSync);
+      if ((userDoc as any).skipOrderAddressSync === undefined) {
+        const flagQuery: any = UserModel.findById(userId);
+        const flagDoc: any = flagQuery?.select
+          ? await flagQuery.select("skipOrderAddressSync").lean().exec()
+          : await flagQuery;
+        skipOrderAddressSync = Boolean(flagDoc?.skipOrderAddressSync);
+      }
+      if (!skipOrderAddressSync && (!userDoc.addresses || userDoc.addresses.length === 0) && latestWithAddr?.shippingAddress) {
         const sa = latestWithAddr.shippingAddress;
         const newAddress = {
           id: crypto.randomUUID(),

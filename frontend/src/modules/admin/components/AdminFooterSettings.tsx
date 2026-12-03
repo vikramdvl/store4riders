@@ -6,6 +6,7 @@ import { apiClient } from "@/core/api/client";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
   Plus,
   Trash2,
@@ -209,11 +210,25 @@ export function AdminFooterSettings() {
     }
   };
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleResetDefaults = () => {
-    if (window.confirm("Are you sure you want to reset all footer menus and text to the Store4Riders defaults?")) {
-      setConfig({ ...INITIAL_DEFAULTS });
-      toast.info("Reset to default footer configuration. Click Save to persist.");
-    }
+    askConfirm({
+      title: "Reset Footer Defaults",
+      message: "Are you sure you want to reset all footer menus and text to the Store4Riders defaults?",
+      confirmLabel: "Reset",
+      variant: "warning",
+      onConfirm: () => {
+        setConfig({ ...INITIAL_DEFAULTS });
+        toast.info("Reset to default footer configuration. Click Save to persist.");
+      },
+    });
   };
 
   // Helper functions for link management
@@ -1317,6 +1332,13 @@ export function AdminFooterSettings() {
           </Button>
         </div>
       </div>
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

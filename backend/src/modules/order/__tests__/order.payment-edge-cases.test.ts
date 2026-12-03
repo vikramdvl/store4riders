@@ -696,5 +696,74 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(metrics.lateRecovered).toBe(1);
       syncSpy.mockRestore();
     });
+
+    it("sends confirmation email with matching order number, itemized summary, pricing, and delivery address", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_email_1",
+        orderNumber: "OD-S4R-EMAIL-1",
+        guestEmail: "rider@store4riders.com",
+        status: "pending_payment",
+        paymentMethod: "payu",
+        items: [
+          {
+            productId: "p1",
+            name: "Rynox Tornado Pro 4 Jacket",
+            variantName: "Black / L",
+            sku: "RYN-T4-L",
+            quantity: 1,
+            price: 8950,
+          },
+        ],
+        pricing: {
+          subtotal: 8950,
+          discount: 450,
+          couponCode: "RIDER450",
+          shipping: 0,
+          tax: 0,
+          total: 8500,
+        },
+        shippingAddress: {
+          fullName: "Vikram Kumar",
+          addressLine1: "42 MG Road",
+          city: "Bengaluru",
+          state: "Karnataka",
+          postalCode: "560001",
+          phone: "9876543210",
+        },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_email_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_EMAIL_1",
+        amount: 8500,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentRepository.claimWebhookEvent).mockResolvedValue(true);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        handleWebhook: vi.fn().mockResolvedValue({
+          event: "payment.captured",
+          gatewayOrderId: "TXN_EMAIL_1",
+          id: "wh_email_1",
+          payload: { id: "MIH_EMAIL_1", amount: 8500 },
+        }),
+      } as any);
+      vi.mocked(PaymentRepository.atomicStatusTransition).mockResolvedValue({ _id: "pay_email_1", status: "captured" } as any);
+      vi.mocked(ProductRepository.decrementStock).mockResolvedValue(true as any);
+
+      await OrderService.handleWebhook("raw", {}, "payu");
+
+      expect(addEmailJob).toHaveBeenCalledTimes(1);
+      const [recipient, subject, html] = vi.mocked(addEmailJob).mock.calls[0];
+      expect(recipient).toBe("rider@store4riders.com");
+      expect(subject).toContain("OD-S4R-EMAIL-1");
+      expect(html).toContain("OD-S4R-EMAIL-1");
+      expect(html).toContain("Rynox Tornado Pro 4 Jacket");
+      expect(html).toContain("RIDER450");
+      expect(html).toContain("8500.00");
+      expect(html).toContain("Vikram Kumar");
+      expect(html).toContain("42 MG Road");
+      expect(html).toContain("560001");
+      expect(html).not.toContain("Official GST Tax Invoice Attached");
+    });
   });
 });

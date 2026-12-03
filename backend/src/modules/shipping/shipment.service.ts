@@ -11,6 +11,7 @@ import { PincodeService } from "../pincode/pincode.service";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
+import { sendOrderShippedWhatsApp } from "../../core/notifications/whatsapp";
 import { getCache, setCache } from "../../core/cache/redis";
 import { ENV } from "../../core/config/env";
 import { SettingRepository } from "../settings/setting.repository";
@@ -404,6 +405,13 @@ export class ShipmentService {
     });
     await order.save();
 
+    if (result.awb) {
+      void sendOrderShippedWhatsApp(order, {
+        courierName: provider.toUpperCase(),
+        awb: result.awb,
+      }).catch(() => {});
+    }
+
     logger.info(`[ShipmentService] Order ${order.orderNumber} dispatched via direct ${provider} (AWB: ${result.awb})`);
 
     return {
@@ -457,6 +465,8 @@ export class ShipmentService {
       timestamp: new Date(),
     });
     await order.save();
+
+    void sendOrderShippedWhatsApp(order, { courierName, awb }).catch(() => {});
 
     return {
       success: true,

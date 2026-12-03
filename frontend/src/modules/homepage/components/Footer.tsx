@@ -190,7 +190,7 @@ export const Footer: React.FC = () => {
           <div className="flex flex-col gap-4 sm:gap-6 sm:col-span-2 md:col-span-3 lg:col-span-1 pb-4 border-b border-neutral-900 lg:border-none lg:pb-0">
             <div className="relative h-[46px] w-[184px] md:h-12 md:w-48 -ml-1 sm:-ml-2 mb-1 overflow-hidden rounded-sm">
               <Image 
-                src="/Store4riders-Logo.jpg" 
+                src="/Store4riders-Logo.webp" 
                 alt="Store4Riders Logo" 
                 fill 
                 sizes="(max-width: 768px) 184px, 192px"
@@ -460,7 +460,7 @@ export const Footer: React.FC = () => {
                 {newsletterSubtitle}
               </p>
             )}
-            <form onSubmit={handleSubscribe} className="relative flex items-center w-full max-w-md bg-[#4E5866] rounded-xs px-3 py-2.5 shadow-xs">
+            <form noValidate onSubmit={handleSubscribe} className="relative flex items-center w-full max-w-md bg-[#4E5866] rounded-xs px-3 py-2.5 shadow-xs">
               <Mail className="w-4 h-4 text-neutral-200 shrink-0 mr-2" />
               <input
                 type="email"

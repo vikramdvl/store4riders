@@ -5,6 +5,7 @@ import Image from "next/image";
 import { UploadCloud, Trash2, ArrowLeft, ArrowRight, Loader2, Plus } from "lucide-react";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 import { toast } from "sonner";
+import { PromptModal, usePromptDialog } from "@/components/ui/ConfirmModal";
 
 interface MultiImageUploadWebPProps {
   label?: string;
@@ -92,11 +93,24 @@ export function MultiImageUploadWebP({
     onChange(updated);
   };
 
+  const {
+    promptState,
+    isPromptLoading,
+    askPrompt,
+    closePrompt,
+    handlePromptConfirm,
+  } = usePromptDialog();
+
   const handleAddManualUrl = () => {
-    const url = prompt("Enter image URL:");
-    if (url && url.trim()) {
-      onChange([...values, url.trim()]);
-    }
+    askPrompt({
+      title: "Add Image URL",
+      label: "Image URL",
+      placeholder: "https://example.com/image.webp",
+      confirmLabel: "Add Image",
+      onConfirm: (url) => {
+        onChange([...values, url]);
+      },
+    });
   };
 
   return (
@@ -274,6 +288,13 @@ export function MultiImageUploadWebP({
       )}
 
       {hint && <p className="text-[11px] text-slate-500">{hint}</p>}
+
+      <PromptModal
+        state={promptState}
+        isLoading={isPromptLoading}
+        onClose={closePrompt}
+        onConfirm={handlePromptConfirm}
+      />
     </div>
   );
 }

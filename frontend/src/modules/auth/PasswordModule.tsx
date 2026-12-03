@@ -29,7 +29,7 @@ export const PasswordModule: React.FC<{ type: "forgot" | "reset"; token?: string
         <div className="absolute top-6 left-6 lg:top-10 lg:left-10 z-10">
           <Link href="/" className="flex items-center hover:opacity-90 transition-opacity">
             <Image 
-              src="/Store4riders-Logo.jpg" 
+              src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               width={160} 
               height={40} 
@@ -46,7 +46,7 @@ export const PasswordModule: React.FC<{ type: "forgot" | "reset"; token?: string
         <div className="w-full mb-6 md:hidden">
           <Link href="/" className="flex items-center">
             <Image 
-              src="/Store4riders-Logo.jpg" 
+              src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               width={150} 
               height={38} 

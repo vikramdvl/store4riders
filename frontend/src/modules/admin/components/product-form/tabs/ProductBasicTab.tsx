@@ -407,16 +407,16 @@ export function ProductBasicTab() {
               </div>
               <ul className="space-y-1.5 text-[11px] leading-relaxed list-disc pl-4 text-slate-600">
                 <li>
-                  <strong>Admin kya type karega?</strong> Brand name, product model, color/variant ya volume ka short code. E.g. <span className="font-mono bg-white px-1 py-0.5 border rounded">AXOR-APEX-BLK-M</span> ya <span className="font-mono bg-white px-1 py-0.5 border rounded">MOT-C2-400ML</span>.
+                  <strong>What should you enter?</strong> A short code combining brand name, model, color/variant, or volume. E.g. <span className="font-mono bg-white px-1 py-0.5 border rounded">AXOR-APEX-BLK-M</span> or <span className="font-mono bg-white px-1 py-0.5 border rounded">MOT-C2-400ML</span>.
                 </li>
                 <li>
-                  <strong>Industry Standard Length:</strong> <strong>8 to 16 characters</strong> sabse ideal hoti hai. Maximum 30 characters tak allowed hai (30 se lamba barcode scanners aur 4x6 thermal shipping labels me fit nahi hota).
+                  <strong>Industry Standard Length:</strong> <strong>8 to 16 characters</strong> is ideal. Maximum 30 characters allowed (longer SKUs do not fit barcode scanners or 4x6 thermal shipping labels).
                 </li>
                 <li>
-                  <strong>Kya ye Unique hota hai?</strong> <strong>HAAN, 100% Unique.</strong> Pure catalog me kisi dusre product ya variant ka SKU same nahi hona chahiye. System automatically duplicate SKU detect karke block kar deta hai.
+                  <strong>Must it be unique?</strong> <strong>YES, 100% unique.</strong> No two products or variants in the catalog can share the same SKU. Duplicate SKUs are automatically detected and blocked.
                 </li>
                 <li>
-                  <strong>Allowed Characters:</strong> Sirf <strong>A-Z</strong> (Capital Letters), <strong>0-9</strong> (Numbers), aur <strong>-</strong> (Hyphen). Spaces aur special symbols allow nahi hain.
+                  <strong>Allowed Characters:</strong> Only <strong>A-Z</strong> (uppercase letters), <strong>0-9</strong> (numbers), and <strong>-</strong> (hyphen). Spaces and special symbols are not allowed.
                 </li>
               </ul>
             </div>
@@ -576,16 +576,16 @@ export function ProductBasicTab() {
               </div>
               <ul className="space-y-1.5 text-[11px] leading-relaxed list-disc pl-4 text-slate-600">
                 <li>
-                  <strong>Kya hota hai?</strong> Ye customer ke browser me product page ka web address hota hai (e.g. <span className="font-mono bg-white px-1 py-0.5 border rounded">store4riders.com/products/axor-apex-helmet</span>).
+                  <strong>What is it?</strong> The web URL path for the product page in the customer&apos;s browser (e.g. <span className="font-mono bg-white px-1 py-0.5 border rounded">store4riders.com/products/axor-apex-helmet</span>).
                 </li>
                 <li>
-                  <strong>Auto-generation:</strong> Jaise hi aap product title likhte hain, ye automatically lowercase hyphens me convert ho kar set ho jata hai.
+                  <strong>Auto-generation:</strong> Automatically generated in lowercase with hyphens as you type the product title.
                 </li>
                 <li>
-                  <strong>Uniqueness:</strong> Database me do products ka slug kabhi same nahi ho sakta. Agar duplicate hoga toh system turant red warning aur 1-click &quot;⚡ Auto-Fix Slug&quot; button de dega.
+                  <strong>Uniqueness:</strong> No two products in the database can share the same slug. If a duplicate is found, a warning and a 1-click &quot;⚡ Auto-Fix Slug&quot; button will appear.
                 </li>
                 <li>
-                  <strong>Allowed Characters:</strong> Sirf lowercase English letters (a-z), numbers (0-9), aur hyphens (-).
+                  <strong>Allowed Characters:</strong> Only lowercase English letters (a-z), numbers (0-9), and hyphens (-).
                 </li>
               </ul>
             </div>

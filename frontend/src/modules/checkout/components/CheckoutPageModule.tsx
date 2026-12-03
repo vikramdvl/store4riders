@@ -25,13 +25,14 @@ if (typeof window !== "undefined") {
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
-import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
+import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { CheckoutPersonalInfo } from "./CheckoutPersonalInfo";
 import { CheckoutStepper } from "./CheckoutStepper";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { CheckoutShippingDelivery } from "./CheckoutShippingDelivery";
 import { CheckoutPaymentStep } from "./CheckoutPaymentStep";
 import { DirectUpiModal } from "./DirectUpiModal";
@@ -50,6 +51,9 @@ import {
   savePendingPaymentOrder,
   loadPendingPaymentOrder,
   clearPendingPaymentOrder,
+  saveGuestCheckoutDraft,
+  loadGuestCheckoutDraft,
+  clearGuestCheckoutDraft,
   saveConfirmedOrderSnapshot,
   loadConfirmedOrderSnapshot,
   ConfirmedOrderSnapshot,
@@ -154,18 +158,60 @@ export const CheckoutPageModule = () => {
     } catch {}
   }, [mounted, user, items, subtotal]);
 
-  // Invalidate applied coupon if subtotal changes (prevents cart tampering)
+  // Re-validate applied coupon smoothly in-place if subtotal changes (prevents UI flash & stale discount)
   const prevSubtotalRef = useRef(subtotal);
   useEffect(() => {
-    if (prevSubtotalRef.current !== subtotal) {
-      prevSubtotalRef.current = subtotal;
-      if (appliedCoupon) {
-        setAppliedCoupon(null);
+    if (prevSubtotalRef.current === subtotal) return;
+    prevSubtotalRef.current = subtotal;
+    if (!appliedCoupon) return;
+
+    if (items.length === 0 || subtotal <= 0) {
+      setAppliedCoupon(null);
+      try {
         localStorage.removeItem("s4r_checkout_coupon");
-        toast.info("Cart updated. Please re-apply your promo coupon.");
-      }
+      } catch {}
+      return;
     }
-  }, [subtotal, appliedCoupon]);
+
+    let cancelled = false;
+    const itemsPayload = items.map((it) => ({
+      productId: it.productId,
+      variantId: it.variantId || null,
+      quantity: it.quantity,
+    }));
+
+    validateCouponMutation
+      .mutateAsync({
+        code: appliedCoupon.code,
+        items: itemsPayload,
+        cartTotal: subtotal,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setAppliedCoupon({
+          code: res.code,
+          discountAmount: res.discountAmount,
+        });
+        try {
+          localStorage.setItem(
+            "s4r_checkout_coupon",
+            JSON.stringify({ code: res.code, discountAmount: res.discountAmount })
+          );
+        } catch {}
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAppliedCoupon(null);
+        try {
+          localStorage.removeItem("s4r_checkout_coupon");
+        } catch {}
+        toast.info("Cart updated. Promo code was removed as conditions changed.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [subtotal, appliedCoupon, items]);
 
   // Combine query savedAddresses with cached user.addresses for instant zero-latency address availability
   const effectiveAddresses: IUserAddress[] = React.useMemo(() => {
@@ -195,7 +241,24 @@ export const CheckoutPageModule = () => {
   const [recoveredOrderId, setRecoveredOrderId] = useState<string | null>(null);
   const [isRecoveringPendingOrder, setIsRecoveringPendingOrder] = useState(false);
   const [isRecoveryCheckDone, setIsRecoveryCheckDone] = useState(false);
+  const totalVerifySeconds = React.useMemo(
+    () => Math.max(15, Math.ceil(PAYMENT_VERIFY_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) / 1000)),
+    []
+  );
+  const [verifySecondsLeft, setVerifySecondsLeft] = useState(totalVerifySeconds);
   const activeVerifyOrderId = orderIdParam || recoveredOrderId;
+
+  useEffect(() => {
+    if (verificationPhase !== "verifying") {
+      setVerifySecondsLeft(totalVerifySeconds);
+      return;
+    }
+    setVerifySecondsLeft(totalVerifySeconds);
+    const interval = setInterval(() => {
+      setVerifySecondsLeft((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [verificationPhase, totalVerifySeconds]);
   
   // 2-Step Checkout: 1: Details & Shipping (Scrollable), 2: Payment, 3: Success
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(isSuccessParam ? 3 : 1);
@@ -220,6 +283,14 @@ export const CheckoutPageModule = () => {
   const [isManualNewAddress, setIsManualNewAddress] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState<boolean>(false);
   const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
+  const [settingDefaultAddressId, setSettingDefaultAddressId] = useState<string | null>(null);
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
 
   const handleToggleAddressForm = (show: boolean) => {
     setIsManualNewAddress(show);
@@ -237,25 +308,44 @@ export const CheckoutPageModule = () => {
     }
   }, [currentStep, user]);
 
-  const handleDeleteAddress = async (id: string) => {
-    if (confirm("Are you sure you want to delete this address?")) {
-      try {
-        await deleteAddressAsync(id);
-        toast.success("Address deleted successfully");
-        const remaining = effectiveAddresses.filter(a => (a.id || String((a as any)?._id || "")) !== id);
-        if (selectedAddressId === id) {
-          if (remaining.length > 0) {
-            const nextAddr = remaining.find(a => a.isDefault) || remaining[0];
-            setSelectedAddressId(nextAddr?.id || String((nextAddr as any)?._id || ""));
-          } else {
-            setSelectedAddressId(null);
-            setShowAddressForm(true);
-          }
-        }
-      } catch (err: any) {
-        toast.error(err.message || "Failed to delete address");
-      }
+  const handleSetDefaultAddress = async (id: string) => {
+    setSettingDefaultAddressId(id);
+    setSelectedAddressId(id);
+    try {
+      await updateAddressAsync({ addressId: id, addressData: { isDefault: true } });
+      toast.success("Default delivery address updated");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update default address");
+    } finally {
+      setSettingDefaultAddressId(null);
     }
+  };
+
+  const handleDeleteAddress = (id: string) => {
+    askConfirm({
+      title: "Delete Address",
+      message: "Are you sure you want to delete this saved delivery address?",
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: async () => {
+        try {
+          await deleteAddressAsync(id);
+          toast.success("Address deleted successfully");
+          const remaining = effectiveAddresses.filter(a => (a.id || String((a as any)?._id || "")) !== id);
+          if (selectedAddressId === id) {
+            if (remaining.length > 0) {
+              const nextAddr = remaining.find(a => a.isDefault) || remaining[0];
+              setSelectedAddressId(nextAddr?.id || String((nextAddr as any)?._id || ""));
+            } else {
+              setSelectedAddressId(null);
+              setShowAddressForm(true);
+            }
+          }
+        } catch (err: any) {
+          toast.error(err.message || "Failed to delete address");
+        }
+      },
+    });
   };
   
   // Parse user's phone if they have one (e.g. +919876543210 -> +91, 9876543210)
@@ -295,18 +385,36 @@ export const CheckoutPageModule = () => {
     let userPhone = user?.phone || "";
     if (userPhone.startsWith("+91")) userPhone = userPhone.slice(3);
 
+    const savedDraft = !user ? loadGuestCheckoutDraft() : null;
+
     setFormData((prev) => {
       const nextName = prev.name || userName || savedContact?.name || "";
       const nextEmail = prev.email || userEmail || savedContact?.email || "";
       const nextPhone = prev.phone || userPhone || savedContact?.phone || "";
       const nextAltPhone = prev.altPhone || savedContact?.altPhone || "";
       const nextCountryCode = prev.countryCode && prev.countryCode !== "IN" ? prev.countryCode : (savedContact?.countryCode || "IN");
+      const nextAddress = prev.address || savedDraft?.address || "";
+      const nextCity = prev.city || savedDraft?.city || "";
+      const nextState = prev.state || savedDraft?.state || "";
+      const nextPinCode = prev.pinCode || savedDraft?.pinCode || "";
+      const nextCountry = prev.country && prev.country !== "IN" ? prev.country : (savedDraft?.country || "IN");
+      const nextIsB2b = prev.isB2b || Boolean(savedDraft?.isB2b);
+      const nextBusinessName = prev.businessName || savedDraft?.businessName || "";
+      const nextCustomerGstin = prev.customerGstin || savedDraft?.customerGstin || "";
 
       if (
         nextName === prev.name &&
         nextEmail === prev.email &&
         nextPhone === prev.phone &&
-        nextAltPhone === prev.altPhone
+        nextAltPhone === prev.altPhone &&
+        nextAddress === prev.address &&
+        nextCity === prev.city &&
+        nextState === prev.state &&
+        nextPinCode === prev.pinCode &&
+        nextCountry === prev.country &&
+        nextIsB2b === prev.isB2b &&
+        nextBusinessName === prev.businessName &&
+        nextCustomerGstin === prev.customerGstin
       ) {
         return prev;
       }
@@ -318,6 +426,14 @@ export const CheckoutPageModule = () => {
         phone: nextPhone,
         altPhone: nextAltPhone,
         countryCode: nextCountryCode,
+        address: nextAddress,
+        city: nextCity,
+        state: nextState,
+        pinCode: nextPinCode,
+        country: nextCountry,
+        isB2b: nextIsB2b,
+        businessName: nextBusinessName,
+        customerGstin: nextCustomerGstin,
       };
     });
   }, [user]);
@@ -386,6 +502,16 @@ export const CheckoutPageModule = () => {
   const redirectFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [generatedOrderNumber, setGeneratedOrderNumber] = useState("12345678910");
   const [isCodAvailable, setIsCodAvailable] = useState(true);
+
+  // If user switches to a shipping address where COD is unavailable, reset paymentOption away from "cod"
+  // so COD handling fee and total payable immediately stay accurate.
+  useEffect(() => {
+    if (!isCodAvailable && paymentOption === "cod") {
+      const fallbackGateway = (settings?.enabledGateways || ["payu", "ccavenue", "snapmint"])
+        .find((g) => g !== "cod" && g !== "upi" && g !== "googlepay") || "payu";
+      setPaymentOption(fallbackGateway as PaymentMethodType);
+    }
+  }, [isCodAvailable, paymentOption, settings?.enabledGateways]);
 
   useEffect(() => {
     setMounted(true);
@@ -457,6 +583,7 @@ export const CheckoutPageModule = () => {
     setCurrentStep(3);
     clearCart();
     clearPendingPaymentOrder();
+    clearGuestCheckoutDraft();
     try {
       localStorage.removeItem("s4r_checkout_coupon");
     } catch {}
@@ -492,6 +619,7 @@ export const CheckoutPageModule = () => {
       }
       clearCart();
       clearPendingPaymentOrder();
+      clearGuestCheckoutDraft();
       if (typeof window !== "undefined") {
         try {
           localStorage.removeItem("s4r_checkout_coupon");
@@ -856,40 +984,64 @@ export const CheckoutPageModule = () => {
     return total + itemWeight * item.quantity;
   }, 0);
 
-  const isAllFreeShipping = items.length > 0 && items.every(item => Boolean(item.product?.isFreeShipping || (item as any).isFreeShipping));
   const freeThreshold = settings?.freeShippingThreshold != null ? Number(settings.freeShippingThreshold) : 0;
-  const qualifiesForFreeShipping = isAllFreeShipping || (freeThreshold > 0 && subtotal >= freeThreshold);
-
-  // Maximum item-level shipping surcharge (heavy freight override)
-  const maxItemShippingSurcharge = items.reduce((max, item) => {
-    const p = item.product || {};
-    const rawCost = p.shippingFee ?? p.shippingCost ?? p.attributes?.ship_cost ?? (p.attributes instanceof Map ? p.attributes.get("ship_cost") : 0);
-    const numCost = Number(rawCost) || 0;
-    return Math.max(max, numCost);
-  }, 0);
-
   const baseShippingFee = settings?.shippingCost != null ? Number(settings.shippingCost) : 0;
-  const applicableStandardFee = Math.max(baseShippingFee, maxItemShippingSurcharge);
-
-  const shippingCost = qualifiesForFreeShipping
-    ? (maxItemShippingSurcharge > 0 ? maxItemShippingSurcharge : 0)
-    : (subtotal > 0 ? applicableStandardFee : 0);
   const couponDiscount = appliedCoupon ? appliedCoupon.discountAmount : 0;
   const isGstExclusive = settings?.gstPricingMode === "exclusive";
   const defaultTaxRate = typeof settings?.taxRate === "number" ? settings.taxRate : 18;
-  const taxableSubtotal = Math.max(0, subtotal - couponDiscount);
-  const estimatedTax = isGstExclusive
-    ? Math.round((taxableSubtotal * defaultTaxRate) / 100)
-    : Math.round(taxableSubtotal - (taxableSubtotal / (1 + defaultTaxRate / 100)));
 
-  // COD Cash Handling Charges (Tiered based on order value, dynamic from Admin Settings)
-  const codHandlingFee = paymentOption === "cod" && settings?.codHandlingFeeEnabled !== false
-    ? (taxableSubtotal <= (settings?.codHandlingFeeThreshold ?? 5000)
-        ? (settings?.codHandlingFeeTier1Amount ?? 100)
-        : (settings?.codHandlingFeeTier2Amount ?? 200))
-    : 0;
+  const {
+    shippingCost,
+    qualifiesForFreeShipping,
+    hasHeavyItemSurcharge,
+    taxAmount: estimatedTax,
+    taxRateLabel,
+    codHandlingFee,
+    codHandlingFeePreview,
+    totalAmount: total,
+  } = React.useMemo(() => {
+    const pricingItems = items.map((item) => {
+      const p: any = item.product || {};
+      const itemPrice = item.price ?? p.price ?? p.specialPrice ?? p.basePrice ?? 0;
+      const rawCost =
+        p.shippingFee ??
+        p.shippingCost ??
+        p.attributes?.ship_cost ??
+        (p.attributes instanceof Map ? p.attributes.get("ship_cost") : 0);
+      return {
+        lineTotal: itemPrice * item.quantity,
+        taxClassName: p.taxClassName,
+        isFreeShipping: Boolean(p.isFreeShipping || (item as any).isFreeShipping),
+        shippingFee: Number(rawCost) || 0,
+      };
+    });
 
-  const total = Math.max(0, taxableSubtotal + shippingCost + codHandlingFee + (isGstExclusive ? estimatedTax : 0));
+    return calculateCheckoutPricing({
+      items: pricingItems,
+      couponDiscount,
+      gstPricingMode: isGstExclusive ? "exclusive" : "inclusive",
+      defaultTaxRate,
+      baseShippingFee,
+      freeShippingThreshold: freeThreshold,
+      isCod: paymentOption === "cod",
+      codHandlingFeeEnabled: settings?.codHandlingFeeEnabled !== false,
+      codHandlingFeeThreshold: settings?.codHandlingFeeThreshold ?? 5000,
+      codHandlingFeeTier1Amount: settings?.codHandlingFeeTier1Amount ?? 100,
+      codHandlingFeeTier2Amount: settings?.codHandlingFeeTier2Amount ?? 200,
+    });
+  }, [
+    items,
+    couponDiscount,
+    isGstExclusive,
+    defaultTaxRate,
+    baseShippingFee,
+    freeThreshold,
+    paymentOption,
+    settings?.codHandlingFeeEnabled,
+    settings?.codHandlingFeeThreshold,
+    settings?.codHandlingFeeTier1Amount,
+    settings?.codHandlingFeeTier2Amount,
+  ]);
 
   const isCodWithAdvance = paymentOption === "cod" && Boolean(settings?.codPartialPaymentEnabled) && (settings?.codPartialPaymentValue || 0) > 0;
   const codAdvanceValue = Number(settings?.codPartialPaymentValue) || 10;
@@ -935,6 +1087,8 @@ export const CheckoutPageModule = () => {
           subtotal,
           shippingCost,
           discount: couponDiscount,
+          ...(codHandlingFee > 0 ? { codHandlingFee } : {}),
+          ...(isGstExclusive && estimatedTax > 0 ? { tax: estimatedTax, isGstExclusive: true, taxRateLabel } : {}),
           total,
         },
         paymentMethod: (method || confirmedDisplayMethod || paymentOption || "online").toUpperCase(),
@@ -945,7 +1099,7 @@ export const CheckoutPageModule = () => {
       saveConfirmedOrderSnapshot(snapshot);
       return snapshot;
     },
-    [effectiveAddresses, selectedAddressId, formData, user, items, subtotal, shippingCost, couponDiscount, total, confirmedDisplayMethod, paymentOption]
+    [effectiveAddresses, selectedAddressId, formData, user, items, subtotal, shippingCost, couponDiscount, codHandlingFee, estimatedTax, isGstExclusive, taxRateLabel, total, confirmedDisplayMethod, paymentOption]
   );
 
   useEffect(() => {
@@ -1175,6 +1329,18 @@ export const CheckoutPageModule = () => {
           altPhone: formData.altPhone,
           countryCode: formData.countryCode,
         }));
+        if (!user) {
+          saveGuestCheckoutDraft({
+            address: formData.address,
+            city: formData.city,
+            state: formData.state,
+            pinCode: formData.pinCode,
+            country: formData.country || "IN",
+            isB2b: formData.isB2b,
+            businessName: formData.businessName,
+            customerGstin: formData.customerGstin,
+          });
+        }
       } catch (e) {}
     }
 
@@ -1309,6 +1475,18 @@ export const CheckoutPageModule = () => {
           altPhone: formData.altPhone,
           countryCode: formData.countryCode,
         }));
+        if (!user) {
+          saveGuestCheckoutDraft({
+            address: formData.address,
+            city: formData.city,
+            state: formData.state,
+            pinCode: formData.pinCode,
+            country: formData.country || "IN",
+            isB2b: formData.isB2b,
+            businessName: formData.businessName,
+            customerGstin: formData.customerGstin,
+          });
+        }
       } catch (e) {}
     }
 
@@ -1630,6 +1808,11 @@ export const CheckoutPageModule = () => {
           const product = item.product || {};
           const name = product.name || "Riding Gear";
           const price = item.price ?? product.price ?? product.specialPrice ?? product.basePrice ?? 0;
+          const itemShipFee =
+            Number((product as any).shippingFee) ||
+            Number((product as any).shippingCost) ||
+            Number((product as any).attributes?.ship_cost) ||
+            0;
           const rawImg = getCartItemImage(item, FALLBACK_IMAGE);
 
           return (
@@ -1648,9 +1831,16 @@ export const CheckoutPageModule = () => {
                 <span className="font-bold text-[11px] text-slate-900 uppercase line-clamp-1 leading-snug">
                   {name}
                 </span>
-                <span className="text-[10px] text-slate-500 font-medium">
-                  Qty: {item.quantity}
-                </span>
+                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                  <span className="text-[10px] text-slate-500 font-medium">
+                    Qty: {item.quantity}
+                  </span>
+                  {itemShipFee > 0 && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-amber-800 text-[9.5px] font-semibold leading-none">
+                      +{formatPrice(itemShipFee)} Shipping
+                    </span>
+                  )}
+                </div>
               </div>
               
               <div className="text-xs font-bold text-slate-900 shrink-0">
@@ -1677,9 +1867,16 @@ export const CheckoutPageModule = () => {
           </div>
         )}
 
-        <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-          <span>Shipping</span>
-          <span className={shippingCost === 0 ? 'text-emerald-700 font-bold uppercase' : 'text-slate-900 font-semibold'}>
+        <div className="flex items-start justify-between text-xs font-medium text-slate-500 gap-2">
+          <div className="flex flex-col">
+            <span>Shipping</span>
+            {hasHeavyItemSurcharge && (
+              <span className="text-[10px] text-slate-400 font-normal leading-tight mt-0.5">
+                {qualifiesForFreeShipping ? "Standard shipping free • Item-specific delivery" : "Includes item-specific delivery"}
+              </span>
+            )}
+          </div>
+          <span className={shippingCost === 0 ? 'text-emerald-700 font-bold uppercase shrink-0' : 'text-slate-900 font-semibold shrink-0'}>
             {shippingCost === 0 ? "Free" : formatPrice(shippingCost)}
           </span>
         </div>
@@ -1693,7 +1890,7 @@ export const CheckoutPageModule = () => {
 
         {isGstExclusive ? (
           <div className="flex items-center justify-between text-xs font-medium text-slate-600">
-            <span>GST ({defaultTaxRate === 0 ? "0% - Exempt" : `${defaultTaxRate}%`})</span>
+            <span>GST ({taxRateLabel})</span>
             <span className="text-slate-900 font-bold">+{formatPrice(estimatedTax)}</span>
           </div>
         ) : (
@@ -1737,7 +1934,7 @@ export const CheckoutPageModule = () => {
       ]} />
 
       {/* Main Content */}
-      <main className="max-w-[1400px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-2 pb-36 lg:pt-2 lg:pb-8 flex-1">
+      <main className="max-w-[1400px] w-full mx-auto px-3 sm:px-6 lg:px-8 pt-2 pb-36 lg:pt-2 lg:pb-8 flex-1 [&_input]:scroll-mb-32 [&_textarea]:scroll-mb-32 [&_select]:scroll-mb-32">
         
         {/* ========================================================================= */}
         {/* ACTIVE GATEWAY VERIFICATION SCREEN (Auto-polling bank confirmation)       */}
@@ -1762,6 +1959,46 @@ export const CheckoutPageModule = () => {
               We are verifying final payment confirmation with {formatGatewayDisplayName(verifiedGatewayMethod)} &amp; your bank.{" "}
               <strong className="text-slate-900">Please do not close, refresh, or press back.</strong>
             </p>
+
+            {/* Circular Countdown Timer */}
+            {!isRecoveringPendingOrder && (
+              <div className="mb-4 flex flex-col items-center gap-1.5">
+                <div className="relative w-20 h-20 flex items-center justify-center">
+                  <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
+                    <circle
+                      cx="40"
+                      cy="40"
+                      r="34"
+                      fill="none"
+                      stroke="#e2e8f0"
+                      strokeWidth="5"
+                    />
+                    <circle
+                      cx="40"
+                      cy="40"
+                      r="34"
+                      fill="none"
+                      stroke="#2563eb"
+                      strokeWidth="5"
+                      strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 34}
+                      strokeDashoffset={
+                        2 * Math.PI * 34 * (1 - verifySecondsLeft / totalVerifySeconds)
+                      }
+                      className="transition-all duration-1000 ease-linear"
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex flex-col items-center justify-center">
+                    <span className="text-sm font-black font-mono text-slate-900 tabular-nums leading-none">
+                      00:{String(verifySecondsLeft).padStart(2, "0")}
+                    </span>
+                    <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mt-0.5">
+                      sec
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="w-full max-w-md bg-blue-50/80 border border-blue-200/80 rounded-xl p-3.5 text-left flex items-start gap-2.5">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 animate-ping mt-1 shrink-0" />
@@ -1910,6 +2147,18 @@ export const CheckoutPageModule = () => {
                       {confirmedOrder.pricing.shippingCost === 0 ? "FREE" : formatPrice(confirmedOrder.pricing.shippingCost)}
                     </span>
                   </div>
+                  {(confirmedOrder.pricing.codHandlingFee || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>COD Handling Fee</span>
+                      <span className="font-semibold text-slate-800">+{formatPrice(confirmedOrder.pricing.codHandlingFee!)}</span>
+                    </div>
+                  )}
+                  {confirmedOrder.pricing.isGstExclusive && (confirmedOrder.pricing.tax || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span>GST ({confirmedOrder.pricing.taxRateLabel || "GST"})</span>
+                      <span className="font-semibold text-slate-800">+{formatPrice(confirmedOrder.pricing.tax!)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between text-sm font-black text-slate-900 pt-2 border-t border-slate-100">
                     <span>Total Paid</span>
                     <span>{formatPrice(confirmedOrder.pricing.total)}</span>
@@ -2038,6 +2287,8 @@ export const CheckoutPageModule = () => {
                     onToggleAddressForm={handleToggleAddressForm}
                     isAddingAddress={isAddingAddress || isUpdatingAddress}
                     onDeleteAddress={handleDeleteAddress}
+                    onSetDefaultAddress={handleSetDefaultAddress}
+                    settingDefaultAddressId={settingDefaultAddressId}
                     editingAddressId={editingAddressId}
                     setEditingAddressId={setEditingAddressId}
                     cartWeightKg={cartWeightKg}
@@ -2078,6 +2329,7 @@ export const CheckoutPageModule = () => {
                     }
                     isCodAvailable={isCodAvailable}
                     total={total}
+                    codHandlingFeePreview={codHandlingFeePreview}
                   />
                 )}
 
@@ -2186,6 +2438,13 @@ export const CheckoutPageModule = () => {
         payeeName={upiModalData.payeeName}
         payeeVpa={upiModalData.payeeVpa}
         onSuccess={handleUpiSuccess}
+      />
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
       />
 
       {/* Global Footer */}

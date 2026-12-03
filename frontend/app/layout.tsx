@@ -10,6 +10,7 @@ import { buildWebSiteSchema, buildOrganizationSchema, getRobotsMetadata } from "
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  interactiveWidget: "resizes-content",
 };
 
 // Ultra-fast, SEO-friendly zero-layout-shift font optimization

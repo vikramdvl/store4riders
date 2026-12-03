@@ -8,6 +8,7 @@ import { ContactIssueStatus, IContactIssue } from "@store4riders/shared-types";
 import { NotFoundError, ValidationError } from "../../core/errors/AppError";
 import { logger } from "../../core/utils/logger";
 import { addEmailJob } from "../../core/queue/email.queue";
+import { renderSupportTicketReceivedEmail } from "../../core/email/emailTemplates";
 import { SettingRepository } from "../settings/setting.repository";
 import { OrderModel } from "../order/order.model";
 import { setCacheIfAbsent } from "../../core/cache/redis";
@@ -157,21 +158,13 @@ export class ContactService {
 
     // Notify customer asynchronously via email
     try {
-      const emailHtml = `
-        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eaeaea; border-radius: 8px;">
-          <h2 style="color: #AB1509; margin-top: 0;">Store4Riders Support Request Received</h2>
-          <p>Hi <strong>${input.name}</strong>,</p>
-          <p>Thank you for reaching out to Store4Riders Customer Care. We have logged your request with reference:</p>
-          <div style="background-color: #f7f7f7; padding: 12px 16px; border-left: 4px solid #AB1509; margin: 16px 0;">
-            <p style="margin: 0; font-size: 16px; font-weight: bold;">Ticket ID: ${ticketId}</p>
-            <p style="margin: 4px 0 0 0; color: #555;">Subject: ${input.subject}</p>
-            ${cleanOrderNum ? `<p style="margin: 4px 0 0 0; color: #555;">Related Order: #${cleanOrderNum}</p>` : ""}
-          </div>
-          <p>Our customer care representatives are reviewing your issue and will get back to you shortly via phone or email.</p>
-          <p style="color: #888; font-size: 12px; margin-top: 30px;">This is an automated confirmation from Store4Riders Support.</p>
-        </div>
-      `;
-      await addEmailJob(input.email.trim(), `Support Request Received: ${ticketId}`, emailHtml);
+      const emailHtml = renderSupportTicketReceivedEmail({
+        customerName: input.name.trim(),
+        ticketId,
+        subject: input.subject.trim(),
+        orderNumber: cleanOrderNum,
+      });
+      await addEmailJob(input.email.trim(), `Support Request Received: ${ticketId} | Store4Riders`, emailHtml);
 
       // Also notify staff
       const settings = await SettingRepository.getSettings();

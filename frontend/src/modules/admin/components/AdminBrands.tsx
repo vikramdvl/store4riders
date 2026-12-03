@@ -6,6 +6,7 @@ import { Plus, Edit2, Trash2, Upload, X, Check, Image as ImageIcon, ExternalLink
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { usePaginatedBrands, useCreateBrand, useUpdateBrand, useDeleteBrand } from "@/core/hooks/useBrands";
 import { Pagination } from "@/components/ui/Pagination";
 import { IBrand } from "@store4riders/shared-types";
@@ -384,10 +385,24 @@ export function AdminBrands() {
     }
   };
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to delete this brand?")) {
-      deleteBrand.mutate(id);
-    }
+    askConfirm({
+      title: "Delete Brand",
+      message: "Are you sure you want to delete this brand?",
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: () => {
+        deleteBrand.mutate(id);
+      },
+    });
   };
 
   const filteredBrands = brands;
@@ -1172,6 +1187,13 @@ export function AdminBrands() {
           </div>
         </div>
       </Modal>
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

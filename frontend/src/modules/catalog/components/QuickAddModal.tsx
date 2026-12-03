@@ -385,10 +385,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     const hasSize = Boolean(sizes.length > 0 && selectedSize);
     const variantId = activeVariant?.sku || (hasColor || hasSize ? `${selectedColor || ''}-${selectedSize || ''}` : product.id);
 
+    const rawShipCost =
+      activeProduct?.attributes instanceof Map
+        ? activeProduct.attributes.get("ship_cost")
+        : (activeProduct?.attributes as any)?.ship_cost;
+    const resolvedShippingFee =
+      Number((activeProduct as any)?.shippingFee) ||
+      Number((product as any).shippingFee) ||
+      Number(rawShipCost) ||
+      0;
+
     addItem({
       id: crypto.randomUUID(),
       productId: product.id,
       quantity,
+      price: effectivePrice,
       variantId,
       image: currentImage,
       product: {
@@ -409,8 +420,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         minCartQty: activeProduct?.minCartQty,
         maxCartQty: activeProduct?.maxCartQty,
         allowBackorders: Boolean(activeProduct?.allowBackorders),
-        isFreeShipping: Boolean((product as any).isFreeShipping),
-        weight: (product as any).weight,
+        isFreeShipping: resolvedShippingFee > 0 ? false : Boolean(activeProduct?.isFreeShipping ?? (product as any).isFreeShipping),
+        shippingFee: resolvedShippingFee > 0 ? resolvedShippingFee : undefined,
+        taxClassName: (activeProduct as any)?.taxClassName,
+        weight: (activeProduct as any)?.weight ?? (product as any).weight,
       } as any,
     });
 

@@ -50,6 +50,30 @@ export function useUpdateAddress() {
       const response = await apiClient.put(`/users/me/addresses/${addressId}`, addressData);
       return response.data.data;
     },
+    onMutate: async ({ addressId, addressData }) => {
+      await queryClient.cancelQueries({ queryKey: ["user", "profile"] });
+      const prevUser = useAuthStore.getState().user;
+      const prevQuery = queryClient.getQueryData(["user", "profile"]);
+
+      if (prevUser && Array.isArray(prevUser.addresses)) {
+        const nextAddresses = prevUser.addresses.map((a) => {
+          const id = a.id || String((a as any)._id || "");
+          if (id === addressId) {
+            return { ...a, ...addressData };
+          }
+          return addressData.isDefault ? { ...a, isDefault: false } : a;
+        });
+        queryClient.setQueryData(["user", "profile"], nextAddresses);
+        setUser({ ...prevUser, addresses: nextAddresses });
+      }
+      return { prevUser, prevQuery };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.prevUser) setUser(context.prevUser);
+      if (context?.prevQuery !== undefined) {
+        queryClient.setQueryData(["user", "profile"], context.prevQuery);
+      }
+    },
     onSuccess: (updatedUser) => {
       if (updatedUser && Array.isArray(updatedUser.addresses)) {
         queryClient.setQueryData(["user", "profile"], updatedUser.addresses);
@@ -70,6 +94,29 @@ export function useDeleteAddress() {
       if (!isAuthenticated) throw new Error("You must be logged in to delete an address");
       const response = await apiClient.delete(`/users/me/addresses/${addressId}`);
       return response.data.data;
+    },
+    onMutate: async (addressId) => {
+      await queryClient.cancelQueries({ queryKey: ["user", "profile"] });
+      const prevUser = useAuthStore.getState().user;
+      const prevQuery = queryClient.getQueryData(["user", "profile"]);
+
+      if (prevUser && Array.isArray(prevUser.addresses)) {
+        const nextAddresses = prevUser.addresses.filter(
+          (a) => (a.id || String((a as any)._id || "")) !== addressId
+        );
+        if (nextAddresses.length > 0 && !nextAddresses.some((a) => a.isDefault)) {
+          nextAddresses[0] = { ...nextAddresses[0], isDefault: true };
+        }
+        queryClient.setQueryData(["user", "profile"], nextAddresses);
+        setUser({ ...prevUser, addresses: nextAddresses });
+      }
+      return { prevUser, prevQuery };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.prevUser) setUser(context.prevUser);
+      if (context?.prevQuery !== undefined) {
+        queryClient.setQueryData(["user", "profile"], context.prevQuery);
+      }
     },
     onSuccess: (updatedUser) => {
       if (updatedUser && Array.isArray(updatedUser.addresses)) {

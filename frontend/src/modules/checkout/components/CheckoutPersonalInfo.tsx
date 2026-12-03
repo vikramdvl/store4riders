@@ -2,6 +2,7 @@ import React from "react";
 import { ChevronDownIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { DialCodeSelect } from "./DialCodeSelect";
 import { COUNTRIES } from "@/core/utils/countries";
+import { useVirtualKeyboardOffset } from "@/core/hooks/useVirtualKeyboardOffset";
 
 interface CheckoutPersonalInfoProps {
   formData: {
@@ -29,6 +30,7 @@ export const CheckoutPersonalInfo = ({
   fieldErrors = {},
   total
 }: CheckoutPersonalInfoProps) => {
+  const keyboardBottomOffset = useVirtualKeyboardOffset();
   const currentCountry = COUNTRIES.find((c) => c.code === formData.countryCode);
   const maxPhoneLength = currentCountry?.phoneLength ? Math.max(...currentCountry.phoneLength) : 15;
 
@@ -209,7 +211,10 @@ export const CheckoutPersonalInfo = ({
             </button>
           </div>
         )}
-        <div className="fixed bottom-0 left-0 right-0 p-4 pb-6 bg-white border-t border-neutral-200 z-[60] flex items-center justify-between gap-4 shadow-[0_-8px_16px_-6px_rgba(0,0,0,0.15)] lg:relative lg:p-0 lg:pb-0 lg:border-t-0 lg:z-auto lg:shadow-none lg:bg-transparent lg:block">
+        <div
+          style={keyboardBottomOffset > 0 ? { bottom: keyboardBottomOffset } : undefined}
+          className="fixed bottom-0 left-0 right-0 p-4 pb-6 bg-white border-t border-neutral-200 z-[60] flex items-center justify-between gap-4 shadow-[0_-8px_16px_-6px_rgba(0,0,0,0.15)] lg:relative lg:p-0 lg:pb-0 lg:border-t-0 lg:z-auto lg:shadow-none lg:bg-transparent lg:block"
+        >
           {/* Mobile Total Display */}
           <div className="flex flex-col lg:hidden min-w-0">
             <span className="text-[10px] text-neutral-500 font-bold uppercase tracking-wider">Total</span>

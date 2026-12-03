@@ -58,7 +58,7 @@ export function AdminLogin() {
         <div className="bg-slate-950 p-6 flex flex-col items-center justify-center border-b-4 border-brand">
           <div className="w-48 h-12 relative mb-4 bg-white rounded-lg p-2 shadow-inner">
             <Image 
-              src="/Store4riders-Logo.jpg" 
+              src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               fill 
               sizes="192px"

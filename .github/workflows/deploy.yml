@@ -97,5 +97,12 @@ jobs:
 
               echo ">>> Cleaning up temporary build backups..."
               rm -rf backend/.next.bak frontend/.next.bak
+
+              echo ">>> Warming up SSR routes to prevent slow cold start..."
+              SITE_WARMUP_URL=$(echo "$HEALTH_URL" | sed 's|/api/v1/health||')
+              curl -fsS --max-time 15 "${SITE_WARMUP_URL}/" >/dev/null 2>&1 || true
+              curl -fsS --max-time 15 "${SITE_WARMUP_URL}/brands" >/dev/null 2>&1 || true
+              curl -fsS --max-time 15 "${SITE_WARMUP_URL}/products" >/dev/null 2>&1 || true
+
               echo ">>> Deploy completed and verified successfully!"
             ) 200>/tmp/s4r-deploy.lock

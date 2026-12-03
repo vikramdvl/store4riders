@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { createReturnSchema } from "@store4riders/shared-validation";
 import { useCreateReturn } from "@/core/hooks/useReturn";
 import { IOrder } from "@store4riders/shared-types";
+import { toast } from "sonner";
 
 // Assuming you have standard UI components. We'll use basic Tailwind here 
 // to match the robust setup without breaking on missing custom UI components.
@@ -51,7 +52,7 @@ export const ReturnOrderModal: React.FC<ReturnOrderModalProps> = ({ order, onClo
     setErrorMsg("");
     createReturn(data, {
       onSuccess: () => {
-        alert("Exchange request submitted successfully!");
+        toast.success("Exchange request submitted successfully!");
         onClose();
       },
       onError: (error: any) => {
@@ -78,7 +79,7 @@ export const ReturnOrderModal: React.FC<ReturnOrderModalProps> = ({ order, onClo
           </div>
         )}
 
-        <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+        <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-6">
           
           {/* ITEMS TO EXCHANGE */}
           <div className="space-y-4">

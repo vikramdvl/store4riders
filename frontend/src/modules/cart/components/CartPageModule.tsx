@@ -48,6 +48,8 @@ export const CartPageModule = () => {
   const [manualCodeInput, setManualCodeInput] = useState("");
   const [applyingCouponSource, setApplyingCouponSource] = useState<string | null>(null);
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponState | null>(null);
+  const [isRevalidatingCoupon, setIsRevalidatingCoupon] = useState(false);
+  const [hasCheckedSavedCoupon, setHasCheckedSavedCoupon] = useState(false);
 
   useEffect(() => {
     if (isPromoModalOpen) {
@@ -88,65 +90,134 @@ export const CartPageModule = () => {
     }, 0);
   }, [items]);
 
-  // Restore applied coupon from localStorage if user is authenticated
+  // Restore applied coupon from localStorage immediately to prevent promo banner flash while re-validating
+  const hasRestoredCouponRef = useRef(false);
   useEffect(() => {
-    if (!mounted || !isAuthenticated || appliedCoupon) return;
+    if (!mounted || !isLoaded) return;
+    if (!isAuthenticated) {
+      setHasCheckedSavedCoupon(true);
+      return;
+    }
+    if (hasRestoredCouponRef.current || appliedCoupon) {
+      setHasCheckedSavedCoupon(true);
+      return;
+    }
+
+    let cancelled = false;
     try {
       const saved = localStorage.getItem("s4r_checkout_coupon");
       if (saved && items.length > 0 && subtotal > 0) {
         const parsed = JSON.parse(saved);
         const code = typeof parsed === "string" ? parsed : parsed?.code;
-        if (code && !validateCouponMutation.isPending) {
+        const cachedDiscount =
+          typeof parsed === "object" && parsed !== null && Number.isFinite(Number(parsed.discountAmount))
+            ? Number(parsed.discountAmount)
+            : 0;
+        if (code) {
+          hasRestoredCouponRef.current = true;
+          prevSubtotalRef.current = subtotal;
+          setAppliedCoupon({
+            code: String(code).trim().toUpperCase(),
+            discountAmount: cachedDiscount,
+          });
+          setIsRevalidatingCoupon(true);
+          setHasCheckedSavedCoupon(true);
+
           const itemsPayload = items.map((it) => ({
             productId: it.productId,
             variantId: it.variantId || null,
             quantity: it.quantity,
           }));
-          validateCouponMutation.mutateAsync({
-            code,
-            items: itemsPayload,
-            cartTotal: subtotal,
-          }).then((res) => {
-            setAppliedCoupon({
-              code: res.code,
-              discountAmount: res.discountAmount,
+          validateCouponMutation
+            .mutateAsync({
+              code: String(code).trim().toUpperCase(),
+              items: itemsPayload,
+              cartTotal: subtotal,
+            })
+            .then((res) => {
+              if (cancelled) return;
+              setAppliedCoupon({
+                code: res.code,
+                discountAmount: res.discountAmount,
+              });
+              localStorage.setItem(
+                "s4r_checkout_coupon",
+                JSON.stringify({ code: res.code, discountAmount: res.discountAmount })
+              );
+            })
+            .catch(() => {
+              if (cancelled) return;
+              setAppliedCoupon(null);
+              localStorage.removeItem("s4r_checkout_coupon");
+            })
+            .finally(() => {
+              if (!cancelled) setIsRevalidatingCoupon(false);
             });
-          }).catch(() => {
-            localStorage.removeItem("s4r_checkout_coupon");
-          });
+          return () => {
+            cancelled = true;
+          };
         }
       }
     } catch {}
-  }, [mounted, isAuthenticated, items, subtotal]);
+    setHasCheckedSavedCoupon(true);
+  }, [mounted, isLoaded, isAuthenticated, items, subtotal, appliedCoupon]);
 
-  // Re-validate coupon if cart subtotal or items change
+  // Re-validate coupon if cart subtotal or items change (guarded to prevent stale discount flash)
   const prevSubtotalRef = useRef(subtotal);
   useEffect(() => {
-    if (prevSubtotalRef.current !== subtotal) {
-      prevSubtotalRef.current = subtotal;
-      if (appliedCoupon && items.length > 0) {
-        const itemsPayload = items.map((it) => ({
-          productId: it.productId,
-          variantId: it.variantId || null,
-          quantity: it.quantity,
-        }));
-        validateCouponMutation.mutateAsync({
-          code: appliedCoupon.code,
-          items: itemsPayload,
-          cartTotal: subtotal,
-        }).then((res) => {
-          setAppliedCoupon({
-            code: res.code,
-            discountAmount: res.discountAmount,
-          });
-          localStorage.setItem("s4r_checkout_coupon", JSON.stringify({ code: res.code, discountAmount: res.discountAmount }));
-        }).catch(() => {
-          setAppliedCoupon(null);
-          localStorage.removeItem("s4r_checkout_coupon");
-          toast.info("Cart updated. Promo code was removed as conditions changed.");
-        });
-      }
+    if (prevSubtotalRef.current === subtotal) return;
+    prevSubtotalRef.current = subtotal;
+
+    if (!appliedCoupon) {
+      setIsRevalidatingCoupon(false);
+      return;
     }
+
+    if (items.length === 0 || subtotal <= 0) {
+      setAppliedCoupon(null);
+      setIsRevalidatingCoupon(false);
+      localStorage.removeItem("s4r_checkout_coupon");
+      return;
+    }
+
+    let cancelled = false;
+    setIsRevalidatingCoupon(true);
+
+    const itemsPayload = items.map((it) => ({
+      productId: it.productId,
+      variantId: it.variantId || null,
+      quantity: it.quantity,
+    }));
+
+    validateCouponMutation
+      .mutateAsync({
+        code: appliedCoupon.code,
+        items: itemsPayload,
+        cartTotal: subtotal,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setAppliedCoupon({
+          code: res.code,
+          discountAmount: res.discountAmount,
+        });
+        localStorage.setItem(
+          "s4r_checkout_coupon",
+          JSON.stringify({ code: res.code, discountAmount: res.discountAmount })
+        );
+        setIsRevalidatingCoupon(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setAppliedCoupon(null);
+        localStorage.removeItem("s4r_checkout_coupon");
+        setIsRevalidatingCoupon(false);
+        toast.info("Cart updated. Promo code was removed as conditions changed.");
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [subtotal, appliedCoupon, items]);
 
   if (!mounted || !isLoaded) {
@@ -501,8 +572,8 @@ export const CartPageModule = () => {
                   SHOPPING INFO
                 </h2>
 
-                {/* Promo Banner on Desktop (only for authenticated users if promo available) */}
-                {isAuthenticated && !appliedCoupon && showPromoBanner && publicCoupons.length > 0 && (
+                {/* Promo Banner on Desktop (only for authenticated users after saved coupon check if promo available) */}
+                {hasCheckedSavedCoupon && isAuthenticated && !appliedCoupon && showPromoBanner && publicCoupons.length > 0 && (
                   <div className="hidden lg:flex bg-banner text-white px-4 py-3 rounded-sm text-xs font-semibold items-center justify-between shadow-sm mb-6 animate-in fade-in duration-300">
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <span>Hooray! You have {publicCoupons.length} promo code{publicCoupons.length > 1 ? "s" : ""} available!</span>
@@ -583,7 +654,14 @@ export const CartPageModule = () => {
                           </button>
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <span className="text-[#DC2626] font-extrabold">-{formatPrice(discount)}</span>
+                          {isRevalidatingCoupon ? (
+                            <span
+                              aria-label="Updating discount"
+                              className="inline-block w-16 h-4 bg-neutral-200 rounded animate-pulse"
+                            />
+                          ) : (
+                            <span className="text-[#DC2626] font-extrabold">-{formatPrice(discount)}</span>
+                          )}
                           <button
                             type="button"
                             onClick={handleRemoveCoupon}
@@ -599,9 +677,16 @@ export const CartPageModule = () => {
 
                     <div className="flex items-center justify-between text-sm sm:text-base md:text-lg text-neutral-900 font-bold pt-1">
                       <span>Total</span>
-                      <span className="text-lg sm:text-xl md:text-2xl font-extrabold text-neutral-900">
-                        {formatPrice(total)}
-                      </span>
+                      {isRevalidatingCoupon ? (
+                        <span
+                          aria-label="Updating total"
+                          className="inline-block w-24 h-6 bg-neutral-200 rounded animate-pulse"
+                        />
+                      ) : (
+                        <span className="text-lg sm:text-xl md:text-2xl font-extrabold text-neutral-900">
+                          {formatPrice(total)}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -609,7 +694,7 @@ export const CartPageModule = () => {
                   <div className="flex flex-col gap-3 mt-3 lg:mt-6">
                     <button
                       onClick={handleProceedToCheckout}
-                      disabled={isNavigating}
+                      disabled={isNavigating || isRevalidatingCoupon}
                       className="flex items-center justify-center gap-2 w-full bg-banner hover:bg-orange-600 disabled:bg-neutral-400 text-white text-center py-3.5 lg:py-4 rounded-lg lg:rounded-sm font-bold tracking-widest text-xs md:text-sm uppercase shadow-md transition-all active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
                     >
                       {isNavigating ? (

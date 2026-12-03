@@ -274,17 +274,30 @@ export class CartService {
           }
         }
         let matchedVariantStock: number | undefined;
+        let resolvedBasePrice = product.basePrice;
+        let resolvedSpecialPrice = product.specialPrice;
         if (item.variantId && product.variants?.length) {
+          const normVar = String(item.variantId).trim().toLowerCase();
           const variant = product.variants.find(
-            (v) => v.id === item.variantId || v.sku === item.variantId
+            (v) =>
+              String(v.id || "").trim().toLowerCase() === normVar ||
+              String(v.sku || "").trim().toLowerCase() === normVar
           );
           if (variant) {
             if (typeof variant.stock === "number") matchedVariantStock = variant.stock;
-            if (variant.price) {
+            if (variant.price && variant.price > 0) {
+              resolvedBasePrice = variant.price;
+            }
+            if (variant.specialPrice && variant.specialPrice > 0) {
+              resolvedSpecialPrice = variant.specialPrice;
+              price = variant.specialPrice;
+            } else if (variant.price && variant.price > 0) {
+              resolvedSpecialPrice = undefined;
               price = variant.price;
             }
           }
         }
+        (item as any).price = price;
         subtotal += price * item.quantity;
         
         // Calculate per-item tax
@@ -297,14 +310,23 @@ export class CartService {
           ? calculateInclusiveTax(itemTotal, itemTaxRate).taxAmount
           : calculateTax(itemTotal, itemTaxRate);
         
+        const rawShipCost =
+          product.attributes instanceof Map
+            ? product.attributes.get("ship_cost")
+            : (product.attributes as any)?.ship_cost;
+        const itemShipCost = Number(rawShipCost) || Number((product as any).shippingFee) || 0;
+        const isItemFreeShipping = itemShipCost > 0 ? false : Boolean(product.isFreeShipping);
+
         // Enrich product details so all devices receive full render data
+        // Spread existing snapshot first so fresh DB fields (price, stock, min/maxCartQty) always win
         item.product = {
+          ...(item.product || {}),
           _id: String((product as any)._id || (product as any).id),
           id: String((product as any)._id || (product as any).id),
           name: product.name,
-          basePrice: product.basePrice,
+          basePrice: resolvedBasePrice,
           price: price,
-          specialPrice: product.specialPrice,
+          specialPrice: resolvedSpecialPrice,
           images: product.images || [],
           image: product.images?.[0]?.url || (item.product?.image || ""),
           slug: product.slug,
@@ -312,13 +334,14 @@ export class CartService {
           categoryId: (product as any).categoryId,
           categorySlugs: (product as any).categorySlugs || [],
           taxClassName: product.taxClassName,
+          isFreeShipping: isItemFreeShipping,
+          shippingFee: itemShipCost > 0 ? itemShipCost : 0,
           allowBackorders: product.allowBackorders,
-          minCartQty: (product as any).minCartQty,
-          maxCartQty: (product as any).maxCartQty,
+          minCartQty: (product as any).minCartQty ?? null,
+          maxCartQty: (product as any).maxCartQty ?? null,
           maxStock: matchedVariantStock ?? (typeof (product as any).qty === "number" ? (product as any).qty : undefined),
           weight: product.weight,
           weightUnit: (product as any).weightUnit || "kg",
-          ...(item.product || {}),
         };
         // Pass the calculated tax back up
         (item as any).calculatedTax = itemTax;

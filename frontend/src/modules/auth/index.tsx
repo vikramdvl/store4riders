@@ -43,7 +43,7 @@ export const AuthModule: React.FC<{ type: "login" | "register" }> = ({ type }) =
         <div className="absolute top-6 left-6 lg:top-10 lg:left-10 z-10">
           <Link href="/" className="flex items-center hover:opacity-90 transition-opacity">
             <Image 
-              src="/Store4riders-Logo.jpg" 
+              src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               width={160} 
               height={40} 
@@ -71,7 +71,7 @@ export const AuthModule: React.FC<{ type: "login" | "register" }> = ({ type }) =
         <div className="w-full mb-6 md:hidden flex items-center justify-between">
           <Link href="/" className="flex items-center">
             <Image 
-              src="/Store4riders-Logo.jpg" 
+              src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               width={150} 
               height={38} 

@@ -19,6 +19,7 @@ import {
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import {
   useCoupons,
   useCreateCoupon,
@@ -228,11 +229,25 @@ export function AdminCoupons() {
     });
   };
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleDelete = (coupon: ICoupon) => {
     const id = String(coupon._id || (coupon as any).id);
-    if (confirm(`Are you sure you want to delete coupon "${coupon.code}"?`)) {
-      deleteCoupon.mutate(id);
-    }
+    askConfirm({
+      title: "Delete Coupon",
+      message: `Are you sure you want to delete coupon "${coupon.code}"?`,
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: () => {
+        deleteCoupon.mutate(id);
+      },
+    });
   };
 
   const handleCopyCode = (code: string) => {
@@ -1084,6 +1099,13 @@ export function AdminCoupons() {
           </div>
         </form>
       </Modal>
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

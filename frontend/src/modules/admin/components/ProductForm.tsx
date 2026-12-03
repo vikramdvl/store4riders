@@ -128,7 +128,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const [qty, setQty] = useState<number | "">(10);
   const [outOfStockQty, setOutOfStockQty] = useState<number | "">(0);
   const [minCartQty, setMinCartQty] = useState<number | "">(1);
-  const [maxCartQty, setMaxCartQty] = useState<number | "">(10);
+  const [maxCartQty, setMaxCartQty] = useState<number | "">("");
   const [notifyOnStockBelow, setNotifyOnStockBelow] = useState<number | "">(2);
   const [allowBackorders, setAllowBackorders] = useState(false);
   const [shippingFee, setShippingFee] = useState<number | "">("");
@@ -404,7 +404,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       setQty(existingProduct.qty ?? 10);
       setOutOfStockQty(existingProduct.outOfStockQty ?? 0);
       setMinCartQty(existingProduct.minCartQty ?? 1);
-      setMaxCartQty(existingProduct.maxCartQty ?? 10);
+      setMaxCartQty(existingProduct.maxCartQty ?? "");
       setNotifyOnStockBelow(existingProduct.notifyOnStockBelow ?? 2);
       setAllowBackorders(Boolean(existingProduct.allowBackorders));
 
@@ -710,7 +710,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setStockStatus(1);
     setOutOfStockQty(0);
     setMinCartQty(1);
-    setMaxCartQty(10);
+    setMaxCartQty("");
     setNotifyOnStockBelow(2);
     setMapPrice("");
     setMsrpPrice("");

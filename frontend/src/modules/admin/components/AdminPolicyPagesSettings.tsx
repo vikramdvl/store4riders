@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
+import { ConfirmModal, PromptModal, useConfirmDialog, usePromptDialog } from "@/components/ui/ConfirmModal";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import {
   FileText,
@@ -224,11 +225,25 @@ function VisualRichEditor({ html, onChange }: VisualEditorProps) {
     setIsHighlightOpen(false);
   };
 
+  const {
+    promptState,
+    isPromptLoading,
+    askPrompt,
+    closePrompt,
+    handlePromptConfirm,
+  } = usePromptDialog();
+
   const handleInsertLink = () => {
-    const url = window.prompt("Enter destination URL (e.g. /returns or https://...):", "/");
-    if (url) {
-      exec("createLink", url);
-    }
+    askPrompt({
+      title: "Insert Hyperlink",
+      label: "Destination URL",
+      placeholder: "e.g. /returns or https://...",
+      defaultValue: "/",
+      confirmLabel: "Insert Link",
+      onConfirm: (url) => {
+        exec("createLink", url);
+      },
+    });
   };
 
   const handleInsertTable = () => {
@@ -582,6 +597,13 @@ function VisualRichEditor({ html, onChange }: VisualEditorProps) {
         className="p-6 min-h-[420px] focus:outline-none policy-prose text-slate-800 text-sm leading-relaxed overflow-y-auto cursor-text"
         style={{ minHeight: "420px" }}
       />
+
+      <PromptModal
+        state={promptState}
+        isLoading={isPromptLoading}
+        onClose={closePrompt}
+        onConfirm={handlePromptConfirm}
+      />
     </div>
   );
 }
@@ -613,6 +635,13 @@ export function AdminPolicyPagesSettings() {
   const pageParam = searchParams.get("page");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
   const [activeSlug, setActiveSlug] = useState<string>(() => resolvePolicySlug(pageParam));
   const [editorMode, setEditorMode] = useState<"visual" | "html" | "preview">("visual");
 
@@ -697,28 +726,30 @@ export function AdminPolicyPagesSettings() {
   };
 
   const handleResetToDefault = () => {
-    if (
-      window.confirm(
-        `Reset "${currentDef.name}" to the official Store4Riders default content? Any unsaved edits will be replaced with official copy.`
-      )
-    ) {
-      setPagesMap((prev) => ({
-        ...prev,
-        [activeSlug]: {
-          slug: currentDef.slug,
-          title: currentDef.defaultTitle,
-          subtitle: currentDef.defaultSubtitle,
-          badge: currentDef.defaultBadge,
-          lastUpdated: "October 2026",
-          summaryAlertTitle: currentDef.defaultAlert?.title || "",
-          summaryAlertText: currentDef.defaultAlert?.text || "",
-          summaryAlertType: currentDef.defaultAlert?.type || "info",
-          contentHtml: currentDef.defaultHtml,
-          isActive: true,
-        },
-      }));
-      toast.info(`Loaded default template for ${currentDef.name}`);
-    }
+    askConfirm({
+      title: "Reset Policy Page",
+      message: `Reset "${currentDef.name}" to the official Store4Riders default content? Any unsaved edits will be replaced with official copy.`,
+      confirmLabel: "Reset",
+      variant: "warning",
+      onConfirm: () => {
+        setPagesMap((prev) => ({
+          ...prev,
+          [activeSlug]: {
+            slug: currentDef.slug,
+            title: currentDef.defaultTitle,
+            subtitle: currentDef.defaultSubtitle,
+            badge: currentDef.defaultBadge,
+            lastUpdated: "October 2026",
+            summaryAlertTitle: currentDef.defaultAlert?.title || "",
+            summaryAlertText: currentDef.defaultAlert?.text || "",
+            summaryAlertType: currentDef.defaultAlert?.type || "info",
+            contentHtml: currentDef.defaultHtml,
+            isActive: true,
+          },
+        }));
+        toast.info(`Loaded default template for ${currentDef.name}`);
+      },
+    });
   };
 
   const handleSave = async () => {
@@ -1128,6 +1159,13 @@ export function AdminPolicyPagesSettings() {
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

@@ -2191,6 +2191,19 @@ export class ProductService {
                 updateData.isFreeShipping = rawFreeShipping === "1" || rawFreeShipping.toLowerCase() === "true";
               }
 
+              const rawShipCost = getCol(["ship_cost", "shippingFee", "shipping_fee", "shipping_charge"]);
+              if (rawShipCost !== undefined) {
+                const parsedShipCost = parseCsvNumber(rawShipCost);
+                if (parsedShipCost !== undefined && parsedShipCost >= 0) {
+                  if (parsedShipCost > 0) {
+                    updateData["attributes.ship_cost"] = String(parsedShipCost);
+                    updateData.isFreeShipping = false;
+                  } else {
+                    updateData["attributes.ship_cost"] = "";
+                  }
+                }
+              }
+
               // 4. Physical Specs & Logistics (Weight, Dimensions — only write when present)
               const parsedWeight = extractProductWeight(row);
               if (parsedWeight.weight !== undefined && parsedWeight.weight > 0) {

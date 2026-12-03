@@ -385,7 +385,7 @@ export const DirectUpiModal: React.FC<DirectUpiModalProps> = ({
 
               {/* Manual 12-digit UTR Verification Fallback */}
               <div className="pt-2 border-t border-neutral-200">
-                <form onSubmit={handleVerifyUtr} className="flex flex-col gap-2">
+                <form noValidate onSubmit={handleVerifyUtr} className="flex flex-col gap-2">
                   <div className="flex items-center justify-between">
                     <label htmlFor="utrInput" className="text-xs font-bold text-neutral-800">
                       Paid already? Enter 12-digit UPI Reference / UTR:

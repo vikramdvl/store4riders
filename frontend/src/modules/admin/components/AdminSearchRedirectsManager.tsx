@@ -12,6 +12,7 @@ import { useCategoryTree, ICategoryTree } from "@/core/hooks/useCategories";
 import { ISearchRedirect, SearchRedirectMatchType, SearchRedirectTargetType } from "@store4riders/shared-types";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { SearchableSelect, type Option as SelectOption } from "@/components/ui/SearchableSelect";
 import {
   Search,
@@ -265,18 +266,32 @@ export function AdminSearchRedirectsManager() {
     }
   };
 
-  const handleDelete = async (item: ISearchRedirect) => {
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
+  const handleDelete = (item: ISearchRedirect) => {
     if (!item._id) return;
-    if (!confirm(`Are you sure you want to delete the redirect rule for "${item.searchTerm}"?`)) {
-      return;
-    }
-    try {
-      await deleteMutation.mutateAsync(item._id);
-      toast.success(`Search redirect for "${item.searchTerm}" deleted`);
-      refetch();
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete rule");
-    }
+    const id = item._id;
+    askConfirm({
+      title: "Delete Search Redirect",
+      message: `Are you sure you want to delete the redirect rule for "${item.searchTerm}"?`,
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: async () => {
+        try {
+          await deleteMutation.mutateAsync(id);
+          toast.success(`Search redirect for "${item.searchTerm}" deleted`);
+          refetch();
+        } catch (err: any) {
+          toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete rule");
+        }
+      },
+    });
   };
 
   const items = data?.items || [];
@@ -711,6 +726,13 @@ export function AdminSearchRedirectsManager() {
           </div>
         </div>
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 }

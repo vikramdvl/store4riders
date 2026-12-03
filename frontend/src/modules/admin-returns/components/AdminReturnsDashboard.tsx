@@ -6,6 +6,8 @@ import { IReturn } from "@store4riders/shared-types";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { qcInwardSchema } from "@store4riders/shared-validation";
+import { toast } from "sonner";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 
 export const AdminReturnsDashboard = () => {
   const [statusFilter, setStatusFilter] = useState<string>("");
@@ -13,14 +15,27 @@ export const AdminReturnsDashboard = () => {
   const { mutate: scanInward } = useInwardScanQC();
   
   const [selectedReturn, setSelectedReturn] = useState<IReturn | null>(null);
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
 
   const handleScan = (id: string) => {
-    if (confirm("Confirm inward scan? 48-hour SLA will start immediately.")) {
-      scanInward(id, {
-        onSuccess: () => alert("Inward successful!"),
-        onError: (err: any) => alert(err?.response?.data?.message || "Scan failed")
-      });
-    }
+    askConfirm({
+      title: "Confirm Inward Scan",
+      message: "Confirm inward scan? 48-hour SLA will start immediately.",
+      confirmLabel: "Confirm Scan",
+      variant: "primary",
+      onConfirm: () => {
+        scanInward(id, {
+          onSuccess: () => toast.success("Inward successful!"),
+          onError: (err: any) => toast.error(err?.response?.data?.message || "Scan failed"),
+        });
+      },
+    });
   };
 
   return (
@@ -105,6 +120,13 @@ export const AdminReturnsDashboard = () => {
           onClose={() => setSelectedReturn(null)} 
         />
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 };
@@ -132,10 +154,10 @@ const ProcessQCModal = ({ returnDoc, onClose }: { returnDoc: IReturn, onClose: (
       ...data
     }, {
       onSuccess: () => {
-        alert("QC Processed! Refund triggered if applicable.");
+        toast.success("QC Processed! Refund triggered if applicable.");
         onClose();
       },
-      onError: (err: any) => alert(err?.response?.data?.message || "Failed to process QC")
+      onError: (err: any) => toast.error(err?.response?.data?.message || "Failed to process QC")
     });
   };
 

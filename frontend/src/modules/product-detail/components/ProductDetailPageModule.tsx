@@ -583,7 +583,13 @@ const mapProductToPDP = (
     ? product.attributes.get("ship_cost")
     : (product.attributes as any)?.ship_cost;
   const numShipCost = Number(rawShipCost) || 0;
-  const hasShippingCharge = (product as any).shippingFee > 0 || (product as any).shipping_charge > 0 || (product as any).shippingCost > 0 || numShipCost > 0;
+  const resolvedShippingFee =
+    Number((product as any).shippingFee) ||
+    Number((product as any).shipping_charge) ||
+    Number((product as any).shippingCost) ||
+    numShipCost ||
+    0;
+  const hasShippingCharge = resolvedShippingFee > 0;
   
   const adminFreeThreshold = settings?.freeShippingThreshold ? Number(settings.freeShippingThreshold) : 0;
 
@@ -658,6 +664,8 @@ const mapProductToPDP = (
     crossSellProducts: finalCrossSellProducts,
     rawVariants,
     isFreeShipping,
+    shippingFee: resolvedShippingFee > 0 ? resolvedShippingFee : undefined,
+    taxClassName: (product as any).taxClassName,
     stockStatus: product.stockStatus ?? 1,
     qty: typeof (product as any).qty === "number" ? (product as any).qty : undefined,
     minCartQty: typeof product.minCartQty === "number" && product.minCartQty >= 1 ? product.minCartQty : undefined,

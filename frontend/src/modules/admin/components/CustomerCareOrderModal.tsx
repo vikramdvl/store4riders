@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { format } from "date-fns";
 import { formatPrice } from "@store4riders/shared-utils";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { 
   XMarkIcon, 
   PhoneIcon, 
@@ -203,17 +204,32 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
     window.open(url, "_blank");
   };
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleCancelOrder = () => {
-    if (!confirm(`Are you sure you want to cancel order #${orderNum} as requested by the customer?`)) return;
-    updateStatusMutation.mutate(
-      { orderId, status: "cancelled" },
-      {
-        onSuccess: () => {
-          toast.success(`Order #${orderNum} cancelled successfully`);
-          refetchOrder();
-        },
-      }
-    );
+    askConfirm({
+      title: "Cancel Order",
+      message: `Are you sure you want to cancel order #${orderNum} as requested by the customer?`,
+      confirmLabel: "Cancel Order",
+      variant: "danger",
+      onConfirm: () => {
+        updateStatusMutation.mutate(
+          { orderId, status: "cancelled" },
+          {
+            onSuccess: () => {
+              toast.success(`Order #${orderNum} cancelled successfully`);
+              refetchOrder();
+            },
+          }
+        );
+      },
+    });
   };
 
   const getTrackingStage = (status?: string, events?: any[]) => {
@@ -957,6 +973,13 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
           onClose={() => setIsFullOrderFileOpen(false)}
         />
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 };

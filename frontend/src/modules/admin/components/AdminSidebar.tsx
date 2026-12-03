@@ -356,7 +356,7 @@ export function AdminSidebar() {
       <div className="p-6 border-b border-slate-800 flex items-center">
         <Link href={user?.role === "logistic" ? "/admin/shipping" : "/admin"} className="hover:opacity-80 transition-opacity block w-full relative h-10">
           <Image
-            src="/Store4riders-Logo.jpg"
+            src="/Store4riders-Logo.webp"
             alt="Store4Riders"
             fill
             sizes="200px"

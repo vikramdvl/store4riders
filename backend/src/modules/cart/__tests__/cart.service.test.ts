@@ -171,4 +171,43 @@ describe("CartService", () => {
       CartService.updateQuantity("user-1", "prod-min", 1, "var-1")
     ).rejects.toThrow("Minimum order quantity for Twin Pack Visor is 2 units");
   });
+
+  it("should use variant.specialPrice instead of variant.price when recalculating cart summary", async () => {
+    vi.mocked(ProductRepository.findById).mockResolvedValue({
+      _id: "prod-sale-var",
+      id: "prod-sale-var",
+      name: "Test E2E Jacket",
+      basePrice: 5000,
+      specialPrice: 4500,
+      qty: 10,
+      variants: [
+        {
+          id: "var-m",
+          sku: "TEST-E2E-VAR-M",
+          price: 5000,
+          specialPrice: 3899,
+          stock: 5,
+        },
+      ],
+    } as any);
+
+    const updatedCart = await CartService.recalculateSummary({
+      userId: "user-1",
+      items: [
+        {
+          id: "item-1",
+          productId: "prod-sale-var",
+          variantId: "test-e2e-var-m",
+          quantity: 2,
+        } as any,
+      ],
+      summary: { subtotal: 0, tax: 0, shipping: 0, total: 0 },
+    } as any);
+
+    expect(updatedCart.summary.subtotal).toBe(3899 * 2);
+    expect((updatedCart.items[0] as any).price).toBe(3899);
+    expect(updatedCart.items[0].product?.price).toBe(3899);
+    expect(updatedCart.items[0].product?.basePrice).toBe(5000);
+    expect(updatedCart.items[0].product?.specialPrice).toBe(3899);
+  });
 });

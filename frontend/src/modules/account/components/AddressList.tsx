@@ -14,6 +14,7 @@ import Modal from "@/components/ui/Modal";
 import { MapPin, Edit2, Trash2, CheckCircle2, Plus, Loader2, AlertTriangle } from "lucide-react";
 import { IUserAddress } from "@store4riders/shared-types";
 import {
+  useUserAddresses,
   useAddAddress,
   useUpdateAddress,
   useDeleteAddress,
@@ -21,10 +22,12 @@ import {
 
 export function AddressList() {
   const { user } = useAuthStore();
+  useUserAddresses();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAddress, setEditingAddress] = useState<IUserAddress | null>(null);
   const [confirmDeleteAddr, setConfirmDeleteAddr] = useState<IUserAddress | null>(null);
   const [isLookingUpPincode, setIsLookingUpPincode] = useState(false);
+  const [settingDefaultId, setSettingDefaultId] = useState<string | null>(null);
 
   const addAddressMutation = useAddAddress();
   const updateAddressMutation = useUpdateAddress();
@@ -155,6 +158,7 @@ export function AddressList() {
     if (addr.isDefault) return;
     const targetId = addr.id || String((addr as any)._id || "");
     if (!targetId) return;
+    setSettingDefaultId(targetId);
     try {
       await updateAddressMutation.mutateAsync({
         addressId: targetId,
@@ -163,6 +167,8 @@ export function AddressList() {
       toast.success("Default address updated");
     } catch (err: any) {
       toast.error(err?.response?.data?.error || "Failed to update default address");
+    } finally {
+      setSettingDefaultId(null);
     }
   };
 
@@ -227,10 +233,18 @@ export function AddressList() {
                 ) : (
                   <button
                     type="button"
+                    disabled={settingDefaultId === (addr.id || String((addr as any)._id || ""))}
                     onClick={() => handleSetDefault(addr)}
-                    className="min-h-[34px] text-[11px] text-slate-600 hover:text-brand font-bold uppercase tracking-wider transition-colors px-3 py-1 rounded-full border border-slate-200 hover:border-brand/30 hover:bg-brand/5 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 min-h-[34px] text-[11px] text-slate-600 hover:text-brand disabled:opacity-60 font-bold uppercase tracking-wider transition-colors px-3 py-1 rounded-full border border-slate-200 hover:border-brand/30 hover:bg-brand/5 cursor-pointer disabled:cursor-wait"
                   >
-                    Set as Default
+                    {settingDefaultId === (addr.id || String((addr as any)._id || "")) ? (
+                      <>
+                        <Loader2 size={12} className="animate-spin" />
+                        <span>Setting...</span>
+                      </>
+                    ) : (
+                      "Set as Default"
+                    )}
                   </button>
                 )}
 

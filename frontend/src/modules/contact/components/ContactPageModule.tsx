@@ -400,7 +400,7 @@ export function ContactPageModule() {
                   </p>
                 </div>
 
-                <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+                <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-4">
                   
                   {/* Category Selection */}
                   <div>

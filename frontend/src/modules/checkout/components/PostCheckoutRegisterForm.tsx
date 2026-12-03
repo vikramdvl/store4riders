@@ -336,7 +336,7 @@ export function PostCheckoutRegisterForm({
           : "Create an account to easily track this order. We'll verify your email with a quick 6-digit OTP."}
       </p>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-2.5">
+      <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-2.5">
         {sendError && (
           <div role="alert" className="bg-red-50 border border-red-100 p-2 rounded text-red-800 text-[11px] font-medium">
             {sendError}

@@ -13,6 +13,7 @@ import { IWarehouse } from "@store4riders/shared-types";
 import { BuildingStorefrontIcon, PencilIcon, TrashIcon, CheckBadgeIcon, PlusIcon, ArrowPathIcon } from "@heroicons/react/24/outline";
 import { CheckBadgeIcon as CheckBadgeIconSolid } from "@heroicons/react/24/solid";
 import { toast } from "sonner";
+import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 
 export const WarehouseManager = () => {
   const { data: warehouses, isLoading } = useWarehouses();
@@ -23,17 +24,31 @@ export const WarehouseManager = () => {
   
   const [editingWarehouse, setEditingWarehouse] = useState<Partial<IWarehouse> | null>(null);
 
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
+
   const handleDelete = (id: string) => {
-    if (confirm("Are you sure you want to delete this warehouse?")) {
-      deleteMutation.mutate(id, {
-        onSuccess: () => {
-          toast.success("Warehouse deleted successfully");
-        },
-        onError: (err: any) => {
-          toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete warehouse");
-        },
-      });
-    }
+    askConfirm({
+      title: "Delete Warehouse",
+      message: "Are you sure you want to delete this warehouse?",
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: () => {
+        deleteMutation.mutate(id, {
+          onSuccess: () => {
+            toast.success("Warehouse deleted successfully");
+          },
+          onError: (err: any) => {
+            toast.error(err?.response?.data?.error || err?.response?.data?.message || err?.message || "Failed to delete warehouse");
+          },
+        });
+      },
+    });
   };
 
   const handleSetDefault = (id: string) => {
@@ -246,6 +261,13 @@ export const WarehouseManager = () => {
           onClose={() => setEditingWarehouse(null)} 
         />
       )}
+
+      <ConfirmModal
+        state={confirmState}
+        isLoading={isConfirmLoading}
+        onClose={closeConfirm}
+        onConfirm={handleConfirm}
+      />
     </div>
   );
 };

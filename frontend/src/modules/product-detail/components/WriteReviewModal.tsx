@@ -157,7 +157,7 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="px-6 py-5 overflow-y-auto space-y-4">
+        <form noValidate onSubmit={handleSubmit} className="px-6 py-5 overflow-y-auto space-y-4">
           
           {/* Interactive Rating Selector Card */}
           <div className="bg-gradient-to-b from-neutral-50/90 to-neutral-50/40 border border-neutral-200/80 rounded-2xl p-4 text-center">

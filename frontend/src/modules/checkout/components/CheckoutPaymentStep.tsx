@@ -3,6 +3,7 @@ import Image from "next/image";
 import { PaymentMethodType } from "@store4riders/shared-types";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { syncOrderPaymentStatus } from "@/core/hooks/useCheckout";
+import { useVirtualKeyboardOffset } from "@/core/hooks/useVirtualKeyboardOffset";
 import { toast } from "sonner";
 import {
   getGatewayRedirectLabel,
@@ -28,6 +29,7 @@ interface CheckoutPaymentStepProps {
   failureReason?: string;
   isCodAvailable?: boolean;
   total?: number;
+  codHandlingFeePreview?: number;
 }
 
 export const CheckoutPaymentStep = ({
@@ -48,8 +50,10 @@ export const CheckoutPaymentStep = ({
   skipAutoVerify = false,
   failureReason,
   isCodAvailable = true,
-  total
+  total,
+  codHandlingFeePreview
 }: CheckoutPaymentStepProps) => {
+  const keyboardBottomOffset = useVirtualKeyboardOffset();
   const { data: settings, isLoading } = usePublicSettings({ staleTime: 30 * 1000 });
   const snapmintMin = settings?.snapmintMinOrderValue ?? 0;
 
@@ -210,11 +214,13 @@ export const CheckoutPaymentStep = ({
 
   const isCodWithAdvance = Boolean(settings?.codPartialPaymentEnabled) && (settings?.codPartialPaymentValue || 0) > 0;
   const isCodHandlingFeeEnabled = settings?.codHandlingFeeEnabled !== false;
-  const codHandlingFee = isCodHandlingFeeEnabled
-    ? ((total || 0) <= (settings?.codHandlingFeeThreshold ?? 5000)
-        ? (settings?.codHandlingFeeTier1Amount ?? 100)
-        : (settings?.codHandlingFeeTier2Amount ?? 200))
-    : 0;
+  const codHandlingFee = codHandlingFeePreview !== undefined
+    ? codHandlingFeePreview
+    : isCodHandlingFeeEnabled
+      ? ((total || 0) <= (settings?.codHandlingFeeThreshold ?? 5000)
+          ? (settings?.codHandlingFeeTier1Amount ?? 100)
+          : (settings?.codHandlingFeeTier2Amount ?? 200))
+      : 0;
 
   const codAdvanceText = settings?.codPartialPaymentType === "fixed"
     ? `₹${Number(settings?.codPartialPaymentValue || 0).toLocaleString("en-IN")}`
@@ -273,27 +279,9 @@ export const CheckoutPaymentStep = ({
                     )}
                   </div>
                   <p className="text-amber-900 leading-normal">
-                    Your bank or UPI app has not sent final settlement confirmation yet. If money was debited from your account, do not pay again immediately — click below to re-check live status. Uncaptured debits auto-reverse per RBI TAT (typically within 1–5 business days).
+                    Don&apos;t worry — if money was deducted from your bank or UPI account, please do not pay again. We are automatically verifying this with your bank and will send your Order Confirmation email as soon as it clears. If the payment was not captured, your bank will automatically refund any deducted amount within 24–48 hours (UPI) or 1–5 business days (cards/netbanking).
                   </p>
                 </div>
-              </div>
-
-              <div className="pt-2 border-t border-amber-200 flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleCheckStatus}
-                  disabled={isCheckingStatus}
-                  className="px-4 py-2 bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer flex items-center gap-1.5 shadow-2xs"
-                >
-                  {isCheckingStatus ? (
-                    <>
-                      <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Checking with bank...</span>
-                    </>
-                  ) : (
-                    <span>Re-check Payment Status with Bank</span>
-                  )}
-                </button>
               </div>
 
               {statusMessage && (
@@ -720,7 +708,10 @@ export const CheckoutPaymentStep = ({
       </div>
 
       {/* Mobile Fixed Sticky Bottom Bar */}
-      <div className="fixed bottom-0 left-0 right-0 px-4 py-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 backdrop-blur-md border-t border-slate-200 z-[60] flex flex-col gap-2 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] lg:hidden">
+      <div
+        style={keyboardBottomOffset > 0 ? { bottom: keyboardBottomOffset } : undefined}
+        className="fixed bottom-0 left-0 right-0 px-4 py-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-white/95 backdrop-blur-md border-t border-slate-200 z-[60] flex flex-col gap-2 shadow-[0_-4px_16px_rgba(15,23,42,0.06)] lg:hidden"
+      >
         {isRedirecting && (
           <div className="w-full text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg text-center font-medium">
             Connecting securely to payment gateway. Please wait and do not press back...

@@ -144,28 +144,53 @@ function OrderHistoryInner() {
     }
   };
 
-  // Filtered orders
+  // Filtered orders (exclude unpaid/abandoned pending_payment & failed attempts from All Orders)
   const filteredOrders = useMemo(() => {
-    if (activeTab === "all") return orders;
+    const isUnpaidAttempt = (o: any) =>
+      ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
+
+    if (activeTab === "all") {
+      return orders.filter((o) => !isUnpaidAttempt(o));
+    }
     if (activeTab === "active") {
-      return orders.filter(o => ["pending_payment", "confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase()));
+      return orders.filter((o) =>
+        ["confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase())
+      );
     }
     if (activeTab === "delivered") {
-      return orders.filter(o => (o.status || "").toLowerCase() === "delivered");
+      return orders.filter((o) => (o.status || "").toLowerCase() === "delivered");
     }
     if (activeTab === "exchanges") {
-      return orders.filter(o => ["return_requested", "return_approved", "return_picked", "returned"].includes((o.status || "").toLowerCase()) || Boolean(o.exchangeDetails?.stage) || getOrderExchangesList(o).length > 0);
+      return orders.filter(
+        (o) =>
+          ["return_requested", "return_approved", "return_picked", "returned"].includes(
+            (o.status || "").toLowerCase()
+          ) ||
+          Boolean(o.exchangeDetails?.stage) ||
+          getOrderExchangesList(o).length > 0
+      );
     }
-    return orders;
+    return orders.filter((o) => !isUnpaidAttempt(o));
   }, [orders, activeTab]);
 
   // Tab counts
   const tabCounts = useMemo(() => {
+    const isUnpaidAttempt = (o: any) =>
+      ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
     return {
-      all: orders.length,
-      active: orders.filter(o => ["pending_payment", "confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase())).length,
-      delivered: orders.filter(o => (o.status || "").toLowerCase() === "delivered").length,
-      exchanges: orders.filter(o => ["return_requested", "return_approved", "return_picked", "returned"].includes((o.status || "").toLowerCase()) || Boolean(o.exchangeDetails?.stage) || getOrderExchangesList(o).length > 0).length,
+      all: orders.filter((o) => !isUnpaidAttempt(o)).length,
+      active: orders.filter((o) =>
+        ["confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase())
+      ).length,
+      delivered: orders.filter((o) => (o.status || "").toLowerCase() === "delivered").length,
+      exchanges: orders.filter(
+        (o) =>
+          ["return_requested", "return_approved", "return_picked", "returned"].includes(
+            (o.status || "").toLowerCase()
+          ) ||
+          Boolean(o.exchangeDetails?.stage) ||
+          getOrderExchangesList(o).length > 0
+      ).length,
     };
   }, [orders]);
 
@@ -217,7 +242,7 @@ function OrderHistoryInner() {
           </p>
         </div>
         <span className="text-xs font-bold text-neutral-600 bg-neutral-100 px-3 py-1.5 rounded-full border border-neutral-200 shrink-0">
-          {orders.length} {orders.length === 1 ? "Order" : "Orders"}
+          {tabCounts.all} {tabCounts.all === 1 ? "Order" : "Orders"}
         </span>
       </div>
 
@@ -311,7 +336,6 @@ function OrderHistoryInner() {
               month: "short",
               year: "numeric"
             });
-            const isOrderPendingOrFailed = ["pending_payment", "failed"].includes((order.status || "").toLowerCase());
             const isDelivered = (order.status || "").toLowerCase() === "delivered";
             const inferredEx = inferExchangeProgressFromNotes(order.notes, order.status);
             const exStage = order.exchangeDetails?.stage || inferredEx.stage;
@@ -434,19 +458,7 @@ function OrderHistoryInner() {
 
                   {/* Actions Group (44px min tap targets on mobile) */}
                   <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
-                    
-                    {/* If failed/pending, show primary Check Status / Retry button */}
-                    {isOrderPendingOrFailed ? (
-                      <Link href={`/account/orders/${orderIdStr}`} className="flex-1 sm:flex-initial">
-                        <button 
-                          type="button"
-                          className="w-full sm:w-auto bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs px-3.5 py-2.5 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-2xs"
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Resolve Payment</span>
-                        </button>
-                      </Link>
-                    ) : isUnderExchange ? (
+                    {isUnderExchange ? (
                       <Link href={`/account/orders/${orderIdStr}`} className="flex-1 sm:flex-initial">
                         <button 
                           type="button"
