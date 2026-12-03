@@ -30,6 +30,7 @@ export interface EmailAttachment {
   content: Buffer | string;
   contentType?: string;
   encoding?: string;
+  cid?: string;
 }
 
 export const sendEmail = async (
@@ -58,6 +59,7 @@ export const sendEmail = async (
         content: att.content,
         contentType: att.contentType,
         encoding: att.encoding,
+        ...(att.cid ? { cid: att.cid } : {}),
       })),
     });
 

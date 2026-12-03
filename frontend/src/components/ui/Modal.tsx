@@ -1,9 +1,10 @@
 "use client";
 
-import { memo, useEffect } from "react";
+import { memo, useEffect, useId } from "react";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 
 interface ModalProps {
   isOpen: boolean;
@@ -15,20 +16,29 @@ interface ModalProps {
 }
 
 const Modal = ({ isOpen, onClose, title, children, maxWidth = "max-w-lg", zIndex = "z-50" }: ModalProps) => {
-  useEffect(() => {
-    if (isOpen) document.body.style.overflow = "hidden";
-    else document.body.style.overflow = "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isOpen]);
+  const titleId = useId();
+  useBodyScrollLock(isOpen);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
+
+  if (!isOpen || typeof document === "undefined") return null;
 
   return createPortal(
     <AnimatePresence>
       {isOpen && (
-        <div className={`fixed inset-0 ${zIndex} flex items-center justify-center p-4 sm:p-6`}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={title ? titleId : undefined}
+          className={`fixed inset-0 ${zIndex} flex items-center justify-center p-3 sm:p-6`}
+        >
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -42,21 +52,29 @@ const Modal = ({ isOpen, onClose, title, children, maxWidth = "max-w-lg", zIndex
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 10 }}
             transition={{ type: "spring", damping: 25, stiffness: 300 }}
-            className={`relative ${zIndex} w-full ${maxWidth} bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]`}
+            className={`relative ${zIndex} w-full ${maxWidth} min-w-0 bg-white rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-1.5rem)] sm:max-h-[90dvh]`}
           >
             {/* Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-zinc-100 bg-white sticky top-0 z-10">
-              {title && <h2 className="text-lg sm:text-xl font-bold text-zinc-900">{title}</h2>}
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4 border-b border-zinc-100 bg-white shrink-0">
+              {title ? (
+                <h2 id={titleId} className="text-base sm:text-xl font-bold text-zinc-900 truncate">
+                  {title}
+                </h2>
+              ) : (
+                <span />
+              )}
               <button
+                type="button"
+                aria-label="Close modal"
                 onClick={onClose}
-                className="w-8 h-8 rounded-full bg-zinc-50 flex items-center justify-center text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors"
+                className="w-8 h-8 rounded-full bg-zinc-50 flex items-center justify-center text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors shrink-0 cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
-            
+
             {/* Body */}
-            <div className="p-6 overflow-y-auto custom-scrollbar">
+            <div className="p-4 sm:p-6 flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar">
               {children}
             </div>
           </motion.div>

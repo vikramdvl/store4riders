@@ -17,7 +17,7 @@ export async function couponRouter(req: NextRequest, routePath: string[]): Promi
 
   // 1. GET /api/v1/coupons/public (Public - Active Storefront Promo Coupons)
   if (method === "GET" && pathLen === 1 && routePath[0] === "public") {
-    return await CouponController.getPublicActiveCoupons();
+    return await CouponController.getPublicActiveCoupons(req);
   }
 
   // 2. POST /api/v1/coupons/validate (Checkout - Strictly Registered Users Only)

@@ -44,6 +44,7 @@ import { useStoreReviews } from "@/core/hooks/useStoreReviews";
 import { useUIStore } from "@/stores/useUIStore";
 import { useSearchParams, useParams, usePathname } from "next/navigation";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
+import { DESKTOP_MEDIA_QUERY } from "@/core/utils/viewport";
 
 const SizeChartModal = dynamic(
   () => import("@/modules/product-detail/components/SizeChartModal").then((mod) => mod.SizeChartModal),
@@ -77,7 +78,7 @@ const CatalogContent: React.FC<{
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const mq = window.matchMedia("(min-width: 1024px)");
+    const mq = window.matchMedia(DESKTOP_MEDIA_QUERY);
     const sync = () => setIsDesktop(mq.matches);
     sync();
     mq.addEventListener("change", sync);

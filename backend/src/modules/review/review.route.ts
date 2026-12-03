@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ReviewController } from "./review.controller";
-import { checkReviewRateLimit } from "../../core/middlewares/rateLimiter";
+import { checkReviewRateLimit, resolveRateLimitKey } from "../../core/middlewares/rateLimiter";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 import { checkAdmin } from "../../core/middlewares/admin";
 import { UserService } from "../user/user.service";
@@ -53,7 +53,7 @@ export async function reviewRouter(req: NextRequest, routePath: string[]): Promi
 
   if (method === "POST" && pathLen === 0) {
     const ip = getClientIp(req);
-    await checkReviewRateLimit(ip);
+    await checkReviewRateLimit(resolveRateLimitKey(req, ip));
     return await ReviewController.create(req);
   }
 

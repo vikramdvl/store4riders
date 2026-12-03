@@ -44,3 +44,12 @@ export class ConflictError extends AppError {
     super(message, 409);
   }
 }
+
+export class RateLimitError extends AppError {
+  retryAfterSeconds?: number;
+
+  constructor(message: string = "Too many requests", retryAfterSeconds?: number) {
+    super(message, 429);
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}

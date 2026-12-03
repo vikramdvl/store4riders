@@ -521,6 +521,16 @@ export const CheckoutPageModule = () => {
     };
   }, []);
 
+  // Always snap viewport to top on checkout step transitions so mobile never lands at the footer when Step 2/3 height shrinks
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    const raf = window.requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, left: 0, behavior: "instant" as ScrollBehavior });
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [currentStep]);
+
   // Reset redirect lock if user navigates back to checkout from payment gateway via browser bfcache
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
@@ -1176,10 +1186,39 @@ export const CheckoutPageModule = () => {
     }
   };
 
-  const validateStep1 = () => {
+  const scrollToFirstCheckoutError = (errors: Record<string, string>) => {
+    const orderedFields = [
+      "name",
+      "phone",
+      "altPhone",
+      "email",
+      "businessName",
+      "customerGstin",
+      "address",
+      "pinCode",
+      "city",
+      "state",
+    ];
+    const firstKey = orderedFields.find((key) => Boolean(errors[key])) || Object.keys(errors)[0];
+    if (typeof document !== "undefined" && firstKey) {
+      const el = document.getElementById(firstKey);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        if (typeof (el as HTMLElement).focus === "function") {
+          (el as HTMLElement).focus({ preventScroll: true });
+        }
+        return;
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const collectStep1Errors = (): Record<string, string> => {
     const errors: Record<string, string> = {};
 
-    if (!formData.name.trim()) errors.name = "Please provide your name.";
+    if (!formData.name.trim()) errors.name = "Please provide your full name.";
     else if (formData.name.trim().length < 2 || formData.name.trim().length > 50 || !/^[a-zA-Z0-9\s.-]+$/.test(formData.name.trim())) {
       errors.name = "Please enter a valid full name (2-50 characters, special symbols not allowed).";
     }
@@ -1190,7 +1229,7 @@ export const CheckoutPageModule = () => {
       errors.email = "Please enter a valid email address.";
     }
 
-    if (!formData.phone.trim()) errors.phone = "Please provide your phone number.";
+    if (!formData.phone.trim()) errors.phone = "Please provide your mobile number.";
     else {
       const phoneClean = formData.phone.replace(/[\s-]/g, "");
       if (!/^\d+$/.test(phoneClean)) {
@@ -1249,19 +1288,10 @@ export const CheckoutPageModule = () => {
       }
     }
 
-    if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
-      setErrorMessage("Please fix the errors below to continue.");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      return false;
-    }
-
-    setFieldErrors({});
-    setErrorMessage("");
-    return true;
+    return errors;
   };
 
-  const validateStep2 = () => {
+  const collectStep2Errors = (): Record<string, string> => {
     const errors: Record<string, string> = {};
 
     if (!formData.address.trim()) errors.address = "Please provide your shipping address.";
@@ -1282,10 +1312,29 @@ export const CheckoutPageModule = () => {
     if (!formData.city.trim()) errors.city = "City is required (auto-detected from PIN).";
     if (!formData.state.trim()) errors.state = "State is required (auto-detected from PIN).";
 
+    return errors;
+  };
+
+  const validateStep1 = () => {
+    const errors = collectStep1Errors();
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setErrorMessage("Please fix the errors below to continue.");
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      setErrorMessage("Please fix the highlighted fields to continue.");
+      scrollToFirstCheckoutError(errors);
+      return false;
+    }
+
+    setFieldErrors({});
+    setErrorMessage("");
+    return true;
+  };
+
+  const validateStep2 = () => {
+    const errors = collectStep2Errors();
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      setErrorMessage("Please fix the highlighted fields to continue.");
+      scrollToFirstCheckoutError(errors);
       return false;
     }
 
@@ -1314,10 +1363,19 @@ export const CheckoutPageModule = () => {
   };
 
   const handleContinueToPayment = async () => {
-    // 1. Validate contact info first
-    if (!validateStep1()) {
+    const needsAddressValidation = showAddressForm || !selectedAddressId || !user;
+    const combinedErrors = {
+      ...collectStep1Errors(),
+      ...(needsAddressValidation ? collectStep2Errors() : {}),
+    };
+    if (Object.keys(combinedErrors).length > 0) {
+      setFieldErrors(combinedErrors);
+      setErrorMessage("Please fix the highlighted fields to continue.");
+      scrollToFirstCheckoutError(combinedErrors);
       return;
     }
+    setFieldErrors({});
+    setErrorMessage("");
 
     // Save contact info to localStorage
     if (typeof window !== "undefined") {

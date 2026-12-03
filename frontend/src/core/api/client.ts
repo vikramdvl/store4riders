@@ -242,7 +242,22 @@ export const isTokenExpiringSoon = (jwtToken: string | null, lastTokenRefreshAt:
   return Date.now() - lastTokenRefreshAt > 10 * 60 * 1000;
 };
 
+const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 403, 404, 409, 422, 429]);
+
+/**
+ * Shared React Query retry predicate that avoids hammering rate-limited (429)
+ * or client-error endpoints while preserving a single retry for transient 5xx/network glitches.
+ */
+export function shouldRetryQuery(failureCount: number, error: any): boolean {
+  const status = error?.response?.status ?? error?.status;
+  if (typeof status === "number" && NON_RETRYABLE_HTTP_STATUSES.has(status)) {
+    return false;
+  }
+  return failureCount < 1;
+}
+
 let lifecycleInitialized = false;
+let refreshCooldownUntilMs = 0;
 
 /**
  * Keeps authenticated sessions fresh across tab switches and background throttling.
@@ -252,6 +267,7 @@ export function initSessionLifecycle(): void {
   lifecycleInitialized = true;
 
   const checkAndRefreshSession = async () => {
+    if (Date.now() < refreshCooldownUntilMs) return;
     const initial = useAuthStore.getState();
     if (!initial.isAuthenticated) return;
     if (!initial.token) {
@@ -260,7 +276,12 @@ export function initSessionLifecycle(): void {
     const { isAuthenticated, token, lastTokenRefreshAt } = useAuthStore.getState();
     if (!isAuthenticated) return;
     if (isTokenExpiringSoon(token, lastTokenRefreshAt)) {
-      refreshAccessToken().catch(() => {
+      refreshAccessToken().catch((err: any) => {
+        if (err?.response?.status === 429) {
+          const retryAfterRaw = Number(err?.response?.headers?.["retry-after"]);
+          const waitSec = Number.isFinite(retryAfterRaw) && retryAfterRaw > 0 ? Math.min(retryAfterRaw, 60) : 10;
+          refreshCooldownUntilMs = Date.now() + waitSec * 1000;
+        }
         // Handled inside refreshAccessToken (silent on network/5xx errors)
       });
     }

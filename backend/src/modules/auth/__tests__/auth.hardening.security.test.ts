@@ -26,6 +26,7 @@ import { AuthService } from "../auth.service";
 const memCache = new Map<string, any>();
 
 vi.mock("../../../core/cache/redis", () => ({
+  redisClient: null,
   getCache: vi.fn(async (key: string) => (memCache.has(key) ? memCache.get(key) : null)),
   setCache: vi.fn(async (key: string, val: any) => {
     memCache.set(key, val);

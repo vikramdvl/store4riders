@@ -193,3 +193,46 @@ export const extractVerifiedAuth = async (
   const state = await verifySessionState(decoded, options);
   return { ...state, decoded };
 };
+
+/**
+ * Best-effort cryptographic userId resolution for rate-limit key isolation.
+ * Checks Authorization header / scope cookies first, and falls back to verifying
+ * a signed refresh token cookie (e.g. when a 15-minute access token just expired
+ * during background tab switches) so authenticated users never collide on a shared IP.
+ * Returns null for unauthenticated or tampered requests.
+ */
+export const resolveOptionalAuthenticatedUserId = (req: NextRequest): string | null => {
+  try {
+    const ctx = extractAuthContext(req);
+    if (ctx?.userId) return ctx.userId;
+  } catch {
+    // Fall through to alternate scope / refresh token verification
+  }
+
+  if (req.cookies.get(ADMIN_ACCESS_COOKIE)?.value) {
+    try {
+      const adminCtx = extractAuthContext(req, { requiredScope: "admin" });
+      if (adminCtx?.userId) return adminCtx.userId;
+    } catch {
+      // Ignore invalid/expired admin access cookie
+    }
+  }
+
+  const scope = resolveRequestAuthScope(req);
+  const refreshCandidates =
+    scope === "admin"
+      ? [req.cookies.get(ADMIN_REFRESH_COOKIE)?.value, req.cookies.get(CUSTOMER_REFRESH_COOKIE)?.value]
+      : [req.cookies.get(CUSTOMER_REFRESH_COOKIE)?.value, req.cookies.get(ADMIN_REFRESH_COOKIE)?.value];
+
+  for (const rt of refreshCandidates) {
+    if (!rt) continue;
+    try {
+      const decoded = verifyToken(rt, true);
+      if (decoded?.userId) return decoded.userId;
+    } catch {
+      // Invalid or expired refresh token
+    }
+  }
+
+  return null;
+};

@@ -144,4 +144,33 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
     expect(screen.getByText("₹3,000.00 - ₹5,999.99")).toBeInTheDocument();
     expect(screen.getByLabelText("M")).toBeChecked();
   });
+
+  it("auto-collapses accordion sections on option select in drawer mode, while keeping desktop sidebar open", () => {
+    // 1. Drawer mode: opening Brand and ticking Rynox auto-collapses Brand
+    const { unmount } = render(<SidebarFilters variant="drawer" />);
+    const brandToggle = screen.getByRole("button", { name: /^Brand$/i });
+    expect(brandToggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(brandToggle);
+    expect(brandToggle).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(screen.getByLabelText("Rynox"));
+    expect(brandToggle).toHaveAttribute("aria-expanded", "false");
+
+    // Price section: open and select a price range -> auto-collapses
+    const priceToggle = screen.getByRole("button", { name: /^Price$/i });
+    fireEvent.click(priceToggle);
+    expect(priceToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByText("₹3,000.00 - ₹5,999.99"));
+    expect(priceToggle).toHaveAttribute("aria-expanded", "false");
+    unmount();
+
+    // 2. Desktop sidebar mode: Price stays open after selection
+    currentSearchParams = new URLSearchParams();
+    render(<SidebarFilters variant="sidebar" />);
+    const desktopPriceToggle = screen.getByRole("button", { name: /^Price$/i });
+    expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(screen.getByText("₹3,000.00 - ₹5,999.99"));
+    expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
+  });
 });

@@ -1,4 +1,6 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
 import mongoose from "mongoose";
 import { OrderRepository } from "./order.repository";
 import { ProductRepository } from "../product/product.repository";
@@ -12,7 +14,7 @@ import { IOrder, IPayment, IExchangeDetails, IExchangeItem } from "@store4riders
 import { AppError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
-import { renderOrderConfirmedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
+import { renderOrderConfirmedEmail, renderPaymentFailedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
 import {
   sendExchangeUpdateWhatsApp,
   sendOrderConfirmedWhatsApp,
@@ -26,18 +28,45 @@ import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
 
 export class OrderService {
+  private static cachedEmailLogoBase64: string | null | undefined = undefined;
+
+  private static getInlineBrandLogoBase64(): string | null {
+    if (this.cachedEmailLogoBase64 !== undefined) return this.cachedEmailLogoBase64;
+    const candidates = [
+      path.resolve(process.cwd(), "public", "Store4riders-Logo.jpg"),
+      path.resolve(process.cwd(), "frontend", "public", "Store4riders-Logo.jpg"),
+      path.resolve(process.cwd(), "..", "frontend", "public", "Store4riders-Logo.jpg"),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (fs.existsSync(candidate)) {
+          this.cachedEmailLogoBase64 = fs.readFileSync(candidate).toString("base64");
+          return this.cachedEmailLogoBase64;
+        }
+      } catch {}
+    }
+    this.cachedEmailLogoBase64 = null;
+    return null;
+  }
+
   /**
    * Builds a unified branded Order Confirmation email with order number, itemized summary,
    * full pricing breakdown, payment method, and delivery address.
    */
   private static buildOrderConfirmationEmail(
     order: any,
-    user?: any
+    user?: any,
+    options?: { invoiceAttached?: boolean; logoSrcOverride?: string }
   ): { subject: string; html: string } {
     const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
     const isCod = String(order?.paymentMethod || "").toLowerCase() === "cod";
+    const hasInvoice = Boolean(options?.invoiceAttached);
     const subject = isCod
-      ? EmailSubjects.orderConfirmedCodSummary(orderNumber)
+      ? hasInvoice
+        ? EmailSubjects.orderConfirmedCod(orderNumber)
+        : EmailSubjects.orderConfirmedCodSummary(orderNumber)
+      : hasInvoice
+      ? EmailSubjects.orderConfirmed(orderNumber)
       : EmailSubjects.orderConfirmedOnline(orderNumber);
 
     const userDisplayName = user
@@ -81,10 +110,74 @@ export class OrderService {
           }
         : undefined,
       paymentMethod: order?.paymentMethod,
-      invoiceAttached: false,
+      invoiceAttached: hasInvoice,
+      logoSrcOverride: options?.logoSrcOverride,
     });
 
     return { subject, html };
+  }
+
+  /**
+   * Generates the official GST Tax Invoice PDF (best-effort) + embeds inline logo CID (zero white flash)
+   * and dispatches the Order Confirmation email.
+   */
+  private static async dispatchOrderConfirmationEmail(
+    order: any,
+    user?: any,
+    emailTargetOverride?: string
+  ): Promise<void> {
+    const emailTarget = emailTargetOverride || this.resolveOrderEmailRecipient(order, user);
+    if (!emailTarget) return;
+
+    const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    const attachments: Array<{
+      filename: string;
+      content: string;
+      contentType?: string;
+      encoding?: string;
+      cid?: string;
+    }> = [];
+    let invoiceAttached = false;
+
+    try {
+      const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
+      const pdfBuffer = await InvoiceGenerator.generateInvoiceBuffer(order);
+      if (pdfBuffer && pdfBuffer.length > 0) {
+        attachments.push({
+          filename: `Store4Riders_Tax_Invoice_${orderNumber}.pdf`,
+          content: pdfBuffer.toString("base64"),
+          encoding: "base64",
+          contentType: "application/pdf",
+        });
+        invoiceAttached = true;
+      }
+    } catch (pdfErr: any) {
+      logger.warn(`[OrderService] Could not generate PDF invoice for order confirmation #${orderNumber}:`, pdfErr?.message || pdfErr);
+    }
+
+    const inlineLogoBase64 = this.getInlineBrandLogoBase64();
+    let logoSrcOverride: string | undefined = undefined;
+    if (inlineLogoBase64) {
+      attachments.push({
+        filename: "Store4riders-Logo.jpg",
+        content: inlineLogoBase64,
+        encoding: "base64",
+        contentType: "image/jpeg",
+        cid: "store4riders-logo",
+      });
+      logoSrcOverride = "cid:store4riders-logo";
+    }
+
+    const { subject, html } = this.buildOrderConfirmationEmail(order, user, {
+      invoiceAttached,
+      logoSrcOverride,
+    });
+
+    if (attachments.length > 0) {
+      await addEmailJob(emailTarget, subject, html, attachments);
+    } else {
+      await addEmailJob(emailTarget, subject, html);
+    }
   }
 
   private static resolveOrderEmailRecipient(order: any, user?: any): string | undefined {
@@ -520,13 +613,13 @@ export class OrderService {
 
     let resultData: any;
     let postCommitEmails: Array<[string, string, string]> = [];
-    let postCommitWhatsApps: Array<{ order: any; user?: any }> = [];
+    let postCommitConfirmations: Array<{ order: any; user?: any; emailTarget?: string }> = [];
     // Cache gateway session across MongoDB TransientTransactionError retries so S2S gateways (Snapmint) are called at most once
     let cachedGatewayResult: { gatewayOrderId: string; gatewayResponse: any } | null = null;
     try {
       resultData = await withTransactionSafe(async (session) => {
       postCommitEmails = [];
-      postCommitWhatsApps = [];
+      postCommitConfirmations = [];
       // If guestEmail was explicitly provided and does not match the active session user,
       // save it as a guest order so it can be claimed/linked by the guest upon register/login
       const isMismatchedUser = Boolean(userId && user && cleanGuestEmail && user.email?.toLowerCase().trim() !== cleanGuestEmail);
@@ -618,21 +711,19 @@ export class OrderService {
           await CartService.clearCart(userId, session);
         }
         const confirmedOrderPayload = {
+          _id: orderIdStr,
           orderNumber,
           items: orderItems,
           pricing,
           shippingAddress: shippingAddressSnapshot,
           paymentMethod,
+          createdAt: (order as any)?.createdAt || new Date(),
         };
         const confirmedUser = effectiveUserId ? user : undefined;
         const emailTarget =
           resolvedCustomerEmail ||
           this.resolveOrderEmailRecipient(order, confirmedUser);
-        if (emailTarget) {
-          const { subject, html } = this.buildOrderConfirmationEmail(confirmedOrderPayload, confirmedUser);
-          postCommitEmails.push([emailTarget, subject, html]);
-        }
-        postCommitWhatsApps.push({ order: confirmedOrderPayload, user: confirmedUser });
+        postCommitConfirmations.push({ order: confirmedOrderPayload, user: confirmedUser, emailTarget });
       }
 
       if (gatewayOrderId) {
@@ -680,7 +771,8 @@ export class OrderService {
     for (const [to, subject, body] of postCommitEmails) {
       addEmailJob(to, subject, body);
     }
-    for (const entry of postCommitWhatsApps) {
+    for (const entry of postCommitConfirmations) {
+      void this.dispatchOrderConfirmationEmail(entry.order, entry.user, entry.emailTarget).catch(() => {});
       void sendOrderConfirmedWhatsApp(entry.order, entry.user).catch(() => {});
     }
 
@@ -945,11 +1037,7 @@ export class OrderService {
         }
 
         const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
-        const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
-        if (emailTarget) {
-          const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
-          postCommitEmails.push([emailTarget, subject, html]);
-        }
+        void this.dispatchOrderConfirmationEmail(order, resolvedUser).catch(() => {});
         void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
       }
     });
@@ -1228,11 +1316,7 @@ export class OrderService {
           }
 
           const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
-          const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
-          if (emailTarget) {
-            const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
-            postCommitEmails.push([emailTarget, subject, html]);
-          }
+          await this.dispatchOrderConfirmationEmail(order, resolvedUser).catch(() => {});
           void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
           logger.info(`Webhook successfully processed order ${orderIdStr}`);
         } 
@@ -1256,7 +1340,15 @@ export class OrderService {
           const resolvedFailUser = order.userId ? await UserRepository.findById(order.userId) : null;
           const failEmailTarget = this.resolveOrderEmailRecipient(order, resolvedFailUser);
           if (failEmailTarget) {
-            postCommitEmails.push([failEmailTarget, "Payment Failed", `Your payment attempt failed: ${failureReason}. Please try again.`]);
+            const failOrderRef = order.orderNumber || orderIdStr;
+            const retryUrl = `${ENV.FRONTEND_URL.replace(/\/+$/, "")}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
+            const failHtml = renderPaymentFailedEmail({
+              orderNumber: failOrderRef,
+              customerName: order.shippingAddress?.fullName || (resolvedFailUser as any)?.firstName,
+              reason: failureReason,
+              retryUrl,
+            });
+            postCommitEmails.push([failEmailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml]);
           }
           void sendPaymentFailedWhatsApp(order, failureReason, resolvedFailUser).catch(() => {});
           logger.info(`Webhook processed failure for order ${orderIdStr}: ${failureReason}`);
@@ -1766,11 +1858,7 @@ export class OrderService {
               await CartService.clearCart(order.userId, session);
             }
             const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
-            const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
-            if (emailTarget) {
-              const { subject, html } = this.buildOrderConfirmationEmail(order, resolvedUser);
-              syncPostCommitEmails.push([emailTarget, subject, html]);
-            }
+            await this.dispatchOrderConfirmationEmail(order, resolvedUser).catch(() => {});
             void sendOrderConfirmedWhatsApp(order, resolvedUser).catch(() => {});
           } else {
             await OrderRepository.updateStatus(orderIdStr, "confirmed", { paymentId: gatewayPaymentId }, session);

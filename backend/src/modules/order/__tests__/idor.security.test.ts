@@ -30,8 +30,10 @@ vi.mock("../../../core/cache/redis", () => ({
 vi.mock("../../../core/middlewares/rateLimiter", () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkOrderRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkUploadRateLimit: vi.fn().mockResolvedValue(undefined),
   checkPaymentSyncRateLimit: vi.fn().mockResolvedValue(undefined),
   checkGeneralApiRateLimit: vi.fn().mockResolvedValue(undefined),
+  resolveRateLimitKey: vi.fn((_req: unknown, ip: string) => ip),
 }));
 
 vi.mock("../../../core/payments/PaymentGatewayFactory", () => ({

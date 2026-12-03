@@ -8,6 +8,7 @@ export interface QueuedAttachment {
   content: string; // Base64 encoded string for safe JSON serialization in Redis
   contentType?: string;
   encoding?: string;
+  cid?: string;
 }
 
 export const emailQueue = new Queue("emailQueue", {
@@ -22,6 +23,7 @@ function parseAttachments(attachments?: QueuedAttachment[]): EmailAttachment[] |
       ? Buffer.from(att.content, "base64")
       : att.content,
     contentType: att.contentType,
+    ...(att.cid ? { cid: att.cid } : {}),
   }));
 }
 

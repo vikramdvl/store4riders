@@ -15,6 +15,13 @@ import {
   CUSTOMER_REFRESH_COOKIE,
   extractVerifiedAuth,
 } from "../../core/middlewares/auth";
+import { getClientIp } from "../../core/utils/clientIp";
+import {
+  assertAuthIpNotBlocked,
+  assertLoginRateLimit,
+  clearFailedLoginAttempts,
+  recordFailedLoginAttempt,
+} from "../../core/middlewares/rateLimiter";
 
 const MULTI_TENANT_PUBLIC_SUFFIXES = [".vercel.app", ".netlify.app", ".onrender.com", ".herokuapp.com"];
 
@@ -181,10 +188,23 @@ export class AuthController {
   }
 
   static async login(req: NextRequest) {
-    const validatedData = await AuthValidator.validateLogin(req);
+    const ip = getClientIp(req);
+    const scopeHint = resolveRequestedScope(req) || "customer";
+    await assertAuthIpNotBlocked(ip, scopeHint);
+
+    let validatedData: Awaited<ReturnType<typeof AuthValidator.validateLogin>>;
+    try {
+      validatedData = await AuthValidator.validateLogin(req);
+    } catch (validationErr) {
+      await recordFailedLoginAttempt(ip, undefined, scopeHint);
+      throw validationErr;
+    }
+
     const requestScope = resolveRequestedScope(req, validatedData.scope) || "customer";
+    await assertLoginRateLimit(ip, validatedData.email, requestScope);
     try {
       const result = await AuthService.login(validatedData, requestScope);
+      await clearFailedLoginAttempts(ip, validatedData.email, requestScope);
 
       if (result.user.role && result.user.role !== "customer") {
         const { AuditLogService } = await import("../audit-log/audit-log.service");
@@ -214,6 +234,9 @@ export class AuthController {
       setCookies(req, res, result.tokens.accessToken, result.tokens.refreshToken, result.sessionMaxAgeSeconds, result.scope);
       return res;
     } catch (err: any) {
+      if (err?.statusCode === 401 || err?.statusCode === 403) {
+        await recordFailedLoginAttempt(ip, validatedData.email, requestScope);
+      }
       const { AuditLogService } = await import("../audit-log/audit-log.service");
       await AuditLogService.record({
         category: "AUTH",

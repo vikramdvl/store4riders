@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
 import { ALL_CATEGORY_SLUGS, isKnownCategorySlug } from "@/core/utils/navCategories";
+import { getPendingNavigationPath } from "@/core/utils/navigationTarget";
 
 const NON_CATCHALL_PREFIXES = [
   "/guides",
@@ -52,15 +53,26 @@ function isCategoryRoute(pathname: string): boolean {
 
 export default function CategoryOrProductLoading() {
   const pathname = usePathname() || (typeof window !== "undefined" ? window.location.pathname : "");
+  const pendingPath = getPendingNavigationPath();
 
-  // Never flash ProductDetailLoading if pathname has already transitioned to a dedicated route like /guides
-  if (isNonCatchAllRoute(pathname)) {
-    return null;
+  // During Next.js App Router transitions, usePathname() still holds the source route.
+  // Prefer the clicked destination path when available, and never return null (avoids white flash).
+  if (pendingPath) {
+    if (isCategoryRoute(pendingPath)) {
+      return <ProductsLoading />;
+    }
+    if (!isNonCatchAllRoute(pendingPath)) {
+      return <ProductDetailLoading />;
+    }
   }
 
   if (isCategoryRoute(pathname)) {
     return <ProductsLoading />;
   }
 
-  return <ProductDetailLoading />;
+  if (!isNonCatchAllRoute(pathname)) {
+    return <ProductDetailLoading />;
+  }
+
+  return <ProductsLoading />;
 }

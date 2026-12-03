@@ -7,6 +7,7 @@ import { ENV } from "../config/env";
 
 function getEmailBrandUrls() {
   const rawFrontend = (ENV.FRONTEND_URL || "").trim().replace(/\/+$/, "");
+  const isIpStaging = /\d+\.\d+\.\d+\.\d+|sslip\.io|nip\.io/i.test(rawFrontend);
   const isPublicHttps =
     rawFrontend.startsWith("https://") &&
     !rawFrontend.includes("localhost") &&
@@ -14,7 +15,7 @@ function getEmailBrandUrls() {
   const siteUrl = isPublicHttps ? rawFrontend : "https://store4riders.com";
   const logoUrl =
     (process.env.EMAIL_LOGO_URL || "").trim() ||
-    (isPublicHttps
+    (isPublicHttps && !isIpStaging
       ? `${siteUrl}/Store4riders-Logo.jpg`
       : "https://store4riders-media.s3.ap-south-1.amazonaws.com/branding/Store4riders-Logo.jpg");
   return { siteUrl, logoUrl };
@@ -80,6 +81,7 @@ export interface OrderEmailData {
   paymentMethod?: string;
   invoiceUrl?: string;
   invoiceAttached?: boolean;
+  logoSrcOverride?: string;
   returnWindowDays?: number;
 }
 
@@ -93,8 +95,9 @@ function escapeEmailHtml(val?: string | null): string {
     .replace(/'/g, "&#39;");
 }
 
-export const emailWrapper = (content: string): string => {
+export const emailWrapper = (content: string, options?: { logoSrcOverride?: string }): string => {
   const { siteUrl, logoUrl } = getEmailBrandUrls();
+  const resolvedLogoSrc = options?.logoSrcOverride || logoUrl;
   return `
 <!DOCTYPE html>
 <html>
@@ -105,17 +108,17 @@ export const emailWrapper = (content: string): string => {
   <meta name="supported-color-schemes" content="light">
   <title>Store4Riders Notification</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; -webkit-font-smoothing: antialiased;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #f1f5f9; padding: 30px 15px;">
+<body bgcolor="#f1f5f9" style="margin: 0; padding: 0; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1e293b; -webkit-font-smoothing: antialiased;">
+  <table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f1f5f9" style="background-color: #f1f5f9; padding: 30px 15px;">
     <tr>
       <td align="center">
-        <table width="100%" cellpadding="0" cellspacing="0" style="max-width: 600px; background-color: #ffffff; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0;">
+        <table width="100%" cellpadding="0" cellspacing="0" bgcolor="#ffffff" style="max-width: 600px; background-color: #ffffff; border-radius: 10px; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05); border: 1px solid #e2e8f0;">
           <!-- Header with Official Store4Riders Logo on matching dark surface (prevents white flash) -->
           <tr>
-            <td style="background-color: #161616; padding: 20px 30px; text-align: center; border-bottom: 3px solid #AB1509;">
+            <td bgcolor="#161616" style="background-color: #161616; padding: 20px 30px; text-align: center; border-bottom: 3px solid #AB1509;">
               <a href="${siteUrl}" target="_blank" style="text-decoration: none; display: inline-block; background-color: #161616;">
                 <img 
-                  src="${logoUrl}" 
+                  src="${resolvedLogoSrc}" 
                   alt="Store4Riders" 
                   width="180" 
                   height="49"
@@ -316,7 +319,7 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
     </p>
   `;
 
-  return emailWrapper(content);
+  return emailWrapper(content, { logoSrcOverride: data.logoSrcOverride });
 }
 
 /**
@@ -545,4 +548,86 @@ export function renderTransactionalNoticeEmail(data: {
   `;
 
   return emailWrapper(content);
+}
+
+/**
+ * 8. Registration OTP Verification Email
+ */
+export function renderRegistrationOtpEmail(data: {
+  email: string;
+  otp: string;
+  expiryMinutes: number;
+  logoSrcOverride?: string;
+}): string {
+  const safeEmail = escapeEmailHtml(data.email);
+  const safeOtp = escapeEmailHtml(data.otp);
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Verify Your Email Address
+    </h2>
+    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Use the 6-digit verification code below to finish creating your Store4Riders account for <strong>${safeEmail}</strong>:
+    </p>
+
+    <div style="text-align: center; margin: 22px 0; padding: 18px 20px; background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 8px;">
+      <span style="display: inline-block; font-family: 'Courier New', Courier, monospace; font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #0f172a;">
+        ${safeOtp}
+      </span>
+    </div>
+
+    <p style="margin: 0 0 16px 0; font-size: 13px; color: #475569; line-height: 1.5;">
+      This verification code expires in <strong>${data.expiryMinutes} minutes</strong> and can only be used once.
+    </p>
+
+    <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 12px 14px; font-size: 12px; color: #92400e; line-height: 1.5;">
+      <strong>Security Note:</strong> Never share this code with anyone. Store4Riders will never call or message you asking for your OTP.
+    </div>
+  `;
+
+  return emailWrapper(content, { logoSrcOverride: data.logoSrcOverride });
+}
+
+/**
+ * 9. Password Reset Email
+ */
+export function renderPasswordResetEmail(data: {
+  customerName?: string;
+  email: string;
+  resetUrl: string;
+  expiryMinutes?: number;
+  logoSrcOverride?: string;
+}): string {
+  const safeName = escapeEmailHtml(data.customerName || "Rider");
+  const safeEmail = escapeEmailHtml(data.email);
+  const safeUrl = escapeEmailHtml(data.resetUrl);
+  const ttl = data.expiryMinutes || 60;
+
+  const content = `
+    <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Reset Your Password
+    </h2>
+    <p style="margin: 0 0 18px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hello <strong>${safeName}</strong>,<br>
+      We received a request to reset the password for your Store4Riders account (<strong>${safeEmail}</strong>). Click the button below to set a new password:
+    </p>
+
+    <div style="text-align: center; margin: 26px 0;">
+      <a href="${safeUrl}" target="_blank" style="display: inline-block; background-color: #AB1509; color: #ffffff; font-size: 14px; font-weight: 700; text-decoration: none; padding: 13px 30px; border-radius: 6px; letter-spacing: 0.3px;">
+        Set New Password
+      </a>
+    </div>
+
+    <p style="margin: 0 0 8px 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      If the button doesn&apos;t work, copy and paste this link into your browser:
+    </p>
+    <p style="word-break: break-all; font-size: 11px; color: #AB1509; background-color: #f8fafc; padding: 10px 12px; border-radius: 6px; border: 1px solid #e2e8f0; margin: 0 0 18px 0;">
+      <a href="${safeUrl}" style="color: #AB1509; text-decoration: underline;">${safeUrl}</a>
+    </p>
+
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
+      This link will expire in <strong>${ttl} minutes</strong>. If you did not request a password reset, you can safely ignore this email.
+    </p>
+  `;
+
+  return emailWrapper(content, { logoSrcOverride: data.logoSrcOverride });
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
+import ProductsLoading from "./loading";
 import { buildCollectionSchema, buildBreadcrumbSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
 import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
 import { slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
@@ -212,7 +213,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
       />
-      <Suspense fallback={null}>
+      <Suspense fallback={<ProductsLoading />}>
         <ProductsPageModule initialProductsData={slimCatalogProductsPayload(initialProductsData)} />
       </Suspense>
     </>

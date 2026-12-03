@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ContactController } from "./contact.controller";
-import { checkContactRateLimit } from "../../core/middlewares/rateLimiter";
+import {
+  checkContactCaptchaRateLimit,
+  checkContactRateLimit,
+  resolveRateLimitKey,
+} from "../../core/middlewares/rateLimiter";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 import { UserService } from "../user/user.service";
 import { ForbiddenError } from "../../core/errors/AppError";
@@ -89,15 +93,15 @@ export async function contactRouter(
   const pathLen = routePath.length;
   const ip = getClientIp(req);
 
-  // GET /contact/captcha (Public CAPTCHA challenge)
+  // GET /contact/captcha (Public CAPTCHA challenge — isolated from submission bucket)
   if (method === "GET" && pathLen === 1 && routePath[0] === "captcha") {
-    await checkContactRateLimit(ip);
+    await checkContactCaptchaRateLimit(ip);
     return await ContactController.getCaptcha();
   }
 
-  // POST /contact (Public submission)
+  // POST /contact (Public submission — keyed by userId when authenticated, else IP)
   if (method === "POST" && pathLen === 0) {
-    await checkContactRateLimit(ip);
+    await checkContactRateLimit(resolveRateLimitKey(req, ip));
     return await ContactController.submit(req);
   }
 

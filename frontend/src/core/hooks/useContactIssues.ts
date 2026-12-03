@@ -24,8 +24,10 @@ export function useContactCaptcha() {
       const response = await apiClient.get("/contact/captcha");
       return response.data.data;
     },
-    staleTime: 0,
-    gcTime: 0,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

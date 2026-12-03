@@ -116,6 +116,13 @@ export const CheckoutShippingDelivery = ({
   const maxPhoneLength = currentCountry?.phoneLength ? Math.max(...currentCountry.phoneLength) : 15;
   const [showAllAddresses, setShowAllAddresses] = React.useState(false);
 
+  const getFieldInputClass = (hasError: boolean, extraClasses: string = "") =>
+    `w-full h-10 sm:h-11 border ${
+      hasError
+        ? "border-red-500 bg-red-50/30 ring-2 ring-red-500/15"
+        : "border-slate-300 bg-white hover:border-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10"
+    } rounded-lg px-3 sm:px-3.5 text-sm text-slate-900 placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400 focus:outline-none transition-colors ${extraClasses}`.trim();
+
   const sortedAddresses = React.useMemo(() => {
     return [...savedAddresses].sort((a, b) => {
       const aId = a.id || String((a as any)._id);
@@ -169,7 +176,16 @@ export const CheckoutShippingDelivery = ({
               placeholder="Enter your full name"
               value={formData.name || ""}
               onChange={handleInputChange}
-              className={`w-full border ${fieldErrors.name ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white hover:border-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors`}
+              onBlur={() => {
+                if (!setFieldErrors) return;
+                const val = (formData.name || "").trim();
+                if (!val) {
+                  setFieldErrors(prev => ({ ...prev, name: "Please provide your full name." }));
+                } else if (val.length < 2 || val.length > 50 || !/^[a-zA-Z0-9\s.-]+$/.test(val)) {
+                  setFieldErrors(prev => ({ ...prev, name: "Please enter a valid full name (2-50 characters, special symbols not allowed)." }));
+                }
+              }}
+              className={getFieldInputClass(Boolean(fieldErrors.name))}
             />
             {fieldErrors.name && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.name}</span>}
           </div>
@@ -188,6 +204,7 @@ export const CheckoutShippingDelivery = ({
                 id="phone"
                 name="phone"
                 type="tel"
+                inputMode="tel"
                 required
                 maxLength={maxPhoneLength}
                 placeholder="10-digit mobile number"
@@ -195,14 +212,18 @@ export const CheckoutShippingDelivery = ({
                 onChange={handleInputChange}
                 onBlur={() => {
                   const isIndia = formData.countryCode === "IN" || !formData.countryCode;
-                  if (isIndia && formData.phone && setFieldErrors) {
-                    const check = validateIndianMobile(formData.phone);
+                  const cleanPhone = (formData.phone || "").trim();
+                  if (!setFieldErrors) return;
+                  if (!cleanPhone) {
+                    setFieldErrors(prev => ({ ...prev, phone: "Please provide your mobile number." }));
+                  } else if (isIndia) {
+                    const check = validateIndianMobile(cleanPhone);
                     if (!check.isValid) {
                       setFieldErrors(prev => ({ ...prev, phone: check.error || "Please enter a valid mobile number." }));
                     }
                   }
                 }}
-                className={`w-full min-w-0 border ${fieldErrors.phone ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white hover:border-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-r-lg px-3 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors border-l-0`}
+                className={getFieldInputClass(Boolean(fieldErrors.phone), "min-w-0 rounded-l-none border-l-0")}
               />
             </div>
             {fieldErrors.phone && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.phone}</span>}
@@ -217,6 +238,7 @@ export const CheckoutShippingDelivery = ({
               id="altPhone"
               name="altPhone"
               type="tel"
+              inputMode="tel"
               maxLength={maxPhoneLength}
               placeholder="Alternate number (optional)"
               value={formData.altPhone || ""}
@@ -230,7 +252,7 @@ export const CheckoutShippingDelivery = ({
                   }
                 }
               }}
-              className={`w-full border ${fieldErrors.altPhone ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white hover:border-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors`}
+              className={getFieldInputClass(Boolean(fieldErrors.altPhone))}
             />
             {fieldErrors.altPhone && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.altPhone}</span>}
           </div>
@@ -249,7 +271,17 @@ export const CheckoutShippingDelivery = ({
               placeholder="Enter your email address"
               value={formData.email || ""}
               onChange={handleInputChange}
-              className={`w-full border ${fieldErrors.email ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white hover:border-slate-400 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors`}
+              onBlur={() => {
+                if (!setFieldErrors) return;
+                const val = (formData.email || "").trim();
+                const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+                if (!val) {
+                  setFieldErrors(prev => ({ ...prev, email: "Please provide your email address." }));
+                } else if (val.length > 100 || !emailRegex.test(val)) {
+                  setFieldErrors(prev => ({ ...prev, email: "Please enter a valid email address." }));
+                }
+              }}
+              className={getFieldInputClass(Boolean(fieldErrors.email))}
             />
             {fieldErrors.email && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.email}</span>}
           </div>
@@ -287,7 +319,7 @@ export const CheckoutShippingDelivery = ({
                     placeholder="Registered company name"
                     value={formData.businessName || ""}
                     onChange={handleInputChange}
-                    className={`w-full border ${fieldErrors?.businessName ? 'border-red-500 ring-1 ring-red-500' : 'border-slate-300'} bg-white rounded-lg px-3.5 py-2.5 text-sm text-slate-900 focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 focus:outline-none transition-colors`}
+                    className={getFieldInputClass(Boolean(fieldErrors?.businessName))}
                   />
                   {fieldErrors?.businessName && (
                     <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.businessName}</span>
@@ -311,7 +343,7 @@ export const CheckoutShippingDelivery = ({
                         target: { name: "customerGstin", value: e.target.value.toUpperCase() }
                       } as any);
                     }}
-                    className={`w-full border ${fieldErrors?.customerGstin ? 'border-red-500 ring-1 ring-red-500' : 'border-slate-300'} bg-white rounded-lg px-3.5 py-2.5 text-sm text-slate-900 font-mono uppercase tracking-wider focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10 focus:outline-none transition-colors`}
+                    className={getFieldInputClass(Boolean(fieldErrors?.customerGstin), "font-mono uppercase tracking-wider placeholder:font-sans placeholder:normal-case placeholder:tracking-normal")}
                   />
                   {fieldErrors?.customerGstin && (
                     <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.customerGstin}</span>
@@ -526,7 +558,16 @@ export const CheckoutShippingDelivery = ({
                 placeholder="House/Flat No., Building Name, Street"
                 value={formData.address}
                 onChange={handleInputChange}
-                className={`w-full border ${fieldErrors.address ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors`}
+                onBlur={() => {
+                  if (!setFieldErrors) return;
+                  const val = (formData.address || "").trim();
+                  if (!val) {
+                    setFieldErrors(prev => ({ ...prev, address: "Please provide your shipping address." }));
+                  } else if (val.length < 3) {
+                    setFieldErrors(prev => ({ ...prev, address: "Address must be at least 3 characters." }));
+                  }
+                }}
+                className={getFieldInputClass(Boolean(fieldErrors.address))}
               />
               {fieldErrors.address && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.address}</span>}
             </div>
@@ -547,6 +588,7 @@ export const CheckoutShippingDelivery = ({
                   id="pinCode"
                   name="pinCode"
                   type="text"
+                  inputMode="numeric"
                   required
                   maxLength={6}
                   placeholder="6-digit PIN"
@@ -555,7 +597,16 @@ export const CheckoutShippingDelivery = ({
                     const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 6);
                     handleInputChange({ target: { name: "pinCode", value: digitsOnly } } as any);
                   }}
-                  className={`w-full border ${fieldErrors.pinCode ? 'border-red-500 bg-red-50/30 ring-2 ring-red-500/15' : 'border-slate-300 bg-white focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10'} rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm text-slate-900 focus:outline-none transition-colors font-mono tracking-wider placeholder:font-sans placeholder:tracking-normal placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400`}
+                  onBlur={() => {
+                    if (!setFieldErrors) return;
+                    const val = (formData.pinCode || "").trim();
+                    if (!val) {
+                      setFieldErrors(prev => ({ ...prev, pinCode: "Please provide your PIN code." }));
+                    } else if (!/^\d{6}$/.test(val)) {
+                      setFieldErrors(prev => ({ ...prev, pinCode: "PIN code must be exactly 6 digits." }));
+                    }
+                  }}
+                  className={getFieldInputClass(Boolean(fieldErrors.pinCode), "font-mono tracking-wider placeholder:font-sans placeholder:tracking-normal")}
                 />
                 {fieldErrors.pinCode ? (
                   <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.pinCode}</span>
@@ -597,7 +648,7 @@ export const CheckoutShippingDelivery = ({
                   readOnly
                   placeholder={formData.pinCode.length === 6 && isPincodeLoading ? "Detecting..." : "Auto from PIN"}
                   value={formData.city}
-                  className="w-full border border-slate-200 bg-slate-100 text-slate-800 font-semibold cursor-not-allowed rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm select-none placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400"
+                  className="w-full h-10 sm:h-11 border border-slate-200 bg-slate-100 text-slate-800 font-semibold cursor-not-allowed rounded-lg px-3 sm:px-3.5 text-sm select-none placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400"
                 />
                 {fieldErrors.city && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.city}</span>}
               </div>
@@ -621,7 +672,7 @@ export const CheckoutShippingDelivery = ({
                   readOnly
                   placeholder={formData.pinCode.length === 6 && isPincodeLoading ? "Detecting..." : "Auto from PIN"}
                   value={formData.state}
-                  className="w-full border border-slate-200 bg-slate-100 text-slate-800 font-semibold cursor-not-allowed rounded-lg px-3.5 sm:px-4 py-2.5 sm:py-3 text-base md:text-sm select-none placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400"
+                  className="w-full h-10 sm:h-11 border border-slate-200 bg-slate-100 text-slate-800 font-semibold cursor-not-allowed rounded-lg px-3 sm:px-3.5 text-sm select-none placeholder:text-xs sm:placeholder:text-sm placeholder:text-slate-400"
                 />
                 {fieldErrors.state && <span className="text-red-500 text-xs font-semibold animate-in fade-in zoom-in-95 duration-200">{fieldErrors.state}</span>}
               </div>

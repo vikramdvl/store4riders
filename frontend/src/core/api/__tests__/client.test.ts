@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import axios from "axios";
-import { apiClient, refreshAccessToken } from "../client";
+import { apiClient, refreshAccessToken, shouldRetryQuery } from "../client";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 describe("apiClient - Token Refresh & Session Resilience", () => {
@@ -212,5 +212,13 @@ describe("apiClient - Token Refresh & Session Resilience", () => {
         value: originalLocation,
       });
     }
+  });
+
+  it("never retries 429 or client 4xx responses in React Query, while retrying transient 5xx once", () => {
+    expect(shouldRetryQuery(0, { response: { status: 429 } })).toBe(false);
+    expect(shouldRetryQuery(0, { response: { status: 401 } })).toBe(false);
+    expect(shouldRetryQuery(0, { response: { status: 400 } })).toBe(false);
+    expect(shouldRetryQuery(0, { response: { status: 503 } })).toBe(true);
+    expect(shouldRetryQuery(1, { response: { status: 503 } })).toBe(false);
   });
 });

@@ -2,10 +2,19 @@ import { NextRequest } from "next/server";
 import { CouponService } from "./coupon.service";
 import { CouponValidator } from "./coupon.validator";
 import { ApiResponse } from "../../core/response/ApiResponse";
+import { extractUserFromAuth } from "../../core/middlewares/auth";
 
 export class CouponController {
-  static async getPublicActiveCoupons() {
-    const coupons = await CouponService.getPublicActiveCoupons();
+  static async getPublicActiveCoupons(req?: NextRequest) {
+    let userId: string | undefined = undefined;
+    if (req) {
+      try {
+        userId = extractUserFromAuth(req);
+      } catch {
+        // Optional auth for public endpoint: guests still receive public active coupons
+      }
+    }
+    const coupons = await CouponService.getPublicActiveCoupons(userId);
     return ApiResponse.success(coupons, "Active promo coupons fetched successfully");
   }
 

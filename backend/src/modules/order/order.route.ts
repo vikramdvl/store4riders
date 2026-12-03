@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from "next/server";
  * @description Defines API endpoints for Orders and maps them to Controller methods.
  */
 import { OrderController } from "./order.controller";
-import { checkOrderRateLimit, checkPaymentSyncRateLimit } from "../../core/middlewares/rateLimiter";
+import {
+  checkOrderRateLimit,
+  checkPaymentSyncRateLimit,
+  resolveRateLimitKey,
+} from "../../core/middlewares/rateLimiter";
 import { getClientIp } from "../../core/utils/clientIp";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 
@@ -311,7 +315,7 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
   const ip = getClientIp(req);
 
   if (method === "POST" && pathLen === 0) {
-    await checkOrderRateLimit(ip);
+    await checkOrderRateLimit(resolveRateLimitKey(req, ip));
     return await OrderController.create(req);
   }
 
@@ -320,12 +324,12 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
   }
 
   if (method === "POST" && pathLen === 1 && routePath[0] === "sync-payment") {
-    await checkPaymentSyncRateLimit(ip);
+    await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
     return await OrderController.syncPaymentStatus(req);
   }
 
   if (method === "POST" && pathLen === 1 && (routePath[0] === "verify" || routePath[0] === "verify-payment")) {
-    await checkPaymentSyncRateLimit(ip);
+    await checkPaymentSyncRateLimit(resolveRateLimitKey(req, ip));
     return await OrderController.verify(req);
   }
 

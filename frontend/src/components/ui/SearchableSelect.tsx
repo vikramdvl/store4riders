@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { ChevronDown, Check, Search, X } from "lucide-react";
 
 export interface Option {
@@ -23,6 +24,7 @@ interface SearchableSelectProps {
   className?: string;
   buttonClassName?: string;
   error?: boolean;
+  usePortal?: boolean;
 }
 
 export function SearchableSelect({
@@ -36,29 +38,62 @@ export function SearchableSelect({
   className = "",
   buttonClassName = "",
   error = false,
+  usePortal = false,
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [dropUp, setDropUp] = useState(false);
+  const [portalStyle, setPortalStyle] = useState<React.CSSProperties>({});
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  // Auto detect dropup vs dropdown to prevent viewport overflow
-  useEffect(() => {
-    if (isOpen && dropdownRef.current) {
-      const rect = dropdownRef.current.getBoundingClientRect();
-      const spaceBelow = window.innerHeight - rect.bottom;
-      if (spaceBelow < 280 && rect.top > 280) {
-        setDropUp(true);
-      } else {
-        setDropUp(false);
-      }
+  const updateMenuPosition = useCallback(() => {
+    if (!dropdownRef.current) return;
+    const rect = dropdownRef.current.getBoundingClientRect();
+    const padding = 8;
+    const spaceBelow = window.innerHeight - rect.bottom - padding;
+    const spaceAbove = rect.top - padding;
+    const shouldDropUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+    setDropUp(shouldDropUp);
+
+    if (usePortal) {
+      const availableHeight = Math.max(140, Math.min(320, shouldDropUp ? spaceAbove - 6 : spaceBelow - 6));
+      const width = Math.min(rect.width, window.innerWidth - padding * 2);
+      const left = Math.max(padding, Math.min(rect.left, window.innerWidth - width - padding));
+      setPortalStyle({
+        position: "fixed",
+        left: `${left}px`,
+        width: `${width}px`,
+        maxHeight: `${availableHeight}px`,
+        zIndex: 70,
+        ...(shouldDropUp
+          ? { bottom: `${window.innerHeight - rect.top + 6}px` }
+          : { top: `${rect.bottom + 6}px` }),
+      });
     }
-  }, [isOpen]);
+  }, [usePortal]);
+
+  // Auto detect dropup vs dropdown and keep portaled menu aligned within viewport
+  useEffect(() => {
+    if (!isOpen) return;
+    updateMenuPosition();
+    if (!usePortal) return;
+
+    window.addEventListener("resize", updateMenuPosition);
+    window.addEventListener("scroll", updateMenuPosition, true);
+    return () => {
+      window.removeEventListener("resize", updateMenuPosition);
+      window.removeEventListener("scroll", updateMenuPosition, true);
+    };
+  }, [isOpen, usePortal, updateMenuPosition]);
 
   // Close when clicking outside or pressing Escape
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      const insideTrigger = dropdownRef.current?.contains(target);
+      const insideMenu = menuRef.current?.contains(target);
+      if (!insideTrigger && !insideMenu) {
         setIsOpen(false);
       }
     };
@@ -127,95 +162,104 @@ export function SearchableSelect({
         <ChevronDown size={15} className={`text-slate-400 shrink-0 ml-2 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`} />
       </button>
 
-      {isOpen && (
-        <div
-          className={`absolute z-50 w-full ${
-            dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5"
-          } bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden flex flex-col`}
-          style={{ maxHeight: "320px" }}
-        >
-          {/* Search Header */}
-          {searchable && (
-            <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70 shrink-0">
-              <Search size={14} className="text-slate-400 ml-1 shrink-0" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={handleCustomSubmit}
-                placeholder={allowCustom ? "Search or type custom & press Enter..." : "Search..."}
-                className="w-full bg-transparent border-none focus:outline-none text-xs text-slate-700 py-1"
-                autoFocus
-              />
-              {search && (
-                <button
-                  type="button"
-                  onClick={() => setSearch("")}
-                  className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer shrink-0"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Scrollable Items */}
-          <div className="overflow-y-auto p-1.5 space-y-0.5 max-h-60 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
-            {filteredOptions.length === 0 ? (
-              allowCustom && search.trim() !== "" ? (
-                <button
-                  type="button"
-                  onClick={() => handleSelect(search.trim())}
-                  className="w-full text-left px-3 py-2 text-xs text-brand font-medium hover:bg-brand/5 rounded-lg flex items-center gap-2 cursor-pointer"
-                >
-                  <span className="bg-brand/10 text-brand px-1.5 py-0.5 rounded text-[10px] uppercase font-bold">Add</span>
-                  &quot;{search.trim()}&quot;
-                </button>
-              ) : (
-                <div className="px-3 py-4 text-xs text-slate-400 text-center italic">
-                  No matching options found
-                </div>
-              )
-            ) : (
-              filteredOptions.map((opt) => {
-                const isSelected = value === opt.value;
-                return (
+      {isOpen && (() => {
+        const menuNode = (
+          <div
+            ref={menuRef}
+            className={`${
+              usePortal
+                ? "fixed z-[70]"
+                : `absolute z-50 w-full ${dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5"}`
+            } bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden flex flex-col`}
+            style={usePortal ? portalStyle : { maxHeight: "320px" }}
+          >
+            {/* Search Header */}
+            {searchable && (
+              <div className="p-2 border-b border-slate-100 flex items-center gap-2 bg-slate-50/70 shrink-0">
+                <Search size={14} className="text-slate-400 ml-1 shrink-0" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  onKeyDown={handleCustomSubmit}
+                  placeholder={allowCustom ? "Search or type custom & press Enter..." : "Search..."}
+                  className="w-full bg-transparent border-none focus:outline-none text-xs text-slate-700 py-1"
+                  autoFocus
+                />
+                {search && (
                   <button
-                    key={opt.value}
                     type="button"
-                    onClick={() => handleSelect(opt.value)}
-                    className={`w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between rounded-lg transition-colors cursor-pointer ${
-                      isSelected
-                        ? "bg-brand/10 text-brand font-semibold"
-                        : "text-slate-700 hover:bg-slate-100/80"
-                    }`}
+                    onClick={() => setSearch("")}
+                    className="text-slate-400 hover:text-slate-600 p-0.5 cursor-pointer shrink-0"
                   >
-                    <div className="flex items-center gap-2 min-w-0 pr-2">
-                      {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-                      <div className="min-w-0">
-                        <span className="truncate block font-medium leading-snug">{opt.label}</span>
-                        {opt.description && (
-                          <span className="text-[10px] text-slate-400 font-mono block truncate">
-                            {opt.description}
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Scrollable Items */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-0.5 max-h-60 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+              {filteredOptions.length === 0 ? (
+                allowCustom && search.trim() !== "" ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSelect(search.trim())}
+                    className="w-full text-left px-3 py-2 text-xs text-brand font-medium hover:bg-brand/5 rounded-lg flex items-center gap-2 cursor-pointer"
+                  >
+                    <span className="bg-brand/10 text-brand px-1.5 py-0.5 rounded text-[10px] uppercase font-bold">Add</span>
+                    &quot;{search.trim()}&quot;
+                  </button>
+                ) : (
+                  <div className="px-3 py-4 text-xs text-slate-400 text-center italic">
+                    No matching options found
+                  </div>
+                )
+              ) : (
+                filteredOptions.map((opt) => {
+                  const isSelected = value === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => handleSelect(opt.value)}
+                      className={`w-full text-left px-2.5 py-1.5 text-xs flex items-center justify-between rounded-lg transition-colors cursor-pointer ${
+                        isSelected
+                          ? "bg-brand/10 text-brand font-semibold"
+                          : "text-slate-700 hover:bg-slate-100/80"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0 pr-2">
+                        {opt.icon && <span className="shrink-0">{opt.icon}</span>}
+                        <div className="min-w-0">
+                          <span className="truncate block font-medium leading-snug">{opt.label}</span>
+                          {opt.description && (
+                            <span className="text-[10px] text-slate-400 font-mono block truncate">
+                              {opt.description}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+                        {opt.badge && (
+                          <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${opt.badgeColor || "bg-slate-100 text-slate-600"}`}>
+                            {opt.badge}
                           </span>
                         )}
+                        {isSelected && <Check size={14} className="text-brand shrink-0" />}
                       </div>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                      {opt.badge && (
-                        <span className={`text-[9px] px-1.5 py-0.2 rounded font-bold uppercase ${opt.badgeColor || "bg-slate-100 text-slate-600"}`}>
-                          {opt.badge}
-                        </span>
-                      )}
-                      {isSelected && <Check size={14} className="text-brand shrink-0" />}
-                    </div>
-                  </button>
-                );
-              })
-            )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+
+        return usePortal && typeof document !== "undefined"
+          ? createPortal(menuNode, document.body)
+          : menuNode;
+      })()}
     </div>
   );
 }

@@ -17,8 +17,16 @@ import { AppError } from "../../../core/errors/AppError";
 vi.mock("../../../core/middlewares/rateLimiter", () => ({
   checkRateLimit: vi.fn().mockResolvedValue(undefined),
   checkAdminAuthRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkRegisterRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkResetPasswordRateLimit: vi.fn().mockResolvedValue(undefined),
   checkRegisterOtpRateLimit: vi.fn().mockResolvedValue(undefined),
   checkEmailRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkForgotPasswordRateLimit: vi.fn().mockResolvedValue(undefined),
+  assertAuthIpNotBlocked: vi.fn().mockResolvedValue(undefined),
+  assertLoginRateLimit: vi.fn().mockResolvedValue(undefined),
+  recordFailedLoginAttempt: vi.fn().mockResolvedValue(undefined),
+  clearFailedLoginAttempts: vi.fn().mockResolvedValue(undefined),
+  resolveRateLimitKey: vi.fn((_req: unknown, ip: string) => ip),
 }));
 
 vi.mock("../../../core/middlewares/auth", () => ({

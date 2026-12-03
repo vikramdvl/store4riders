@@ -3,6 +3,7 @@ import { cache, Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
+import ProductsLoading from "../../products/loading";
 import { slimCategoryNodeForClient, slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
 import {
   buildBreadcrumbSchema,
@@ -195,7 +196,7 @@ export default async function BrandPage({ params }: BrandPageProps) {
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
         />
       )}
-      <Suspense fallback={null}>
+      <Suspense fallback={<ProductsLoading />}>
         <ProductsPageModule
           initialCategoryNode={slimCategoryNodeForClient(brand)}
           initialProductsData={slimCatalogProductsPayload(initialProductsData)}

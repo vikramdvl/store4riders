@@ -14,6 +14,7 @@ export const emailWorker = new Worker(
         ? Buffer.from(att.content, "base64")
         : att.content,
       contentType: att.contentType,
+      ...(att.cid ? { cid: att.cid } : {}),
     }));
     await sendEmail(to, subject, html, parsedAttachments);
   },

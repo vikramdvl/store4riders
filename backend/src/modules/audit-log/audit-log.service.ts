@@ -15,6 +15,7 @@ import { AuditLogRepository } from "./audit-log.repository";
 import { UserRepository } from "../user/user.repository";
 import { NotFoundError } from "../../core/errors/AppError";
 import { logger } from "../../core/utils/logger";
+import { getClientIp } from "../../core/utils/clientIp";
 
 const SENSITIVE_KEY_PATTERN =
   /(password|pass|token|secret|salt|workingkey|accesscode|apikey|api_key|authorization|cookie|privatekey|signature|hash)/i;
@@ -69,11 +70,7 @@ export class AuditLogService {
   static extractRequestContext(req?: NextRequest): IAuditLogContext {
     if (!req) return {};
     try {
-      const forwardedFor = req.headers.get("x-forwarded-for");
-      const ip =
-        forwardedFor?.split(",")[0]?.trim() ||
-        req.headers.get("x-real-ip")?.trim() ||
-        "127.0.0.1";
+      const ip = getClientIp(req);
       const userAgent = req.headers.get("user-agent") || undefined;
       const requestId = req.headers.get("x-request-id") || undefined;
       const path = req.nextUrl?.pathname || undefined;

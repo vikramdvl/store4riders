@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef, useCallback } from "react";
 import { usePathname } from "next/navigation";
+import { setPendingNavigationPath } from "@/core/utils/navigationTarget";
 
 /**
  * Slim top progress bar that shows during page navigation.
@@ -50,6 +51,7 @@ export function NavigationProgress() {
 
   // When pathname changes → navigation completed
   useEffect(() => {
+    setPendingNavigationPath(null);
     completeProgress();
   }, [pathname, completeProgress]);
 
@@ -73,7 +75,8 @@ export function NavigationProgress() {
         return;
       }
 
-      // Internal navigation — start progress bar
+      // Internal navigation — record target route for loading boundaries and start progress bar
+      setPendingNavigationPath(href);
       startProgress();
     };
 

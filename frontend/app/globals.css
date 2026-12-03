@@ -52,7 +52,7 @@ html {
     font-weight: 500;
   }
 
-  @media (min-width: 768px) {
+  @media (min-width: 1024px) and (orientation: landscape), (min-width: 1280px) {
     body {
       font-size: 16px;
     }
@@ -76,7 +76,7 @@ textarea {
 }
 
 /* Prevent iOS Safari auto-zooming on input focus (< 16px triggers iOS zoom) */
-@media screen and (max-width: 768px) {
+@media screen and (max-width: 1023px), screen and (max-width: 1279px) and (orientation: portrait) {
   input[type="text"],
   input[type="email"],
   input[type="tel"],
@@ -197,7 +197,7 @@ textarea {
   }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1024px) and (orientation: landscape), (min-width: 1280px) {
   .magento-layout {
     font-size: 16px;
   }

@@ -6,12 +6,11 @@ import { applyRequestId } from "@/core/middlewares/requestId";
 import { errorHandler } from "@/core/middlewares/errorHandler";
 import { connectToDatabase, resetDatabaseConnectionCache } from "@/core/database/connection";
 import { logger } from "@/core/utils/logger";
-import { checkGeneralApiRateLimit } from "@/core/middlewares/rateLimiter";
-import { ADMIN_ACCESS_COOKIE, extractAuthContext } from "@/core/middlewares/auth";
+import { checkGeneralApiRateLimit, resolveRateLimitKey } from "@/core/middlewares/rateLimiter";
 import { ApiResponse } from "@/core/response/ApiResponse";
 import { BlockedIpService } from "@/modules/blocked-ip/blocked-ip.service";
 import { AuditLogService } from "@/modules/audit-log/audit-log.service";
-import { getClientIp } from "@/core/utils/clientIp";
+import { getClientIp, isLoopbackIp } from "@/core/utils/clientIp";
 
 export const dynamic = "force-dynamic";
 
@@ -52,34 +51,32 @@ const handleRequest = async (
     // Request Logger
     logger.info(`[${req.method}] ${req.nextUrl.pathname}`);
 
-    // Global Baseline Rate Limiter (Protects ALL endpoints from DDoS / scraping)
+    // Global Baseline Rate Limiter (Protects ALL non-webhook/non-health endpoints from DDoS / scraping)
     // Authenticated users/staff are keyed by verified userId so multiple team members on one office Wi-Fi
-    // never exhaust a shared IP bucket; unauthenticated traffic is strictly keyed by IP.
+    // or mobile CGNAT never exhaust a shared IP bucket; unauthenticated traffic is keyed by real client IP.
     const ip = getClientIp(req);
-    const isInternalLocal = ip === "127.0.0.1" || ip === "::1" || ip === "localhost";
-    if (!(isInternalLocal && req.method === "GET")) {
-      let rateLimitKey = ip;
-      try {
-        const hasAdminCookie = Boolean(req.cookies.get(ADMIN_ACCESS_COOKIE)?.value);
-        const authCtx = extractAuthContext(
-          req,
-          hasAdminCookie ? { requiredScope: "admin" } : undefined
-        );
-        if (authCtx?.userId) {
-          rateLimitKey = `user:${authCtx.userId}`;
-        }
-      } catch {
-        // Unauthenticated or invalid JWT -> strictly rate-limit by IP
-      }
-      await checkGeneralApiRateLimit(rateLimitKey);
-    }
-
-    // Fast cached IP blocklist check (skips health checks and gateway webhooks)
+    const isInternalLocal = isLoopbackIp(ip);
+    const isWebhookEndpoint =
+      (routePath[0] === "orders" && routePath[1] === "webhook") ||
+      (routePath[0] === "payments" && routePath[1] === "webhook") ||
+      ((routePath[0] === "shipping" || routePath[0] === "shipments") && routePath[1] === "webhooks") ||
+      (routePath[0] === "homepage" && routePath[1] === "instagram" && routePath[2] === "webhook");
     const isExemptFromIpBlock =
       routePath[0] === "health" ||
       (routePath[0] === "orders" && routePath[1] === "webhook") ||
       (routePath[0] === "payments" && routePath[1] === "webhook");
 
+    const skipBaselineRateLimit =
+      routePath[0] === "health" ||
+      isWebhookEndpoint ||
+      (isInternalLocal && (req.method === "GET" || process.env.NODE_ENV !== "production"));
+
+    if (!skipBaselineRateLimit) {
+      const rateLimitKey = resolveRateLimitKey(req, ip);
+      await checkGeneralApiRateLimit(rateLimitKey);
+    }
+
+    // Fast cached IP blocklist check (skips health checks and gateway webhooks)
     let isBlocked = false;
     if (!isExemptFromIpBlock) {
       try {
@@ -101,11 +98,6 @@ const handleRequest = async (
     const isStateChanging = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
     const requestOrigin = req.headers.get("origin");
     const hasBearerAuth = req.headers.get("authorization")?.startsWith("Bearer ");
-    const isWebhookEndpoint =
-      (routePath[0] === "orders" && routePath[1] === "webhook") ||
-      (routePath[0] === "payments" && routePath[1] === "webhook") ||
-      ((routePath[0] === "shipping" || routePath[0] === "shipments") && routePath[1] === "webhooks") ||
-      (routePath[0] === "homepage" && routePath[1] === "instagram" && routePath[2] === "webhook");
 
     if (isStateChanging && requestOrigin && !hasBearerAuth && !isWebhookEndpoint && !isOriginAllowed(requestOrigin)) {
       const csrfRes = ApiResponse.error("Cross-origin request denied", 403);

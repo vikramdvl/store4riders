@@ -82,6 +82,13 @@ export const CartPageModule = () => {
 
   useEffect(() => {
     setMounted(true);
+    const resetNavOnReturn = () => {
+      setIsNavigating(false);
+    };
+    window.addEventListener("pageshow", resetNavOnReturn);
+    return () => {
+      window.removeEventListener("pageshow", resetNavOnReturn);
+    };
   }, []);
 
   const subtotal = useMemo(() => {
@@ -92,18 +99,18 @@ export const CartPageModule = () => {
 
   // Restore applied coupon from localStorage immediately to prevent promo banner flash while re-validating
   const hasRestoredCouponRef = useRef(false);
+  const couponValidationSeqRef = useRef(0);
   useEffect(() => {
     if (!mounted || !isLoaded) return;
     if (!isAuthenticated) {
       setHasCheckedSavedCoupon(true);
       return;
     }
-    if (hasRestoredCouponRef.current || appliedCoupon) {
+    if (hasRestoredCouponRef.current) {
       setHasCheckedSavedCoupon(true);
       return;
     }
 
-    let cancelled = false;
     try {
       const saved = localStorage.getItem("s4r_checkout_coupon");
       if (saved && items.length > 0 && subtotal > 0) {
@@ -116,6 +123,7 @@ export const CartPageModule = () => {
         if (code) {
           hasRestoredCouponRef.current = true;
           prevSubtotalRef.current = subtotal;
+          const reqSeq = ++couponValidationSeqRef.current;
           setAppliedCoupon({
             code: String(code).trim().toUpperCase(),
             discountAmount: cachedDiscount,
@@ -135,7 +143,7 @@ export const CartPageModule = () => {
               cartTotal: subtotal,
             })
             .then((res) => {
-              if (cancelled) return;
+              if (reqSeq !== couponValidationSeqRef.current) return;
               setAppliedCoupon({
                 code: res.code,
                 discountAmount: res.discountAmount,
@@ -146,23 +154,23 @@ export const CartPageModule = () => {
               );
             })
             .catch(() => {
-              if (cancelled) return;
+              if (reqSeq !== couponValidationSeqRef.current) return;
               setAppliedCoupon(null);
               localStorage.removeItem("s4r_checkout_coupon");
             })
             .finally(() => {
-              if (!cancelled) setIsRevalidatingCoupon(false);
+              if (reqSeq === couponValidationSeqRef.current) {
+                setIsRevalidatingCoupon(false);
+              }
             });
-          return () => {
-            cancelled = true;
-          };
+          return;
         }
       }
     } catch {}
     setHasCheckedSavedCoupon(true);
-  }, [mounted, isLoaded, isAuthenticated, items, subtotal, appliedCoupon]);
+  }, [mounted, isLoaded, isAuthenticated, items, subtotal]);
 
-  // Re-validate coupon if cart subtotal or items change (guarded to prevent stale discount flash)
+  // Re-validate coupon if cart subtotal or items change (guarded by request sequence so spinner never sticks)
   const prevSubtotalRef = useRef(subtotal);
   useEffect(() => {
     if (prevSubtotalRef.current === subtotal) return;
@@ -174,13 +182,14 @@ export const CartPageModule = () => {
     }
 
     if (items.length === 0 || subtotal <= 0) {
+      couponValidationSeqRef.current++;
       setAppliedCoupon(null);
       setIsRevalidatingCoupon(false);
       localStorage.removeItem("s4r_checkout_coupon");
       return;
     }
 
-    let cancelled = false;
+    const reqSeq = ++couponValidationSeqRef.current;
     setIsRevalidatingCoupon(true);
 
     const itemsPayload = items.map((it) => ({
@@ -196,7 +205,7 @@ export const CartPageModule = () => {
         cartTotal: subtotal,
       })
       .then((res) => {
-        if (cancelled) return;
+        if (reqSeq !== couponValidationSeqRef.current) return;
         setAppliedCoupon({
           code: res.code,
           discountAmount: res.discountAmount,
@@ -205,19 +214,18 @@ export const CartPageModule = () => {
           "s4r_checkout_coupon",
           JSON.stringify({ code: res.code, discountAmount: res.discountAmount })
         );
-        setIsRevalidatingCoupon(false);
       })
       .catch(() => {
-        if (cancelled) return;
+        if (reqSeq !== couponValidationSeqRef.current) return;
         setAppliedCoupon(null);
         localStorage.removeItem("s4r_checkout_coupon");
-        setIsRevalidatingCoupon(false);
         toast.info("Cart updated. Promo code was removed as conditions changed.");
+      })
+      .finally(() => {
+        if (reqSeq === couponValidationSeqRef.current) {
+          setIsRevalidatingCoupon(false);
+        }
       });
-
-    return () => {
-      cancelled = true;
-    };
   }, [subtotal, appliedCoupon, items]);
 
   if (!mounted || !isLoaded) {
@@ -725,14 +733,14 @@ export const CartPageModule = () => {
       {isPromoModalOpen && (
         <div
           onClick={() => setIsPromoModalOpen(false)}
-          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-200"
+          className="fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-2 pb-0 sm:p-4 animate-in fade-in duration-200 overflow-hidden"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
             aria-label="Select or enter promo code"
-            className="bg-white max-w-lg w-full rounded-t-2xl sm:rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh] relative animate-in zoom-in-95 duration-200"
+            className="bg-white max-w-lg w-full rounded-t-2xl sm:rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[85dvh] relative animate-in zoom-in-95 duration-200 overscroll-contain"
           >
             {/* Modal Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-100 bg-white shrink-0">
@@ -774,7 +782,7 @@ export const CartPageModule = () => {
                       handleApplyCouponCode(manualCodeInput, "manual");
                     }
                   }}
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs sm:text-sm font-mono font-bold uppercase text-neutral-900 placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-neutral-400 focus:outline-none bg-transparent"
+                  className="flex-1 min-w-0 px-2.5 py-1.5 text-base sm:text-sm font-mono font-bold uppercase text-neutral-900 placeholder:text-xs sm:placeholder:text-sm placeholder:font-sans placeholder:font-normal placeholder:normal-case placeholder:text-neutral-400 focus:outline-none bg-transparent"
                 />
                 <button
                   type="button"
@@ -883,7 +891,7 @@ export const CartPageModule = () => {
                               return (
                                 <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
                                   {scopeLabel && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold">
+                                    <span className="inline-block max-w-full break-words px-2 py-0.5 rounded-md bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold">
                                       {scopeLabel}
                                     </span>
                                   )}
@@ -940,7 +948,7 @@ export const CartPageModule = () => {
             </div>
 
             {/* Footer */}
-            <div className="px-5 py-3 flex justify-between items-center border-t border-neutral-100 bg-white shrink-0">
+            <div className="px-4 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex justify-between items-center gap-2 border-t border-neutral-100 bg-white shrink-0">
               {appliedCoupon ? (
                 <button
                   type="button"

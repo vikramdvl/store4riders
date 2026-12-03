@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import { BrandsDirectoryModule } from "@/modules/brands";
+import RootLoading from "../loading";
 import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 
 export const revalidate = 1800;
@@ -93,7 +94,7 @@ export default async function BrandsPage() {
     getPublicBrands(),
   ]);
   return (
-    <Suspense fallback={null}>
+    <Suspense fallback={<RootLoading />}>
       <BrandsDirectoryModule initialConfig={pageConfig} initialBrands={initialBrands} />
     </Suspense>
   );

@@ -5,7 +5,7 @@ import { useState, useEffect } from "react";
 import { Toaster } from "sonner";
 
 import { useCartStore } from "@/stores/useCartStore";
-import { initSessionLifecycle } from "@/core/api/client";
+import { initSessionLifecycle, shouldRetryQuery } from "@/core/api/client";
 
 export function Providers({
   children,
@@ -20,7 +20,7 @@ export function Providers({
         queries: {
           staleTime: 60 * 1000,         // 1 minute — fast navigation but fresh enough for stock
           gcTime: 5 * 60 * 1000,        // 5 minutes — keep in memory for back-navigation speed
-          retry: 1,
+          retry: shouldRetryQuery,
           refetchOnWindowFocus: false,
         },
       },

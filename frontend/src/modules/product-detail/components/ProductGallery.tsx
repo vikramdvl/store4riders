@@ -6,6 +6,7 @@ import { Play, ZoomIn, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductImage } from "../types/product-detail.types";
 import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
+import { isDesktopViewport } from "@/core/utils/viewport";
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -254,10 +255,10 @@ export const ProductGallery: React.FC<{
     setIsZoomed(false);
   }, []);
 
-  // 120 FPS Smooth Mouse Zoom: Caches rect on enter, updates CSS vars on RAF (lg+ >= 1024px)
+  // 120 FPS Smooth Mouse Zoom: Caches rect on enter, updates CSS vars on RAF (desktop & landscape tablet only)
   const handleMouseEnter = useCallback(() => {
     if (isVideoActive) return;
-    if (typeof window !== "undefined" && window.innerWidth >= 1024) {
+    if (isDesktopViewport()) {
       if (containerRef.current) {
         rectRef.current = containerRef.current.getBoundingClientRect();
       }

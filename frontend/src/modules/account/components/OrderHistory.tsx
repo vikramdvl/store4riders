@@ -52,10 +52,25 @@ function OrderHistoryInner() {
           dot: "bg-amber-500",
           category: "active"
         };
+      case "confirmed":
+        return { 
+          text: "Order Confirmed", 
+          color: "bg-emerald-50 text-emerald-800 border-emerald-200",
+          icon: <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />,
+          dot: "bg-emerald-500",
+          category: "active"
+        };
       case "processing":
+        return { 
+          text: "Preparing for Dispatch", 
+          color: "bg-blue-50 text-blue-800 border-blue-200",
+          icon: <Package className="w-3 h-3 text-blue-600 shrink-0" />,
+          dot: "bg-blue-500",
+          category: "active"
+        };
       case "packed":
         return { 
-          text: "Processing", 
+          text: "Packed & Ready to Ship", 
           color: "bg-blue-50 text-blue-800 border-blue-200",
           icon: <Package className="w-3 h-3 text-blue-600 shrink-0" />,
           dot: "bg-blue-500",

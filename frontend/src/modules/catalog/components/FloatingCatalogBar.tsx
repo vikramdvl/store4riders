@@ -7,6 +7,7 @@ import { SidebarFilters } from "./SidebarFilters";
 import { useSearchParams, usePathname, useParams } from "next/navigation";
 import { useUIStore } from "@/stores/useUIStore";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
+import { isDesktopViewport } from "@/core/utils/viewport";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 import { usePrefetchProductAggregations } from "@/core/hooks/useProducts";
 import { resolveCatalogAggregationParams } from "../utils/filterHelpers";
@@ -55,7 +56,7 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
 
   // Idle-warm mobile filter facets after initial paint/LCP so Size/Brand/Color appear instantly on tap
   useEffect(() => {
-    if (typeof window === "undefined" || window.innerWidth >= 1024) return;
+    if (isDesktopViewport()) return;
     const timer = window.setTimeout(warmFilterFacets, 1500);
     return () => window.clearTimeout(timer);
   }, [warmFilterFacets]);
@@ -102,7 +103,7 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
     };
 
     const handleResize = () => {
-      if (window.innerWidth >= 1024) {
+      if (isDesktopViewport()) {
         setIsFilterDrawerOpen(false);
       }
     };
@@ -278,6 +279,7 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
                 <SearchableSelect
                   id="mobile-drawer-sort"
                   searchable={false}
+                  usePortal
                   options={CATALOG_SORT_OPTIONS}
                   value={sortParam}
                   onChange={handleSortChange}

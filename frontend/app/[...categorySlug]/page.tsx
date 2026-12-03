@@ -5,6 +5,7 @@ import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
+import ProductsLoading from "../products/loading";
 import ProductDetailLoading from "../products/[slug]/loading";
 import {
   buildProductSchema,
@@ -654,7 +655,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
           dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
         />
       )}
-      <Suspense fallback={null}>
+      <Suspense fallback={<ProductsLoading />}>
         <ProductsPageModule
           initialCategoryNode={clientCategoryNode}
           initialProductsData={clientProductsData}

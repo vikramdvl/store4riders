@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isDesktopViewport } from "@/core/utils/viewport";
 
-const MOBILE_TABLET_MAX_WIDTH = 1023;
 const KEYBOARD_OPEN_THRESHOLD_PX = 100;
 const NON_KEYBOARD_INPUT_TYPES = new Set([
   "checkbox",
@@ -47,7 +47,7 @@ export function useVirtualKeyboardOffset(enabled = true): number {
     let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
 
     const updateOffset = () => {
-      if (!vv || window.innerWidth > MOBILE_TABLET_MAX_WIDTH) {
+      if (!vv || isDesktopViewport()) {
         setBottomOffset(0);
         return;
       }
@@ -64,7 +64,7 @@ export function useVirtualKeyboardOffset(enabled = true): number {
     };
 
     const handleFocusIn = (e: FocusEvent) => {
-      if (window.innerWidth > MOBILE_TABLET_MAX_WIDTH) return;
+      if (isDesktopViewport()) return;
       if (!isTextEntryElement(e.target)) return;
 
       const target = e.target;

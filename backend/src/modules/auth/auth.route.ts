@@ -5,8 +5,9 @@ import { NextRequest, NextResponse } from "next/server";
  */
 import { AuthController } from "./auth.controller";
 import {
-  checkRateLimit,
-  checkAdminAuthRateLimit,
+  assertAuthIpNotBlocked,
+  checkRegisterRateLimit,
+  checkResetPasswordRateLimit,
   checkRegisterOtpRateLimit,
   checkEmailRateLimit,
   checkForgotPasswordRateLimit,
@@ -23,11 +24,7 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
 
     if (action === "login") {
       const scope = req.headers.get("x-auth-scope") || req.nextUrl.searchParams.get("scope");
-      if (scope === "admin") {
-        await checkAdminAuthRateLimit(ip);
-      } else {
-        await checkRateLimit(ip);
-      }
+      await assertAuthIpNotBlocked(ip, scope === "admin" ? "admin" : "customer");
       return await AuthController.login(req);
     }
 
@@ -37,7 +34,7 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
     }
 
     if (action === "register") {
-      await checkRateLimit(ip);
+      await checkRegisterRateLimit(ip);
       return await AuthController.register(req);
     }
 
@@ -55,7 +52,7 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
     }
 
     if (action === "reset-password") {
-      await checkRateLimit(ip);
+      await checkResetPasswordRateLimit(ip);
       return await AuthController.resetPassword(req);
     }
 

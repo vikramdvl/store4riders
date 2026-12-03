@@ -13,6 +13,7 @@ import {
   consumeCacheOnce,
 } from "../../core/cache/redis";
 import { SendRegisterOtpInput, RegisterInput, LoginInput, ForgotPasswordInput, ResetPasswordInput } from "@store4riders/shared-validation";
+import { renderRegistrationOtpEmail, renderPasswordResetEmail } from "../../core/email/emailTemplates";
 import { sendSmtpEmail } from "../../core/email/smtp";
 import { logger } from "../../core/utils/logger";
 
@@ -49,53 +50,8 @@ const hashRegistrationOtp = (salt: string, email: string, otp: string): string =
     .digest("hex");
 };
 
-const buildRegistrationOtpEmailHtml = (email: string, otp: string, expiryMinutes: number): string => {
-  const safeEmail = escapeHtml(email);
-  const safeOtp = escapeHtml(otp);
-  return `
-  <div style="font-family: Arial, Helvetica, sans-serif; max-width: 560px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; color: #1f2937;">
-    <div style="background-color: #111827; padding: 20px 24px; text-align: center;">
-      <h1 style="color: #ffffff; font-size: 20px; font-weight: 800; letter-spacing: 1px; margin: 0; text-transform: uppercase;">
-        Store4Riders
-      </h1>
-      <p style="color: #9ca3af; font-size: 11px; margin: 4px 0 0 0; text-transform: uppercase; letter-spacing: 0.5px;">
-        Premium Motorcycle Riding Gear
-      </p>
-    </div>
-
-    <div style="padding: 32px 28px;">
-      <h2 style="color: #111827; font-size: 18px; font-weight: 700; margin: 0 0 12px 0;">
-        Verify your email address
-      </h2>
-      <p style="color: #4b5563; font-size: 14px; line-height: 1.6; margin: 0 0 22px 0;">
-        Use the 6-digit verification code below to finish creating your Store4Riders account for <strong>${safeEmail}</strong>:
-      </p>
-
-      <div style="text-align: center; margin: 24px 0; padding: 18px 20px; background-color: #f9fafb; border: 1px dashed #d1d5db; border-radius: 6px;">
-        <span style="display: inline-block; font-family: 'Courier New', Courier, monospace; font-size: 30px; font-weight: 800; letter-spacing: 8px; color: #111827;">
-          ${safeOtp}
-        </span>
-      </div>
-
-      <p style="color: #4b5563; font-size: 13px; line-height: 1.5; margin: 0 0 12px 0;">
-        This code expires in <strong>${expiryMinutes} minutes</strong> and can only be used once.
-      </p>
-
-      <div style="border-top: 1px solid #f3f4f6; padding-top: 16px; margin-top: 24px;">
-        <p style="color: #9ca3af; font-size: 11px; line-height: 1.5; margin: 0;">
-          <strong>Security Note:</strong> Never share this code with anyone. Store4Riders will never call or message you asking for your OTP. If you did not request this, you can safely ignore this email.
-        </p>
-      </div>
-    </div>
-
-    <div style="background-color: #f9fafb; padding: 16px 24px; text-align: center; border-top: 1px solid #e5e7eb;">
-      <p style="color: #6b7280; font-size: 11px; margin: 0;">
-        Need help? Contact our rider support team at <a href="mailto:support@store4riders.com" style="color: #FF5429; text-decoration: none;">support@store4riders.com</a>
-      </p>
-    </div>
-  </div>
-`;
-};
+const buildRegistrationOtpEmailHtml = (email: string, otp: string, expiryMinutes: number): string =>
+  renderRegistrationOtpEmail({ email, otp, expiryMinutes });
 
 /**
  * @class AuthService
@@ -568,55 +524,12 @@ export class AuthService {
       "http://localhost:3000"
     ).replace(/\/+$/, "");
     const resetUrl = `${frontendBaseUrl}/reset-password/${resetToken}`;
-    const safeRecipientName = escapeHtml((user as any).firstName || "Rider");
-    const safeUserEmail = escapeHtml(user.email);
-
-    const message = `
-      <div style="font-family: Arial, Helvetica, sans-serif; max-width: 560px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden; color: #1f2937;">
-        <div style="background-color: #111827; padding: 20px 24px; text-align: center;">
-          <h1 style="color: #ffffff; font-size: 20px; font-weight: 800; letter-spacing: 1px; margin: 0; text-transform: uppercase;">
-            Store4Riders
-          </h1>
-          <p style="color: #9ca3af; font-size: 11px; margin: 4px 0 0 0; text-transform: uppercase; letter-spacing: 0.5px;">
-            Premium Motorcycle Riding Gear
-          </p>
-        </div>
-
-        <div style="padding: 32px 28px;">
-          <h2 style="color: #111827; font-size: 18px; font-weight: 700; margin: 0 0 16px 0;">
-            Hi ${safeRecipientName},
-          </h2>
-          <p style="color: #4b5563; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
-            We received a request to reset the password for your Store4Riders account (<strong>${safeUserEmail}</strong>). Click the button below to set a new password:
-          </p>
-
-          <div style="text-align: center; margin: 28px 0;">
-            <a href="${resetUrl}" style="display: inline-block; background-color: #FF5429; color: #ffffff; font-size: 13px; font-weight: 700; text-decoration: none; padding: 14px 32px; border-radius: 4px; letter-spacing: 0.5px; text-transform: uppercase; box-shadow: 0 2px 4px rgba(255, 84, 41, 0.2);">
-              Set New Password
-            </a>
-          </div>
-
-          <p style="color: #6b7280; font-size: 12px; line-height: 1.5; margin: 0 0 12px 0;">
-            Button not working? You can also copy and paste this link into your browser:
-          </p>
-          <p style="word-break: break-all; font-size: 11px; color: #AB1509; background-color: #f9fafb; padding: 10px; border-radius: 4px; border: 1px solid #f3f4f6; margin: 0 0 24px 0;">
-            <a href="${resetUrl}" style="color: #AB1509; text-decoration: underline;">${resetUrl}</a>
-          </p>
-
-          <div style="border-top: 1px solid #f3f4f6; padding-top: 16px; margin-top: 24px;">
-            <p style="color: #9ca3af; font-size: 11px; line-height: 1.5; margin: 0;">
-              <strong>Note:</strong> This link is secure and will expire in <strong>60 minutes</strong>. If you did not make this request, you can safely ignore this email — your account remains completely safe.
-            </p>
-          </div>
-        </div>
-
-        <div style="background-color: #f9fafb; padding: 16px 24px; text-align: center; border-top: 1px solid #e5e7eb;">
-          <p style="color: #6b7280; font-size: 11px; margin: 0;">
-            Need help? Contact our rider support team at <a href="mailto:support@store4riders.com" style="color: #FF5429; text-decoration: none;">support@store4riders.com</a>
-          </p>
-        </div>
-      </div>
-    `;
+    const message = renderPasswordResetEmail({
+      customerName: (user as any).firstName || "Rider",
+      email: user.email,
+      resetUrl,
+      expiryMinutes: 60,
+    });
 
     try {
       await sendSmtpEmail(user.email, "Password Reset - Store4Riders", message);

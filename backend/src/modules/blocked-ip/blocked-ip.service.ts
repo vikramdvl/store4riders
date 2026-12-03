@@ -6,8 +6,7 @@ import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { NotFoundError, ValidationError } from "../../core/errors/AppError";
 import { UserRepository } from "../user/user.repository";
 import { AuditLogService } from "../audit-log/audit-log.service";
-
-const LOOPBACK_IPS = new Set(["127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"]);
+import { getClientIp, isLoopbackIp, normalizeIpCandidate } from "../../core/utils/clientIp";
 
 const cacheKeyForIp = (ip: string) => `ip_block_${ip}`;
 
@@ -18,14 +17,14 @@ const cacheKeyForIp = (ip: string) => `ip_block_${ip}`;
 export class BlockedIpService {
   static extractClientIp(req?: NextRequest): string {
     if (!req) return "127.0.0.1";
-    const forwarded = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
-    return forwarded || req.headers.get("x-real-ip")?.trim() || "127.0.0.1";
+    return getClientIp(req);
   }
 
   static async isIpBlocked(ip: string): Promise<boolean> {
-    if (!ip || LOOPBACK_IPS.has(ip)) return false;
+    const normalizedIp = normalizeIpCandidate(ip) || ip?.trim();
+    if (!normalizedIp || isLoopbackIp(normalizedIp)) return false;
 
-    const key = cacheKeyForIp(ip);
+    const key = cacheKeyForIp(normalizedIp);
     try {
       const cached = await getCache(key);
       if (cached === "1") return true;
@@ -35,7 +34,7 @@ export class BlockedIpService {
     }
 
     try {
-      const record = await BlockedIpRepository.findActiveByIp(ip);
+      const record = await BlockedIpRepository.findActiveByIp(normalizedIp);
       if (record) {
         let ttlSeconds = 3600;
         if (record.expiresAt) {
@@ -62,9 +61,10 @@ export class BlockedIpService {
   }
 
   static async blockIp(input: BlockIpInput, actorUserId: string, req?: NextRequest): Promise<IBlockedIp> {
-    const targetIp = input.ip.trim();
+    const rawTargetIp = input.ip.trim();
+    const targetIp = normalizeIpCandidate(rawTargetIp) || rawTargetIp;
 
-    if (LOOPBACK_IPS.has(targetIp)) {
+    if (isLoopbackIp(targetIp)) {
       throw new ValidationError("Loopback IP addresses cannot be blocked");
     }
 

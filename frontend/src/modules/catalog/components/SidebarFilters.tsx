@@ -52,6 +52,8 @@ function FilterCheckbox({
   );
 }
 
+const AccordionCollapseContext = React.createContext<(() => void) | null>(null);
+
 function FilterOptionRow({
   label,
   count,
@@ -71,6 +73,13 @@ function FilterOptionRow({
   compact?: boolean;
   onMouseEnter?: () => void;
 }) {
+  const collapseSection = React.useContext(AccordionCollapseContext);
+
+  const handleChange = () => {
+    onChange();
+    collapseSection?.();
+  };
+
   return (
     <label
       className="flex items-center justify-between cursor-pointer group py-0.5 select-none touch-manipulation"
@@ -78,7 +87,7 @@ function FilterOptionRow({
       onMouseEnter={onMouseEnter}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <FilterCheckbox checked={checked} onChange={onChange} ariaLabel={label} />
+        <FilterCheckbox checked={checked} onChange={handleChange} ariaLabel={label} />
         {swatchHex && (
           <div
             className="w-3 h-3 rounded-sm border border-neutral-200 shrink-0"
@@ -98,16 +107,48 @@ function FilterOptionRow({
   );
 }
 
+function FilterSingleOptionButton({
+  active,
+  onClick,
+  children,
+  className = "",
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  const collapseSection = React.useContext(AccordionCollapseContext);
+
+  const handleClick = () => {
+    onClick();
+    collapseSection?.();
+  };
+
+  return (
+    <button
+      type="button"
+      suppressHydrationWarning
+      onClick={handleClick}
+      className={className}
+    >
+      {children}
+    </button>
+  );
+}
+
 function AccordionSection({
   title,
   children,
   defaultOpen = true,
   compact = false,
+  collapseOnSelect = false,
 }: {
   title: string;
   children: React.ReactNode;
   defaultOpen?: boolean;
   compact?: boolean;
+  collapseOnSelect?: boolean;
 }) {
   const [isOpen, setIsOpen] = React.useState(defaultOpen);
   const sectionRef = React.useRef<HTMLDivElement>(null);
@@ -122,12 +163,17 @@ function AccordionSection({
     }
   };
 
+  const collapse = React.useCallback(() => {
+    setIsOpen(false);
+  }, []);
+
   return (
     <div ref={sectionRef} className={`border-b border-solid border-neutral-200 ${compact ? "py-2.5" : "py-3.5"}`}>
       <button 
         type="button"
         suppressHydrationWarning
         onClick={handleToggle} 
+        aria-expanded={isOpen}
         className="w-full flex items-center justify-between text-left cursor-pointer group outline-none touch-manipulation"
       >
         <span className={`font-bold ${compact ? "text-[11.5px]" : "text-[13px]"} uppercase tracking-wide text-neutral-900 group-hover:text-banner transition-colors`}>
@@ -138,7 +184,9 @@ function AccordionSection({
       <div className={`grid transition-all duration-300 ease-in-out ${isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"}`}>
         <div className="overflow-hidden">
           <div className={`flex flex-col ${compact ? "gap-2 pt-2.5" : "gap-2.5 pt-3.5"}`}>
-            {children}
+            <AccordionCollapseContext.Provider value={collapseOnSelect ? collapse : null}>
+              {children}
+            </AccordionCollapseContext.Provider>
           </div>
         </div>
       </div>
@@ -615,15 +663,14 @@ export function SidebarFilters({
             if (applicableRanges.length === 0) return null;
             
             return (
-              <AccordionSection key="price" title={config.label} defaultOpen={!isDrawer || activePriceId !== "all"} compact={isDrawer}>
+              <AccordionSection key="price" title={config.label} defaultOpen={!isDrawer || activePriceId !== "all"} compact={isDrawer} collapseOnSelect={isDrawer}>
                 <div className="flex flex-col gap-1">
                   {applicableRanges.map((range) => {
                     const active = activePriceId === range.id;
                     return (
-                      <button
-                        type="button"
-                        suppressHydrationWarning
+                      <FilterSingleOptionButton
                         key={range.id}
+                        active={active}
                         onClick={() => handlePriceSelect(active ? { id: "all" } : range)}
                         className={`flex items-center gap-2 ${isDrawer ? "text-[12.5px] py-0.5" : "text-[14px] py-1"} text-left cursor-pointer group touch-manipulation`}
                       >
@@ -631,7 +678,7 @@ export function SidebarFilters({
                         <span className={active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}>
                           {range.short}
                         </span>
-                      </button>
+                      </FilterSingleOptionButton>
                     );
                   })}
                 </div>
@@ -648,7 +695,7 @@ export function SidebarFilters({
               sizeLabel = "SIZE FOR PANTS";
             }
             return (
-              <AccordionSection key="size" title={sizeLabel} defaultOpen={activeSizes.length > 0} compact={isDrawer}>
+              <AccordionSection key="size" title={sizeLabel} defaultOpen={activeSizes.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
                 {sizeChart && (
                   <button
                     type="button"
@@ -685,7 +732,7 @@ export function SidebarFilters({
           // 4. Brand
           if (config.code === "brand" && BRANDS.length > 0 && !isDedicatedBrandView) {
             return (
-              <AccordionSection key="brand" title={config.label} defaultOpen={activeBrands.length > 0} compact={isDrawer}>
+              <AccordionSection key="brand" title={config.label} defaultOpen={activeBrands.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {BRANDS.map((brand: any) => (
                     <FilterOptionRow
@@ -705,7 +752,7 @@ export function SidebarFilters({
           // 5. Color
           if (config.code === "color" && COLOURS.length > 0) {
             return (
-              <AccordionSection key="color" title={config.label} defaultOpen={activeColours.length > 0} compact={isDrawer}>
+              <AccordionSection key="color" title={config.label} defaultOpen={activeColours.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {COLOURS.map((color: any) => (
                     <FilterOptionRow
@@ -731,16 +778,16 @@ export function SidebarFilters({
             const activeValues = Array.from(new Set(paramValue ? paramValue.split(",").map((v) => v.trim()) : []));
             
             return (
-              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={activeValues.length > 0 || (isBikeSpecificCat && dynamicFilter.code === 'motorcycle_model')} compact={isDrawer}>
+              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={activeValues.length > 0 || (isBikeSpecificCat && dynamicFilter.code === 'motorcycle_model')} compact={isDrawer} collapseOnSelect={isDrawer}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-52" : "gap-2 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {dynamicFilter.values.map((val: any) => {
                     const active = isParamActive(dynamicFilter.code, val.name, activeValues);
 
                     if (isSingleSelect) {
                       return (
-                        <button
+                        <FilterSingleOptionButton
                           key={val.name}
-                          type="button"
+                          active={active}
                           onClick={() => handleSingleSelectFilter(dynamicFilter.code, val.name)}
                           className="flex items-center justify-between text-left group py-1 transition-colors w-full cursor-pointer"
                         >
@@ -753,7 +800,7 @@ export function SidebarFilters({
                           <span className="text-[11px] text-neutral-400">
                             ({val.count})
                           </span>
-                        </button>
+                        </FilterSingleOptionButton>
                       );
                     }
 

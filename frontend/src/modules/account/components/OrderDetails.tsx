@@ -50,10 +50,19 @@ function getOrderHeaderBadge(status: string = "") {
         label: "Awaiting Payment",
         classes: "bg-amber-50 text-amber-800 border-amber-200",
       };
+    case "confirmed":
+      return {
+        label: "Order Confirmed",
+        classes: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      };
     case "processing":
+      return {
+        label: "Preparing for Dispatch",
+        classes: "bg-blue-50 text-blue-700 border-blue-200",
+      };
     case "packed":
       return {
-        label: "Processing",
+        label: "Packed & Ready to Ship",
         classes: "bg-blue-50 text-blue-700 border-blue-200",
       };
     case "shipped":

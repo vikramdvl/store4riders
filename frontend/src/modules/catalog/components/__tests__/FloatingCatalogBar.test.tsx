@@ -97,4 +97,20 @@ describe("FloatingCatalogBar — Mobile Filter Drawer & Background Scroll Lock",
     unmount();
     expect(document.body.style.overflow).toBe("auto");
   });
+
+  it("renders mobile Sort By dropdown in a fixed portal outside the drawer overflow container", () => {
+    render(<FloatingCatalogBar totalCount={12} />);
+    fireEvent.click(screen.getByRole("button", { name: /FILTER & SORT/i }));
+
+    const sortButton = document.getElementById("mobile-drawer-sort")!;
+    expect(sortButton).toBeInTheDocument();
+    fireEvent.click(sortButton);
+
+    const option = screen.getByRole("button", { name: /Price: Low to High/i });
+    expect(option).toBeInTheDocument();
+    // Portaled menu lives directly under document.body (not inside the drawer's overflow-hidden sheet)
+    const menuContainer = option.closest("div.fixed");
+    expect(menuContainer).not.toBeNull();
+    expect(menuContainer?.parentElement).toBe(document.body);
+  });
 });

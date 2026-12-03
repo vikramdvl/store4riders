@@ -2,6 +2,21 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
+const FORWARDED_IP_HEADERS = ["cf-connecting-ip", "x-real-ip", "x-forwarded-for"] as const;
+
+function buildForwardedHeaders(req: Request, extra?: Record<string, string>): Record<string, string> {
+  const headers: Record<string, string> = { ...extra };
+  const authHeader = req.headers.get("authorization");
+  const cookieHeader = req.headers.get("cookie");
+  if (authHeader) headers["authorization"] = authHeader;
+  if (cookieHeader) headers["cookie"] = cookieHeader;
+  for (const headerName of FORWARDED_IP_HEADERS) {
+    const val = req.headers.get(headerName);
+    if (val) headers[headerName] = val;
+  }
+  return headers;
+}
+
 /**
  * GET /api/reviews/store
  * Proxies to backend to fetch saved Google reviews from MongoDB.
@@ -23,11 +38,7 @@ export async function GET(req: Request) {
       ? `${baseUrl}${endpoint}${queryString}`
       : `${baseUrl}/v1${endpoint}${queryString}`;
 
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
-    const headers: Record<string, string> = {};
-    if (authHeader) headers["authorization"] = authHeader;
-    if (cookieHeader) headers["cookie"] = cookieHeader;
+    const headers = buildForwardedHeaders(req);
 
     const response = await fetch(fetchUrl, {
       cache: "no-store",
@@ -76,13 +87,9 @@ export async function POST(req: Request) {
     const baseUrl = rawBaseUrl.endsWith("/") ? rawBaseUrl.slice(0, -1) : rawBaseUrl;
     const syncUrl = baseUrl.includes("/v1") ? `${baseUrl}/reviews/store/sync` : `${baseUrl}/v1/reviews/store/sync`;
 
-    const authHeader = req.headers.get("authorization");
-    const cookieHeader = req.headers.get("cookie");
-    const headers: Record<string, string> = {
+    const headers = buildForwardedHeaders(req, {
       "Content-Type": "application/json",
-    };
-    if (authHeader) headers["authorization"] = authHeader;
-    if (cookieHeader) headers["cookie"] = cookieHeader;
+    });
 
     const response = await fetch(syncUrl, {
       method: "POST",

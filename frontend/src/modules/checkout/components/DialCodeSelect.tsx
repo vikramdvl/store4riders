@@ -44,9 +44,9 @@ export const DialCodeSelect: React.FC<DialCodeSelectProps> = ({ value, onChange 
   }, [searchQuery]);
 
   return (
-    <div className="relative shrink-0 w-[104px] sm:w-[125px]" ref={dropdownRef}>
+    <div className="relative shrink-0 w-[100px] sm:w-[120px]" ref={dropdownRef}>
       <div
-        className="w-full h-full border border-slate-300 hover:border-slate-400 focus-within:border-slate-900 rounded-l-lg px-2.5 sm:px-3 py-2.5 sm:py-3 text-sm text-neutral-900 bg-slate-50 hover:bg-white cursor-pointer flex items-center justify-between transition-colors"
+        className="w-full h-10 sm:h-11 border border-slate-300 hover:border-slate-400 focus-within:border-slate-900 rounded-l-lg px-2.5 sm:px-3 text-sm text-neutral-900 bg-slate-50 hover:bg-white cursor-pointer flex items-center justify-between transition-colors"
         onClick={() => setIsOpen(!isOpen)}
       >
         <div className="flex items-center gap-1.5 sm:gap-2 overflow-hidden">

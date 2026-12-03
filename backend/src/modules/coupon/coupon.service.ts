@@ -440,7 +440,7 @@ export class CouponService {
     };
   }
 
-  static async getPublicActiveCoupons(): Promise<Partial<ICoupon>[]> {
+  static async getPublicActiveCoupons(userId?: string): Promise<Partial<ICoupon>[]> {
     const now = new Date();
     const filter: any = {
       isActive: true,
@@ -452,28 +452,48 @@ export class CouponService {
       ],
     };
     const { items } = await CouponRepository.findAll(filter, 1, 50);
-    return items
-      .filter((c: any) => {
-        if (typeof c.totalUsageLimit === "number" && c.totalUsageLimit > 0) {
-          if ((c.usageCount || 0) >= c.totalUsageLimit) return false;
-        }
+    const globallyEligible = items.filter((c: any) => {
+      if (typeof c.totalUsageLimit === "number" && c.totalUsageLimit > 0) {
+        if ((c.usageCount || 0) >= c.totalUsageLimit) return false;
+      }
+      return true;
+    });
+
+    let userFiltered = globallyEligible;
+    if (userId && globallyEligible.length > 0) {
+      const hasFirstOrderCoupon = globallyEligible.some((c: any) => Boolean(c.firstOrderOnly));
+      const [pastOrders, usageCounts] = await Promise.all([
+        hasFirstOrderCoupon ? OrderRepository.countUserOrders(userId) : Promise.resolve(0),
+        Promise.all(
+          globallyEligible.map((c: any) =>
+            OrderRepository.countUserCouponUsage(String(c.code || "").trim().toUpperCase(), userId)
+          )
+        ),
+      ]);
+
+      userFiltered = globallyEligible.filter((c: any, idx: number) => {
+        if (c.firstOrderOnly && pastOrders > 0) return false;
+        const perUserLimit = typeof c.usageLimitPerUser === "number" && c.usageLimitPerUser > 0 ? c.usageLimitPerUser : 1;
+        if ((usageCounts[idx] || 0) >= perUserLimit) return false;
         return true;
-      })
-      .map((c: any) => ({
-        _id: c._id,
-        code: c.code,
-        description: c.description || "",
-        discountType: c.discountType,
-        discountValue: c.discountValue,
-        minPurchase: c.minPurchase || 0,
-        maxDiscountCap: c.maxDiscountCap,
-        expiryDate: c.expiryDate,
-        scope: c.scope,
-        firstOrderOnly: Boolean(c.firstOrderOnly),
-        excludeSaleItems: Boolean(c.excludeSaleItems),
-        applicableBrands: c.applicableBrands || [],
-        applicableCategories: c.applicableCategories || [],
-      }));
+      });
+    }
+
+    return userFiltered.map((c: any) => ({
+      _id: c._id,
+      code: c.code,
+      description: c.description || "",
+      discountType: c.discountType,
+      discountValue: c.discountValue,
+      minPurchase: c.minPurchase || 0,
+      maxDiscountCap: c.maxDiscountCap,
+      expiryDate: c.expiryDate,
+      scope: c.scope,
+      firstOrderOnly: Boolean(c.firstOrderOnly),
+      excludeSaleItems: Boolean(c.excludeSaleItems),
+      applicableBrands: c.applicableBrands || [],
+      applicableCategories: c.applicableCategories || [],
+    }));
   }
 
   static async incrementUsage(code: string, userId?: string, session?: ClientSession): Promise<void> {

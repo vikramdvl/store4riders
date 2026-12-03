@@ -4,11 +4,14 @@
  * Uses centralized configuration from rateLimit.config.ts.
  */
 
-import { RateLimiterRedis, RateLimiterMemory } from "rate-limiter-flexible";
-import { redisClient } from "../cache/redis";
-import { AppError } from "../errors/AppError";
+import crypto from "crypto";
+import { NextRequest } from "next/server";
+import { RateLimiterRedis, RateLimiterMemory, RateLimiterRes } from "rate-limiter-flexible";
+import * as redisModule from "../cache/redis";
+import { RateLimitError } from "../errors/AppError";
 import { RATE_LIMIT_CONFIG, RateLimitTier, RateLimitRule } from "../config/rateLimit.config";
 import { logger } from "../utils/logger";
+import { resolveOptionalAuthenticatedUserId } from "./auth";
 
 // Store instances of RateLimiterRedis keyed by tier name
 const limiterInstances = new Map<string, RateLimiterRedis>();
@@ -18,6 +21,12 @@ const memoryLimiterInstances = new Map<string, RateLimiterMemory>();
  * Helper to initialize or retrieve a RateLimiterRedis instance for a given rule
  */
 function getLimiter(rule: RateLimitRule): RateLimiterRedis | null {
+  let redisClient: { status?: string } | null | undefined;
+  try {
+    redisClient = (redisModule as { redisClient?: { status?: string } | null }).redisClient;
+  } catch {
+    return null;
+  }
   if (!redisClient || redisClient.status !== "ready") return null;
 
   if (!limiterInstances.has(rule.keyPrefix)) {
@@ -54,31 +63,122 @@ function getMemoryLimiter(rule: RateLimitRule): RateLimiterMemory {
   return memoryLimiterInstances.get(rule.keyPrefix)!;
 }
 
+function getRetryAfterSeconds(rejRes: unknown, fallbackDuration: number): number {
+  const ms = (rejRes as Partial<RateLimiterRes> | null)?.msBeforeNext;
+  if (typeof ms === "number" && Number.isFinite(ms) && ms > 0) {
+    return Math.max(1, Math.ceil(ms / 1000));
+  }
+  return Math.max(1, fallbackDuration);
+}
+
+function normalizeRateLimitKey(key: string): string {
+  const clean = String(key || "").trim();
+  return clean ? clean.slice(0, 128) : "unknown";
+}
+
 /**
  * Generic Rate Limit Consumer
- * Consumes points for an IP and throws AppError (HTTP 429) if exceeded.
+ * Consumes points for a key (userId, ip, or ip:emailHash) and throws RateLimitError (HTTP 429) if exceeded.
  */
-export async function consumeRateLimit(rule: RateLimitRule, ip: string): Promise<void> {
+export async function consumeRateLimit(rule: RateLimitRule, key: string): Promise<void> {
+  const safeKey = normalizeRateLimitKey(key);
   const limiter = getLimiter(rule);
 
   try {
     if (limiter) {
-      await limiter.consume(ip);
+      await limiter.consume(safeKey);
     } else {
-      await getMemoryLimiter(rule).consume(ip);
+      await getMemoryLimiter(rule).consume(safeKey);
     }
   } catch (rejRes) {
     if (rejRes instanceof Error) {
-      logger.warn(`Rate limiter Redis error: ${rejRes.message}. Falling back to memory limiter for IP ${ip}.`);
+      logger.warn(`Rate limiter Redis error: ${rejRes.message}. Falling back to memory limiter for key ${safeKey}.`);
       try {
-        await getMemoryLimiter(rule).consume(ip);
+        await getMemoryLimiter(rule).consume(safeKey);
       } catch (memRej) {
-        throw new AppError(rule.errorMessage, 429);
+        throw new RateLimitError(
+          rule.errorMessage,
+          getRetryAfterSeconds(memRej, rule.blockDuration || rule.duration)
+        );
       }
       return;
     }
-    throw new AppError(rule.errorMessage, 429);
+    throw new RateLimitError(
+      rule.errorMessage,
+      getRetryAfterSeconds(rejRes, rule.blockDuration || rule.duration)
+    );
   }
+}
+
+/**
+ * Checks whether a key has exhausted its quota WITHOUT consuming a point.
+ */
+export async function assertRateLimitNotExceeded(rule: RateLimitRule, key: string): Promise<void> {
+  const safeKey = normalizeRateLimitKey(key);
+  const limiter = getLimiter(rule);
+  let state: RateLimiterRes | null = null;
+
+  try {
+    if (limiter) {
+      state = await limiter.get(safeKey);
+    } else {
+      state = await getMemoryLimiter(rule).get(safeKey);
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "unknown";
+    logger.warn(`Rate limiter lookup error: ${message}. Checking memory fallback for key ${safeKey}.`);
+    try {
+      state = await getMemoryLimiter(rule).get(safeKey);
+    } catch {
+      state = null;
+    }
+  }
+
+  if (state && state.remainingPoints <= 0) {
+    throw new RateLimitError(
+      rule.errorMessage,
+      getRetryAfterSeconds(state, rule.blockDuration || rule.duration)
+    );
+  }
+}
+
+/**
+ * Clears rate-limit state for a key (for example, resetting failed-login count on success).
+ */
+export async function clearRateLimit(rule: RateLimitRule, key: string): Promise<void> {
+  const safeKey = normalizeRateLimitKey(key);
+  const limiter = getLimiter(rule);
+  try {
+    if (limiter) {
+      await limiter.delete(safeKey);
+    }
+  } catch {
+    // Best-effort clear; never block valid auth flow on Redis hiccups
+  }
+  try {
+    await getMemoryLimiter(rule).delete(safeKey);
+  } catch {
+    // Ignore memory delete error
+  }
+}
+
+export function buildLoginAttemptKey(ip: string, email: string): string {
+  const normalizedIp = normalizeRateLimitKey(ip);
+  const emailHash = crypto
+    .createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 24);
+  return `${normalizedIp}:${emailHash}`;
+}
+
+/**
+ * Resolves a rate-limit key preferring verified userId (`user:<id>`) over raw IP
+ * so authenticated users on shared CGNAT/office networks never exhaust one bucket.
+ */
+export function resolveRateLimitKey(req: NextRequest, fallbackIp: string): string {
+  const userId = resolveOptionalAuthenticatedUserId(req);
+  return userId ? `user:${userId}` : fallbackIp;
 }
 
 // =============================================================================
@@ -86,8 +186,7 @@ export async function consumeRateLimit(rule: RateLimitRule, ip: string): Promise
 // =============================================================================
 
 /**
- * 🔐 Customer Auth Rate Limiter (OWASP Standard)
- * 5 attempts per 15 minutes. Use on /auth/login, /auth/register
+ * Customer Auth IP Rate Limiter (Backward-compatible helper)
  */
 export const checkAuthRateLimit = async (ip: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.AUTH, ip);
@@ -97,92 +196,171 @@ export const checkAuthRateLimit = async (ip: string) => {
 export const checkRateLimit = checkAuthRateLimit;
 
 /**
- * 👑 Admin Auth Rate Limiter
- * 8 attempts per 15 minutes. Use on Admin Portal Login
+ * Admin Auth IP Rate Limiter (Backward-compatible helper)
  */
 export const checkAdminAuthRateLimit = async (ip: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.ADMIN_AUTH, ip);
 };
 
 /**
- * 📧 Registration Email OTP Rate Limiter
- * 10 requests per 15 minutes per IP in production.
+ * Non-consuming check for IP-level failed-login ceiling before processing login.
+ */
+export const assertAuthIpNotBlocked = async (ip: string, scope: "admin" | "customer" = "customer") => {
+  const rule = scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_AUTH : RATE_LIMIT_CONFIG.AUTH;
+  await assertRateLimitNotExceeded(rule, ip);
+};
+
+/**
+ * Non-consuming check for both IP ceiling and per-(ip + email) failed-login lockouts.
+ */
+export const assertLoginRateLimit = async (
+  ip: string,
+  email: string,
+  scope: "admin" | "customer" = "customer"
+) => {
+  const ipRule = scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_AUTH : RATE_LIMIT_CONFIG.AUTH;
+  const accountRule =
+    scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_LOGIN_FAILURE : RATE_LIMIT_CONFIG.LOGIN_FAILURE;
+
+  await assertRateLimitNotExceeded(ipRule, ip);
+  if (email.trim()) {
+    await assertRateLimitNotExceeded(accountRule, buildLoginAttemptKey(ip, email));
+  }
+};
+
+/**
+ * Records a failed login attempt against IP ceiling and (when known) ip:email bucket.
+ * Swallows RateLimitError so the current attempt returns its authentic auth error while subsequent attempts get 429.
+ */
+export const recordFailedLoginAttempt = async (
+  ip: string,
+  email?: string,
+  scope: "admin" | "customer" = "customer"
+) => {
+  const ipRule = scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_AUTH : RATE_LIMIT_CONFIG.AUTH;
+  const accountRule =
+    scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_LOGIN_FAILURE : RATE_LIMIT_CONFIG.LOGIN_FAILURE;
+
+  try {
+    await consumeRateLimit(ipRule, ip);
+  } catch (err) {
+    if (!(err instanceof RateLimitError)) throw err;
+  }
+
+  if (email && email.trim()) {
+    try {
+      await consumeRateLimit(accountRule, buildLoginAttemptKey(ip, email));
+    } catch (err) {
+      if (!(err instanceof RateLimitError)) throw err;
+    }
+  }
+};
+
+/**
+ * Clears per-(ip + email) failed login counter when a user signs in successfully.
+ */
+export const clearFailedLoginAttempts = async (
+  ip: string,
+  email: string,
+  scope: "admin" | "customer" = "customer"
+) => {
+  if (!email.trim()) return;
+  const accountRule =
+    scope === "admin" ? RATE_LIMIT_CONFIG.ADMIN_LOGIN_FAILURE : RATE_LIMIT_CONFIG.LOGIN_FAILURE;
+  await clearRateLimit(accountRule, buildLoginAttemptKey(ip, email));
+};
+
+/**
+ * Dedicated Registration Rate Limiter (isolated from login)
+ */
+export const checkRegisterRateLimit = async (ip: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.REGISTER, ip);
+};
+
+/**
+ * Dedicated Reset-Password Rate Limiter (isolated from login)
+ */
+export const checkResetPasswordRateLimit = async (ip: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.RESET_PASSWORD, ip);
+};
+
+/**
+ * Registration Email OTP Rate Limiter
  */
 export const checkRegisterOtpRateLimit = async (ip: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.REGISTER_OTP, ip);
 };
 
 /**
- * 🔍 Checkout Email Lookup Rate Limiter
- * 20 requests per 15 minutes per IP in production.
+ * Checkout Email Lookup Rate Limiter
  */
 export const checkEmailRateLimit = async (ip: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.CHECK_EMAIL, ip);
 };
 
 /**
- * 💳 Order & Checkout Rate Limiter
- * 10 requests per minute. Use on /order (POST)
+ * Order & Checkout Rate Limiter
  */
-export const checkOrderRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.ORDER, ip);
+export const checkOrderRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.ORDER, key);
 };
 
 /**
- * ☁️ Media Upload Rate Limiter
- * 10 uploads per minute. Use on /upload/presigned-url (POST)
+ * Media Upload Rate Limiter
  */
-export const checkUploadRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.UPLOAD, ip);
+export const checkUploadRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.UPLOAD, key);
 };
 
 /**
- * 🌐 Global Baseline API Rate Limiter
- * 120 requests per minute. Applied globally to all API routes.
+ * Global Baseline API Rate Limiter
  */
-export const checkGeneralApiRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.GENERAL_API, ip);
+export const checkGeneralApiRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.GENERAL_API, key);
 };
 
 /**
- * ⭐️ Product Review Limiter
- * 5 reviews per 15 minutes. Use on /reviews (POST)
+ * Product Review Limiter
  */
-export const checkReviewRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.REVIEW, ip);
+export const checkReviewRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.REVIEW, key);
 };
 
 /**
- * 💳 Payment Verification / S2S Sync Rate Limiter
- * 45 requests per minute per IP. Use on /orders/sync-payment and /orders/verify
+ * Payment Verification / S2S Sync Rate Limiter
  */
-export const checkPaymentSyncRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.PAYMENT_SYNC, ip);
+export const checkPaymentSyncRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.PAYMENT_SYNC, key);
 };
 
 /**
- * 📨 Contact Inquiry Rate Limiter
- * 10 submissions per 15 minutes per IP in production. Use on /contact (POST)
+ * Contact CAPTCHA Refresh Rate Limiter
  */
-export const checkContactRateLimit = async (ip: string) => {
-  await consumeRateLimit(RATE_LIMIT_CONFIG.CONTACT, ip);
+export const checkContactCaptchaRateLimit = async (ip: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.CONTACT_CAPTCHA, ip);
 };
 
 /**
- * 🔑 Forgot Password / Password Reset Link Limiter
- * 5 requests per 15 minutes per IP in production. Use on /auth/forgot-password (POST)
+ * Contact Inquiry Rate Limiter
+ */
+export const checkContactRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.CONTACT, key);
+};
+
+/**
+ * Forgot Password / Password Reset Link Limiter
  */
 export const checkForgotPasswordRateLimit = async (ip: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.FORGOT_PASSWORD, ip);
 };
 
 /**
- * 🛠️ Dynamic Rate Limit Checker by Tier Name
+ * Dynamic Rate Limit Checker by Tier Name
  * Allows checking any tier dynamically: e.g. checkTierRateLimit("AUTH", ip)
  */
-export const checkTierRateLimit = async (tier: RateLimitTier, ip: string) => {
+export const checkTierRateLimit = async (tier: RateLimitTier, key: string) => {
   const rule = RATE_LIMIT_CONFIG[tier];
   if (rule) {
-    await consumeRateLimit(rule, ip);
+    await consumeRateLimit(rule, key);
   }
 };
