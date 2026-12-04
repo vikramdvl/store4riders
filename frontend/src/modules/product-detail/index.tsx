@@ -621,6 +621,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               disabledSizes={disabledSizes}
               sizeChart={product.sizeChart}
               isFreeShipping={isFreeShipping}
+              shippingFee={productShippingFee > 0 ? productShippingFee : undefined}
               sku={displaySku}
               availableStock={availableStock}
               stockStatus={product.stockStatus}

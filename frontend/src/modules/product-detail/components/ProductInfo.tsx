@@ -27,6 +27,7 @@ interface ProductInfoProps {
   disabledSizes?: string[];
   sizeChart?: string;
   isFreeShipping?: boolean;
+  shippingFee?: number;
   sku?: string;
   availableStock?: number | null;
   stockStatus?: number;
@@ -64,6 +65,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
   disabledSizes = [],
   sizeChart,
   isFreeShipping = false,
+  shippingFee,
   sku,
   availableStock = null,
   stockStatus = 1,
@@ -269,7 +271,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
         )}
 
         {/* Trust Badges - Modern Tactile Clay Cards (MOBILE ONLY) */}
-        <div className={`grid md:hidden ${isFreeShipping ? 'grid-cols-3 gap-2 sm:gap-3.5' : 'grid-cols-2 gap-2 sm:gap-3.5'} w-full my-2.5`}>
+        <div className={`grid md:hidden ${(shippingFee && shippingFee > 0) || isFreeShipping ? 'grid-cols-3 gap-2 sm:gap-3.5' : 'grid-cols-2 gap-2 sm:gap-3.5'} w-full my-2.5`}>
           {/* 1. COD & EMI available */}
           <div className="flex flex-col items-center justify-center text-center p-2 sm:p-2.5 rounded-xl bg-gradient-to-b from-neutral-50/90 to-neutral-100/70 border border-neutral-200/70 shadow-[0_2px_4px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] hover:shadow-xs hover:border-orange-200 transition-all group">
             <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-orange-50 border border-orange-100/80 flex items-center justify-center shadow-2xs mb-1.5 shrink-0 group-hover:scale-105 transition-transform">
@@ -295,8 +297,19 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
             </span>
           </div>
 
-          {/* 3. Free shipping */}
-          {isFreeShipping && (
+          {/* 3. Shipping badge (configured charge or Free Shipping) */}
+          {shippingFee && shippingFee > 0 ? (
+            <div className="flex flex-col items-center justify-center text-center p-2 sm:p-2.5 rounded-xl bg-gradient-to-b from-amber-50/80 to-amber-100/50 border border-amber-200/80 shadow-[0_2px_4px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] hover:shadow-xs transition-all group">
+              <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center shadow-2xs mb-1.5 shrink-0 group-hover:scale-105 transition-transform">
+                <svg viewBox="0 0 256 256" fill="currentColor" className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-amber-600 shrink-0">
+                  <path d="M244.8,111.37l-25-35.75A15.91,15.91,0,0,0,206.67,69.5H176V56a16,16,0,0,0-16-16H24A16,16,0,0,0,8,56V184a16,16,0,0,0,16,16H42.79a32,32,0,1,0,58.42,0h53.58a32,32,0,1,0,58.42,0H232a16,16,0,0,0,16-16V117.8A16,16,0,0,0,244.8,111.37ZM72,216a16,16,0,1,1,16-16A16,16,0,0,1,72,216Zm112,0a16,16,0,1,1,16-16A16,16,0,0,1,184,216Zm48-32H213.21a32,32,0,1,0-58.42,0H176V85.5h30.67l25.33,36.19Z" />
+                </svg>
+              </div>
+              <span className="text-[9.5px] sm:text-[10.5px] font-bold text-neutral-800 leading-tight">
+                ₹{Number(shippingFee).toLocaleString("en-IN", { maximumFractionDigits: 2 })} Shipping
+              </span>
+            </div>
+          ) : isFreeShipping ? (
             <div className="flex flex-col items-center justify-center text-center p-2 sm:p-2.5 rounded-xl bg-gradient-to-b from-neutral-50/90 to-neutral-100/70 border border-neutral-200/70 shadow-[0_2px_4px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] hover:shadow-xs hover:border-emerald-200 transition-all group">
               <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-emerald-50 border border-emerald-100/80 flex items-center justify-center shadow-2xs mb-1.5 shrink-0 group-hover:scale-105 transition-transform">
                 <svg viewBox="0 0 256 256" fill="currentColor" className="w-4 h-4 sm:w-4.5 sm:h-4.5 text-emerald-600 shrink-0">
@@ -307,7 +320,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
                 Free Shipping
               </span>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Trust Badges - Clean Horizontal List (DESKTOP ONLY) */}
@@ -333,8 +346,17 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
             </span>
           </div>
 
-          {/* 3. Free shipping */}
-          {isFreeShipping && (
+          {/* 3. Shipping badge (configured charge or Free shipping) */}
+          {shippingFee && shippingFee > 0 ? (
+            <div className="flex items-center gap-1.5">
+              <svg viewBox="0 0 256 256" fill="currentColor" className="w-4 h-4 text-amber-600 shrink-0">
+                <path d="M244.8,111.37l-25-35.75A15.91,15.91,0,0,0,206.67,69.5H176V56a16,16,0,0,0-16-16H24A16,16,0,0,0,8,56V184a16,16,0,0,0,16,16H42.79a32,32,0,1,0,58.42,0h53.58a32,32,0,1,0,58.42,0H232a16,16,0,0,0,16-16V117.8A16,16,0,0,0,244.8,111.37ZM72,216a16,16,0,1,1,16-16A16,16,0,0,1,72,216Zm112,0a16,16,0,1,1,16-16A16,16,0,0,1,184,216Zm48-32H213.21a32,32,0,1,0-58.42,0H176V85.5h30.67l25.33,36.19Z" />
+              </svg>
+              <span className="text-xs font-bold text-[#374151]">
+                Shipping: ₹{Number(shippingFee).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          ) : isFreeShipping ? (
             <div className="flex items-center gap-1.5">
               <svg viewBox="0 0 256 256" fill="currentColor" className="w-4 h-4 text-emerald-600 shrink-0">
                 <path d="M244.8,111.37l-25-35.75A15.91,15.91,0,0,0,206.67,69.5H176V56a16,16,0,0,0-16-16H24A16,16,0,0,0,8,56V184a16,16,0,0,0,16,16H42.79a32,32,0,1,0,58.42,0h53.58a32,32,0,1,0,58.42,0H232a16,16,0,0,0,16-16V117.8A16,16,0,0,0,244.8,111.37ZM72,216a16,16,0,1,1,16-16A16,16,0,0,1,72,216Zm112,0a16,16,0,1,1,16-16A16,16,0,0,1,184,216Zm48-32H213.21a32,32,0,1,0-58.42,0H176V85.5h30.67l25.33,36.19Z" />
@@ -343,7 +365,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
                 Free shipping
               </span>
             </div>
-          )}
+          ) : null}
         </div>
 
         {/* Short Description (Collapsible) */}

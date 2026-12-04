@@ -93,6 +93,7 @@ export function ProductBasicTab() {
     setShowFeaturedBadge,
     isFreeShipping,
     setIsFreeShipping,
+    shippingFee,
     hasAttemptedSubmit,
   } = useProductFormContext();
 
@@ -952,22 +953,39 @@ export function ProductBasicTab() {
             </label>
           </div>
 
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 hover:border-slate-300 bg-slate-50/50 cursor-pointer transition-colors">
-            <input
-              type="checkbox"
-              checked={isFreeShipping}
-              onChange={(e) => setIsFreeShipping(e.target.checked)}
-              className="rounded text-brand focus:ring-brand h-4 w-4 mt-0.5"
-            />
-            <div>
-              <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
-                🚚 Free Shipping Eligible
-              </span>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Waives standard delivery charges for this product at checkout across all serviceable pincodes.
-              </p>
-            </div>
-          </label>
+          {(() => {
+            const hasCustomShipping = shippingFee !== "" && Number(shippingFee) > 0;
+            return (
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-lg border transition-colors ${
+                  hasCustomShipping
+                    ? "border-amber-200 bg-amber-50/60 cursor-not-allowed opacity-85"
+                    : "border-slate-200 hover:border-slate-300 bg-slate-50/50 cursor-pointer"
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={hasCustomShipping ? false : isFreeShipping}
+                  disabled={hasCustomShipping}
+                  onChange={(e) => setIsFreeShipping(e.target.checked)}
+                  className="rounded text-brand focus:ring-brand h-4 w-4 mt-0.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                />
+                <div>
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
+                    🚚 Free Shipping Eligible
+                  </span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Waives standard delivery charges for this product at checkout across all serviceable pincodes.
+                  </p>
+                  {hasCustomShipping && (
+                    <p className="text-[11px] font-semibold text-amber-700 mt-1">
+                      Disabled because a custom shipping surcharge (₹{Number(shippingFee).toLocaleString("en-IN")}) is set. Clear it in the Pricing/Specs tab to enable Free Shipping.
+                    </p>
+                  )}
+                </div>
+              </label>
+            );
+          })()}
         </div>
       </div>
     </div>
