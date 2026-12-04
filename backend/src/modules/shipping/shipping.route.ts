@@ -86,7 +86,32 @@ import { getClientIp } from "../../core/utils/clientIp";
  *     responses:
  *       200:
  *         description: Paginated shipments list
+ * /api/v1/shipments/webhooks/courier:
+ *   post:
+ *     summary: Shiprocket/Courier webhook callback (keyword-safe URL alias)
+ *     tags: [Shipping]
+ *     responses:
+ *       200:
+ *         description: Webhook processed successfully
+ * /api/v1/shipments/webhooks/{provider}:
+ *   post:
+ *     summary: Courier tracking & warehouse webhook callback (shiprocket, delhivery, xpressbees)
+ *     tags: [Shipping]
+ *     parameters:
+ *       - in: path
+ *         name: provider
+ *         required: true
+ *         schema: { type: string, enum: [courier, shiprocket, delhivery, xpressbees] }
+ *     responses:
+ *       200:
+ *         description: Webhook processed successfully
  */
+const WEBHOOK_PROVIDER_ALIASES: Record<string, string> = {
+  courier: "shiprocket",
+  "courier-events": "shiprocket",
+  logistics: "shiprocket",
+};
+
 export async function shippingRouter(req: NextRequest, routePath: string[]) {
   const method = req.method;
 
@@ -94,10 +119,17 @@ export async function shippingRouter(req: NextRequest, routePath: string[]) {
   // 1. PUBLIC ROUTES (No Auth Required)
   // ---------------------------------------------------------------------------
 
-  // Webhooks from Providers: POST /api/v1/shipping/webhooks/:provider or /shipments/webhooks/:provider
-  if (method === "POST" && routePath[0] === "webhooks" && routePath.length === 2) {
-    const provider = routePath[1];
-    return await ShippingController.handleWebhook(req, provider);
+  // Webhooks from Providers: POST/GET /api/v1/shipments/webhooks/:provider (or /shipping/webhooks/:provider)
+  // Includes keyword-safe 'courier' alias for Shiprocket dashboards that block 'shiprocket'/'sr' in URLs.
+  if (routePath[0] === "webhooks" && routePath.length === 2) {
+    const rawProvider = String(routePath[1] || "").trim().toLowerCase();
+    const provider = WEBHOOK_PROVIDER_ALIASES[rawProvider] || rawProvider;
+    if (method === "GET") {
+      return await ShippingController.handleWebhookHealth(req, provider);
+    }
+    if (method === "POST") {
+      return await ShippingController.handleWebhook(req, provider);
+    }
   }
 
   // Pincode Serviceability Check: POST /api/v1/shipping/serviceability

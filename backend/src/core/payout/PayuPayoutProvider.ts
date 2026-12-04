@@ -28,51 +28,48 @@ export class PayuPayoutProvider {
    * Note: This uses PayU Payouts API. Requires a funded virtual account.
    */
   static async triggerPayout(request: PayoutRequest): Promise<PayoutResponse> {
-    logger.info(`[PAYU PAYOUT] Triggering payout of ₹${request.amount} to ${request.mode === "UPI" ? request.upiId : request.bankDetails?.accountNumber}`);
+    logger.info(`[PAYU PAYOUT] Triggering payout of INR ${request.amount} via ${request.mode}`);
 
-    // Sandbox / Test Mode Simulation
-    // Until the client gets the actual Live keys and API access from PayU, we simulate success
-    // to allow the rest of the software flow to work perfectly.
-    const isTestMode = !ENV.PAYU_MERCHANT_KEY; // Replace with actual Payout Key check later
-    
-    if (isTestMode || true) { // Forcing test mode simulation for now
-      logger.info(`[PAYU PAYOUT] SIMULATED SUCCESS for Transfer ID: ${request.transferId}`);
+    const payoutToken = (ENV.PAYU_PAYOUT_TOKEN || process.env.PAYU_PAYOUT_TOKEN || "").trim();
+    if (!payoutToken) {
       return {
-        success: true,
-        payoutReference: `sim_payout_${Date.now()}`,
-        message: "Payout simulated successfully (Test Mode)"
+        success: false,
+        message: "PayU Payout API (PAYU_PAYOUT_TOKEN) is not configured. Process this COD return refund manually via bank/UPI.",
       };
     }
 
-    /* 
-    // Live Implementation Draft (Requires exact PayU Payout API credentials from client)
     try {
-      const response = await axios.post("https://payouts.payu.in/api/v1/payouts", {
-        batchId: request.transferId,
-        amount: request.amount,
-        beneficiary: {
-          vpa: request.upiId, // For UPI
-          accountNumber: request.bankDetails?.accountNumber, // For Bank
-          ifsc: request.bankDetails?.ifsc,
-          name: request.customerName,
-        },
-        paymentType: request.mode,
-        purpose: request.purpose
-      }, {
+      const response = await fetch("https://payouts.payu.in/api/v1/payouts", {
+        method: "POST",
         headers: {
-          "Authorization": `Bearer ${ENV.PAYU_PAYOUT_TOKEN}` // Requires Oauth token generation
-        }
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${payoutToken}`,
+        },
+        body: JSON.stringify({
+          batchId: request.transferId,
+          amount: request.amount,
+          beneficiary: {
+            vpa: request.upiId,
+            accountNumber: request.bankDetails?.accountNumber,
+            ifsc: request.bankDetails?.ifsc,
+            name: request.customerName,
+          },
+          paymentType: request.mode,
+          purpose: request.purpose,
+        }),
+        signal: AbortSignal.timeout(15000),
       });
-      
+
+      const data = await response.json();
+      const succeeded = response.ok && String(data?.status || "").toUpperCase() === "SUCCESS";
       return {
-        success: response.data.status === "SUCCESS",
-        payoutReference: response.data.referenceId,
-        message: response.data.message
+        success: succeeded,
+        payoutReference: data?.referenceId,
+        message: data?.message || (succeeded ? "Payout initiated" : "PayU Payout request declined"),
       };
     } catch (error: any) {
       logger.error(`[PAYU PAYOUT ERROR] ${error.message}`);
-      return { success: false, message: error.message };
+      return { success: false, message: error.message || "PayU Payout network error" };
     }
-    */
   }
 }

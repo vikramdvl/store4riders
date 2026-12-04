@@ -138,11 +138,29 @@ export const ShipmentListTable = () => {
         </span>
       );
     }
-    if (["RTO_INITIATED", "RTO_DELIVERED", "FAILED", "CANCELLED", "LOST", "DAMAGED", "NDR"].includes(s)) {
+    if (s === "RTO_INITIATED" || s === "RTO_IN_TRANSIT" || s === "RTO_DELIVERED") {
+      const rtoLabel =
+        s === "RTO_DELIVERED"
+          ? "RTO Delivered"
+          : s === "RTO_IN_TRANSIT"
+          ? "RTO In Transit"
+          : "RTO Initiated";
       return (
         <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
           <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-          Delivery Issue
+          {rtoLabel}
+        </span>
+      );
+    }
+    if (["NDR", "FAILED", "CANCELLED", "LOST", "DAMAGED"].includes(s)) {
+      const issueLabel =
+        s === "NDR"
+          ? "NDR (Attempt Failed)"
+          : s.charAt(0) + s.slice(1).toLowerCase();
+      return (
+        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap">
+          <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+          {issueLabel}
         </span>
       );
     }

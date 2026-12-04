@@ -24,13 +24,18 @@ const MILESTONES = [
 ];
 
 export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, currentStatus, orderCreatedAt }) => {
+  const normalizedStatus = String(currentStatus || "").toLowerCase();
+
   // Determine the highest achieved milestone index
   let currentMilestoneIndex = 0;
-  if (["delivered"].includes(currentStatus)) currentMilestoneIndex = 3;
-  else if (["out_for_delivery"].includes(currentStatus)) currentMilestoneIndex = 2;
-  else if (["shipped", "picked_up", "in_transit"].includes(currentStatus)) currentMilestoneIndex = 1;
+  if (normalizedStatus === "delivered") currentMilestoneIndex = 3;
+  else if (normalizedStatus === "out_for_delivery" || normalizedStatus === "ndr") currentMilestoneIndex = 2;
+  else if (["shipped", "picked_up", "in_transit"].includes(normalizedStatus)) currentMilestoneIndex = 1;
 
-  const isCancelledOrRTO = ["cancelled", "rto_initiated", "rto_in_transit", "rto_delivered"].includes(currentStatus);
+  const isNdr = normalizedStatus === "ndr";
+  const isCancelledOrRTO = ["cancelled", "rto_initiated", "rto_in_transit", "rto_delivered", "lost", "damaged"].includes(
+    normalizedStatus
+  );
 
   const sortedEvents = [...(events || [])].sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
@@ -52,13 +57,30 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
               </div>
               <div className="flex flex-col pt-1">
                 <span className="font-bold text-sm text-red-600 uppercase">
-                  {currentStatus.replace(/_/g, " ")}
+                  {normalizedStatus === "rto_delivered"
+                    ? "Returned to Warehouse (RTO Delivered)"
+                    : normalizedStatus === "rto_in_transit"
+                    ? "Returning to Origin (RTO In Transit)"
+                    : normalizedStatus === "rto_initiated"
+                    ? "Return Initiated (RTO)"
+                    : normalizedStatus.replace(/_/g, " ")}
                 </span>
-                <span className="text-xs text-neutral-500">Your order has been cancelled/returned.</span>
+                <span className="text-xs text-neutral-500 mt-0.5">
+                  {normalizedStatus.startsWith("rto")
+                    ? "Parcel could not be delivered and is returning/returned to our warehouse."
+                    : "This shipment has been cancelled or halted."}
+                </span>
               </div>
             </div>
           ) : (
-            MILESTONES.map((milestone, index) => {
+            <>
+              {isNdr && (
+                <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  <strong className="block font-bold">Delivery Attempt Unsuccessful (NDR)</strong>
+                  <span>Courier could not complete delivery on the last attempt. Re-attempt or verification may be in progress.</span>
+                </div>
+              )}
+              {MILESTONES.map((milestone, index) => {
               const isAchieved = index <= currentMilestoneIndex;
               const isCurrent = index === currentMilestoneIndex;
               const Icon = milestone.icon;
@@ -99,7 +121,8 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
                   </div>
                 </div>
               );
-            })
+            })}
+            </>
           )}
         </div>
       </div>

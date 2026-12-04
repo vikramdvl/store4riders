@@ -103,4 +103,34 @@ export class PaymentRepository {
       { new: true, session }
     ).exec();
   }
+
+  /**
+   * Atomically claims an exclusive in-flight refund lock on a captured/partially_refunded Payment document
+   * so concurrent Admin refunds, customer self-cancels, or double-clicks can never issue a second gateway refund.
+   */
+  static async acquireRefundLock(id: string, lockToken: string, ttlMs = 60000): Promise<boolean> {
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + ttlMs);
+    const locked = await PaymentModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: { $in: ["captured", "partially_refunded"] },
+        $or: [
+          { refundLockToken: { $exists: false } },
+          { refundLockToken: null },
+          { refundLockExpiresAt: { $lte: now } },
+        ],
+      },
+      { $set: { refundLockToken: lockToken, refundLockExpiresAt: expiresAt } },
+      { new: true }
+    ).exec();
+    return Boolean(locked);
+  }
+
+  static async releaseRefundLock(id: string, lockToken: string): Promise<void> {
+    await PaymentModel.updateOne(
+      { _id: id, refundLockToken: lockToken },
+      { $unset: { refundLockToken: 1, refundLockExpiresAt: 1 } }
+    ).exec();
+  }
 }

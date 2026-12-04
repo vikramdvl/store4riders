@@ -33,9 +33,12 @@ export const ShipmentInfoCard: React.FC<ShipmentInfoCardProps> = ({ shipment }) 
     }
   };
 
-  const estimatedDelivery = shipment.events?.length 
-    ? shipment.events[shipment.events.length - 1]?.timestamp 
-    : undefined;
+  const etdDate = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate) : null;
+  const hasValidEtd = Boolean(etdDate && !Number.isNaN(etdDate.getTime()));
+  const normalizedSt = String(shipment.status || "").toLowerCase();
+  const showEtd =
+    hasValidEtd &&
+    !["delivered", "rto_delivered", "rto_in_transit", "rto_initiated", "cancelled"].includes(normalizedSt);
 
   return (
     <div className="bg-white border border-neutral-200 shadow-sm p-4 md:p-6 mb-6">
@@ -67,12 +70,17 @@ export const ShipmentInfoCard: React.FC<ShipmentInfoCardProps> = ({ shipment }) 
           <span className="text-sm font-semibold text-neutral-900">{shipment.courierName || "Assigning Courier..."}</span>
         </div>
 
-        {/* Status */}
+        {/* Status & Live ETA */}
         <div className="flex flex-col gap-1">
           <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Current Status</span>
           <span className="text-sm font-semibold text-neutral-900 capitalize px-2 py-0.5 bg-neutral-100 rounded inline-flex w-fit">
             {shipment.status.replace(/_/g, " ")}
           </span>
+          {showEtd && etdDate && (
+            <span className="text-xs font-semibold text-emerald-700 mt-1">
+              Expected Delivery: {format(etdDate, "EEE, dd MMM yyyy")}
+            </span>
+          )}
         </div>
 
         {/* External Link */}

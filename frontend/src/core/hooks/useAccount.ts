@@ -91,6 +91,9 @@ export function useMyOrders() {
       return Array.isArray(list) ? (list as any[]) : [];
     },
     enabled: isAuthenticated,
-    staleTime: 60 * 1000,
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+    refetchInterval: false,
   });
 }

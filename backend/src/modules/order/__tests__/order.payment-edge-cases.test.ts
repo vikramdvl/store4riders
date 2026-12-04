@@ -6,6 +6,7 @@ import { PaymentRepository } from "../../payment/payment.repository";
 import { PaymentGatewayFactory } from "../../../core/payments/PaymentGatewayFactory";
 import { CartService } from "../../cart/cart.service";
 import { CouponService } from "../../coupon/coupon.service";
+import { ShipmentRepository } from "../../shipping/shipment.repository";
 import { addEmailJob } from "../../../core/queue/email.queue";
 
 vi.mock("../order.repository");
@@ -16,7 +17,10 @@ vi.mock("../../cart/cart.service", () => ({
   CartService: { clearCart: vi.fn().mockResolvedValue(true) },
 }));
 vi.mock("../../coupon/coupon.service", () => ({
-  CouponService: { incrementUsage: vi.fn().mockResolvedValue(true) },
+  CouponService: {
+    incrementUsage: vi.fn().mockResolvedValue(true),
+    decrementUsage: vi.fn().mockResolvedValue(true),
+  },
 }));
 vi.mock("../../user/user.repository", () => ({
   UserRepository: { findById: vi.fn().mockResolvedValue({ email: "rider@store4riders.com" }) },
@@ -258,19 +262,22 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         { _id: "ord_recover", orderNumber: "OD-REC", paymentMethod: "payu", status: "pending_payment", createdAt: fortyMinsAgo },
         { _id: "ord_keep", orderNumber: "OD-KEEP", paymentMethod: "snapmint", status: "pending_payment", createdAt: fortyMinsAgo },
         { _id: "ord_expire", orderNumber: "OD-EXP", paymentMethod: "ccavenue", status: "pending_payment", createdAt: fortyMinsAgo },
+        { _id: "ord_partial_cod", orderNumber: "OD-PCOD", paymentMethod: "cod", gatewayOrderId: "T_PCOD_1", status: "pending_payment", createdAt: fortyMinsAgo },
       ] as any);
 
       const syncSpy = vi
         .spyOn(OrderService, "syncPaymentStatus")
         .mockResolvedValueOnce({ status: "confirmed", orderNumber: "OD-REC", isConfirmed: true, gatewayStatus: "confirmed", message: "ok" } as any)
         .mockResolvedValueOnce({ status: "pending_payment", orderNumber: "OD-KEEP", isConfirmed: false, isPending: true, gatewayStatus: "pending", message: "wait" } as any)
-        .mockResolvedValueOnce({ status: "failed", orderNumber: "OD-EXP", isConfirmed: false, isPending: false, gatewayStatus: "failed", message: "declined" } as any);
+        .mockResolvedValueOnce({ status: "failed", orderNumber: "OD-EXP", isConfirmed: false, isPending: false, gatewayStatus: "failed", message: "declined" } as any)
+        .mockResolvedValueOnce({ status: "confirmed", orderNumber: "OD-PCOD", isConfirmed: true, gatewayStatus: "confirmed", message: "advance captured" } as any);
 
       vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({ _id: "ord_expire", status: "failed" } as any);
 
       const expiredCount = await OrderService.cleanupAbandonedOrders();
 
-      expect(syncSpy).toHaveBeenCalledTimes(3);
+      expect(syncSpy).toHaveBeenCalledTimes(4);
+      expect(syncSpy).toHaveBeenCalledWith("OD-PCOD");
       expect(expiredCount).toBe(1);
       expect(OrderRepository.atomicStatusTransition).toHaveBeenCalledTimes(1);
       expect(OrderRepository.atomicStatusTransition).toHaveBeenCalledWith(
@@ -391,7 +398,7 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(ProductRepository.decrementStock).not.toHaveBeenCalled();
     });
 
-    it("keeps PayU verify_payment 'Not Found' string response in pending state safely", async () => {
+    it("treats PayU verify_payment 'Not Found' string response as not_initiated rather than pending", async () => {
       vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
         _id: "ord_nf",
         orderNumber: "OD-NF-1",
@@ -417,8 +424,78 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
 
       const res = await OrderService.syncPaymentStatus("TXN_NF_1");
       expect(res.isConfirmed).toBe(false);
-      expect(res.isPending).toBe(true);
-      expect(res.gatewayStatus).toBe("pending");
+      expect(res.isPending).toBe(false);
+      expect(res.isCancelled).toBe(false);
+      expect(res.isNotInitiated).toBe(true);
+      expect(res.gatewayStatus).toBe("not_initiated");
+    });
+
+    it("treats PayU unmappedstatus 'dropped' and 'bounced' as cancelled rather than failed or pending", async () => {
+      for (const unmappedstatus of ["dropped", "bounced"]) {
+        vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+          _id: `ord_${unmappedstatus}`,
+          orderNumber: `OD-${unmappedstatus.toUpperCase()}`,
+          status: "pending_payment",
+          paymentMethod: "payu",
+          gatewayOrderId: `TXN_${unmappedstatus}`,
+        } as any);
+        vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+          _id: `pay_${unmappedstatus}`,
+          gateway: "payu",
+          gatewayOrderId: `TXN_${unmappedstatus}`,
+          amount: 1499,
+          status: "created",
+        } as any);
+        vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+          getPaymentStatus: vi.fn().mockResolvedValue({
+            status: 1,
+            transaction_details: {
+              [`TXN_${unmappedstatus}`]: {
+                status: "failure",
+                unmappedstatus,
+                mihpayid: `MP_${unmappedstatus}`,
+              },
+            },
+          }),
+        } as any);
+
+        const res = await OrderService.syncPaymentStatus(`TXN_${unmappedstatus}`);
+        expect(res.isConfirmed).toBe(false);
+        expect(res.isPending).toBe(false);
+        expect(res.isNotInitiated).toBe(false);
+        expect(res.isCancelled).toBe(true);
+        expect(res.gatewayStatus).toBe("cancelled");
+      }
+    });
+
+    it("treats CCAvenue 'unknown' + 'Order Not Found' status as not_initiated rather than pending or failed", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_cc_nf",
+        orderNumber: "OD-CC-NF-1",
+        status: "pending_payment",
+        paymentMethod: "ccavenue",
+        gatewayOrderId: "OD-CC-NF-1",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_cc_nf",
+        gateway: "ccavenue",
+        gatewayOrderId: "OD-CC-NF-1",
+        amount: 2500,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          order_status: "unknown",
+          status_message: "Order Not Found",
+        }),
+      } as any);
+
+      const res = await OrderService.syncPaymentStatus("OD-CC-NF-1");
+      expect(res.isConfirmed).toBe(false);
+      expect(res.isPending).toBe(false);
+      expect(res.isCancelled).toBe(false);
+      expect(res.isNotInitiated).toBe(true);
+      expect(res.gatewayStatus).toBe("not_initiated");
     });
 
     it("rolls back stock and triggers auto-refund if syncPaymentStatus captures an out-of-stock item", async () => {
@@ -557,6 +634,45 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         expect.anything()
       );
       expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+    });
+
+    it("marks order refunded without restocking when admin issues full refund with restoreStock=false and targetOrderStatus=refunded", async () => {
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_del_refund",
+        orderNumber: "OD-DEL-REF",
+        status: "delivered",
+        gatewayOrderId: "TXN_DEL_REF",
+        items: [{ productId: "prod_1", quantity: 1 }],
+        pricing: { total: 4000, couponCode: "RIDER10" },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_del_ref",
+        gateway: "payu",
+        gatewayOrderId: "TXN_DEL_REF",
+        gatewayPaymentId: "mih_del_ref",
+        amount: 4000,
+        status: "captured",
+        refunds: [],
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        initiateRefund: vi.fn().mockResolvedValue({ success: true, refundId: "PAYU_REF_DEL" }),
+      } as any);
+
+      const res = await OrderService.requestRefund("ord_del_refund", 4000, "Customer courtesy refund", {
+        restoreStock: false,
+        targetOrderStatus: "refunded",
+      });
+
+      expect(res.success).toBe(true);
+      expect(res.status).toBe("refunded");
+      expect(OrderRepository.updateStatus).toHaveBeenCalledWith(
+        "ord_del_refund",
+        "refunded",
+        {},
+        expect.anything()
+      );
+      expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+      expect(CouponService.decrementUsage).not.toHaveBeenCalled();
     });
   });
 
@@ -764,6 +880,420 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(html).toContain("42 MG Road");
       expect(html).toContain("560001");
       expect(html).not.toContain("Official GST Tax Invoice Attached");
+    });
+
+    it("does not send Payment Failed email when customer cancelled or dropped out of gateway", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_cancel_1",
+        orderNumber: "OD-S4R-CANCEL-1",
+        guestEmail: "rider@store4riders.com",
+        status: "pending_payment",
+        paymentMethod: "payu",
+        items: [{ productId: "p1", name: "Gloves", quantity: 1, price: 999 }],
+        pricing: { subtotal: 999, discount: 0, shipping: 0, tax: 0, total: 999 },
+        shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_cancel_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_CANCEL_1",
+        amount: 999,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentRepository.claimWebhookEvent).mockResolvedValue(true);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        handleWebhook: vi.fn().mockResolvedValue({
+          event: "payment.failed",
+          gatewayOrderId: "TXN_CANCEL_1",
+          id: "wh_cancel_1",
+          payload: {
+            id: "MIH_CANCEL_1",
+            amount: 999,
+            isCancelled: true,
+            reason: "userCancelled",
+          },
+        }),
+      } as any);
+      vi.mocked(PaymentRepository.atomicStatusTransition).mockResolvedValue({
+        _id: "pay_cancel_1",
+        status: "failed",
+      } as any);
+
+      const res = await OrderService.handleWebhook("raw", {}, "payu");
+
+      expect(res?.success).toBe(false);
+      expect(res?.isCancelled).toBe(true);
+      expect(addEmailJob).not.toHaveBeenCalled();
+      expect(OrderRepository.updateStatus).toHaveBeenCalledWith(
+        "ord_cancel_1",
+        "failed",
+        expect.objectContaining({
+          failureReason: expect.stringMatching(/cancelled|exited/i),
+        }),
+        expect.anything()
+      );
+    });
+  });
+
+  describe("Edge Case 12: Customer Self-Service Order Cancellation & Refund Handling", () => {
+    it("cancels a confirmed pure COD order, restores stock & coupon, and charges zero refund", async () => {
+      vi.mocked(OrderRepository.findById)
+        .mockResolvedValueOnce({
+          _id: "ord_sc_cod",
+          orderNumber: "OD-SC-COD-1",
+          userId: "cust_1",
+          guestEmail: "rider@store4riders.com",
+          status: "confirmed",
+          paymentMethod: "cod",
+          items: [{ productId: "prod_1", quantity: 1 }],
+          pricing: { total: 1600, codHandlingFee: 100, couponCode: "SAVE100" },
+        } as any)
+        .mockResolvedValueOnce({
+          _id: "ord_sc_cod",
+          orderNumber: "OD-SC-COD-1",
+          userId: "cust_1",
+          status: "cancelled",
+          cancelReason: "Ordered by mistake",
+          paymentMethod: "cod",
+          items: [{ productId: "prod_1", quantity: 1 }],
+          pricing: { total: 1600, codHandlingFee: 100 },
+        } as any);
+      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+        _id: "ord_sc_cod",
+        orderNumber: "OD-SC-COD-1",
+        status: "cancelled",
+        items: [{ productId: "prod_1", quantity: 1 }],
+        pricing: { total: 1600, couponCode: "SAVE100" },
+      } as any);
+      vi.mocked(PaymentRepository.findByOrderId).mockResolvedValue(null);
+
+      const res = await OrderService.cancelOrderByCustomer("ord_sc_cod", "cust_1", "Ordered by mistake");
+
+      expect(res.refundStatus).toBe("not_applicable");
+      expect(res.refundAmount).toBe(0);
+      expect(ProductRepository.incrementStock).toHaveBeenCalledWith("prod_1", undefined, 1, expect.anything());
+      expect(CouponService.decrementUsage).toHaveBeenCalledWith("SAVE100", expect.anything());
+      expect(PaymentGatewayFactory.create).not.toHaveBeenCalled();
+    });
+
+    it("auto-refunds online advance only for Partial COD confirmed order via PayU", async () => {
+      const mockGateway = {
+        initiateRefund: vi.fn().mockResolvedValue({ success: true, refundId: "PAYU_REF_620" }),
+      };
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue(mockGateway as any);
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_sc_pcod",
+        orderNumber: "OD-SC-PCOD-1",
+        userId: "cust_2",
+        status: "processing",
+        paymentMethod: "cod",
+        gatewayOrderId: "TXN_PCOD_1",
+        items: [{ productId: "prod_2", quantity: 1 }],
+        pricing: { total: 6200, codHandlingFee: 200, codPartialPaymentAmount: 620, codAmountToCollect: 5580 },
+      } as any);
+      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+        _id: "ord_sc_pcod",
+        orderNumber: "OD-SC-PCOD-1",
+        status: "cancelled",
+        items: [{ productId: "prod_2", quantity: 1 }],
+        pricing: { total: 6200 },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_pcod_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_PCOD_1",
+        gatewayPaymentId: "MIH_PCOD_1",
+        amount: 620,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      const res = await OrderService.cancelOrderByCustomer("ord_sc_pcod", "cust_2", "Wrong helmet size");
+
+      expect(res.refundStatus).toBe("auto_initiated");
+      expect(res.refundAmount).toBe(620);
+      expect(res.refundId).toBe("PAYU_REF_620");
+      expect(mockGateway.initiateRefund).toHaveBeenCalledWith(expect.objectContaining({ amount: 620 }), 620);
+      expect(PaymentRepository.addRefund).toHaveBeenCalledWith(
+        "pay_pcod_1",
+        expect.objectContaining({ refundId: "PAYU_REF_620", amount: 620 }),
+        expect.anything()
+      );
+      expect(PaymentRepository.atomicStatusTransition).toHaveBeenCalledWith(
+        "pay_pcod_1",
+        ["captured", "partially_refunded"],
+        "refunded",
+        {},
+        expect.anything()
+      );
+    });
+
+    it("cancels Direct UPI order into manual refund queue and lets Admin refund without double stock restore", async () => {
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_sc_upi",
+        orderNumber: "OD-SC-UPI-1",
+        userId: "cust_3",
+        status: "confirmed",
+        paymentMethod: "upi",
+        gatewayOrderId: "UPI_1",
+        items: [{ productId: "prod_3", quantity: 1 }],
+        pricing: { total: 1999 },
+      } as any);
+      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+        _id: "ord_sc_upi",
+        orderNumber: "OD-SC-UPI-1",
+        status: "cancelled",
+        items: [{ productId: "prod_3", quantity: 1 }],
+        pricing: { total: 1999 },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_upi_1",
+        gateway: "upi",
+        gatewayOrderId: "UPI_1",
+        amount: 1999,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      const cancelRes = await OrderService.cancelOrderByCustomer("ord_sc_upi", "cust_3", "Changed my mind");
+      expect(cancelRes.refundStatus).toBe("pending_manual_review");
+      expect(cancelRes.refundAmount).toBe(1999);
+      expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
+
+      // Now Admin resolves the refund on the cancelled order without restoring stock twice
+      vi.clearAllMocks();
+      const upiMockGateway = {
+        initiateRefund: vi.fn().mockResolvedValue({ success: true, refundId: "UPI-REF-MAN-1" }),
+      };
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue(upiMockGateway as any);
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_sc_upi",
+        orderNumber: "OD-SC-UPI-1",
+        status: "cancelled",
+        gatewayOrderId: "UPI_1",
+        items: [{ productId: "prod_3", quantity: 1 }],
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_upi_1",
+        gateway: "upi",
+        gatewayOrderId: "UPI_1",
+        amount: 1999,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      const adminRes = await OrderService.requestRefund("ord_sc_upi", 1999, "Bank UPI transfer done", {
+        targetOrderStatus: "refunded",
+      });
+      expect(adminRes.success).toBe(true);
+      expect(ProductRepository.incrementStock).not.toHaveBeenCalled();
+    });
+
+    it("blocks customer cancellation after packed/shipped or when shipment is already manifested", async () => {
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_shipped_1",
+        userId: "cust_4",
+        status: "shipped",
+        items: [],
+      } as any);
+
+      await expect(
+        OrderService.cancelOrderByCustomer("ord_shipped_1", "cust_4", "Too late")
+      ).rejects.toThrow(/already been packed or dispatched/i);
+
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_packed_1",
+        userId: "cust_4",
+        status: "packed",
+        items: [],
+      } as any);
+
+      await expect(
+        OrderService.cancelOrderByCustomer("ord_packed_1", "cust_4", "Packed by logistic")
+      ).rejects.toThrow(/already been packed or dispatched/i);
+
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_manif_1",
+        userId: "cust_4",
+        status: "processing",
+        items: [],
+      } as any);
+      const shipSpy = vi.spyOn(ShipmentRepository, "findByOrderId").mockResolvedValue([
+        { _id: "ship_1", shipmentType: "forward", status: "SHIPMENT_CREATED", providerOrderId: "SR_ORD_1", provider: "shiprocket" } as any,
+      ]);
+
+      try {
+        await expect(
+          OrderService.cancelOrderByCustomer("ord_manif_1", "cust_4", "Cancel test")
+        ).rejects.toThrow(/already manifested or handed over/i);
+      } finally {
+        shipSpy.mockRestore();
+      }
+
+      const inTransitSpy = vi.spyOn(ShipmentRepository, "findByOrderId").mockResolvedValue([
+        { _id: "ship_2", shipmentType: "forward", status: "IN_TRANSIT", awb: "AWB_IN_1", provider: "shiprocket" } as any,
+      ]);
+      try {
+        await expect(
+          OrderService.cancelOrderByCustomer("ord_manif_1", "cust_4", "Cancel in transit")
+        ).rejects.toThrow(/already manifested or handed over/i);
+      } finally {
+        inTransitSpy.mockRestore();
+      }
+    });
+
+    it("adds an Admin Issue Refund reminder note when staff marks an online-paid order as cancelled", async () => {
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_staff_cancel_1",
+        orderNumber: "OD-ST-1",
+        status: "confirmed",
+        paymentMethod: "cod",
+        gatewayOrderId: "TXN_ST_1",
+        items: [{ productId: "prod_st_1", quantity: 1 }],
+        pricing: { total: 2300, codPartialPaymentAmount: 230, codHandlingFee: 100 },
+      } as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue({
+        _id: "ord_staff_cancel_1",
+        status: "cancelled",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_st_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_ST_1",
+        amount: 230,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      await OrderService.adminUpdateStatus("ord_staff_cancel_1", "cancelled");
+
+      expect(ProductRepository.incrementStock).toHaveBeenCalledWith("prod_st_1", undefined, 1, undefined);
+      expect(OrderRepository.addNote).toHaveBeenCalledWith(
+        "ord_staff_cancel_1",
+        expect.objectContaining({
+          author: "system",
+          text: expect.stringContaining("Issue Refund"),
+        })
+      );
+    });
+
+    it("blocks concurrent double refunds on Admin requestRefund (calls gateway initiateRefund strictly once)", async () => {
+      let resolveGatewayRefund!: (val: any) => void;
+      const slowGatewayPromise = new Promise((resolve) => {
+        resolveGatewayRefund = resolve;
+      });
+      const initiateRefundMock = vi.fn().mockImplementation(() => slowGatewayPromise);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({ initiateRefund: initiateRefundMock } as any);
+
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_race_ref_1",
+        orderNumber: "OD-RACE-1",
+        status: "confirmed",
+        gatewayOrderId: "TXN_RACE_1",
+        items: [],
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_race_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_RACE_1",
+        gatewayPaymentId: "MIH_RACE_1",
+        amount: 2500,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      const firstCall = OrderService.requestRefund("ord_race_ref_1", 2500, "Admin tab 1");
+      await new Promise((r) => setTimeout(r, 10));
+      const secondCall = OrderService.requestRefund("ord_race_ref_1", 2500, "Admin tab 2");
+
+      await expect(secondCall).rejects.toThrow(/refund is already in progress/i);
+      resolveGatewayRefund({ success: true, refundId: "PAYU_RACE_REF_1" });
+      await expect(firstCall).resolves.toMatchObject({ success: true, refundId: "PAYU_RACE_REF_1" });
+      expect(initiateRefundMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("prevents double refund when Customer cancelOrderByCustomer races with Admin requestRefund", async () => {
+      let resolveCustRefund!: (val: any) => void;
+      const custGatewayPromise = new Promise((resolve) => {
+        resolveCustRefund = resolve;
+      });
+      const initiateRefundMock = vi.fn().mockImplementation(() => custGatewayPromise);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({ initiateRefund: initiateRefundMock } as any);
+
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_race_mix_1",
+        orderNumber: "OD-RACE-MIX",
+        userId: "cust_mix_1",
+        status: "confirmed",
+        paymentMethod: "payu",
+        gatewayOrderId: "TXN_MIX_1",
+        items: [],
+        pricing: { total: 3500 },
+      } as any);
+      vi.mocked(OrderRepository.atomicStatusTransition).mockResolvedValue({
+        _id: "ord_race_mix_1",
+        orderNumber: "OD-RACE-MIX",
+        status: "cancelled",
+        items: [],
+        pricing: { total: 3500 },
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_mix_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_MIX_1",
+        gatewayPaymentId: "MIH_MIX_1",
+        amount: 3500,
+        status: "captured",
+        refunds: [],
+      } as any);
+
+      const custCancelCall = OrderService.cancelOrderByCustomer("ord_race_mix_1", "cust_mix_1", "Mistake");
+      await new Promise((r) => setTimeout(r, 15));
+      const adminRefundCall = OrderService.requestRefund("ord_race_mix_1", 3500, "Admin concurrent");
+
+      await expect(adminRefundCall).rejects.toThrow(/refund is already in progress/i);
+      resolveCustRefund({ success: true, refundId: "PAYU_MIX_REF_1" });
+      const custRes = await custCancelCall;
+      expect(custRes.refundStatus).toBe("auto_initiated");
+      expect(initiateRefundMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores duplicate refund ledger additions when delayed refund.processed webhook arrives after full refund", async () => {
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        handleWebhook: vi.fn().mockResolvedValue({
+          verified: true,
+          eventId: "wh_dup_arn_1",
+          eventName: "refund.processed",
+          payload: {
+            gatewayOrderId: "TXN_DUP_REF_1",
+            paymentEntity: {
+              id: "PAY_GW_1",
+              bankArn: "BANK_ARN_DIFFERENT_999",
+              amount: 2000,
+            },
+          },
+        }),
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_dup_ref_1",
+        orderId: "ord_dup_ref_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_DUP_REF_1",
+        amount: 2000,
+        status: "refunded",
+        refunds: [{ refundId: "PAYU_API_REQ_1", amount: 2000, status: "processed" }],
+      } as any);
+      vi.mocked(PaymentRepository.claimWebhookEvent).mockResolvedValue(true);
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_dup_ref_1",
+        orderNumber: "OD-DUP-REF-1",
+        status: "cancelled",
+        items: [],
+      } as any);
+
+      await OrderService.handleWebhook("{}", {}, "payu");
+
+      expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
     });
   });
 });

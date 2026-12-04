@@ -322,6 +322,12 @@ export const CustomerReviews: React.FC<{
     setExpandedReviewIds((prev) => ({ ...prev, [key]: !prev[key] }));
   }, []);
 
+  React.useEffect(() => {
+    const handleOpenReview = () => setIsModalOpen(true);
+    window.addEventListener("open-write-review-modal", handleOpenReview);
+    return () => window.removeEventListener("open-write-review-modal", handleOpenReview);
+  }, []);
+
   const averageRating = React.useMemo(() => {
     if (!reviews || reviews.length === 0) return 0;
     const total = reviews.reduce((sum, r) => sum + (r.rating || 0), 0);

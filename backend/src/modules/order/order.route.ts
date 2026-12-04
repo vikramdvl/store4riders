@@ -72,6 +72,50 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Note added
+ * /api/v1/orders/admin/{id}/refund:
+ *   post:
+ *     summary: Initiate a full or partial gateway refund for an order (Admin / Super Admin)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [reason]
+ *             properties:
+ *               amount: { type: number, description: "Optional partial refund amount in INR; defaults to full remaining balance" }
+ *               reason: { type: string }
+ *               restoreStock: { type: boolean }
+ *     responses:
+ *       200:
+ *         description: Refund initiated successfully
+ * /api/v1/orders/{id}/cancel:
+ *   post:
+ *     summary: Cancel an order before packing or dispatch (Customer)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [reason]
+ *             properties:
+ *               reason: { type: string }
+ *     responses:
+ *       200:
+ *         description: Order cancelled and refund initiated or queued if applicable
  * /api/v1/orders/{id}/return:
  *   post:
  *     summary: Submit an exchange request for a delivered order (Customer)
@@ -374,6 +418,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminAddNote(req, routePath[1]);
   }
 
+  if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "refund") {
+    return await OrderController.adminRefundOrder(req, routePath[1]);
+  }
+
   if (method === "PUT" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "return") {
     return await OrderController.adminHandleReturn(req, routePath[1]);
   }
@@ -400,6 +448,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "POST" && pathLen === 3 && routePath[0] !== "admin" && routePath[1] === "exchange" && routePath[2] === "fee-pay") {
     return await OrderController.initiateExchangeFeePayment(req, routePath[0]);
+  }
+
+  if (method === "POST" && pathLen === 2 && routePath[0] !== "admin" && routePath[1] === "cancel") {
+    return await OrderController.cancelOrder(req, routePath[0]);
   }
 
   if (method === "POST" && pathLen === 2 && routePath[1] === "return") {

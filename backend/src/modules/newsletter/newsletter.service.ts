@@ -7,6 +7,7 @@ import {
   EmailSubjects,
 } from "../../core/email/emailTemplates";
 import { logger } from "../../core/utils/logger";
+import { assertDeliverableEmail } from "../../core/utils/emailValidator";
 import type {
   NewsletterTemplateInput,
   SendNewsletterCampaignInput,
@@ -165,6 +166,8 @@ export class NewsletterService {
     if (!trimmed || !emailRegex.test(trimmed)) {
       throw new ValidationError("Please provide a valid email address.");
     }
+
+    await assertDeliverableEmail(trimmed);
 
     const { subscriber, isNew } = await NewsletterRepository.upsertSubscriber(
       trimmed,

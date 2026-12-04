@@ -101,7 +101,7 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
   const [errors, setErrors] = useState<FormErrors>({});
 
   const { mutate: requestReturn, isPending } = useRequestReturn();
-  const { data: publicSettings } = usePublicSettings();
+  const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const activeExchangeDays =
     typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
   const activeExchangeFee =

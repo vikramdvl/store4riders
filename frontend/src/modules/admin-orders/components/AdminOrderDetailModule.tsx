@@ -12,6 +12,7 @@ import { syncOrderPaymentStatus } from "@/core/hooks/useCheckout";
 import { 
   useAdminUpdateOrderStatus, 
   useAdminAddOrderNote, 
+  useAdminRefundOrder,
   useAdminHandleReturn, 
   useAdminCompleteExchange,
   useAdminDeleteOrder,
@@ -127,6 +128,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       : null;
   const updateStatusMutation = useAdminUpdateOrderStatus();
   const addNoteMutation = useAdminAddOrderNote();
+  const refundOrderMutation = useAdminRefundOrder();
   const handleReturnMutation = useAdminHandleReturn();
   const completeExchangeMutation = useAdminCompleteExchange();
   const generateInvoiceMutation = useGenerateInvoice();
@@ -140,6 +142,10 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const [isSyncingGateway, setIsSyncingGateway] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [returnNote, setReturnNote] = useState("");
+  const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
+  const [refundAmountInput, setRefundAmountInput] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [refundRestoreStock, setRefundRestoreStock] = useState(true);
   const [activeExchangeModal, setActiveExchangeModal] = useState<ActiveExchangeActionModal>(null);
   const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -209,25 +215,127 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const isPaymentFailed = order.status === "failed";
   const isPendingPayment = order.status === "pending_payment";
   const isCancelled = order.status === "cancelled";
+  const isRefunded = order.status === "refunded";
   const isUnsettled = isPaymentFailed || isPendingPayment || isCancelled;
+  const isNonDispatchable = isUnsettled || isRefunded;
+  const paymentSummary = order.paymentSummary;
+  const hasCapturedOnlineFunds = Boolean(
+    paymentSummary &&
+      ["captured", "partially_refunded", "refunded"].includes(paymentSummary.status) &&
+      (paymentSummary.amount || 0) > 0
+  );
+  const canAdminIssueRefund = Boolean(isAdminOrSuperAdmin && (paymentSummary?.refundableAmount || 0) > 0);
 
   // COD & Payment calculations
   const isCod = String(order.paymentMethod || "").toLowerCase() === "cod";
-  const advancePaid = isUnsettled
-    ? 0
+  const advancePaid = isRefunded
+    ? (paymentSummary?.amount || order.pricing?.codPartialPaymentAmount || (!isCod ? (order.pricing?.total || 0) : 0))
+    : isUnsettled
+    ? (hasCapturedOnlineFunds ? paymentSummary!.amount : 0)
     : isCod
     ? (order.pricing?.codPartialPaymentAmount || 0)
     : (order.pricing?.total || 0);
 
-  const balanceCodToCollect = isCod
+  const balanceCodToCollect = isCod && !isNonDispatchable
     ? (order.pricing?.codAmountToCollect !== undefined
         ? order.pricing.codAmountToCollect
-        : Math.max(0, (order.pricing?.total || 0) - (isUnsettled ? 0 : (order.pricing?.codPartialPaymentAmount || 0))))
+        : Math.max(0, (order.pricing?.total || 0) - (order.pricing?.codPartialPaymentAmount || 0)))
     : 0;
 
+  const openRefundModal = () => {
+    const defaultAmt = paymentSummary?.refundableAmount ?? 0;
+    setRefundAmountInput(defaultAmt > 0 ? String(defaultAmt) : "");
+    setRefundReason("");
+    setRefundRestoreStock(["confirmed", "processing", "packed"].includes(order.status));
+    setIsRefundModalOpen(true);
+  };
+
+  const handleSubmitRefund = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentSummary || refundOrderMutation.isPending) return;
+    const parsedAmount = Number(refundAmountInput);
+    const maxRefundable = paymentSummary.refundableAmount;
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || parsedAmount > maxRefundable + 0.01) {
+      toast.error(`Enter a valid refund amount between ₹1 and ₹${maxRefundable}`);
+      return;
+    }
+    const cleanReason = refundReason.trim();
+    if (cleanReason.length < 3) {
+      toast.error("Please enter a refund reason (at least 3 characters)");
+      return;
+    }
+
+    const isFullRemaining = Math.abs(parsedAmount - maxRefundable) <= 0.01;
+    askConfirm({
+      title: isFullRemaining ? "Confirm Full Gateway Refund" : "Confirm Partial Gateway Refund",
+      message: `Issue ${isFullRemaining ? "full" : "partial"} refund of ${formatPrice(parsedAmount)} via ${(paymentSummary.gateway || "gateway").toUpperCase()} for Order #${order.orderNumber}?`,
+      confirmLabel: "Process Refund",
+      variant: "danger",
+      onConfirm: () => {
+        refundOrderMutation.mutate(
+          {
+            orderId,
+            amount: parsedAmount,
+            reason: cleanReason,
+            restoreStock:
+              isFullRemaining && order.status !== "failed" && order.status !== "cancelled"
+                ? refundRestoreStock
+                : undefined,
+          },
+          {
+            onSuccess: () => {
+              setIsRefundModalOpen(false);
+            },
+          }
+        );
+      },
+    });
+  };
+
   const handleStatusChange = (newStatus: string) => {
-    updateStatusMutation.mutate({ orderId, status: newStatus });
     setIsStatusDropdownOpen(false);
+    const pendingOnlineAmt = paymentSummary?.refundableAmount || 0;
+    const gwLabel = (paymentSummary?.gateway || "PayU").toUpperCase();
+
+    if (
+      newStatus === "refunded" &&
+      order.status !== "refunded" &&
+      pendingOnlineAmt > 0
+    ) {
+      askConfirm({
+        title: "Status Only — No Gateway Refund Will Be Sent",
+        message: `Changing Status to "Refunded" ONLY updates the order label in Store4Riders — it will NOT transfer ${formatPrice(pendingOnlineAmt)} back from ${gwLabel} to the customer.\n\nTo actually send money back via ${gwLabel}, click "Cancel" and use the red "Issue Refund" button instead.\n\nOnly proceed if you ALREADY refunded manually inside the ${gwLabel} dashboard.`,
+        confirmLabel: "Mark Status Only (No Money Sent)",
+        cancelLabel: "Cancel (Use Issue Refund)",
+        variant: "warning",
+        onConfirm: () => {
+          updateStatusMutation.mutate({ orderId, status: newStatus });
+        },
+      });
+      return;
+    }
+
+    if (
+      newStatus === "cancelled" &&
+      order.status !== "cancelled" &&
+      pendingOnlineAmt > 0
+    ) {
+      askConfirm({
+        title: "Order Has Online Payment — Action Required After Cancel",
+        message: isCustomerCare
+          ? `Cancelling marks Order #${order.orderNumber} as Cancelled & restores stock, but Customer Care cannot release gateway money directly.\n\nRefundable online payment: ${formatPrice(pendingOnlineAmt)} (${gwLabel}).\nA system note will queue this for an Admin to run "Issue Refund".`
+          : `Cancelling marks Order #${order.orderNumber} as Cancelled & restores stock, but does NOT send ${formatPrice(pendingOnlineAmt)} back via ${gwLabel} automatically.\n\nAfter cancelling, click the red "Issue Refund" button:\n• Not dispatched yet → refund full online amount\n• Dispatched / RTO → enter partial amount deducting shipping/COD costs`,
+        confirmLabel: "Confirm Cancel Status",
+        cancelLabel: "Keep Current Status",
+        variant: "warning",
+        onConfirm: () => {
+          updateStatusMutation.mutate({ orderId, status: newStatus });
+        },
+      });
+      return;
+    }
+
+    updateStatusMutation.mutate({ orderId, status: newStatus });
   };
 
   const handleAdminSyncPayment = async () => {
@@ -349,14 +457,102 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               </p>
             </div>
           </div>
-          {(order.paymentMethod !== "cod" || Boolean((order as any).gatewayOrderId)) && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {(order.paymentMethod !== "cod" || Boolean((order as any).gatewayOrderId)) && (
+              <button
+                type="button"
+                onClick={handleAdminSyncPayment}
+                disabled={isSyncingGateway}
+                className="shrink-0 px-3.5 py-2 bg-slate-900 hover:bg-black disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              >
+                {isSyncingGateway ? "Checking Gateway..." : "Verify with Gateway / Bank"}
+              </button>
+            )}
+            {canAdminIssueRefund && (
+              <button
+                type="button"
+                onClick={openRefundModal}
+                disabled={refundOrderMutation.isPending}
+                className="shrink-0 px-3.5 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              >
+                Issue Refund ({formatPrice(paymentSummary?.refundableAmount || 0)})
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {order.status === "cancelled" && (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <XCircleIcon className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-neutral-900">
+                Order Cancelled
+                {(order as any).cancelledBy
+                  ? ` (${(order as any).cancelledBy === "customer" ? "Requested by Customer" : "By Staff"})`
+                  : ""}
+              </div>
+              {(order as any).cancelReason && (
+                <p className="text-xs text-neutral-700">
+                  Reason: <span className="font-semibold">{(order as any).cancelReason}</span>
+                </p>
+              )}
+              {(paymentSummary?.refundableAmount || 0) > 0 && (
+                <p className="text-xs text-amber-900 font-semibold">
+                  Pending Refund Review: {formatPrice(paymentSummary?.refundableAmount || 0)} captured via {(paymentSummary?.gateway || "gateway").toUpperCase()}.
+                </p>
+              )}
+            </div>
+          </div>
+          {canAdminIssueRefund && (
             <button
               type="button"
-              onClick={handleAdminSyncPayment}
-              disabled={isSyncingGateway}
-              className="shrink-0 px-3.5 py-2 bg-slate-900 hover:bg-black disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+              onClick={openRefundModal}
+              disabled={refundOrderMutation.isPending}
+              className="shrink-0 px-3.5 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
             >
-              {isSyncingGateway ? "Checking Gateway..." : "Verify with Gateway / Bank"}
+              Issue Refund ({formatPrice(paymentSummary?.refundableAmount || 0)})
+            </button>
+          )}
+        </div>
+      )}
+
+      {latestShipment &&
+        ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED"].includes(
+          String(latestShipment.status || "").toUpperCase()
+        ) && (
+        <div className="bg-rose-50 border border-rose-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <ExclamationTriangleIcon className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div className="text-xs font-bold uppercase tracking-wider text-rose-900">
+                {String(latestShipment.status || "").toUpperCase() === "NDR"
+                  ? "Delivery Attempt Failed (NDR)"
+                  : String(latestShipment.status || "").toUpperCase() === "RTO_DELIVERED"
+                  ? "Parcel Returned to Warehouse (RTO Delivered)"
+                  : `Return to Origin Active (${String(latestShipment.status || "").replace(/_/g, " ")})`}
+              </div>
+              <p className="text-xs text-rose-800">
+                {latestShipment.provider ? `${latestShipment.provider.toUpperCase()} ` : ""}
+                {latestShipment.awb ? `(AWB: ${latestShipment.awb}) • ` : ""}
+                {String(latestShipment.status || "").toUpperCase() === "NDR"
+                  ? "Contact customer to confirm address/availability for re-attempt."
+                  : String(latestShipment.status || "").toUpperCase() === "RTO_DELIVERED"
+                  ? "Inspect returned parcel before marking cancelled or issuing any partial/full refund."
+                  : "Shipment is returning to origin warehouse. Verify before processing any refund."}
+              </p>
+            </div>
+          </div>
+          {canAdminIssueRefund &&
+            String(latestShipment.status || "").toUpperCase() === "RTO_DELIVERED" && (
+            <button
+              type="button"
+              onClick={openRefundModal}
+              disabled={refundOrderMutation.isPending}
+              className="shrink-0 px-3.5 py-2 bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+            >
+              Review / Issue Refund
             </button>
           )}
         </div>
@@ -448,13 +644,15 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
           <div className={`border rounded-lg p-6 shadow-sm ${
             isPaymentFailed 
               ? "bg-red-50/50 border-red-200" 
+              : isRefunded
+              ? "bg-slate-50 border-slate-300"
               : isPendingPayment 
               ? "bg-amber-50/50 border-amber-200" 
               : isCod 
               ? "bg-amber-50/50 border-amber-200" 
               : "bg-emerald-50/40 border-emerald-200"
           }`}>
-            <div className="flex items-center justify-between pb-3 border-b border-neutral-200/70 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200/70 mb-4">
               <div className="flex items-center gap-2">
                 {isPaymentFailed ? (
                   <ExclamationCircleIcon className="w-5 h-5 text-red-600" />
@@ -468,6 +666,8 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 <h2 className="text-sm font-black uppercase tracking-tight text-neutral-900">
                   {isPaymentFailed 
                     ? "Payment Failed / Uncaptured Transaction"
+                    : isRefunded
+                    ? "Refunded Order & Gateway Summary"
                     : isPendingPayment
                     ? "Pending Payment / Checkout Drop-Off"
                     : isCod 
@@ -475,23 +675,43 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     : "Online Prepaid Payment Summary"}
                 </h2>
               </div>
-              <span className={`px-2.5 py-1 rounded text-xs font-black uppercase tracking-wider ${
-                isPaymentFailed
-                  ? "bg-red-100 text-red-900 border border-red-300"
-                  : isPendingPayment
-                  ? "bg-amber-100 text-amber-900 border border-amber-300"
-                  : isCod
-                  ? "bg-amber-100 text-amber-900 border border-amber-300"
-                  : "bg-emerald-100 text-emerald-900 border border-emerald-300"
-              }`}>
-                {isPaymentFailed
-                  ? "Payment Failed"
-                  : isPendingPayment
-                  ? "Awaiting Payment"
-                  : isCod
-                  ? "Partial COD"
-                  : "Paid in Full"}
-              </span>
+              <div className="flex items-center gap-2">
+                {canAdminIssueRefund && (
+                  <button
+                    type="button"
+                    onClick={openRefundModal}
+                    disabled={refundOrderMutation.isPending}
+                    className="px-3 py-1.5 rounded bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                  >
+                    Issue Refund
+                  </button>
+                )}
+                <span className={`px-2.5 py-1 rounded text-xs font-black uppercase tracking-wider ${
+                  isPaymentFailed
+                    ? "bg-red-100 text-red-900 border border-red-300"
+                    : isRefunded
+                    ? "bg-slate-200 text-slate-900 border border-slate-300"
+                    : isPendingPayment
+                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                    : isCod
+                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                    : "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                }`}>
+                  {isPaymentFailed
+                    ? (hasCapturedOnlineFunds ? "Captured — Action Needed" : "Payment Failed")
+                    : isRefunded || paymentSummary?.status === "refunded"
+                    ? "Refunded"
+                    : isPendingPayment
+                    ? "Awaiting Payment"
+                    : paymentSummary?.status === "partially_refunded"
+                    ? "Partially Refunded"
+                    : isCancelled
+                    ? ((paymentSummary?.refundableAmount || 0) > 0 ? "Refund Pending" : "Cancelled")
+                    : isCod
+                    ? (advancePaid > 0 ? "Partial COD" : "COD")
+                    : "Paid in Full"}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
@@ -502,50 +722,64 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               </div>
 
               <div className={`p-4 rounded-lg border shadow-sm ${
-                isUnsettled ? "bg-red-50/40 border-red-200" : "bg-white border-neutral-200"
+                isUnsettled && !hasCapturedOnlineFunds ? "bg-red-50/40 border-red-200" : "bg-white border-neutral-200"
               }`}>
                 <span className="text-[10px] uppercase font-bold text-neutral-400 block tracking-wider">
-                  {isUnsettled
+                  {isRefunded
+                    ? "Original Online Capture"
+                    : isUnsettled
                     ? "Online Funds Captured"
                     : isCod
                     ? "Advance Paid Online (UPI/Gateway)"
                     : "Total Paid Online"}
                 </span>
                 <span className={`text-lg font-black mt-1 block ${
-                  isUnsettled ? "text-red-700" : "text-emerald-600"
+                  isUnsettled && !hasCapturedOnlineFunds ? "text-red-700" : isRefunded ? "text-slate-800" : "text-emerald-600"
                 }`}>
                   {formatPrice(advancePaid)}
                 </span>
-                {isUnsettled ? (
+                {isUnsettled && !hasCapturedOnlineFunds ? (
                   <span className="text-[11px] text-red-700 font-bold mt-0.5 flex items-center gap-1">
                     <XCircleIcon className="w-3.5 h-3.5 inline text-red-600 shrink-0" />
                     {isPaymentFailed ? "Gateway Declined / Not Received" : "Awaiting Gateway / Abandoned"}
                   </span>
+                ) : hasCapturedOnlineFunds && isPaymentFailed ? (
+                  <span className="text-[11px] text-amber-800 font-bold mt-0.5 flex items-center gap-1">
+                    <ExclamationTriangleIcon className="w-3.5 h-3.5 inline text-amber-600 shrink-0" />
+                    Captured at Gateway — Refund Required
+                  </span>
+                ) : isRefunded ? (
+                  <span className="text-[11px] text-slate-600 font-bold mt-0.5 block">
+                    Refunded: {formatPrice(paymentSummary?.totalRefunded || advancePaid)}
+                  </span>
                 ) : (
                   <span className="text-[11px] text-emerald-700 font-bold mt-0.5 flex items-center gap-1">
-                    <CheckCircleIcon className="w-3.5 h-3.5 inline" /> Verified Gateway Payment
+                    <CheckCircleIcon className="w-3.5 h-3.5 inline" />
+                    {paymentSummary?.totalRefunded
+                      ? `Verified (Refunded ${formatPrice(paymentSummary.totalRefunded)})`
+                      : "Verified Gateway Payment"}
                   </span>
                 )}
               </div>
 
               <div className={`p-4 rounded-lg border shadow-sm ${
-                isUnsettled
+                isNonDispatchable
                   ? "bg-red-100/60 border-red-300"
                   : isCod
                   ? "bg-red-50 border-red-300"
                   : "bg-neutral-50 border-neutral-200"
               }`}>
                 <span className="text-[10px] uppercase font-bold text-neutral-600 block tracking-wider">
-                  {isUnsettled ? "Fulfillment Instruction" : isCod ? "Doorstep Cash to Collect (COD)" : "Balance Due"}
+                  {isNonDispatchable ? "Fulfillment Instruction" : isCod ? "Doorstep Cash to Collect (COD)" : "Balance Due"}
                 </span>
                 <span className={`text-xl font-black mt-1 block ${
-                  isUnsettled ? "text-red-800" : isCod ? "text-red-700" : "text-neutral-500"
+                  isNonDispatchable ? "text-red-800" : isCod ? "text-red-700" : "text-neutral-500"
                 }`}>
-                  {isUnsettled ? "DO NOT DISPATCH" : formatPrice(isCod ? balanceCodToCollect : 0)}
+                  {isNonDispatchable ? "DO NOT DISPATCH" : formatPrice(isCod ? balanceCodToCollect : 0)}
                 </span>
-                {isUnsettled ? (
+                {isNonDispatchable ? (
                   <span className="text-[10px] text-red-700 font-bold uppercase tracking-wider block mt-1">
-                    ⚠️ Order on hold until payment clears
+                    {isRefunded ? "⚠️ Order Refunded — Closed" : "⚠️ Order on hold until payment clears"}
                   </span>
                 ) : isCod ? (
                   <span className="text-[10px] text-red-700 font-bold uppercase tracking-wider block mt-1">
@@ -556,6 +790,43 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 )}
               </div>
             </div>
+
+            {paymentSummary && paymentSummary.refunds.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-neutral-200/70 space-y-2">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-neutral-600">
+                  <span>Gateway Refund Ledger ({paymentSummary.gateway.toUpperCase()})</span>
+                  <span>
+                    Total Refunded: {formatPrice(paymentSummary.totalRefunded)}
+                    {paymentSummary.refundableAmount > 0
+                      ? ` • Remaining: ${formatPrice(paymentSummary.refundableAmount)}`
+                      : " • Settled"}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {paymentSummary.refunds.map((refItem, idx) => (
+                    <div
+                      key={`${refItem.refundId}_${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 bg-white border border-neutral-200 rounded px-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-mono font-bold text-neutral-900">{refItem.refundId || "Refund"}</span>
+                        {refItem.reason && (
+                          <span className="text-neutral-500 ml-2">• {refItem.reason}</span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 font-mono font-bold text-emerald-700">
+                        <span>{formatPrice(refItem.amount)}</span>
+                        {refItem.createdAt && (
+                          <span className="text-[10px] text-neutral-400 font-sans">
+                            {format(new Date(refItem.createdAt), "MMM dd, hh:mm a")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Pricing Breakdown with Dynamic GST */}
@@ -705,14 +976,20 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                         <button
                           key={s}
                           onClick={() => handleStatusChange(s)}
-                          className={`w-full text-left px-3 py-2 text-xs font-bold uppercase rounded flex items-center justify-between transition-colors ${
+                          className={`w-full text-left px-3 py-2 text-xs font-bold uppercase rounded flex items-center justify-between gap-2 transition-colors ${
                             order.status === s 
                               ? "bg-brand/10 text-brand" 
+                              : s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
+                              ? "text-amber-800 hover:bg-amber-50"
                               : "text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900"
                           }`}
                         >
-                          {getStatusLabel(s)}
-                          {order.status === s && <CheckIcon className="w-4 h-4" />}
+                          <span>
+                            {s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
+                              ? "Refunded (Status Only — No Money Sent)"
+                              : getStatusLabel(s)}
+                          </span>
+                          {order.status === s && <CheckIcon className="w-4 h-4 shrink-0" />}
                         </button>
                       ))
                     )}
@@ -720,6 +997,22 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 </div>
               )}
             </div>
+            {canAdminIssueRefund && (
+              <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-950 space-y-2">
+                <p className="leading-snug font-medium">
+                  <strong>Need to send money back?</strong> Choosing <strong>Refunded</strong> above only updates the order status label — it does{" "}
+                  <strong>not</strong> return funds via {(paymentSummary?.gateway || "PayU").toUpperCase()}.
+                </p>
+                <button
+                  type="button"
+                  onClick={openRefundModal}
+                  disabled={refundOrderMutation.isPending}
+                  className="w-full py-2 px-3 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-[11px] uppercase tracking-wider rounded transition-colors cursor-pointer"
+                >
+                  Issue Refund via {(paymentSummary?.gateway || "Gateway").toUpperCase()} ({formatPrice(paymentSummary?.refundableAmount || 0)})
+                </button>
+              </div>
+            )}
             {isCustomerCare && (
               <p className="text-[11px] text-neutral-500 mt-2">
                 Customer Care: Can view order details and cancel order upon rider request.
@@ -730,39 +1023,52 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
           {/* Customer Invoice & Communications / Payment Recovery */}
           <div className="bg-white border border-neutral-200 rounded-lg p-6 space-y-3">
             <h2 className="text-sm font-black uppercase text-neutral-900 mb-1 border-b border-neutral-100 pb-2">
-              {isUnsettled ? "Payment Recovery & Customer Follow-Up" : "Customer Invoice & Dispatch"}
+              {isRefunded
+                ? "Order Refunded & Closed"
+                : isUnsettled
+                ? "Payment Recovery & Customer Follow-Up"
+                : "Customer Invoice & Dispatch"}
             </h2>
             <p className="text-xs text-neutral-500 leading-relaxed mb-3">
-              {isUnsettled
+              {isRefunded
+                ? "This order has been refunded and closed. Dispatch and new GST tax invoice actions are disabled."
+                : isUnsettled
                 ? "Payment was not captured for this order. Official GST tax invoices cannot be issued for unpaid or dropped transactions. Reach out to the rider to assist with payment completion."
                 : "Generate official GST tax invoices and send directly to customer via Email or WhatsApp."}
             </p>
 
-            {isUnsettled ? (
+            {isNonDispatchable ? (
               <div className="space-y-2.5">
-                {/* WhatsApp Recovery Button */}
-                <button
-                  onClick={handleShareWhatsApp}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#25D366] text-white font-bold text-xs uppercase tracking-wider rounded hover:bg-[#1ebd59] transition-colors shadow-sm"
-                >
-                  <ChatBubbleLeftRightIcon className="w-4 h-4" />
-                  Send Payment Recovery via WhatsApp
-                </button>
+                {isUnsettled && (
+                  <>
+                    {/* WhatsApp Recovery Button */}
+                    <button
+                      onClick={handleShareWhatsApp}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#25D366] text-white font-bold text-xs uppercase tracking-wider rounded hover:bg-[#1ebd59] transition-colors shadow-sm"
+                    >
+                      <ChatBubbleLeftRightIcon className="w-4 h-4" />
+                      Send Payment Recovery via WhatsApp
+                    </button>
 
-                {/* Call Customer Button */}
-                {order.shippingAddress?.phone && (
-                  <a
-                    href={`tel:${order.shippingAddress.phone.replace(/[^0-9]/g, "")}`}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-neutral-300 bg-white text-neutral-900 font-bold text-xs uppercase tracking-wider rounded hover:bg-neutral-50 transition-colors"
-                  >
-                    <PhoneIcon className="w-4 h-4 text-neutral-600" />
-                    Call Customer ({order.shippingAddress.phone})
-                  </a>
+                    {/* Call Customer Button */}
+                    {order.shippingAddress?.phone && (
+                      <a
+                        href={`tel:${order.shippingAddress.phone.replace(/[^0-9]/g, "")}`}
+                        className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-neutral-300 bg-white text-neutral-900 font-bold text-xs uppercase tracking-wider rounded hover:bg-neutral-50 transition-colors"
+                      >
+                        <PhoneIcon className="w-4 h-4 text-neutral-600" />
+                        Call Customer ({order.shippingAddress.phone})
+                      </a>
+                    )}
+                  </>
                 )}
 
                 <div className="p-3 bg-neutral-50 border border-neutral-200 rounded text-center">
                   <span className="text-[11px] font-bold text-neutral-500 flex items-center justify-center gap-1.5">
-                    <LockClosedIcon className="w-3.5 h-3.5" /> GST Invoice locked (Requires confirmed payment)
+                    <LockClosedIcon className="w-3.5 h-3.5" />
+                    {isRefunded
+                      ? "GST Invoice & Dispatch locked (Order Refunded)"
+                      : "GST Invoice locked (Requires confirmed payment)"}
                   </span>
                 </div>
               </div>
@@ -823,42 +1129,70 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             <div className="space-y-3">
               {latestShipment?.provider ? (
                 /* Auto-synced from Courier Dashboard */
-                <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                      <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      Synced with {latestShipment.provider.toUpperCase()}
-                    </span>
-                    {latestShipment.awb ? (
-                      <span className="font-mono text-xs font-bold text-neutral-900 bg-white px-2 py-0.5 rounded border border-emerald-300">
-                        AWB: {latestShipment.awb}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded">
-                        In Courier Processing
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs font-bold text-neutral-900">
-                    {assignedWarehouse?.name || "Warehouse"} — {assignedWarehouse?.city}, {assignedWarehouse?.state} ({assignedWarehouse?.pincode})
-                  </p>
-                  <p className="text-[11px] text-emerald-700">
-                    Courier: <span className="capitalize font-semibold">{latestShipment.courierName || latestShipment.provider}</span> • Status: {latestShipment.providerStatus || latestShipment.status}
-                  </p>
-                  {latestShipment.labelUrl && (
-                    <div className="pt-2 border-t border-emerald-200">
-                      <a
-                        href={latestShipment.labelUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-800 hover:text-emerald-950 hover:underline"
-                      >
-                        <PrinterIcon className="w-3.5 h-3.5" />
-                        <span>Print Shipping Label (PDF)</span>
-                      </a>
+                (() => {
+                  const shipSt = String(latestShipment.status || "").toUpperCase();
+                  const isRtoOrNdr = shipSt.startsWith("RTO_") || shipSt === "NDR";
+                  return (
+                    <div
+                      className={`rounded-lg p-3.5 space-y-2 border ${
+                        isRtoOrNdr
+                          ? "bg-rose-50 border-rose-200"
+                          : "bg-emerald-50 border-emerald-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span
+                          className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
+                            isRtoOrNdr ? "text-rose-800" : "text-emerald-800"
+                          }`}
+                        >
+                          <span
+                            className={`w-2 h-2 rounded-full ${
+                              isRtoOrNdr ? "bg-rose-500" : "bg-emerald-500 animate-pulse"
+                            }`}
+                          />
+                          {isRtoOrNdr
+                            ? `${shipSt.replace(/_/g, " ")} (${latestShipment.provider.toUpperCase()})`
+                            : `Synced with ${latestShipment.provider.toUpperCase()}`}
+                        </span>
+                        {latestShipment.awb ? (
+                          <span
+                            className={`font-mono text-xs font-bold text-neutral-900 bg-white px-2 py-0.5 rounded border ${
+                              isRtoOrNdr ? "border-rose-300" : "border-emerald-300"
+                            }`}
+                          >
+                            AWB: {latestShipment.awb}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-2 py-0.5 rounded">
+                            In Courier Processing
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-neutral-900">
+                        {assignedWarehouse?.name || "Warehouse"} — {assignedWarehouse?.city}, {assignedWarehouse?.state} ({assignedWarehouse?.pincode})
+                      </p>
+                      <p className={`text-[11px] ${isRtoOrNdr ? "text-rose-800 font-semibold" : "text-emerald-700"}`}>
+                        Courier: <span className="capitalize font-semibold">{latestShipment.courierName || latestShipment.provider}</span> • Status: {latestShipment.providerStatus || latestShipment.status}
+                      </p>
+                      {latestShipment.labelUrl && (
+                        <div className={`pt-2 border-t ${isRtoOrNdr ? "border-rose-200" : "border-emerald-200"}`}>
+                          <a
+                            href={latestShipment.labelUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
+                              isRtoOrNdr ? "text-rose-800 hover:text-rose-950" : "text-emerald-800 hover:text-emerald-950"
+                            }`}
+                          >
+                            <PrinterIcon className="w-3.5 h-3.5" />
+                            <span>Print Shipping Label (PDF)</span>
+                          </a>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  );
+                })()
               ) : (
                 /* Pending Courier Dispatch */
                 <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 space-y-2.5">
@@ -870,7 +1204,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     Dispatch Warehouse: <span className="font-bold">{assignedWarehouse?.name || "Central Warehouse"} ({originState})</span>
                   </p>
 
-                  {!isUnsettled && (
+                  {!isNonDispatchable && (
                     <button
                       type="button"
                       onClick={() => pushToShiprocketMutation.mutate(orderId, {
@@ -1213,10 +1547,16 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               </div>
               <div>
                 <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Payment Method</span>
-                <span className="text-neutral-800 uppercase font-bold">{order.paymentMethod === 'cod' ? 'COD' : 'PREPAID'}</span>
+                <span className="text-neutral-800 uppercase font-bold">
+                  {order.paymentMethod === 'cod'
+                    ? ((order.pricing?.codPartialPaymentAmount || 0) > 0 ? 'PARTIAL COD' : 'COD')
+                    : 'PREPAID'}
+                </span>
                 <span className={`text-[10px] font-bold block mt-1 ${
                   isPaymentFailed
                     ? 'text-red-600 font-black'
+                    : isRefunded
+                    ? 'text-slate-700 font-black'
                     : isPendingPayment
                     ? 'text-amber-700 font-bold'
                     : isCancelled
@@ -1227,7 +1567,9 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 }`}>
                   STATUS: {
                     isPaymentFailed
-                      ? 'PAYMENT FAILED / UNCAPTURED'
+                      ? (hasCapturedOnlineFunds ? 'FAILED ORDER (CAPTURED — REFUND NEEDED)' : 'PAYMENT FAILED / UNCAPTURED')
+                      : isRefunded
+                      ? 'REFUNDED'
                       : isPendingPayment
                       ? 'PENDING PAYMENT / CHECKOUT DROPPED'
                       : isCancelled
@@ -1237,9 +1579,9 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       : 'PAID (VERIFIED GATEWAY)'
                   }
                 </span>
-                {order.paymentMethod && order.paymentMethod !== 'cod' && (
+                {(paymentSummary?.gateway || (order.paymentMethod && order.paymentMethod !== 'cod')) && (
                   <span className="text-[10px] font-bold block mt-1 text-neutral-400">
-                    GATEWAY: {order.paymentMethod.toUpperCase()}
+                    GATEWAY: {(paymentSummary?.gateway || order.paymentMethod).toUpperCase()}
                   </span>
                 )}
               </div>
@@ -1269,6 +1611,155 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
         activeModal={activeExchangeModal}
         onClose={() => setActiveExchangeModal(null)}
       />
+
+      {mounted && isRefundModalOpen && paymentSummary && typeof document !== "undefined" && createPortal(
+        <div
+          className="fixed inset-0 z-[120] bg-slate-900/75 flex items-center justify-center p-4"
+          onClick={() => !refundOrderMutation.isPending && setIsRefundModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="issue-refund-modal-title"
+            className="w-full max-w-md bg-white rounded-xl shadow-2xl border border-neutral-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between bg-neutral-50">
+              <div>
+                <h3 id="issue-refund-modal-title" className="text-sm font-black uppercase text-neutral-900">
+                  Issue Gateway Refund
+                </h3>
+                <p className="text-[11px] text-neutral-500 mt-0.5">
+                  Order #{order.orderNumber} • Gateway: {(paymentSummary.gateway || "online").toUpperCase()}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={refundOrderMutation.isPending}
+                onClick={() => setIsRefundModalOpen(false)}
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 transition-colors"
+                aria-label="Close refund dialog"
+              >
+                <XMarkIcon className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitRefund} className="p-5 space-y-4">
+              <div className="grid grid-cols-3 gap-2 bg-neutral-50 border border-neutral-200 rounded-lg p-3 text-center">
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Captured</span>
+                  <span className="text-xs font-black text-neutral-900">{formatPrice(paymentSummary.amount)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Refunded</span>
+                  <span className="text-xs font-black text-emerald-700">{formatPrice(paymentSummary.totalRefunded)}</span>
+                </div>
+                <div>
+                  <span className="text-[10px] uppercase font-bold text-neutral-400 block">Refundable</span>
+                  <span className="text-xs font-black text-brand">{formatPrice(paymentSummary.refundableAmount)}</span>
+                </div>
+              </div>
+
+              {String(paymentSummary.gateway || "").toLowerCase() === "upi" && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 font-medium">
+                  Direct UPI orders do not execute bank transfers automatically — recording this logs an internal UPI refund reference (`UPI-REF-*`); ensure manual bank/UPI transfer is sent to the customer.
+                </div>
+              )}
+
+              {isCod && paymentSummary.amount > 0 && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs text-blue-900 font-medium">
+                  <strong>Partial COD Order:</strong> Only the online advance ({formatPrice(paymentSummary.amount)} paid via {(paymentSummary.gateway || "PayU").toUpperCase()}) can be refunded here. You can enter a partial amount below (for example, deducting 2-way RTO shipping charges). Any cash collected at doorstep cannot be refunded via gateway.
+                </div>
+              )}
+
+              {((latestShipment &&
+                ["READY_TO_SHIP", "AWB_ASSIGNED", "PICKED_UP", "IN_TRANSIT", "OUT_FOR_DELIVERY"].includes(
+                  String(latestShipment.status || "").toUpperCase()
+                )) ||
+                order.status === "shipped") && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-900 font-medium">
+                  <strong>Parcel Already Shipped / In Transit:</strong>{" "}
+                  {latestShipment?.provider ? `${latestShipment.provider.toUpperCase()} ` : ""}
+                  {latestShipment?.awb ? `(AWB: ${latestShipment.awb}) ` : ""}
+                  Refunding here sends money back via {(paymentSummary.gateway || "gateway").toUpperCase()}, but does <strong>not</strong> auto-cancel the courier shipment. Recall / RTO the parcel inside your courier dashboard so it is not delivered.
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label htmlFor="refund-amount-input" className="text-xs font-bold uppercase text-neutral-700">
+                    Refund Amount (INR)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setRefundAmountInput(String(paymentSummary.refundableAmount))}
+                    className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                  >
+                    Max ({formatPrice(paymentSummary.refundableAmount)})
+                  </button>
+                </div>
+                <input
+                  id="refund-amount-input"
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  max={paymentSummary.refundableAmount}
+                  value={refundAmountInput}
+                  onChange={(e) => setRefundAmountInput(e.target.value)}
+                  required
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm font-mono font-bold focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="refund-reason-input" className="text-xs font-bold uppercase text-neutral-700 block mb-1">
+                  Reason (Shown in Audit Log & Customer Record)
+                </label>
+                <textarea
+                  id="refund-reason-input"
+                  rows={2}
+                  value={refundReason}
+                  onChange={(e) => setRefundReason(e.target.value)}
+                  placeholder="e.g., Customer cancelled before dispatch / Stock unavailable"
+                  required
+                  className="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-brand"
+                />
+              </div>
+
+              {order.status !== "failed" && order.status !== "cancelled" && (
+                <label className="flex items-center gap-2 text-xs font-semibold text-neutral-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={refundRestoreStock}
+                    onChange={(e) => setRefundRestoreStock(e.target.checked)}
+                    className="rounded border-neutral-300 text-brand focus:ring-brand"
+                  />
+                  <span>Restore product stock on full refund</span>
+                </label>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-neutral-100">
+                <button
+                  type="button"
+                  disabled={refundOrderMutation.isPending}
+                  onClick={() => setIsRefundModalOpen(false)}
+                  className="px-4 py-2 text-xs font-bold uppercase text-neutral-600 hover:bg-neutral-100 rounded-lg transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={refundOrderMutation.isPending}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider rounded-lg transition-colors cursor-pointer"
+                >
+                  {refundOrderMutation.isPending ? "Processing..." : "Process Refund"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
     </>
   );
 

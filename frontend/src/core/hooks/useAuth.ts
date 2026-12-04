@@ -106,7 +106,7 @@ export function useRegister(options?: { disableRedirect?: boolean }) {
   });
 }
 
-export function useForgotPassword(options?: { scope?: "admin" | "customer" }) {
+export function useForgotPassword(options?: { scope?: "admin" | "customer"; silentToast?: boolean }) {
   const scope: "admin" | "customer" = options?.scope || "customer";
 
   return useMutation({
@@ -119,10 +119,14 @@ export function useForgotPassword(options?: { scope?: "admin" | "customer" }) {
       return response.data;
     },
     onSuccess: () => {
-      toast.success("If an account exists, a 6-digit verification OTP has been sent.");
+      if (!options?.silentToast) {
+        toast.success("If an account exists, a 6-digit verification OTP has been sent.");
+      }
     },
     onError: (error: any) => {
-      toast.error(extractApiErrorInfo(error, "Failed to request password reset").message);
+      if (!options?.silentToast) {
+        toast.error(extractApiErrorInfo(error, "Failed to request password reset").message);
+      }
     },
   });
 }

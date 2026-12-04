@@ -6,60 +6,48 @@ import { useOrderById } from "@/core/hooks/useOrderById";
 import { useOrderShipments } from "@/core/hooks/useShipments";
 import { ShipmentInfoCard } from "./ShipmentInfoCard";
 import { TrackingTimeline } from "./TrackingTimeline";
-import { formatPrice } from "@store4riders/shared-utils";
-import { useGenerateInvoice, useRequestReturn } from "@/core/hooks/useOrderActions";
+import { formatPrice, getExchangeWindowStatus } from "@store4riders/shared-utils";
+import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
+import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
+import { ExchangeOrderModal } from "@/modules/account/components/ExchangeOrderModal";
 
 const OrderActionsRow = ({ order }: { order: any }) => {
   const generateInvoiceMutation = useGenerateInvoice();
-  const requestReturnMutation = useRequestReturn();
-  const [returnReason, setReturnReason] = React.useState("");
-  const [showReturnInput, setShowReturnInput] = React.useState(false);
+  const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
+  const [isExchangeModalOpen, setIsExchangeModalOpen] = React.useState(false);
 
-  const handleReturn = () => {
-    if (!returnReason.trim()) return;
-    requestReturnMutation.mutate({ orderId: order.id || order._id, reason: returnReason });
-  };
+  const configuredExchangeDays =
+    typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
+  const exchangeWindowStatus = getExchangeWindowStatus(
+    order?.deliveredAt || order?.updatedAt,
+    configuredExchangeDays
+  );
 
   return (
-    <div className="mt-6 flex flex-wrap gap-4 border-t border-neutral-100 pt-6">
-      <button
-        onClick={() => generateInvoiceMutation.mutate(order.id || order._id)}
-        disabled={generateInvoiceMutation.isPending}
-        className="px-4 py-2 border border-neutral-300 text-neutral-800 text-xs font-bold uppercase rounded hover:bg-neutral-50 transition-colors disabled:opacity-50"
-      >
-        {generateInvoiceMutation.isPending ? "Generating..." : "Download Invoice"}
-      </button>
+    <>
+      <div className="mt-6 flex flex-wrap gap-4 border-t border-neutral-100 pt-6">
+        <button
+          onClick={() => generateInvoiceMutation.mutate(order.id || order._id)}
+          disabled={generateInvoiceMutation.isPending}
+          className="px-4 py-2 border border-neutral-300 text-neutral-800 text-xs font-bold uppercase rounded hover:bg-neutral-50 transition-colors disabled:opacity-50"
+        >
+          {generateInvoiceMutation.isPending ? "Generating..." : "Download Invoice"}
+        </button>
 
-      {order.status === "delivered" && (
-        <div className="flex flex-col gap-2">
-          {!showReturnInput ? (
+        {order.status === "delivered" &&
+          (exchangeWindowStatus.allowed ? (
             <button
-              onClick={() => setShowReturnInput(true)}
-              className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold uppercase rounded hover:bg-neutral-800 transition-colors"
+              type="button"
+              onClick={() => setIsExchangeModalOpen(true)}
+              className="px-4 py-2 bg-neutral-900 text-white text-xs font-bold uppercase rounded hover:bg-neutral-800 transition-colors cursor-pointer"
             >
               Request Exchange
             </button>
-          ) : (
-            <div className="flex gap-2 items-center">
-              <input 
-                type="text" 
-                placeholder="Reason for exchange..." 
-                value={returnReason}
-                onChange={e => setReturnReason(e.target.value)}
-                className="px-3 py-1.5 border border-neutral-300 rounded text-sm focus:outline-none focus:border-brand"
-              />
-              <button 
-                onClick={handleReturn}
-                disabled={requestReturnMutation.isPending || !returnReason.trim()}
-                className="px-4 py-2 bg-brand text-white text-xs font-bold uppercase rounded hover:bg-red-800 disabled:opacity-50"
-              >
-                {requestReturnMutation.isPending ? "..." : "Submit"}
-              </button>
-              <button onClick={() => setShowReturnInput(false)} className="text-xs text-neutral-500 uppercase font-bold px-2">Cancel</button>
-            </div>
-          )}
-        </div>
-      )}
+          ) : exchangeWindowStatus.reason === "expired" ? (
+            <span className="px-4 py-2 bg-neutral-100 text-neutral-500 border border-neutral-200 text-xs font-bold uppercase rounded">
+              Exchange Closed ({configuredExchangeDays}d)
+            </span>
+          ) : null)}
       
       {order.status === "return_requested" && (
         <span className="px-4 py-2 bg-orange-100 text-orange-800 text-xs font-bold uppercase rounded">
@@ -76,13 +64,26 @@ const OrderActionsRow = ({ order }: { order: any }) => {
           Exchange Completed
         </span>
       )}
-    </div>
+      </div>
+
+      <ExchangeOrderModal
+        isOpen={isExchangeModalOpen}
+        onClose={() => setIsExchangeModalOpen(false)}
+        order={order}
+      />
+    </>
   );
 };
 
 export const OrderTrackingModule = ({ orderId }: { orderId: string }) => {
-  const { data: order, isLoading: isOrderLoading, error: orderError } = useOrderById(orderId);
-  const { data: shipments, isLoading: isShipmentsLoading } = useOrderShipments(orderId);
+  const { data: order, isLoading: isOrderLoading, error: orderError } = useOrderById(orderId, {
+    refetchInterval: false,
+  });
+  const orderStatusLower = String((order as any)?.status || "").toLowerCase();
+  const { data: shipments, isLoading: isShipmentsLoading } = useOrderShipments(orderId, {
+    enabled: !["pending_payment", "failed"].includes(orderStatusLower),
+    refetchInterval: false,
+  });
 
   if (isOrderLoading || isShipmentsLoading) {
     return (

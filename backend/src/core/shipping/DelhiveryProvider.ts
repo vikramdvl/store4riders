@@ -12,6 +12,11 @@ import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
 import { ENV } from "../config/env";
 import { WarehouseRepository } from "../../modules/warehouse/warehouse.repository";
+import {
+  extractBearerOrRawToken,
+  getNormalizedHeader,
+  timingSafeTokenCompare,
+} from "../utils/webhookAuth";
 
 export class DelhiveryProvider implements ShippingProvider {
   
@@ -361,15 +366,19 @@ export class DelhiveryProvider implements ShippingProvider {
   }
 
   verifyWebhookSignature(payload: any, headers: Record<string, string>): boolean {
-    if (!ENV.DELHIVERY_WEBHOOK_TOKEN) {
+    const expectedToken = (ENV.DELHIVERY_WEBHOOK_TOKEN || process.env.DELHIVERY_WEBHOOK_TOKEN || "").trim();
+    if (!expectedToken) {
       logger.warn("DELHIVERY_WEBHOOK_TOKEN not configured. Bypassing Delhivery webhook verification (NOT SECURE).");
       return true; // Bypass only if explicitly unconfigured
     }
 
-    // Delhivery uses a static Authorization token or custom header for webhook auth
-    const token = headers["authorization"]?.replace("Bearer ", "") || headers["x-delhivery-token"];
-    
-    if (!token || token !== ENV.DELHIVERY_WEBHOOK_TOKEN) {
+    // Delhivery uses a static Authorization token (Bearer/Token) or custom x-delhivery-token header
+    const authHeader = getNormalizedHeader(headers, "authorization");
+    const token =
+      (authHeader ? extractBearerOrRawToken(authHeader) : "") ||
+      getNormalizedHeader(headers, "x-delhivery-token");
+
+    if (!timingSafeTokenCompare(token, expectedToken, false)) {
       logger.warn("Delhivery webhook unauthorized (invalid or missing token)");
       return false;
     }

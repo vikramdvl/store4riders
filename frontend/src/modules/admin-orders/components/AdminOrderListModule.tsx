@@ -137,10 +137,17 @@ export const AdminOrderListModule = () => {
         className: "text-amber-700 font-bold",
       };
     }
-    if (status === "cancelled") {
+    if (status === "refunded") {
       return {
-        label: "CANCELLED",
-        className: "text-neutral-500 font-medium",
+        label: "REFUNDED",
+        className: "text-purple-700 font-bold",
+      };
+    }
+    if (status === "cancelled") {
+      const hasOnlineFunds = !isCod || (order.pricing?.codPartialPaymentAmount || 0) > 0;
+      return {
+        label: hasOnlineFunds ? "CANCELLED (REVIEW REFUND)" : "CANCELLED",
+        className: hasOnlineFunds ? "text-amber-700 font-bold" : "text-neutral-500 font-medium",
       };
     }
     if (isCod) {
@@ -284,6 +291,7 @@ export const AdminOrderListModule = () => {
           <option value="shipped">Shipped</option>
           <option value="delivered">Delivered</option>
           <option value="cancelled">Cancelled</option>
+          <option value="refunded">Refunded</option>
         </select>
       </div>
 

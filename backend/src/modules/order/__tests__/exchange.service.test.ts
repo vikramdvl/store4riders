@@ -547,6 +547,46 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
       "Type: Size Too Small | Replacement: Size XL | Note: Need larger size within 14-day window"
     );
     expect(OrderRepository.updateExchangeDetails).toHaveBeenCalled();
+
+    // 3. Admin sets 2-day window -> calculates from deliveredAt even if updatedAt was modified more recently
+    vi.mocked(SettingRepository.getSettings).mockResolvedValueOnce({
+      exchangeShippingFee: 299,
+      returnWindowDays: 2,
+    } as any);
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_2d_expired",
+      orderNumber: "OD-S4R-2D-EXP",
+      userId: "user_1",
+      status: "delivered",
+      deliveredAt: new Date(Date.now() - 2.2 * 24 * 60 * 60 * 1000).toISOString(),
+      updatedAt: new Date(Date.now() - 0.1 * 24 * 60 * 60 * 1000).toISOString(),
+    } as any);
+
+    await expect(
+      OrderService.requestReturn("ord_2d_expired", "user_1", "Type: Size Too Small | Replacement: Size XL | Note: Request after 2d")
+    ).rejects.toThrow(/Exchange window of 2 days has expired/i);
+
+    vi.mocked(SettingRepository.getSettings).mockResolvedValueOnce({
+      exchangeShippingFee: 299,
+      returnWindowDays: 2,
+    } as any);
+    vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+      _id: "ord_2d_valid",
+      orderNumber: "OD-S4R-2D-OK",
+      userId: "user_1",
+      status: "delivered",
+      items: [{ name: "Gloves", sku: "G-1", quantity: 1 }],
+      deliveredAt: new Date(Date.now() - 1.5 * 24 * 60 * 60 * 1000).toISOString(),
+      updatedAt: new Date(Date.now() - 1.5 * 24 * 60 * 60 * 1000).toISOString(),
+    } as any);
+    vi.mocked(OrderRepository.updateExchangeDetails).mockResolvedValueOnce({ status: "return_requested" } as any);
+
+    await OrderService.requestReturn(
+      "ord_2d_valid",
+      "user_1",
+      "Type: Size Too Small | Replacement: Size L | Note: Within 2-day delivery window"
+    );
+    expect(OrderRepository.updateExchangeDetails).toHaveBeenCalledTimes(2);
   });
 
   it("preserves exchange filter $or when admin searches by customer or order number", async () => {

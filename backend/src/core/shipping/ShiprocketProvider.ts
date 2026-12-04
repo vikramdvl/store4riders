@@ -15,6 +15,11 @@ import { ENV } from "../config/env";
 import { logger } from "../utils/logger";
 import { getCache, setCache } from "../cache/redis";
 import { WarehouseRepository } from "../../modules/warehouse/warehouse.repository";
+import {
+  getNormalizedHeader,
+  timingSafeTokenCompare,
+  verifyHmacSha256Signature,
+} from "../utils/webhookAuth";
 
 export class ShiprocketProvider implements ShippingProvider {
   private baseUrl = "https://apiv2.shiprocket.in/v1/external";
@@ -523,39 +528,41 @@ export class ShiprocketProvider implements ShippingProvider {
     };
   }
 
-  verifyWebhookSignature(payload: any, headers: Record<string, string>): boolean {
-    if (!ENV.SHIPROCKET_WEBHOOK_SECRET) {
+  verifyWebhookSignature(payload: any, headers: Record<string, string>, rawBody?: string): boolean {
+    const secret = (ENV.SHIPROCKET_WEBHOOK_SECRET || process.env.SHIPROCKET_WEBHOOK_SECRET || "").trim();
+    if (!secret) {
       logger.warn("SHIPROCKET_WEBHOOK_SECRET not configured. Bypassing webhook verification (NOT SECURE).");
       return true; // Bypass only if explicitly unconfigured
     }
 
-    // Shiprocket sends HMAC SHA-256 signature in 'x-api-hmac-sha256' header
-    // Some older docs say 'x-api-key' or 'x-shiprocket-signature', we check common ones
-    const signature = headers["x-api-hmac-sha256"] || headers["x-shiprocket-signature"] || headers["x-api-key"];
-    
-    if (!signature) {
-      logger.warn("Shiprocket webhook signature missing in headers");
+    // Native Shiprocket Dashboard sends the configured secret token directly in 'x-api-key'.
+    // Middleware/proxy setups may instead send an HMAC-SHA256 digest in 'x-api-hmac-sha256' or 'x-shiprocket-signature'.
+    const apiKeyHeader = getNormalizedHeader(headers, "x-api-key");
+    if (apiKeyHeader && timingSafeTokenCompare(apiKeyHeader, secret, false)) {
+      return true;
+    }
+
+    const hmacHeader =
+      getNormalizedHeader(headers, "x-api-hmac-sha256") ||
+      getNormalizedHeader(headers, "x-shiprocket-signature") ||
+      apiKeyHeader;
+
+    if (!hmacHeader) {
+      logger.warn("Shiprocket webhook security token/signature missing in headers");
       return false;
     }
 
-    try {
-      const crypto = require("crypto");
-      const payloadString = typeof payload === 'string' ? payload : JSON.stringify(payload);
-      
-      const expectedSignature = crypto
-        .createHmac("sha256", ENV.SHIPROCKET_WEBHOOK_SECRET)
-        .update(payloadString)
-        .digest("hex");
-
-      if (signature === expectedSignature) {
-        return true;
-      }
-      
-      logger.warn(`Shiprocket webhook signature mismatch. Expected: ${expectedSignature}, Received: ${signature}`);
-      return false;
-    } catch (err) {
-      logger.error(`Error verifying Shiprocket signature: ${err}`);
-      return false;
+    const bodyCandidates: string[] = [];
+    if (typeof rawBody === "string" && rawBody.length > 0) {
+      bodyCandidates.push(rawBody);
     }
+    bodyCandidates.push(typeof payload === "string" ? payload : JSON.stringify(payload ?? {}));
+
+    if (verifyHmacSha256Signature(bodyCandidates, secret, hmacHeader)) {
+      return true;
+    }
+
+    logger.warn("Shiprocket webhook authentication mismatch");
+    return false;
   }
 }

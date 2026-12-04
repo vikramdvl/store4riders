@@ -1,4 +1,5 @@
 import React from "react";
+import Link from "next/link";
 import Image from "next/image";
 import { PaymentMethodType } from "@store4riders/shared-types";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -8,6 +9,7 @@ import { toast } from "sonner";
 import {
   getGatewayRedirectLabel,
   FAILED_SILENT_RETRY_DELAYS_MS,
+  clearPendingPaymentOrder,
 } from "@/core/utils/paymentSubmit";
 
 interface CheckoutPaymentStepProps {
@@ -19,6 +21,9 @@ interface CheckoutPaymentStepProps {
   handleAgreeToPay: () => void;
   onPreOrderCreate?: () => Promise<string | null>;
   onVerifiedSuccess?: (orderNumber: string, paymentMethod?: string) => void;
+  onDismissNotice?: () => void;
+  onResolvedCancelled?: (orderNumber?: string, reason?: string) => void;
+  onResolvedNotInitiated?: () => void;
   isProcessing: boolean;
   isRedirecting?: boolean;
   shippingAddressSummary?: string;
@@ -41,6 +46,9 @@ export const CheckoutPaymentStep = ({
   handleAgreeToPay,
   onPreOrderCreate,
   onVerifiedSuccess,
+  onDismissNotice,
+  onResolvedCancelled,
+  onResolvedNotInitiated,
   isProcessing,
   isRedirecting = false,
   shippingAddressSummary,
@@ -131,6 +139,21 @@ export const CheckoutPaymentStep = ({
           return;
         }
 
+        if (result?.isNotInitiated) {
+          clearPendingPaymentOrder();
+          setIsAutoVerifyingFailed(false);
+          if (onResolvedNotInitiated) onResolvedNotInitiated();
+          else onDismissNotice?.();
+          return;
+        }
+
+        if (result?.isCancelled) {
+          clearPendingPaymentOrder();
+          setIsAutoVerifyingFailed(false);
+          onResolvedCancelled?.(result.orderNumber || orderReference, result.failureReason);
+          return;
+        }
+
         if (result?.isPending && attempt < maxSilentAttempts) {
           const delayMs = FAILED_SILENT_RETRY_DELAYS_MS[attempt - 1] ?? 3000;
           retryTimer = setTimeout(() => {
@@ -156,7 +179,7 @@ export const CheckoutPaymentStep = ({
       cancelled = true;
       if (retryTimer) clearTimeout(retryTimer);
     };
-  }, [isFailedParam, orderReference, isPendingParam, skipAutoVerify, applyConfirmedRedirect]);
+  }, [isFailedParam, orderReference, isPendingParam, skipAutoVerify, applyConfirmedRedirect, onResolvedCancelled, onResolvedNotInitiated, onDismissNotice]);
 
   // Automatically re-check once when internet reconnects or app returns to foreground while awaiting pending confirmation
   React.useEffect(() => {
@@ -171,8 +194,16 @@ export const CheckoutPaymentStep = ({
       try {
         const result = await syncOrderPaymentStatus(orderReference);
         if (result?.isConfirmed) {
+          clearPendingPaymentOrder();
           toast.success(result.message || "Payment verified with bank! Your order is confirmed.");
           applyConfirmedRedirect(result.orderNumber || orderReference, result.paymentMethod);
+        } else if (result?.isNotInitiated) {
+          clearPendingPaymentOrder();
+          if (onResolvedNotInitiated) onResolvedNotInitiated();
+          else onDismissNotice?.();
+        } else if (result?.isCancelled) {
+          clearPendingPaymentOrder();
+          onResolvedCancelled?.(result.orderNumber || orderReference, result.failureReason);
         }
       } catch {
         // Keep manual re-check button active without noisy errors
@@ -185,7 +216,7 @@ export const CheckoutPaymentStep = ({
       window.removeEventListener("online", handleReconnectSync);
       document.removeEventListener("visibilitychange", handleReconnectSync);
     };
-  }, [isPendingParam, orderReference, applyConfirmedRedirect]);
+  }, [isPendingParam, orderReference, applyConfirmedRedirect, onResolvedCancelled, onResolvedNotInitiated, onDismissNotice]);
 
   const handleCheckStatus = async () => {
     if (!effectiveOrderRef) {
@@ -196,8 +227,22 @@ export const CheckoutPaymentStep = ({
       setIsCheckingStatus(true);
       const result = await syncOrderPaymentStatus(effectiveOrderRef);
       if (result?.isConfirmed) {
+        clearPendingPaymentOrder();
         toast.success(result.message || "Payment verified with bank! Your order is confirmed.");
         applyConfirmedRedirect(result.orderNumber || effectiveOrderRef, result.paymentMethod);
+      } else if (result?.isNotInitiated) {
+        clearPendingPaymentOrder();
+        toast.info("No payment was made for this order. You can choose a payment method below.");
+        if (onResolvedNotInitiated) onResolvedNotInitiated();
+        else onDismissNotice?.();
+      } else if (result?.isCancelled) {
+        clearPendingPaymentOrder();
+        toast.info("Payment was not completed at the gateway. No money was captured.");
+        if (onResolvedCancelled) {
+          onResolvedCancelled(result.orderNumber || effectiveOrderRef, result.failureReason);
+        } else {
+          onDismissNotice?.();
+        }
       } else {
         setStatusMessage(
           result?.message ||
@@ -257,31 +302,110 @@ export const CheckoutPaymentStep = ({
       {/* Failure, Pending & Cancellation Diagnostic Banners */}
       {(isFailedParam || isCancelledParam || isPendingParam) && (
         <>
-          {isCancelledParam && (
-            <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 leading-relaxed shadow-xs">
-              <span className="font-bold">Payment was cancelled at the gateway.</span> No funds were captured. You can re-attempt payment with any preferred method below.
+          {isCancelledParam && !isPendingParam && !isFailedParam && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-3.5 sm:p-4 bg-amber-50 border border-amber-200 rounded-2xl text-xs text-amber-900 leading-relaxed shadow-xs flex items-start justify-between gap-3"
+            >
+              <div>
+                <span className="font-bold">Payment was not completed at the gateway.</span> No money was deducted. You can select any payment method below to place your order.
+              </div>
+              {onDismissNotice && (
+                <button
+                  type="button"
+                  onClick={onDismissNotice}
+                  aria-label="Dismiss payment notice"
+                  className="shrink-0 min-w-[28px] min-h-[28px] rounded-lg flex items-center justify-center text-amber-700 hover:text-amber-950 hover:bg-amber-100 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800"
+                >
+                  <svg className="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                </button>
+              )}
             </div>
           )}
 
           {isPendingParam && !isVerifiedSuccess && (
-            <div className="p-4 bg-amber-50 border border-amber-300 rounded-2xl text-xs text-amber-950 space-y-3 shadow-xs">
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-4 bg-amber-50 border border-amber-300 rounded-2xl text-xs text-amber-950 space-y-3 shadow-xs"
+            >
               <div className="flex items-start gap-2.5">
-                <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin shrink-0 mt-0.5" />
-                <div className="space-y-1 flex-1">
+                <svg className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z" />
+                </svg>
+                <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-bold text-sm block text-amber-950">
                       Bank Confirmation Still Processing
                     </span>
-                    {orderReference && (
-                      <span className="text-[11px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded border border-amber-300">
-                        Ref: #{orderReference}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {orderReference && (
+                        <span className="text-[11px] font-mono font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded border border-amber-300">
+                          Ref: #{orderReference}
+                        </span>
+                      )}
+                      {onDismissNotice && (
+                        <button
+                          type="button"
+                          onClick={onDismissNotice}
+                          aria-label="Dismiss payment notice"
+                          className="shrink-0 min-w-[28px] min-h-[28px] rounded-lg flex items-center justify-center text-amber-800 hover:text-amber-950 hover:bg-amber-100 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800"
+                        >
+                          <svg className="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="text-amber-900 leading-normal">
-                    Don&apos;t worry — if money was deducted from your bank or UPI account, please do not pay again. We are automatically verifying this with your bank and will send your Order Confirmation email as soon as it clears. If the payment was not captured, your bank will automatically refund any deducted amount within 24–48 hours (UPI) or 1–5 business days (cards/netbanking).
+                  <p className="text-amber-950 font-semibold leading-normal">
+                    You do not need to wait on this page — it&apos;s safe to close this tab or continue shopping. If money was deducted, please do not pay again.
                   </p>
+                  <ul className="text-amber-900 leading-normal list-disc pl-4 space-y-1">
+                    <li>
+                      <strong>If bank confirms (2–15 mins):</strong> Your order confirms automatically and we&apos;ll email your confirmation.
+                    </li>
+                    <li>
+                      <strong>If not captured:</strong> Any temporary hold is auto-refunded by your bank in 24–48 hrs (UPI) or 1–5 business days (cards/netbanking).
+                    </li>
+                  </ul>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-amber-200/80">
+                <button
+                  type="button"
+                  onClick={handleCheckStatus}
+                  disabled={isCheckingStatus}
+                  className="px-3.5 py-1.5 min-h-[32px] bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-white font-bold text-[11px] rounded-lg transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  {isCheckingStatus ? (
+                    <>
+                      <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Checking...</span>
+                    </>
+                  ) : (
+                    <span>Refresh Status</span>
+                  )}
+                </button>
+                <Link
+                  href="/products"
+                  className="px-3.5 py-1.5 min-h-[32px] bg-white hover:bg-amber-100/70 text-amber-950 border border-amber-300 font-semibold text-[11px] rounded-lg transition-colors inline-flex items-center"
+                >
+                  Continue Shopping
+                </Link>
+                {onDismissNotice && (
+                  <button
+                    type="button"
+                    onClick={onDismissNotice}
+                    className="px-3.5 py-1.5 min-h-[32px] bg-white hover:bg-amber-100/70 text-amber-950 border border-amber-300 font-semibold text-[11px] rounded-lg transition-colors cursor-pointer"
+                  >
+                    Didn&apos;t pay? Dismiss
+                  </button>
+                )}
               </div>
 
               {statusMessage && (
@@ -293,7 +417,11 @@ export const CheckoutPaymentStep = ({
           )}
 
           {isFailedParam && !isPendingParam && isAutoVerifyingFailed && (
-            <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-950 flex items-center gap-3 shadow-xs">
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-4 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-950 flex items-center gap-3 shadow-xs"
+            >
               <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin shrink-0" />
               <div className="space-y-0.5">
                 <span className="font-bold text-sm block">Verifying Payment Status with Bank...</span>
@@ -305,19 +433,37 @@ export const CheckoutPaymentStep = ({
           )}
 
           {isFailedParam && !isPendingParam && !isAutoVerifyingFailed && !isVerifiedSuccess && (
-            <div className="p-4 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-900 space-y-3 shadow-xs">
+            <div
+              role="status"
+              aria-live="polite"
+              className="p-4 bg-red-50 border border-red-200 rounded-2xl text-xs text-red-900 space-y-3 shadow-xs"
+            >
               <div className="flex items-start gap-2.5">
-                <svg className="w-5 h-5 text-red-600 shrink-0 mt-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
                 </svg>
-                <div className="space-y-1 flex-1">
+                <div className="space-y-1 flex-1 min-w-0">
                   <div className="flex items-center justify-between flex-wrap gap-2">
                     <span className="font-bold text-sm block text-red-950">Payment Unsuccessful or Bank Declined</span>
-                    {orderReference && (
-                      <span className="text-[11px] font-mono font-bold bg-red-100 text-red-900 px-2 py-0.5 rounded border border-red-200">
-                        Ref: #{orderReference}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {orderReference && (
+                        <span className="text-[11px] font-mono font-bold bg-red-100 text-red-900 px-2 py-0.5 rounded border border-red-200">
+                          Ref: #{orderReference}
+                        </span>
+                      )}
+                      {onDismissNotice && (
+                        <button
+                          type="button"
+                          onClick={onDismissNotice}
+                          aria-label="Dismiss payment notice"
+                          className="shrink-0 min-w-[28px] min-h-[28px] rounded-lg flex items-center justify-center text-red-700 hover:text-red-950 hover:bg-red-100 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-800"
+                        >
+                          <svg className="w-4 h-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                          </svg>
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <p className="text-neutral-700 leading-normal">
                     {failureReason

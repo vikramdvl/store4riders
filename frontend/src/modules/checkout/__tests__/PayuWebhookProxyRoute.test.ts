@@ -96,4 +96,49 @@ describe("Frontend PayU Webhook Proxy Route (/api/v1/orders/webhook/payu/[status
       "https://www.store4riders.com/checkout?cancelled=true&orderId=T1002"
     );
   });
+
+  it("routes PayU dropped and bounced POST fallbacks cleanly to ?cancelled=true", async () => {
+    vi.spyOn(global, "fetch").mockRejectedValue(new Error("ECONNREFUSED"));
+
+    for (const unmappedstatus of ["dropped", "bounced"]) {
+      const req = new NextRequest("https://www.store4riders.com/api/v1/orders/webhook/payu/failure", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "x-forwarded-host": "www.store4riders.com",
+          "x-forwarded-proto": "https",
+        },
+        body: `txnid=T_DROP_${unmappedstatus}&status=failure&unmappedstatus=${unmappedstatus}`,
+      });
+
+      const res = await POST(req, { params: Promise.resolve({ status: "failure" }) });
+
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(
+        `https://www.store4riders.com/checkout?cancelled=true&orderId=T_DROP_${unmappedstatus}`
+      );
+    }
+  });
+
+  it("routes PayU dropped GET fallback cleanly to ?cancelled=true", async () => {
+    vi.spyOn(global, "fetch").mockRejectedValue(new Error("Network error"));
+
+    const req = new NextRequest(
+      "https://www.store4riders.com/api/v1/orders/webhook/payu/failure?txnid=T1003&unmappedstatus=dropped",
+      {
+        method: "GET",
+        headers: {
+          "x-forwarded-host": "www.store4riders.com",
+          "x-forwarded-proto": "https",
+        },
+      }
+    );
+
+    const res = await GET(req, { params: Promise.resolve({ status: "failure" }) });
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(
+      "https://www.store4riders.com/checkout?cancelled=true&orderId=T1003"
+    );
+  });
 });

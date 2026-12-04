@@ -141,6 +141,9 @@ const orderSchema = new Schema<IOrder>(
     guestEmail: { type: String, index: true },
     customerEmail: { type: String, index: true },
     failureReason: { type: String },
+    cancelReason: { type: String },
+    cancelledAt: { type: Date },
+    cancelledBy: { type: String },
     status: { type: String, required: true, default: "pending_payment" },
     items: [orderItemSchema],
     pricing: { type: pricingSchema, required: true },
@@ -205,6 +208,15 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("deliveredAt")) {
     cachedSchema.add({ deliveredAt: { type: Date } });
+  }
+  if (!cachedSchema.path("cancelReason")) {
+    cachedSchema.add({ cancelReason: { type: String } });
+  }
+  if (!cachedSchema.path("cancelledAt")) {
+    cachedSchema.add({ cancelledAt: { type: Date } });
+  }
+  if (!cachedSchema.path("cancelledBy")) {
+    cachedSchema.add({ cancelledBy: { type: String } });
   }
 }
 

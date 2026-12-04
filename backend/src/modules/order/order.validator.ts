@@ -11,6 +11,7 @@ import {
   exchangeRequestItemSchema,
 } from "@store4riders/shared-validation";
 import { extractUserFromAuth, extractAdminFromAuth } from "../../core/middlewares/auth";
+import { ValidationError } from "../../core/errors/AppError";
 
 /**
  * OrderValidator
@@ -246,5 +247,43 @@ export class OrderValidator {
   static async validateExchangeDispatch(req: NextRequest) {
     const body = await req.json();
     return exchangeDispatchSchema.parse(body);
+  }
+
+  static async validateAdminRefund(req: NextRequest) {
+    const { z } = require("zod");
+    const schema = z.object({
+      amount: z.coerce.number().positive("Refund amount must be positive").max(10000000).optional(),
+      reason: z
+        .string()
+        .trim()
+        .min(3, "Refund reason must be at least 3 characters")
+        .max(500, "Refund reason cannot exceed 500 characters"),
+      restoreStock: z.boolean().optional(),
+    });
+    const body = await req.json();
+    const parsed = schema.parse(body || {});
+    parsed.reason = parsed.reason.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    if (parsed.reason.length < 3) {
+      throw new ValidationError("Refund reason must contain at least 3 valid characters");
+    }
+    return parsed as { amount?: number; reason: string; restoreStock?: boolean };
+  }
+
+  static async validateCustomerCancel(req: NextRequest) {
+    const { z } = require("zod");
+    const schema = z.object({
+      reason: z
+        .string()
+        .trim()
+        .min(3, "Please select or enter a cancellation reason (minimum 3 characters)")
+        .max(500, "Cancellation reason cannot exceed 500 characters"),
+    });
+    const body = await req.json().catch(() => ({}));
+    const parsed = schema.parse(body || {});
+    parsed.reason = parsed.reason.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    if (parsed.reason.length < 3) {
+      throw new ValidationError("Cancellation reason must contain at least 3 valid characters");
+    }
+    return parsed as { reason: string };
   }
 }

@@ -3,11 +3,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/core/api/client";
 import ProductCard from "@/components/ProductCard";
-import { Heart, AlertCircle } from "lucide-react";
+import { Heart, AlertCircle, Scale } from "lucide-react";
 import Button from "@/components/ui/Button";
 import Link from "next/link";
+import { useCompareStore } from "@/stores/useCompareStore";
 
 export function WishlistGrid() {
+  const compareCount = useCompareStore((s) => s.items.length);
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["wishlist"],
     queryFn: async () => {
@@ -73,9 +75,20 @@ export function WishlistGrid() {
         <p className="text-xs sm:text-sm text-slate-500 max-w-sm mx-auto mb-3">
           Tap the heart icon on any helmet, jacket, or riding gear to save it here for later.
         </p>
-        <Link href="/products">
-          <Button className="min-h-[44px] px-7">Explore Riding Gear</Button>
-        </Link>
+        <div className="flex items-center gap-2.5">
+          {compareCount > 0 && (
+            <Link
+              href="/compare?from=wishlist"
+              className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-lg bg-banner hover:bg-orange-600 active:bg-orange-700 text-white text-sm font-bold transition-colors shadow-xs"
+            >
+              <Scale className="w-4 h-4 mr-1.5" />
+              Compare ({compareCount})
+            </Link>
+          )}
+          <Link href="/products">
+            <Button className="min-h-[44px] px-7">Explore Riding Gear</Button>
+          </Link>
+        </div>
       </div>
     );
   }
@@ -94,12 +107,23 @@ export function WishlistGrid() {
             Saved helmets, jackets, boots &amp; accessories ready to move to cart.
           </p>
         </div>
-        <Link
-          href="/products"
-          className="hidden sm:inline-flex items-center min-h-[40px] px-4 rounded-lg border border-slate-200 hover:border-brand hover:text-brand text-xs font-bold text-slate-700 transition-colors shrink-0"
-        >
-          Browse More
-        </Link>
+        <div className="flex items-center gap-2 shrink-0">
+          {compareCount > 0 && (
+            <Link
+              href="/compare?from=wishlist"
+              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-lg bg-banner hover:bg-orange-600 active:bg-orange-700 text-white text-xs font-bold transition-colors shrink-0 shadow-xs"
+            >
+              <Scale className="w-3.5 h-3.5" />
+              Compare ({compareCount})
+            </Link>
+          )}
+          <Link
+            href="/products"
+            className="hidden sm:inline-flex items-center min-h-[40px] px-4 rounded-lg border border-slate-200 hover:border-brand hover:text-brand text-xs font-bold text-slate-700 transition-colors shrink-0"
+          >
+            Browse More
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-5">

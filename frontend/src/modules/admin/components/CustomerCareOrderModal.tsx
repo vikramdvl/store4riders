@@ -105,6 +105,20 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
   const isCancelled = order.status === "cancelled";
   const isDelivered = order.status === "delivered";
 
+  const partialAdvance = Number(order.pricing?.codPartialPaymentAmount || 0);
+  const paymentSummary = order.paymentSummary;
+  const refundableOnline = Number(
+    paymentSummary?.refundableAmount ??
+      (isCod
+        ? partialAdvance
+        : !isFailed && !isPendingPayment && order.status !== "refunded"
+        ? rawTotal
+        : 0)
+  );
+  const gatewayLabel = String(
+    paymentSummary?.gateway || (isCod ? "payu" : order.paymentMethod) || "gateway"
+  ).toUpperCase();
+
   // Financial pending calculation
   let financialStatusTitle = "Prepaid Order (Paid Online)";
   let financialStatusDesc = `100% payment of ${formatPrice(rawTotal)} captured successfully. Zero balance pending.`;
@@ -112,18 +126,33 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
   let dueAmount = 0;
 
   if (isCod) {
+    const balanceDueOnDelivery =
+      order.pricing?.codAmountToCollect ?? Math.max(0, rawTotal - partialAdvance);
     if (isDelivered) {
-      financialStatusTitle = "Cash on Delivery (Collected)";
-      financialStatusDesc = `COD collection of ${formatPrice(rawTotal)} completed upon delivery.`;
+      financialStatusTitle = partialAdvance > 0 ? "Partial COD (Settled)" : "Cash on Delivery (Collected)";
+      financialStatusDesc =
+        partialAdvance > 0
+          ? `Online advance ${formatPrice(partialAdvance)} + doorstep COD ${formatPrice(balanceDueOnDelivery)} completed.`
+          : `COD collection of ${formatPrice(rawTotal)} completed upon delivery.`;
       financialStatusColor = "bg-emerald-50 text-emerald-900 border-emerald-200";
     } else if (isCancelled) {
-      financialStatusTitle = "COD Order Cancelled";
-      financialStatusDesc = "Order cancelled before fulfillment. No collection pending.";
-      financialStatusColor = "bg-slate-50 text-slate-800 border-slate-200";
+      financialStatusTitle = refundableOnline > 0 ? "Partial COD Cancelled — Refund Needed" : "COD Order Cancelled";
+      financialStatusDesc =
+        refundableOnline > 0
+          ? `Order cancelled. Online advance of ${formatPrice(refundableOnline)} (${gatewayLabel}) requires Admin "Issue Refund" action.`
+          : "Order cancelled before fulfillment. No collection pending.";
+      financialStatusColor =
+        refundableOnline > 0
+          ? "bg-amber-50 text-amber-900 border-amber-200"
+          : "bg-slate-50 text-slate-800 border-slate-200";
     } else {
-      dueAmount = rawTotal;
-      financialStatusTitle = "Cash on Delivery (Pending Collection)";
-      financialStatusDesc = `${formatPrice(rawTotal)} to be collected from customer by courier delivery partner upon doorstep delivery.`;
+      dueAmount = balanceDueOnDelivery;
+      financialStatusTitle =
+        partialAdvance > 0 ? "Partial COD (Advance Paid Online)" : "Cash on Delivery (Pending Collection)";
+      financialStatusDesc =
+        partialAdvance > 0
+          ? `${formatPrice(partialAdvance)} already paid online (${gatewayLabel}). Balance ${formatPrice(dueAmount)} due at doorstep.`
+          : `${formatPrice(dueAmount)} to be collected from customer by courier delivery partner upon doorstep delivery.`;
       financialStatusColor = "bg-amber-50 text-amber-900 border-amber-200";
     }
   } else if (isFailed || isPendingPayment) {
@@ -135,6 +164,16 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
     financialStatusTitle = "Order Refunded";
     financialStatusDesc = `Full payment of ${formatPrice(rawTotal)} was refunded to customer original payment source.`;
     financialStatusColor = "bg-purple-50 text-purple-900 border-purple-200";
+  } else if (isCancelled) {
+    financialStatusTitle = refundableOnline > 0 ? "Prepaid Order Cancelled — Refund Needed" : "Order Cancelled";
+    financialStatusDesc =
+      refundableOnline > 0
+        ? `Order cancelled. Captured ${formatPrice(refundableOnline)} (${gatewayLabel}) requires Admin "Issue Refund" action.`
+        : "Order cancelled.";
+    financialStatusColor =
+      refundableOnline > 0
+        ? "bg-amber-50 text-amber-900 border-amber-200"
+        : "bg-slate-50 text-slate-800 border-slate-200";
   }
 
   const latestShipment = shipments && shipments.length > 0 ? shipments[0] : null;
@@ -213,9 +252,13 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
   } = useConfirmDialog();
 
   const handleCancelOrder = () => {
+    const onlineWarning =
+      refundableOnline > 0
+        ? `\n\nOnline Payment Note: Customer paid ${formatPrice(refundableOnline)} (${gatewayLabel}). Cancelling updates the status, restores stock, and flags the order for an Admin to process "Issue Refund" (full if unshipped, or minus shipping if dispatched). Customer Care cannot release gateway refunds directly.`
+        : "";
     askConfirm({
       title: "Cancel Order",
-      message: `Are you sure you want to cancel order #${orderNum} as requested by the customer?`,
+      message: `Are you sure you want to cancel order #${orderNum} as requested by the customer?${onlineWarning}`,
       confirmLabel: "Cancel Order",
       variant: "danger",
       onConfirm: () => {
@@ -223,7 +266,11 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
           { orderId, status: "cancelled" },
           {
             onSuccess: () => {
-              toast.success(`Order #${orderNum} cancelled successfully`);
+              toast.success(
+                refundableOnline > 0
+                  ? `Order #${orderNum} cancelled. Queued for Admin refund review.`
+                  : `Order #${orderNum} cancelled successfully`
+              );
               refetchOrder();
             },
           }
@@ -236,6 +283,27 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
     const s = (status || "").toUpperCase();
     const latestEvent = events && events.length > 0 ? events[0] : null;
     const evStatus = (latestEvent?.status || latestEvent?.providerStatus || "").toUpperCase();
+
+    if (s.includes("RTO") || evStatus.includes("RTO")) {
+      const isReturned = s.includes("DELIVERED") || evStatus.includes("DELIVERED");
+      return {
+        step: 4,
+        name: isReturned ? "RTO Delivered to Warehouse" : "Return to Origin (RTO)",
+        desc: isReturned
+          ? "Parcel was undelivered/refused and has been returned back to the store warehouse."
+          : "Customer refused or delivery failed — parcel is returning back to origin warehouse.",
+        badgeColor: "bg-rose-100 text-rose-800 border-rose-200",
+      };
+    }
+
+    if (s === "NDR" || evStatus.includes("NDR") || evStatus.includes("UNDELIVERED")) {
+      return {
+        step: 4,
+        name: "NDR / Delivery Failed",
+        desc: "Delivery attempt failed (customer unavailable or refused). Re-attempt or verification required.",
+        badgeColor: "bg-amber-100 text-amber-800 border-amber-200",
+      };
+    }
 
     if (s.includes("DELIVERED") || evStatus.includes("DELIVERED")) {
       return {

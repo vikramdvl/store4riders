@@ -64,7 +64,8 @@ const handleRequest = async (
       (routePath[0] === "orders" && routePath[1] === "webhook") ||
       (routePath[0] === "payments" && routePath[1] === "webhook") ||
       ((routePath[0] === "shipping" || routePath[0] === "shipments") && routePath[1] === "webhooks") ||
-      (routePath[0] === "homepage" && routePath[1] === "instagram" && routePath[2] === "webhook");
+      (routePath[0] === "homepage" &&
+        (routePath[1] === "webhook" || (routePath[1] === "instagram" && routePath[2] === "webhook")));
     const isExemptFromIpBlock =
       routePath[0] === "health" ||
       (routePath[0] === "orders" && routePath[1] === "webhook") ||

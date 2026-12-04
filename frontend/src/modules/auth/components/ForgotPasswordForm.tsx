@@ -13,12 +13,12 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
-import { PASSWORD_SYMBOL_REGEX, strongPasswordSchema } from "@store4riders/shared-validation";
+import {
+  PASSWORD_SYMBOL_REGEX,
+  forgotPasswordSchema,
+  strongPasswordSchema,
+} from "@store4riders/shared-validation";
 import { OtpCodeInput } from "./OtpCodeInput";
-
-const forgotPasswordSchema = z.object({
-  email: z.string().trim().email("Please enter a valid email address"),
-});
 
 type ForgotPasswordInputs = z.infer<typeof forgotPasswordSchema>;
 
@@ -34,7 +34,14 @@ export default function ForgotPasswordForm({
   const searchParams = useSearchParams();
   const queryEmail = searchParams?.get("email") || "";
 
-  const { register, handleSubmit, setValue, formState: { errors } } = useForm<ForgotPasswordInputs>({
+  const {
+    register,
+    handleSubmit,
+    setValue,
+    setError,
+    clearErrors,
+    formState: { errors },
+  } = useForm<ForgotPasswordInputs>({
     resolver: zodResolver(forgotPasswordSchema),
     mode: "onTouched",
     defaultValues: {
@@ -56,6 +63,7 @@ export default function ForgotPasswordForm({
   const [showPassword, setShowPassword] = useState(false);
   const [rateLimitMessage, setRateLimitMessage] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [emailNotFound, setEmailNotFound] = useState(false);
 
   const [touched, setTouched] = useState({
     otp: false,
@@ -83,7 +91,7 @@ export default function ForgotPasswordForm({
     startCountdown,
   } = useRetryCountdown(0);
 
-  const forgotMutation = useForgotPassword({ scope });
+  const forgotMutation = useForgotPassword({ scope, silentToast: true });
   const otpResetMutation = useResetPasswordWithOtp({ scope, redirectTo: loginHref });
 
   const handleRateLimitOrError = (err: any, fallback: string, showInline = false) => {
@@ -103,6 +111,8 @@ export default function ForgotPasswordForm({
     const cleanEmail = data.email.trim().toLowerCase();
     setRateLimitMessage(null);
     setServerError(null);
+    setEmailNotFound(false);
+
     forgotMutation.mutate(
       { email: cleanEmail },
       {
@@ -115,10 +125,37 @@ export default function ForgotPasswordForm({
           setTouched({ otp: false, newPassword: false, confirmPassword: false });
           setResetSubmitted(false);
           startCountdown(60);
-          toast.success(`Verification OTP sent to ${cleanEmail}`);
+          toast.success(
+            scope === "customer"
+              ? `Verification OTP sent to ${cleanEmail}`
+              : `If an account exists, a verification OTP has been sent to ${cleanEmail}`
+          );
         },
         onError: (err: any) => {
           handleRateLimitOrError(err, "Failed to send verification OTP");
+          const info = extractApiErrorInfo(err, "Failed to send verification OTP");
+          if (info.isRateLimited) return;
+
+          const status = err?.response?.status;
+          if (status === 404) {
+            setEmailNotFound(true);
+            setError("email", {
+              type: "manual",
+              message: "No account found with this email address. Please check your email or create a new account.",
+            });
+            return;
+          }
+
+          if (status === 400) {
+            setEmailNotFound(false);
+            setError("email", {
+              type: "manual",
+              message: info.message,
+            });
+            return;
+          }
+
+          toast.error(info.message);
         },
       }
     );
@@ -228,7 +265,16 @@ export default function ForgotPasswordForm({
           </div>
           <h3 className="text-base font-bold text-neutral-900">Check your email for OTP</h3>
           <p id={otpHintId} className="text-xs text-neutral-600 leading-relaxed break-words">
-            If <strong className="text-neutral-900 break-all">{submittedEmail}</strong> is registered, we&apos;ve sent a 6-digit OTP. Enter it below to set your new password.
+            {scope === "customer" ? (
+              <>
+                We&apos;ve sent a 6-digit OTP to{" "}
+                <strong className="text-neutral-900 break-all">{submittedEmail}</strong>. Enter it below to set your new password.
+              </>
+            ) : (
+              <>
+                If <strong className="text-neutral-900 break-all">{submittedEmail}</strong> is registered, we&apos;ve sent a 6-digit OTP. Enter it below to set your new password.
+              </>
+            )}
           </p>
         </div>
 
@@ -395,6 +441,8 @@ export default function ForgotPasswordForm({
     );
   }
 
+  const isEmailNotFoundError = scope === "customer" && emailNotFound && errors.email?.type === "manual";
+
   return (
     <form noValidate method="POST" onSubmit={handleSubmit(onSubmit)} className="space-y-5 w-full min-w-0">
       <RateLimitNotice retryAfterSeconds={cooldownSeconds} message={rateLimitMessage} />
@@ -416,15 +464,32 @@ export default function ForgotPasswordForm({
             placeholder={scope === "admin" ? undefined : "rider@store4riders.com"}
             aria-invalid={errors.email ? "true" : "false"}
             aria-describedby={errors.email ? "fp-email-error" : undefined}
-            {...register("email")}
+            {...register("email", {
+              onChange: () => {
+                if (emailNotFound) setEmailNotFound(false);
+                if (errors.email?.type === "manual") {
+                  clearErrors("email");
+                }
+              },
+            })}
             className={`appearance-none block w-full min-h-[44px] px-3 py-2 border ${
               errors.email ? "border-red-500 bg-red-50/20" : "border-neutral-300"
             } rounded-md shadow-sm placeholder-neutral-400 focus:outline-none focus:ring-banner focus:border-banner text-base sm:text-sm`}
           />
           {errors.email && (
-            <p id="fp-email-error" role="alert" className="mt-2 text-xs sm:text-sm text-red-600 font-medium">
-              {errors.email.message}
-            </p>
+            <div id="fp-email-error" role="alert" className="mt-2 space-y-1">
+              <p className="text-xs sm:text-sm text-red-600 font-medium">
+                {errors.email.message}
+              </p>
+              {isEmailNotFoundError && (
+                <p className="text-xs text-neutral-600">
+                  New to Store4Riders?{" "}
+                  <Link href="/register" className="font-semibold text-banner hover:underline">
+                    Create an account
+                  </Link>
+                </p>
+              )}
+            </div>
           )}
         </div>
       </div>

@@ -50,6 +50,18 @@ export class ShippingController {
         req,
         message: `Pushed order ${body.orderId} to Shiprocket (${result.message})`,
       });
+      try {
+        const { adminEventHub } = await import("../../core/events/adminEventHub");
+        adminEventHub.publish("SHIPMENT_CREATED", {
+          orderId: String(body.orderId),
+          provider: "shiprocket",
+          awb: result.shipment?.awb,
+        });
+        adminEventHub.publish("ORDER_STATUS_CHANGED", {
+          orderId: String(body.orderId),
+          status: "packed",
+        });
+      } catch {}
       return ApiResponse.success(result.shipment, result.message, 200);
     } catch (err: any) {
       const { AuditLogService } = await import("../audit-log/audit-log.service");
@@ -102,6 +114,18 @@ export class ShippingController {
         req,
         message: `Created ${String(body.provider).toUpperCase()} shipment for order ${body.orderId}`,
       });
+      try {
+        const { adminEventHub } = await import("../../core/events/adminEventHub");
+        adminEventHub.publish("SHIPMENT_CREATED", {
+          orderId: String(body.orderId),
+          provider: String(body.provider).toLowerCase(),
+          awb: result.shipment?.awb,
+        });
+        adminEventHub.publish("ORDER_STATUS_CHANGED", {
+          orderId: String(body.orderId),
+          status: result.shipment?.awb ? "shipped" : "packed",
+        });
+      } catch {}
       return ApiResponse.success(result.shipment, result.message, 201);
     } catch (err: any) {
       const { AuditLogService } = await import("../audit-log/audit-log.service");
@@ -133,6 +157,18 @@ export class ShippingController {
       awb: body.awb,
       trackingUrl: body.trackingUrl,
     });
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("SHIPMENT_CREATED", {
+        orderId: String(body.orderId),
+        provider: "manual",
+        awb: result.shipment?.awb,
+      });
+      adminEventHub.publish("ORDER_STATUS_CHANGED", {
+        orderId: String(body.orderId),
+        status: "shipped",
+      });
+    } catch {}
     return ApiResponse.success(result.shipment, result.message, 201);
   }
 
@@ -271,15 +307,33 @@ export class ShippingController {
   // 5. WEBHOOK ENTRY POINT
   // -------------------------------------------------------------------------
 
+  static async handleWebhookHealth(_req: NextRequest, provider: string) {
+    return ApiResponse.success({ provider, active: true }, "Courier webhook endpoint active");
+  }
+
   static async handleWebhook(req: NextRequest, provider: string) {
-    let payload;
-    try {
-      payload = await req.json();
-    } catch {
-      payload = {};
+    const rawBody = await req.text();
+    let payload: any = {};
+    const trimmed = rawBody.trim();
+    if (trimmed) {
+      if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+        try {
+          payload = JSON.parse(trimmed);
+        } catch {
+          payload = {};
+        }
+      } else if (trimmed.includes("=")) {
+        const params = new URLSearchParams(trimmed);
+        payload = Object.fromEntries(params.entries());
+      }
     }
-    const headers = Object.fromEntries(req.headers);
-    await ShipmentService.handleWebhook(provider, payload, headers);
+
+    const headers: Record<string, string> = {};
+    req.headers.forEach((val, key) => {
+      headers[key.toLowerCase()] = val;
+    });
+
+    await ShipmentService.handleWebhook(provider, payload, headers, rawBody);
     return ApiResponse.success({}, "Webhook processed successfully");
   }
 }

@@ -195,4 +195,68 @@ describe("ForgotPasswordForm — Cooldown & Spam Protection", () => {
     expect(await screen.findByText(/Passwords do not match\./i)).toBeInTheDocument();
     expect(mockResetWithOtpMutate).not.toHaveBeenCalled();
   });
+
+  it("blocks unregistered email (404 from forgot-password), shows inline error with register link, and does not open OTP box", async () => {
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onError?.({
+        response: {
+          status: 404,
+          data: { error: "Account with this email not found" },
+          headers: {},
+        },
+      });
+    });
+
+    render(<ForgotPasswordForm />);
+
+    const emailInput = screen.getByLabelText(/Email address/i);
+    fireEvent.change(emailInput, { target: { value: "notregistered@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+
+    expect(
+      await screen.findByText(/No account found with this email address/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Create an account/i })).toHaveAttribute(
+      "href",
+      "/register"
+    );
+    expect(screen.queryByText(/Check your email for OTP/i)).not.toBeInTheDocument();
+  });
+
+  it("shows inline error for 400 domain/disposable email validation without showing register link or opening OTP box", async () => {
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onError?.({
+        response: {
+          status: 400,
+          data: { error: "Temporary or disposable email addresses are not allowed. Please use a valid email address." },
+          headers: {},
+        },
+      });
+    });
+
+    render(<ForgotPasswordForm />);
+
+    const emailInput = screen.getByLabelText(/Email address/i);
+    fireEvent.change(emailInput, { target: { value: "fake@yopmail.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+
+    expect(
+      await screen.findByText(/Temporary or disposable email addresses are not allowed/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Create an account/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Check your email for OTP/i)).not.toBeInTheDocument();
+  });
+
+  it("shows inline validation error for invalid email format without calling API", async () => {
+    render(<ForgotPasswordForm />);
+
+    const emailInput = screen.getByLabelText(/Email address/i);
+    fireEvent.change(emailInput, { target: { value: "invalid-email" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+
+    expect(
+      await screen.findByText(/Please enter a valid email address/i)
+    ).toBeInTheDocument();
+    expect(mockForgotMutate).not.toHaveBeenCalled();
+  });
 });

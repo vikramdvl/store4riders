@@ -12,6 +12,12 @@ import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
 import { ENV } from "../config/env";
 import { WarehouseRepository } from "../../modules/warehouse/warehouse.repository";
+import {
+  extractBearerOrRawToken,
+  getNormalizedHeader,
+  timingSafeTokenCompare,
+  verifyHmacSha256Signature,
+} from "../utils/webhookAuth";
 
 export class XpressbeesProvider implements ShippingProvider {
   
@@ -331,16 +337,38 @@ export class XpressbeesProvider implements ShippingProvider {
     };
   }
 
-  verifyWebhookSignature(payload: any, headers: Record<string, string>): boolean {
-    if (!ENV.XPRESSBEES_WEBHOOK_TOKEN) {
+  verifyWebhookSignature(payload: any, headers: Record<string, string>, rawBody?: string): boolean {
+    const expectedToken = (ENV.XPRESSBEES_WEBHOOK_TOKEN || process.env.XPRESSBEES_WEBHOOK_TOKEN || "").trim();
+    if (!expectedToken) {
       logger.warn("XPRESSBEES_WEBHOOK_TOKEN not configured. Bypassing Xpressbees webhook verification (NOT SECURE).");
       return true;
     }
 
-    // Xpressbees can use a custom header or Bearer token for their webhooks
-    const token = headers["authorization"]?.replace("Bearer ", "") || headers["x-xpressbees-token"] || headers["x-api-key"];
-    
-    if (!token || token !== ENV.XPRESSBEES_WEBHOOK_TOKEN) {
+    // Xpressbees v2 supports HMAC/token in X-Xpressbees-Signature as well as Authorization / x-xpressbees-token / x-api-key
+    const signatureHeader = getNormalizedHeader(headers, "x-xpressbees-signature");
+    if (signatureHeader) {
+      if (timingSafeTokenCompare(signatureHeader, expectedToken, false)) {
+        return true;
+      }
+      const bodyCandidates: string[] = [];
+      if (typeof rawBody === "string" && rawBody.length > 0) {
+        bodyCandidates.push(rawBody);
+      }
+      bodyCandidates.push(typeof payload === "string" ? payload : JSON.stringify(payload ?? {}));
+      if (verifyHmacSha256Signature(bodyCandidates, expectedToken, signatureHeader)) {
+        return true;
+      }
+      logger.warn("Xpressbees webhook signature mismatch on x-xpressbees-signature");
+      return false;
+    }
+
+    const authHeader = getNormalizedHeader(headers, "authorization");
+    const token =
+      (authHeader ? extractBearerOrRawToken(authHeader) : "") ||
+      getNormalizedHeader(headers, "x-xpressbees-token") ||
+      getNormalizedHeader(headers, "x-api-key");
+
+    if (!timingSafeTokenCompare(token, expectedToken, false)) {
       logger.warn("Xpressbees webhook unauthorized (invalid or missing token)");
       return false;
     }

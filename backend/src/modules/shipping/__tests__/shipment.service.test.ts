@@ -5,8 +5,12 @@ import { OrderModel } from "../../order/order.model";
 import { PaymentModel } from "../../payment/payment.model";
 import { ProductModel } from "../../product/product.model";
 import { WarehouseRepository } from "../../warehouse/warehouse.repository";
+import { WarehouseModel } from "../../warehouse/warehouse.model";
 import { SettingRepository } from "../../settings/setting.repository";
 import { ShippingProviderFactory } from "../../../core/shipping/ShippingProviderFactory";
+import { PincodeService } from "../../pincode/pincode.service";
+import { getCache, setCache } from "../../../core/cache/redis";
+import { ENV } from "../../../core/config/env";
 import { AppError, NotFoundError, ValidationError } from "../../../core/errors/AppError";
 
 vi.mock("../shipment.model");
@@ -547,6 +551,438 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
         expect(ShippingProviderFactory.create).not.toHaveBeenCalled();
       }
     );
+  });
+
+  describe("Edge Case 10: Courier Webhook Payload Variants & Safe Warehouse Regex", () => {
+    it("processes Delhivery nested Shipment Push API payload and updates delivery status", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = { _id: "ord_dlv_1", orderNumber: "OD-DLV-1", status: "shipped" };
+      const mockShipment = {
+        _id: "ship_dlv_1",
+        orderId: "ord_dlv_1",
+        awb: "142890111222",
+        status: "IN_TRANSIT",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "delhivery",
+        {
+          Shipment: {
+            AWB: "142890111222",
+            ReferenceNo: "OD-DLV-1",
+            Status: { Status: "Delivered", StatusLocation: "Pune" },
+          },
+        },
+        {}
+      );
+
+      expect(mockShipment.status).toBe("DELIVERED");
+      expect(mockShipment.save).toHaveBeenCalled();
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_dlv_1",
+        expect.objectContaining({ status: "delivered" })
+      );
+    });
+
+    it("handles Xpressbees wrapped data payload and regex-special pickup warehouse names safely", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockShipment = {
+        _id: "ship_xb_1",
+        orderId: "ord_xb_1",
+        awb: "XB99887766",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const mockOrderXb = {
+        _id: "ord_xb_1",
+        orderNumber: "OD-XB-1",
+        notes: [] as any[],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(null);
+      (OrderModel.findById as any).mockResolvedValue(mockOrderXb);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+      const findWarehouseSpy = vi.spyOn(WarehouseModel, "findOne").mockReturnValueOnce({
+        lean: vi.fn().mockResolvedValue({
+          _id: "wh_pune_regex",
+          name: "Pune Hub [West]+(Main)",
+          state: "Maharashtra",
+          pincode: "411001",
+        }),
+      } as any);
+
+      try {
+        await expect(
+          ShipmentService.handleWebhook(
+            "xpressbees",
+            {
+              data: {
+                awb_number: "XB99887766",
+                order_number: "OD-XB-1",
+                status: "in transit",
+                pickup_location: "Pune Hub [West]+(Main)",
+              },
+            },
+            {}
+          )
+        ).resolves.not.toThrow();
+
+        expect(mockShipment.status).toBe("IN_TRANSIT");
+        expect(mockShipment.warehouseId).toBe("wh_pune_regex");
+        expect(mockShipment.save).toHaveBeenCalled();
+
+        const queryArg: any = findWarehouseSpy.mock.calls[0]?.[0];
+        const nameRegex: RegExp = queryArg.$or.find((clause: any) => clause.name instanceof RegExp)?.name;
+        expect(nameRegex.test("Pune Hub [West]+(Main)")).toBe(true);
+        expect(nameRegex.test("Pune Hub W+(Main)")).toBe(false);
+      } finally {
+        findWarehouseSpy.mockRestore();
+      }
+    });
+
+    it("does not regress terminal DELIVERED shipment or append duplicate warehouse notes on repeat webhooks", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const existingNote = {
+        text: "Dispatch warehouse synced from SHIPROCKET Dashboard: Pune Hub (Maharashtra - 411001)",
+        author: "system",
+        timestamp: new Date(),
+      };
+      const mockShipment = {
+        _id: "ship_del_1",
+        orderId: "ord_del_1",
+        awb: "AWB_DEL_1",
+        status: "DELIVERED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      const mockOrder = {
+        _id: "ord_del_1",
+        orderNumber: "OD-DEL-1",
+        status: "delivered",
+        warehouseId: "wh_pune",
+        notes: [existingNote],
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+      const findWarehouseSpy = vi.spyOn(WarehouseModel, "findOne").mockReturnValueOnce({
+        lean: vi.fn().mockResolvedValue({
+          _id: "wh_pune",
+          name: "Pune Hub",
+          state: "Maharashtra",
+          pincode: "411001",
+        }),
+      } as any);
+
+      try {
+        await ShipmentService.handleWebhook(
+          "shiprocket",
+          { awb: "AWB_DEL_1", order_id: "OD-DEL-1", current_status: "In Transit", pickup_location: "Pune Hub" },
+          {}
+        );
+        expect(mockShipment.status).toBe("DELIVERED");
+        expect(OrderModel.findByIdAndUpdate).not.toHaveBeenCalled();
+        expect(mockOrder.notes).toHaveLength(1);
+        expect(mockOrder.save).not.toHaveBeenCalled();
+      } finally {
+        findWarehouseSpy.mockRestore();
+      }
+    });
+
+    it("prioritizes RTO statuses (RTO IN TRANSIT / RTO DELIVERED) over Delivered/In Transit when customer refuses at doorstep", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = {
+        _id: "ord_rto_1",
+        orderNumber: "OD-RTO-1",
+        status: "shipped",
+        notes: [] as any[],
+      };
+      const mockShipment = {
+        _id: "ship_rto_1",
+        orderId: "ord_rto_1",
+        awb: "AWB_RTO_1",
+        status: "OUT_FOR_DELIVERY",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        { awb: "AWB_RTO_1", order_id: "OD-RTO-1", current_status: "RTO In Transit" },
+        {}
+      );
+      expect(mockShipment.status).toBe("RTO_IN_TRANSIT");
+      expect(OrderModel.findByIdAndUpdate).not.toHaveBeenCalledWith(
+        "ord_rto_1",
+        expect.objectContaining({ status: "delivered" })
+      );
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        { awb: "AWB_RTO_1", order_id: "OD-RTO-1", current_status: "RTO Delivered" },
+        {}
+      );
+      expect(mockShipment.status).toBe("RTO_DELIVERED");
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+        "ord_rto_1",
+        expect.objectContaining({
+          $push: expect.objectContaining({
+            notes: expect.objectContaining({
+              text: expect.stringContaining("RTO delivered back to warehouse"),
+            }),
+          }),
+        })
+      );
+      expect(OrderModel.findByIdAndUpdate).not.toHaveBeenCalledWith(
+        "ord_rto_1",
+        expect.objectContaining({ status: "delivered" })
+      );
+    });
+  });
+
+  describe("Edge Case 11: Parallel Pincode Serviceability, Weight-Agnostic Cache & Timeout Budget", () => {
+    it("reuses weight-agnostic pin cache across Step 1 weight and OrderService 0.5kg check without calling external couriers", async () => {
+      const prevEmail = ENV.SHIPROCKET_EMAIL;
+      const prevPass = ENV.SHIPROCKET_PASSWORD;
+      (ENV as any).SHIPROCKET_EMAIL = "ops@store4riders.com";
+      (ENV as any).SHIPROCKET_PASSWORD = "live_password";
+
+      vi.mocked(getCache).mockImplementation(async (key: string) => {
+        if (key === "shipping:serviceability:pin:560001:cod_false") {
+          return { serviceable: true, codAvailable: true, estimatedDays: 2, provider: "shiprocket" };
+        }
+        return null;
+      });
+
+      try {
+        const res = await ShipmentService.checkServiceability("560001", 0.5, false);
+        expect(res).toEqual({
+          serviceable: true,
+          codAvailable: true,
+          estimatedDays: 2,
+          provider: "shiprocket",
+        });
+        expect(ShippingProviderFactory.getAllProviders).not.toHaveBeenCalled();
+      } finally {
+        (ENV as any).SHIPROCKET_EMAIL = prevEmail;
+        (ENV as any).SHIPROCKET_PASSWORD = prevPass;
+        vi.mocked(getCache).mockResolvedValue(null);
+      }
+    });
+
+    it("short-circuits immediately when fastest courier confirms without waiting for slower providers", async () => {
+      const prevEmail = ENV.SHIPROCKET_EMAIL;
+      const prevPass = ENV.SHIPROCKET_PASSWORD;
+      (ENV as any).SHIPROCKET_EMAIL = "ops@store4riders.com";
+      (ENV as any).SHIPROCKET_PASSWORD = "live_password";
+      vi.mocked(getCache).mockResolvedValue(null);
+
+      (ShippingProviderFactory.getAllProviders as any).mockReturnValue([
+        {
+          checkServiceability: vi.fn().mockResolvedValue({
+            serviceable: true,
+            codAvailable: true,
+            estimatedDays: 3,
+            provider: "shiprocket",
+          }),
+        },
+        { checkServiceability: vi.fn().mockImplementation(() => new Promise(() => {})) },
+        { checkServiceability: vi.fn().mockImplementation(() => new Promise(() => {})) },
+      ]);
+
+      try {
+        const res = await ShipmentService.checkServiceability("411001", 0.5, false);
+        expect(res.serviceable).toBe(true);
+        expect(res.provider).toBe("shiprocket");
+        expect(setCache).toHaveBeenCalledWith(
+          "shipping:serviceability:pin:411001:cod_false",
+          expect.objectContaining({ serviceable: true, provider: "shiprocket" }),
+          86400
+        );
+      } finally {
+        (ENV as any).SHIPROCKET_EMAIL = prevEmail;
+        (ENV as any).SHIPROCKET_PASSWORD = prevPass;
+      }
+    });
+
+    it("falls back cleanly to 19,586 postal DB within 2.5s budget when all external couriers stall", async () => {
+      vi.useFakeTimers();
+      const prevEmail = ENV.SHIPROCKET_EMAIL;
+      const prevPass = ENV.SHIPROCKET_PASSWORD;
+      (ENV as any).SHIPROCKET_EMAIL = "ops@store4riders.com";
+      (ENV as any).SHIPROCKET_PASSWORD = "live_password";
+      vi.mocked(getCache).mockResolvedValue(null);
+
+      (ShippingProviderFactory.getAllProviders as any).mockReturnValue([
+        { checkServiceability: vi.fn().mockImplementation(() => new Promise(() => {})) },
+      ]);
+      const pinSpy = vi.spyOn(PincodeService, "findByPincodeOrNull").mockResolvedValue({
+        pincode: "110001",
+        district: "Central Delhi",
+        state: "Delhi",
+      } as any);
+
+      try {
+        const promise = ShipmentService.checkServiceability("110001", 0.5, true);
+        await vi.advanceTimersByTimeAsync(2600);
+        const res = await promise;
+
+        expect(res.serviceable).toBe(true);
+        expect(res.provider).toBe("standard");
+        expect(res.district).toBe("Central Delhi");
+      } finally {
+        pinSpy.mockRestore();
+        (ENV as any).SHIPROCKET_EMAIL = prevEmail;
+        (ENV as any).SHIPROCKET_PASSWORD = prevPass;
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("Edge Case 12: Multi-Courier Status Normalization (NDR / OutForDelivery / Picked / RTO)", () => {
+    it("normalizes Xpressbees OutForDelivery, Shiprocket Undelivered (NDR), Picked Up, and RTO precedence accurately", async () => {
+      expect(ShipmentService.normalizeCourierStatus("Undelivered")).toBe("NDR");
+      expect(ShipmentService.normalizeCourierStatus("OutForDelivery")).toBe("OUT_FOR_DELIVERY");
+      expect(ShipmentService.normalizeCourierStatus("Picked Up")).toBe("PICKED_UP");
+      expect(ShipmentService.normalizeCourierStatus("Manifested")).toBe("READY_TO_SHIP");
+      expect(ShipmentService.normalizeCourierStatus("RTO Delivered")).toBe("RTO_DELIVERED");
+      expect(ShipmentService.normalizeCourierStatus("Delivered")).toBe("DELIVERED");
+
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = { _id: "ord_multi_1", orderNumber: "OD-MULTI-1", status: "packed" };
+      const mockShipment = {
+        _id: "ship_multi_1",
+        orderId: "ord_multi_1",
+        awb: "XB_MULTI_1",
+        status: "READY_TO_SHIP",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "xpressbees",
+        { data: { awb_number: "XB_MULTI_1", order_number: "OD-MULTI-1", status: "OutForDelivery" } },
+        {}
+      );
+      expect(mockShipment.status).toBe("OUT_FOR_DELIVERY");
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith("ord_multi_1", { status: "shipped" });
+
+      vi.clearAllMocks();
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+      (OrderModel.findOne as any).mockResolvedValue({ ...mockOrder, status: "shipped" });
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        { awb: "XB_MULTI_1", order_id: "OD-MULTI-1", current_status: "Undelivered" },
+        {}
+      );
+      expect(mockShipment.status).toBe("NDR");
+      expect(OrderModel.findByIdAndUpdate).not.toHaveBeenCalledWith(
+        "ord_multi_1",
+        expect.objectContaining({ status: "delivered" })
+      );
+    });
+
+    it("persists real courier ETD (estimatedDeliveryDate) from Shiprocket, Delhivery, and Xpressbees webhooks", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const mockOrder = { _id: "ord_etd_1", orderNumber: "OD-ETD-1", status: "packed" };
+      const mockShipment: any = {
+        _id: "ship_etd_1",
+        orderId: "ord_etd_1",
+        awb: "AWB_ETD_1",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        {
+          awb: "AWB_ETD_1",
+          order_id: "OD-ETD-1",
+          current_status: "In Transit",
+          etd: "2026-12-09T18:00:00.000Z",
+        },
+        {}
+      );
+      expect(mockShipment.estimatedDeliveryDate).toEqual(new Date("2026-12-09T18:00:00.000Z"));
+      expect(mockShipment.save).toHaveBeenCalled();
+
+      await ShipmentService.handleWebhook(
+        "delhivery",
+        {
+          Shipment: {
+            AWB: "AWB_ETD_1",
+            ReferenceNo: "OD-ETD-1",
+            ExpectedDeliveryDate: "2026-12-10T12:00:00.000Z",
+            Status: { Status: "Out for Delivery" },
+          },
+        },
+        {}
+      );
+      expect(mockShipment.status).toBe("OUT_FOR_DELIVERY");
+      expect(mockShipment.estimatedDeliveryDate).toEqual(new Date("2026-12-10T12:00:00.000Z"));
+    });
+
+    it("preserves original order.deliveredAt and does not reset active exchange status when courier delivers webhook arrives", async () => {
+      (ShippingProviderFactory.create as any).mockReturnValue({
+        verifyWebhookSignature: vi.fn().mockReturnValue(true),
+      });
+
+      const originalDeliveredAt = new Date("2026-12-01T10:00:00.000Z");
+      const mockOrder = {
+        _id: "ord_preserve_del_1",
+        orderNumber: "OD-PRES-1",
+        status: "return_requested",
+        deliveredAt: originalDeliveredAt,
+      };
+      const mockShipment: any = {
+        _id: "ship_preserve_1",
+        orderId: "ord_preserve_del_1",
+        awb: "AWB_PRES_1",
+        status: "OUT_FOR_DELIVERY",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (OrderModel.findOne as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(mockShipment);
+
+      await ShipmentService.handleWebhook(
+        "shiprocket",
+        { awb: "AWB_PRES_1", order_id: "OD-PRES-1", current_status: "Delivered" },
+        {}
+      );
+
+      expect(mockShipment.status).toBe("DELIVERED");
+      const updateCall = (OrderModel.findByIdAndUpdate as any).mock.calls[0]?.[1];
+      expect(updateCall.deliveredAt).toBeUndefined();
+      expect(updateCall.status).toBeUndefined();
+    });
   });
 });
 

@@ -421,6 +421,33 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
     expect(sendSmtpEmail).toHaveBeenCalledTimes(1);
   });
 
+  it("throws 404 NotFoundError for unregistered customer email in forgotPassword while keeping admin scope silent", async () => {
+    vi.mocked(UserModel.findOne).mockResolvedValue(null);
+
+    await expect(
+      AuthService.forgotPassword({ email: "unknown@example.com", scope: "customer" }, "customer")
+    ).rejects.toThrow("Account with this email not found");
+    expect(sendSmtpEmail).not.toHaveBeenCalled();
+
+    // Admin scope remains silent for unknown emails
+    await expect(
+      AuthService.forgotPassword({ email: "unknown-admin@example.com", scope: "admin" }, "admin")
+    ).resolves.toBeUndefined();
+    expect(sendSmtpEmail).not.toHaveBeenCalled();
+  });
+
+  it("rejects temporary/disposable email domains in sendRegisterOtp and forgotPassword", async () => {
+    await expect(
+      AuthService.sendRegisterOtp({ email: "fake@yopmail.com" })
+    ).rejects.toThrow(/Temporary emails aren't allowed/i);
+
+    await expect(
+      AuthService.forgotPassword({ email: "fake@tempmail.com", scope: "customer" }, "customer")
+    ).rejects.toThrow(/Temporary emails aren't allowed/i);
+
+    expect(sendSmtpEmail).not.toHaveBeenCalled();
+  });
+
   it("enforces strong password and 6-digit OTP format in shared validation schemas", () => {
     expect(() =>
       registerSchema.parse({

@@ -25,7 +25,7 @@ type FilterTab = "all" | "active" | "delivered" | "exchanges";
 
 function OrderHistoryInner() {
   const searchParams = useSearchParams();
-  const { data: publicSettings } = usePublicSettings();
+  const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [selectedExchangeOrder, setSelectedExchangeOrder] = useState<any | null>(null);
 

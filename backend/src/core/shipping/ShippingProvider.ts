@@ -151,9 +151,9 @@ export interface ShippingProvider {
   cancelShipment(shipmentId: string, awb: string): Promise<boolean>;
 
   /**
-   * Verify Webhook Signature
+   * Verify Webhook Signature / Token
    */
-  verifyWebhookSignature(payload: any, headers: Record<string, string>): boolean;
+  verifyWebhookSignature(payload: any, headers: Record<string, string>, rawBody?: string): boolean;
 
   /**
    * Extract unique Webhook Event ID

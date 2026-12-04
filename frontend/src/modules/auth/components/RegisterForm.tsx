@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { strongPasswordSchema } from "@store4riders/shared-validation";
 import { useRegister, useSendRegisterOtp } from "@/core/hooks/useAuth";
+import { extractApiErrorInfo } from "@/core/utils/apiError";
 import { EyeIcon, EyeSlashIcon, CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import { EmailOtpVerificationStep } from "./EmailOtpVerificationStep";
 
@@ -111,7 +112,10 @@ export function RegisterForm() {
           setStep("otp");
         },
         onError: (err: any) => {
-          const message = err?.response?.data?.error || "Failed to send verification code. Please try again.";
+          const { message } = extractApiErrorInfo(
+            err,
+            "Failed to send verification code. Please try again."
+          );
           if (sourceStep === "otp") {
             setOtpError(message);
           } else {

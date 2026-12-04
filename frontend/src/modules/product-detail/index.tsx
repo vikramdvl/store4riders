@@ -630,6 +630,28 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               maxCartQty={quantityBounds.configuredMaxQty ?? undefined}
               onColorChange={setSelectedColor}
               onSizeChange={setSelectedSize}
+              compareItem={{
+                id: product.id,
+                slug: product.slug,
+                name: product.name,
+                brand: product.brand,
+                category: product.category,
+                priceFormatted: activePriceFormatted,
+                originalPriceFormatted: activeOriginalPriceFormatted,
+                discountBadge: activeDiscountBadge,
+                imageUrl: activeProductImage || product.images?.[0]?.url || "/no-image.svg",
+                rating: product.rating,
+                reviewCount: product.reviewCount,
+                stockStatus: product.stockStatus,
+                isFreeShipping,
+                shippingFee: productShippingFee > 0 ? productShippingFee : undefined,
+                sku: displaySku,
+                specifications: product.specifications?.map((s) => ({
+                  key: s.key,
+                  label: s.label,
+                  value: s.value,
+                })),
+              }}
             />
             
             {/* Complete Kit - Displays right under short description in its own box when available */}

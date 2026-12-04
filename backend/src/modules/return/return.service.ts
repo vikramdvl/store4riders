@@ -22,7 +22,20 @@ export class ReturnService {
       throw new ForbiddenError("You do not have permission to request a return for this order");
     }
 
-    const expectedRefund = Number(order.pricing?.total ?? (order.pricing as any)?.finalTotal ?? 0);
+    const { PaymentRepository } = await import("../payment/payment.repository");
+    const onlinePayment = await PaymentRepository.findByOrderId(data.orderId);
+    const totalOrderAmount = Number(order.pricing?.total ?? (order.pricing as any)?.finalTotal ?? 0);
+    // On Partial COD orders, cap original_source refunds strictly to the online advance paid
+    const maxOnlinePaid =
+      onlinePayment && (onlinePayment.status === "captured" || onlinePayment.status === "partially_refunded")
+        ? Number(onlinePayment.amount || 0)
+        : String(order.paymentMethod || "").toLowerCase() === "cod" && Number(order.pricing?.codPartialPaymentAmount || 0) > 0
+        ? Number(order.pricing?.codPartialPaymentAmount || 0)
+        : 0;
+    const expectedRefund =
+      data.refundMethod === "original_source" && maxOnlinePaid > 0
+        ? Math.min(totalOrderAmount, maxOnlinePaid)
+        : totalOrderAmount;
 
     const returnDoc = await ReturnRepository.create({
       orderId: data.orderId,
@@ -121,9 +134,18 @@ export class ReturnService {
     logger.info(`[REFUND INITIATED] Processing refund of ₹${returnDoc.actualRefundedAmount} for Return ${returnDoc.id}`);
     
     if (returnDoc.refundMethod === "original_source") {
-      // This was a Prepaid Order (PayU / CCAvenue)
-      // TODO: Call PayU/CCAvenue standard refund API using PaymentGatewayFactory
-      logger.info(`[PREPAID REFUND] Calling Source Refund API for Order ${returnDoc.orderId}`);
+      // Prepaid / Partial-COD online advance: trigger actual payment gateway refund API
+      const { OrderService } = await import("../order/order.service");
+      await OrderService.requestRefund(
+        returnDoc.orderId,
+        returnDoc.actualRefundedAmount || returnDoc.refundAmount,
+        returnDoc.qcNotes || `Return QC Approved (#${returnDoc.id})`,
+        {
+          restoreStock: returnDoc.status === "refunded" && !returnDoc.courierDispute,
+          targetOrderStatus: "refunded",
+        }
+      );
+      logger.info(`[PREPAID REFUND] Source Refund API succeeded for Order ${returnDoc.orderId}`);
     } 
     else if (returnDoc.refundMethod === "upi" || returnDoc.refundMethod === "bank_transfer") {
       // This was a COD Order. Requires Payout API

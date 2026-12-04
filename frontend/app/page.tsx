@@ -29,6 +29,8 @@ function slimHomepageProduct(p: any) {
     displayCategory: p.displayCategory,
     avgRating: p.avgRating,
     reviewCount: p.reviewCount,
+    isFeatured: Boolean(p.isFeatured),
+    showFeaturedBadge: Boolean(p.showFeaturedBadge),
     images: validThumb ? [{ url: validThumb }] : [],
   };
 }

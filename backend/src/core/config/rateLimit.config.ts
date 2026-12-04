@@ -129,9 +129,9 @@ export const RATE_LIMIT_CONFIG = {
    */
   CHECK_EMAIL: {
     keyPrefix: isDev ? "rl_check_email_v2_dev" : "rl_check_email_v2",
-    points: isDev ? 120 : 60,
+    points: isDev ? 60 : 20,
     duration: 15 * 60,
-    inMemoryBlockOnConsumed: isDev ? 240 : 120,
+    inMemoryBlockOnConsumed: isDev ? 120 : 40,
     inMemoryBlockDuration: 60,
     errorMessage: "Too many email checks right now. Please wait a moment before trying again.",
   },
@@ -142,9 +142,9 @@ export const RATE_LIMIT_CONFIG = {
    */
   FORGOT_PASSWORD: {
     keyPrefix: isDev ? "rl_forgot_pwd_v2_dev" : "rl_forgot_pwd_v2",
-    points: isDev ? 40 : 20,
+    points: isDev ? 30 : 10,
     duration: 15 * 60,
-    inMemoryBlockOnConsumed: isDev ? 80 : 40,
+    inMemoryBlockOnConsumed: isDev ? 60 : 20,
     inMemoryBlockDuration: 60,
     errorMessage: "Too many password reset requests right now. Please wait a moment before trying again.",
   },

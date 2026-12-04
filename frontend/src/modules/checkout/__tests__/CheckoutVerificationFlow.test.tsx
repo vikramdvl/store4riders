@@ -555,4 +555,227 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
     );
     expect(checkoutHooks.syncOrderPaymentStatus).not.toHaveBeenCalled();
   });
+
+  it("clears persisted pending order silently without error or verifying banners when user backed out before paying (not_initiated)", async () => {
+    savePendingPaymentOrder({
+      orderNumber: "OD-BACK-1",
+      gatewayOrderId: "TXN-BACK-1",
+      paymentMethod: "payu",
+    });
+    currentSearchParams = new URLSearchParams();
+
+    vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockResolvedValueOnce({
+      status: "pending_payment",
+      orderNumber: "OD-BACK-1",
+      paymentMethod: "payu",
+      isConfirmed: false,
+      isPending: false,
+      isCancelled: false,
+      isNotInitiated: true,
+      gatewayStatus: "not_initiated",
+      message: "No payment initiated",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledWith("OD-BACK-1");
+    });
+    await waitFor(() => {
+      expect(loadPendingPaymentOrder()).toBeNull();
+    });
+
+    expect(screen.queryByText(/CONFIRMING YOUR PAYMENT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/CHECKING CHECKOUT SESSION/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bank Confirmation Still Processing/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Payment Failed/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Payment Cancelled/i)).not.toBeInTheDocument();
+  });
+
+  it("clears storage and updates URL to ?pending=true on timeout, and dismisses permanently when user clicks Didn't pay? Dismiss", async () => {
+    vi.useFakeTimers();
+    try {
+      savePendingPaymentOrder({
+        orderNumber: "OD-S4R-TOUT1",
+        gatewayOrderId: "TXN-TOUT-1",
+        paymentMethod: "payu",
+      });
+      currentSearchParams = new URLSearchParams("verifying=true&orderId=OD-S4R-TOUT1");
+
+      vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockResolvedValue({
+        status: "pending_payment",
+        orderNumber: "OD-S4R-TOUT1",
+        paymentMethod: "payu",
+        isConfirmed: false,
+        isPending: true,
+        gatewayStatus: "pending",
+        message: "Still processing",
+      });
+
+      await act(async () => {
+        render(<CheckoutPageModule />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      for (const delay of [1500, 2500, 3500, 5000, 7000, 10000]) {
+        await act(async () => {
+          vi.advanceTimersByTime(delay);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      }
+
+      expect(screen.getByText(/Bank Confirmation Still Processing/i)).toBeInTheDocument();
+      expect(loadPendingPaymentOrder()).toBeNull();
+      expect(window.history.replaceState).toHaveBeenCalledWith(
+        null,
+        "",
+        "/checkout?pending=true&orderId=OD-S4R-TOUT1"
+      );
+
+      const dismissBtn = screen.getByRole("button", { name: /Didn't pay\? Dismiss/i });
+      fireEvent.click(dismissBtn);
+
+      expect(screen.queryByText(/Bank Confirmation Still Processing/i)).not.toBeInTheDocument();
+      expect(window.history.replaceState).toHaveBeenCalledWith(null, "", "/checkout");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows backing out of active verification via Didn't pay? Back to Checkout and stops polling", async () => {
+    vi.useFakeTimers();
+    try {
+      savePendingPaymentOrder({
+        orderNumber: "OD-ESC-1",
+        gatewayOrderId: "TXN-ESC-1",
+        paymentMethod: "payu",
+      });
+      currentSearchParams = new URLSearchParams("verifying=true&orderId=OD-ESC-1");
+
+      vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockResolvedValue({
+        status: "pending_payment",
+        orderNumber: "OD-ESC-1",
+        paymentMethod: "payu",
+        isConfirmed: false,
+        isPending: true,
+        gatewayStatus: "pending",
+        message: "Checking",
+      });
+
+      await act(async () => {
+        render(<CheckoutPageModule />);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(screen.getByText(/CONFIRMING YOUR PAYMENT\.\.\./i)).toBeInTheDocument();
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledTimes(1);
+
+      const backBtn = screen.getByRole("button", { name: /Didn't pay\? Back to Checkout/i });
+      fireEvent.click(backBtn);
+
+      expect(screen.queryByText(/CONFIRMING YOUR PAYMENT/i)).not.toBeInTheDocument();
+      expect(loadPendingPaymentOrder()).toBeNull();
+      expect(window.history.replaceState).toHaveBeenCalledWith(null, "", "/checkout");
+
+      await act(async () => {
+        vi.advanceTimersByTime(30000);
+        await Promise.resolve();
+      });
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears persisted pending order on bfcache pageshow restore when gateway reports not_initiated", async () => {
+    currentSearchParams = new URLSearchParams();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    savePendingPaymentOrder({
+      orderNumber: "OD-BFC-1",
+      gatewayOrderId: "TXN-BFC-1",
+      paymentMethod: "payu",
+    });
+
+    vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockResolvedValueOnce({
+      status: "pending_payment",
+      orderNumber: "OD-BFC-1",
+      paymentMethod: "payu",
+      isConfirmed: false,
+      isPending: false,
+      isCancelled: false,
+      isNotInitiated: true,
+      gatewayStatus: "not_initiated",
+      message: "No payment initiated",
+    });
+
+    const pageshowEvent = new Event("pageshow");
+    Object.defineProperty(pageshowEvent, "persisted", { value: true });
+    await act(async () => {
+      window.dispatchEvent(pageshowEvent);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(checkoutHooks.syncOrderPaymentStatus).toHaveBeenCalledWith("OD-BFC-1");
+    });
+    await waitFor(() => {
+      expect(loadPendingPaymentOrder()).toBeNull();
+    });
+
+    expect(screen.queryByText(/CONFIRMING YOUR PAYMENT/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bank Confirmation Still Processing/i)).not.toBeInTheDocument();
+  });
+
+  it("renders dedicated pending status card without payment method form on ?pending=true and promotes to success via Check Status Now", async () => {
+    currentSearchParams = new URLSearchParams("pending=true&orderId=OD-LATE-1");
+
+    vi.mocked(checkoutHooks.syncOrderPaymentStatus).mockResolvedValueOnce({
+      status: "confirmed",
+      orderNumber: "OD-LATE-1",
+      paymentMethod: "payu",
+      isConfirmed: true,
+      isPending: false,
+      gatewayStatus: "confirmed",
+      message: "Late capture confirmed!",
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText(/Bank Confirmation Still Processing/i)).toBeInTheDocument();
+    expect(screen.getByText(/You don't need to wait on this page/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Continue Shopping/i })).toHaveAttribute("href", "/products");
+    expect(screen.queryByText(/PROCEED TO PAY/i)).not.toBeInTheDocument();
+
+    const checkBtn = screen.getByRole("button", { name: /Check Status Now/i });
+    fireEvent.click(checkBtn);
+
+    expect(await screen.findByText(/PAYMENT SUCCESS!/i)).toBeInTheDocument();
+    expect(screen.getByText(/#OD-LATE-1/i)).toBeInTheDocument();
+  });
 });

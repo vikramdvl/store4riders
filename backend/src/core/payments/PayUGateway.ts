@@ -4,6 +4,7 @@ import { IOrder, IPayment } from "@store4riders/shared-types";
 import { ENV } from "../config/env";
 import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
+import { getNormalizedHeader } from "../utils/webhookAuth";
 
 function timingSafeCompare(a?: string, b?: string): boolean {
   if (!a || !b) return false;
@@ -211,6 +212,50 @@ export class PayUGateway implements PaymentGateway {
       throw new AppError("Invalid PayU webhook signature", 400);
     }
 
+    const disputeSignature =
+      getNormalizedHeader(headers || {}, "x-payu-dispute-webhook-signature-v1") ||
+      getNormalizedHeader(headers || {}, "x-payu-dispute-webhook-signature-v2");
+
+    if (isDisputePayload && !hash) {
+      if (disputeSignature) {
+        // Official PayU Dispute Webhook V1/V2 SHA-512 verification:
+        // SHA512(merchantKey|txn_id|cb_amount|cb_id|cb_type|cb_status|merchantSalt)
+        const disputeRawString = [
+          key,
+          params.txn_id || params.txnid || "",
+          params.cb_amount || params.amount || "",
+          params.cb_id || "",
+          params.cb_type || "",
+          params.cb_status || status || "",
+          salt,
+        ].join("|");
+        const expectedDisputeHash = crypto
+          .createHash("sha512")
+          .update(disputeRawString, "utf8")
+          .digest("hex")
+          .toLowerCase();
+
+        if (!timingSafeCompare(expectedDisputeHash, disputeSignature)) {
+          logger.warn("PayU dispute webhook signature mismatch");
+          if (mode === "live") {
+            throw new AppError("Invalid PayU webhook signature", 400);
+          }
+        }
+      } else {
+        const requireDisputeSig =
+          String(
+            ENV.PAYU_REQUIRE_DISPUTE_SIGNATURE || process.env.PAYU_REQUIRE_DISPUTE_SIGNATURE || ""
+          )
+            .trim()
+            .toLowerCase() === "true";
+        if (mode === "live" && requireDisputeSig) {
+          logger.warn("PayU dispute webhook missing required signature header");
+          throw new AppError("Invalid PayU webhook signature", 400);
+        }
+        logger.warn("PayU dispute webhook received without X-PayU-Dispute-Webhook-Signature header");
+      }
+    }
+
     if (!isDisputePayload || hash) {
       // PayU reverse hash verification
       const baseElements = [
@@ -291,17 +336,29 @@ export class PayUGateway implements PaymentGateway {
       normalizedUnmapped === "refund" ||
       normalizedUnmapped === "refunded";
 
-    const isPending =
-      !isRefund &&
-      normalizedStatus !== "success" &&
-      (normalizedStatus === "pending" || PENDING_UNMAPPED_STATUSES.has(normalizedUnmapped));
+    const errLower = errorMessage.toLowerCase();
     const isCancelled =
       !isRefund &&
       normalizedStatus !== "success" &&
       (normalizedUnmapped.includes("cancel") ||
-        errorMessage.toLowerCase().includes("cancel") ||
+        normalizedUnmapped === "dropped" ||
+        normalizedUnmapped === "bounced" ||
+        normalizedUnmapped === "abandoned" ||
+        errLower.includes("cancel") ||
+        errLower.includes("dropped") ||
+        errLower.includes("abandoned") ||
         normalizedStatus === "cancel" ||
-        normalizedStatus === "cancelled");
+        normalizedStatus === "cancelled" ||
+        normalizedStatus === "canceled" ||
+        normalizedStatus === "dropped" ||
+        normalizedStatus === "bounced" ||
+        normalizedStatus === "aborted");
+
+    const isPending =
+      !isRefund &&
+      !isCancelled &&
+      normalizedStatus !== "success" &&
+      (normalizedStatus === "pending" || PENDING_UNMAPPED_STATUSES.has(normalizedUnmapped));
 
     // Preserve distinct deduplication IDs for pending/failed vs captured so a pending callback never blocks a later capture webhook
     const eventName = isRefund
@@ -354,6 +411,7 @@ export class PayUGateway implements PaymentGateway {
       
       const command = "cancel_refund_transaction";
       const var1 = payment.gatewayPaymentId; // PayU's mihpayid
+      const refundToken = `ref_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
       
       if (!var1) {
          throw new AppError("Gateway Payment ID missing for refund", 400);
@@ -368,8 +426,8 @@ export class PayUGateway implements PaymentGateway {
       params.append("command", command);
       params.append("hash", hash);
       params.append("var1", var1);
-      params.append("var2", Number(refundAmount).toFixed(2));
-      params.append("var3", payment.gatewayOrderId);
+      params.append("var2", refundToken); // Unique merchant refund token ID (PayU cancel_refund_transaction spec)
+      params.append("var3", Number(refundAmount).toFixed(2)); // Refund amount (PayU cancel_refund_transaction spec)
 
       const mode = (ENV.PAYU_MODE || process.env.PAYU_MODE || "test").trim().toLowerCase();
       const payuUrl = mode === "live"
@@ -388,7 +446,7 @@ export class PayUGateway implements PaymentGateway {
       if (result.status === 1 || result.status === "1") {
          return {
            success: true,
-           refundId: result.request_id || `payu_ref_${Date.now()}`,
+           refundId: result.request_id || refundToken,
            message: result.msg || "Refund successful",
          };
       }

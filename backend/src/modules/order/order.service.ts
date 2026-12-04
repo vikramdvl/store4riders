@@ -10,8 +10,8 @@ import { CouponService } from "../coupon/coupon.service";
 import { SettingRepository } from "../settings/setting.repository";
 import { PaymentRepository } from "../payment/payment.repository";
 import { PaymentGatewayFactory } from "../../core/payments/PaymentGatewayFactory";
-import { IOrder, IPayment, IExchangeDetails, IExchangeItem } from "@store4riders/shared-types";
-import { AppError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
+import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem } from "@store4riders/shared-types";
+import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
 import { renderOrderConfirmedEmail, renderPaymentFailedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
@@ -29,6 +29,56 @@ import { withTransactionSafe } from "../../core/database/transaction";
 
 export class OrderService {
   private static cachedEmailLogoBase64: string | null | undefined = undefined;
+  private static readonly activeRefundPaymentLocks = new Set<string>();
+
+  private static async withPaymentRefundLock<T>(
+    lockKey: string,
+    paymentId: string | undefined,
+    fn: () => Promise<T>
+  ): Promise<T> {
+    const resolvedKey = lockKey || paymentId || "";
+    if (resolvedKey) {
+      if (this.activeRefundPaymentLocks.has(resolvedKey)) {
+        throw new ConflictError(
+          "A refund is already in progress for this payment. Please wait a few seconds and refresh."
+        );
+      }
+      this.activeRefundPaymentLocks.add(resolvedKey);
+    }
+
+    let dbLockToken: string | null = null;
+    const acquireFn: any = (PaymentRepository as any).acquireRefundLock;
+    const releaseFn: any = (PaymentRepository as any).releaseRefundLock;
+    try {
+      if (
+        paymentId &&
+        typeof acquireFn === "function" &&
+        (mongoose.connection?.readyState === 1 || acquireFn?.mock)
+      ) {
+        const candidateToken =
+          typeof crypto?.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `reflock_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+        const acquired = await acquireFn(paymentId, candidateToken, 60000);
+        if (acquired === false) {
+          throw new ConflictError(
+            "A refund is already in progress for this payment. Please wait a few seconds and refresh."
+          );
+        }
+        if (acquired === true) {
+          dbLockToken = candidateToken;
+        }
+      }
+      return await fn();
+    } finally {
+      if (dbLockToken && paymentId && typeof releaseFn === "function") {
+        await releaseFn(paymentId, dbLockToken).catch(() => {});
+      }
+      if (resolvedKey) {
+        this.activeRefundPaymentLocks.delete(resolvedKey);
+      }
+    }
+  }
 
   private static getInlineBrandLogoBase64(): string | null {
     if (this.cachedEmailLogoBase64 !== undefined) return this.cachedEmailLogoBase64;
@@ -332,41 +382,54 @@ export class OrderService {
       }
     }
 
-    // SERVER-SIDE SERVICEABILITY GATE — prevents orders for undeliverable pincodes
-    // Frontend check is just UX; this is the real backend guard. Cannot be bypassed.
+    // SERVER-SIDE SERVICEABILITY GATE + PRE-FETCH (Parallelized to minimize checkout latency)
     const pincode = shippingAddressSnapshot.pincode;
-    if (pincode && /^\d{6}$/.test(pincode)) {
+    const uniqueProductIds: string[] = Array.from(
+      new Set(
+        (cartItems || [])
+          .map((item: any) => String(item?.productId || ""))
+          .filter(Boolean)
+      )
+    );
+
+    const runServiceabilityCheck = async () => {
+      if (!pincode || !/^\d{6}$/.test(pincode)) return;
       try {
         const { ShipmentService } = await import("../shipping/shipment.service");
         const serviceability = await ShipmentService.checkServiceability(pincode, 0.5, paymentMethod === "cod");
-        
-        // Check if ANY provider can deliver to this pincode
         if (!serviceability.serviceable) {
           throw new AppError(
             `Delivery is not available for pincode ${pincode}. Please use a different shipping address.`,
             400
           );
         }
-
-        // If COD order, check if any provider supports COD at this pincode
-        if (paymentMethod === "cod") {
-          if (!serviceability.codAvailable) {
-            throw new AppError(
-              `Cash on Delivery is not available for pincode ${pincode}. Please use online payment.`,
-              400
-            );
-          }
+        if (paymentMethod === "cod" && !serviceability.codAvailable) {
+          throw new AppError(
+            `Cash on Delivery is not available for pincode ${pincode}. Please use online payment.`,
+            400
+          );
         }
       } catch (error: any) {
-        // If it's our AppError (serviceability failed), re-throw it
         if (error instanceof AppError) throw error;
-        // If external API failed, log warning but allow order (graceful degradation)
-        // We don't want courier API downtime to block all orders
         logger.warn(`[OrderService] Serviceability check failed for pincode ${pincode}, allowing order: ${error.message}`);
       }
+    };
+
+    const [serviceabilityError, settings, fetchedProducts] = await Promise.all([
+      runServiceabilityCheck().catch((err) => err),
+      SettingRepository.getSettings(),
+      Promise.all(uniqueProductIds.map((pid) => ProductRepository.findById(pid))),
+    ]);
+
+    if (serviceabilityError instanceof Error) {
+      throw serviceabilityError;
     }
 
-    const settings = await SettingRepository.getSettings();
+    const productByIdMap = new Map<string, any>();
+    uniqueProductIds.forEach((pid, idx) => {
+      productByIdMap.set(pid, fetchedProducts[idx]);
+    });
+
     const defaultTaxRate = typeof settings.taxRate === "number" ? settings.taxRate : 18;
     const freeShippingThreshold = settings.freeShippingThreshold || 0;
     const shippingCost = settings.shippingCost || 0;
@@ -377,7 +440,10 @@ export class OrderService {
     const orderItems: any[] = [];
 
     for (const item of cartItems) {
-      const product = await ProductRepository.findById(item.productId);
+      const pidKey = String(item.productId);
+      const product = productByIdMap.has(pidKey)
+        ? productByIdMap.get(pidKey)
+        : await ProductRepository.findById(item.productId);
       if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
 
       const orderBounds = resolveOrderQuantityBounds({
@@ -580,14 +646,15 @@ export class OrderService {
       if (settings.codPartialPaymentEnabled && settings.codPartialPaymentType && settings.codPartialPaymentValue && ENV.PAYU_MERCHANT_KEY && ENV.PAYU_SALT) {
         let partialAmount = 0;
         if (settings.codPartialPaymentType === "percentage") {
-          partialAmount = (totalAmount * settings.codPartialPaymentValue) / 100;
+          // Match frontend whole-rupee advance display cleanly
+          partialAmount = Math.round((totalAmount * settings.codPartialPaymentValue) / 100);
         } else if (settings.codPartialPaymentType === "fixed") {
-          partialAmount = settings.codPartialPaymentValue;
+          partialAmount = Math.round(Number(settings.codPartialPaymentValue) * 100) / 100;
         }
         
         if (partialAmount > 0 && partialAmount < totalAmount) {
           pricing.codPartialPaymentAmount = partialAmount;
-          pricing.codAmountToCollect = totalAmount - partialAmount;
+          pricing.codAmountToCollect = Math.round((totalAmount - partialAmount) * 100) / 100;
           gatewayAmount = partialAmount;
           collectGatewayForCod = true;
           // When COD requires partial payment, default to PayU for the partial amount collection
@@ -802,68 +869,85 @@ export class OrderService {
     const effectiveGatewayPaymentId = gatewayPaymentId || payment?.gatewayPaymentId;
 
     try {
-      const gateway = PaymentGatewayFactory.create(payment.gateway);
-      const refundResult = await gateway.initiateRefund({
-        ...(payment as unknown as IPayment),
-        gatewayPaymentId: effectiveGatewayPaymentId,
+      return await this.withPaymentRefundLock(paymentIdStr || orderIdStr, paymentIdStr || undefined, async () => {
+        const freshPayment =
+          (paymentIdStr && typeof PaymentRepository.findById === "function"
+            ? await PaymentRepository.findById(paymentIdStr)
+            : null) || payment;
+        const freshPayStatus = String(freshPayment?.status || "").toLowerCase();
+        if (["refunded", "partially_refunded"].includes(freshPayStatus)) {
+          return {
+            refunded: freshPayStatus === "refunded",
+            errorMessage: `Payment already in ${freshPayment?.status || "refunded"} state`,
+          };
+        }
+
+        const gateway = PaymentGatewayFactory.create(freshPayment.gateway);
+        const refundResult = await gateway.initiateRefund({
+          ...(freshPayment as unknown as IPayment),
+          gatewayPaymentId: effectiveGatewayPaymentId,
+        });
+
+        if (refundResult?.success) {
+          const refundId = refundResult.refundId || `auto_ref_${Date.now()}`;
+          try {
+            if (typeof PaymentRepository.addRefund === "function") {
+              await PaymentRepository.addRefund(paymentIdStr, {
+                refundId,
+                amount: Number(freshPayment.amount) || 0,
+                status: "processed",
+                createdAt: new Date(),
+              });
+            }
+            await PaymentRepository.atomicStatusTransition(
+              paymentIdStr,
+              "captured",
+              "refunded",
+              effectiveGatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {}
+            );
+            if (orderIdStr) {
+              await OrderRepository.updateStatus(orderIdStr, "failed", {
+                failureReason: `Insufficient stock after capture; automatic refund initiated (Ref: ${refundId})`,
+              });
+              await OrderRepository.addNote(orderIdStr, {
+                text: `Stock exhausted after payment capture. Automatic refund succeeded (Refund Ref: ${refundId}, Payment Ref: ${effectiveGatewayPaymentId || "N/A"}).`,
+                author: "system",
+                timestamp: new Date(),
+              });
+            }
+          } catch (persistErr: any) {
+            logger.error(`[${contextLabel}] Refund succeeded (${refundId}) but failed persisting refund metadata: ${persistErr.message}`);
+          }
+
+          const emailTarget = this.resolveOrderEmailRecipient(order);
+          if (emailTarget) {
+            addEmailJob(
+              emailTarget,
+              `Automatic Refund Initiated — Order #${order.orderNumber}`,
+              renderTransactionalNoticeEmail({
+                title: "Automatic Refund Initiated",
+                customerName: order?.shippingAddress?.fullName,
+                tone: "warning",
+                paragraphs: [
+                  `Your payment of INR ${freshPayment.amount} for Order #${order.orderNumber} was received, however one or more items became unavailable.`,
+                  `An automatic refund (Reference: ${refundId}) has been initiated and will be credited back to your original payment method within 1–5 business days.`,
+                ],
+                highlightBox: `Order: #${order.orderNumber} | Refund Reference: ${refundId}`,
+              })
+            );
+          }
+
+          logger.info(`[${contextLabel}] Initiated automatic refund (${refundId}) for payment ${paymentIdStr} due to insufficient stock.`);
+          return { refunded: true, refundId };
+        }
+
+        const reason = refundResult?.message || "Gateway declined automatic refund request";
+        throw new Error(reason);
       });
-
-      if (refundResult?.success) {
-        const refundId = refundResult.refundId || `auto_ref_${Date.now()}`;
-        try {
-          if (typeof PaymentRepository.addRefund === "function") {
-            await PaymentRepository.addRefund(paymentIdStr, {
-              refundId,
-              amount: Number(payment.amount) || 0,
-              status: "processed",
-              createdAt: new Date(),
-            });
-          }
-          await PaymentRepository.atomicStatusTransition(
-            paymentIdStr,
-            "captured",
-            "refunded",
-            effectiveGatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {}
-          );
-          if (orderIdStr) {
-            await OrderRepository.updateStatus(orderIdStr, "failed", {
-              failureReason: `Insufficient stock after capture; automatic refund initiated (Ref: ${refundId})`,
-            });
-            await OrderRepository.addNote(orderIdStr, {
-              text: `Stock exhausted after payment capture. Automatic refund succeeded (Refund Ref: ${refundId}, Payment Ref: ${effectiveGatewayPaymentId || "N/A"}).`,
-              author: "system",
-              timestamp: new Date(),
-            });
-          }
-        } catch (persistErr: any) {
-          logger.error(`[${contextLabel}] Refund succeeded (${refundId}) but failed persisting refund metadata: ${persistErr.message}`);
-        }
-
-        const emailTarget = this.resolveOrderEmailRecipient(order);
-        if (emailTarget) {
-          addEmailJob(
-            emailTarget,
-            `Automatic Refund Initiated — Order #${order.orderNumber}`,
-            renderTransactionalNoticeEmail({
-              title: "Automatic Refund Initiated",
-              customerName: order?.shippingAddress?.fullName,
-              tone: "warning",
-              paragraphs: [
-                `Your payment of INR ${payment.amount} for Order #${order.orderNumber} was received, however one or more items became unavailable.`,
-                `An automatic refund (Reference: ${refundId}) has been initiated and will be credited back to your original payment method within 1–5 business days.`,
-              ],
-              highlightBox: `Order: #${order.orderNumber} | Refund Reference: ${refundId}`,
-            })
-          );
-        }
-
-        logger.info(`[${contextLabel}] Initiated automatic refund (${refundId}) for payment ${paymentIdStr} due to insufficient stock.`);
-        return { refunded: true, refundId };
-      }
-
-      const reason = refundResult?.message || "Gateway declined automatic refund request";
-      throw new Error(reason);
     } catch (err: any) {
+      if (err instanceof ConflictError) {
+        return { refunded: false, errorMessage: err.message };
+      }
       const errMsg = err?.message || "Unknown refund failure";
       logger.error(
         `CRITICAL REFUND ALERT [${contextLabel}]: Stock exhausted after capture for order ${order?.orderNumber || orderIdStr} (Payment ${paymentIdStr}), automatic refund FAILED: ${errMsg}`
@@ -1340,25 +1424,35 @@ export class OrderService {
         }
         else if (eventName === "payment.failed") {
           if (order.status !== "pending_payment") return;
-          const failureReason = event?.payload?.statusMessage || event?.payload?.error_Message || (event?.payload?.status ? `Payment failed: ${event.payload.status}` : "Payment declined or cancelled by customer at gateway");
+          const isCancelledExit = Boolean(event?.payload?.isCancelled);
+          const failureReason =
+            event?.payload?.statusMessage ||
+            event?.payload?.error_Message ||
+            (isCancelledExit
+              ? "Payment cancelled or exited by customer before completion"
+              : event?.payload?.status
+              ? `Payment failed: ${event.payload.status}`
+              : "Payment declined or cancelled by customer at gateway");
           await OrderRepository.updateStatus(orderIdStr, "failed", { failureReason }, session);
           await PaymentRepository.atomicStatusTransition(paymentIdStr, ["created", "pending"], "failed", {}, session);
           
-          const resolvedFailUser = order.userId ? await UserRepository.findById(order.userId) : null;
-          const failEmailTarget = this.resolveOrderEmailRecipient(order, resolvedFailUser);
-          if (failEmailTarget) {
-            const failOrderRef = order.orderNumber || orderIdStr;
-            const retryUrl = `${ENV.FRONTEND_URL.replace(/\/+$/, "")}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
-            const failHtml = renderPaymentFailedEmail({
-              orderNumber: failOrderRef,
-              customerName: order.shippingAddress?.fullName || (resolvedFailUser as any)?.firstName,
-              reason: failureReason,
-              retryUrl,
-            });
-            postCommitEmails.push([failEmailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml]);
+          if (!isCancelledExit) {
+            const resolvedFailUser = order.userId ? await UserRepository.findById(order.userId) : null;
+            const failEmailTarget = this.resolveOrderEmailRecipient(order, resolvedFailUser);
+            if (failEmailTarget) {
+              const failOrderRef = order.orderNumber || orderIdStr;
+              const retryUrl = `${ENV.FRONTEND_URL.replace(/\/+$/, "")}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
+              const failHtml = renderPaymentFailedEmail({
+                orderNumber: failOrderRef,
+                customerName: order.shippingAddress?.fullName || (resolvedFailUser as any)?.firstName,
+                reason: failureReason,
+                retryUrl,
+              });
+              postCommitEmails.push([failEmailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml]);
+            }
+            void sendPaymentFailedWhatsApp(order, failureReason, resolvedFailUser).catch(() => {});
           }
-          void sendPaymentFailedWhatsApp(order, failureReason, resolvedFailUser).catch(() => {});
-          logger.info(`Webhook processed failure for order ${orderIdStr}: ${failureReason}`);
+          logger.info(`Webhook processed ${isCancelledExit ? "cancellation" : "failure"} for order ${orderIdStr}: ${failureReason}`);
         }
         else if (eventName === "refund.processed") {
           const parsedRefundAmt = Number(paymentEntity?.amount);
@@ -1367,16 +1461,19 @@ export class OrderService {
           const existingRefunds: any[] = Array.isArray(payment.refunds) ? payment.refunds : [];
           const alreadyLoggedRefund = existingRefunds.some((r: any) => String(r?.refundId || "") === refundRefId);
           const refundedSoFar = existingRefunds.reduce((sum: number, r: any) => sum + (Number(r?.amount) || 0), 0);
-          const newTotalRefunded = refundedSoFar + (alreadyLoggedRefund ? 0 : refundAmount);
           const paymentTotal = Number(payment.amount) || refundAmount;
+          const remainingRefundable = Math.max(0, Math.round((paymentTotal - refundedSoFar) * 100) / 100);
+          const effectiveRefundAmount = remainingRefundable > 0 ? Math.min(refundAmount, remainingRefundable) : 0;
+          const newTotalRefunded = refundedSoFar + (alreadyLoggedRefund ? 0 : effectiveRefundAmount);
           const isFullRefund = paymentTotal > 0 ? newTotalRefunded + 0.01 >= paymentTotal : true;
 
-          if (!alreadyLoggedRefund && refundAmount > 0 && typeof PaymentRepository.addRefund === "function") {
+          // Never double-record a refund entry if the full amount was already recorded via API refund
+          if (!alreadyLoggedRefund && effectiveRefundAmount > 0 && typeof PaymentRepository.addRefund === "function") {
             await PaymentRepository.addRefund(
               paymentIdStr,
               {
                 refundId: refundRefId,
-                amount: refundAmount,
+                amount: effectiveRefundAmount,
                 status: "processed",
                 createdAt: new Date(),
               },
@@ -1392,7 +1489,7 @@ export class OrderService {
             session
           );
 
-          if (isFullRefund && order.status !== "refunded") {
+          if (isFullRefund && order.status !== "refunded" && order.status !== "cancelled") {
             if (["confirmed", "processing", "packed"].includes(order.status)) {
               for (const itm of order.items || []) {
                 await ProductRepository.incrementStock(itm.productId, itm.variantId, itm.quantity, session);
@@ -1402,25 +1499,27 @@ export class OrderService {
             await OrderRepository.updateStatus(orderIdStr, "refunded", null, session);
           }
 
-          if (typeof OrderRepository.addNote === "function") {
-            await OrderRepository.addNote(
-              orderIdStr,
-              {
-                text: `${isFullRefund ? "Full" : "Partial"} refund confirmed by ${gatewayType.toUpperCase()} webhook (Ref: ${refundRefId}, Amount: INR ${refundAmount}).`,
-                author: "system",
-                timestamp: new Date(),
-              },
-              session
-            );
-          }
-
-          if (order.userId) {
-            const user = await UserRepository.findById(order.userId);
-            if (user) {
-              postCommitEmails.push([user.email, "Refund Processed", `Your refund of INR ${refundAmount} has been processed (Ref: ${refundRefId}).`]);
+          if (!alreadyLoggedRefund && effectiveRefundAmount > 0) {
+            if (typeof OrderRepository.addNote === "function") {
+              await OrderRepository.addNote(
+                orderIdStr,
+                {
+                  text: `${isFullRefund ? "Full" : "Partial"} refund confirmed by ${gatewayType.toUpperCase()} webhook (Ref: ${refundRefId}, Amount: INR ${effectiveRefundAmount}).`,
+                  author: "system",
+                  timestamp: new Date(),
+                },
+                session
+              );
             }
-          } else if (order.guestEmail) {
-            postCommitEmails.push([order.guestEmail, "Refund Processed", `Your refund of INR ${refundAmount} has been processed (Ref: ${refundRefId}).`]);
+
+            if (order.userId) {
+              const user = await UserRepository.findById(order.userId);
+              if (user) {
+                postCommitEmails.push([user.email, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
+              }
+            } else if (order.guestEmail) {
+              postCommitEmails.push([order.guestEmail, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
+            }
           }
           logger.info(`Webhook processed ${isFullRefund ? "full" : "partial"} refund for order ${orderIdStr}`);
           try {
@@ -1504,33 +1603,65 @@ export class OrderService {
     let isSuccess = false;
     let isPending = false;
     let isCancelled = false;
+    let isNotInitiated = false;
     let gatewayPaymentId = "";
     let failureReason: string | undefined = undefined;
 
     if (gateway === "payu") {
       const rawTransObj = liveStatus?.transaction_details?.[gatewayOrderId];
       const transObj = typeof rawTransObj === "object" && rawTransObj !== null ? rawTransObj : null;
-      const rawStatus = String(transObj?.status || "").trim().toLowerCase();
-      const rawUnmapped = String(transObj?.unmappedstatus || "").trim().toLowerCase();
-      const errMsg = String(transObj?.error_Message || transObj?.field9 || "").trim();
 
-      const pendingSet = new Set(["pending", "initiated", "in progress", "in_progress", "auth"]);
-      isSuccess = rawStatus === "success" || rawUnmapped === "captured";
-      isPending = !isSuccess && (rawStatus === "pending" || pendingSet.has(rawUnmapped) || !transObj);
-      isCancelled = !isSuccess && (rawUnmapped.includes("cancel") || errMsg.toLowerCase().includes("cancel"));
-      gatewayPaymentId = transObj?.mihpayid || "";
+      if (!transObj) {
+        // PayU returns "Not Found" when customer left PayU / pressed Back without initiating a transaction
+        isNotInitiated = true;
+      } else {
+        const rawStatus = String(transObj?.status || "").trim().toLowerCase();
+        const rawUnmapped = String(transObj?.unmappedstatus || "").trim().toLowerCase();
+        const errMsg = String(transObj?.error_Message || transObj?.field9 || "").trim();
+        const errLower = errMsg.toLowerCase();
 
-      if (isSuccess && expectedAmount && transObj?.amt !== undefined && transObj?.amt !== "") {
-        const paidAmt = parseFloat(String(transObj.amt));
-        if (!isNaN(paidAmt) && Math.round(paidAmt * 100) < Math.round(expectedAmount * 100)) {
-          logger.error(`PayU sync amount mismatch for ${gatewayOrderId}: expected ${expectedAmount}, got ${paidAmt}`);
-          isSuccess = false;
-          isPending = false;
-          failureReason = "Amount mismatch detected";
+        const pendingSet = new Set(["pending", "initiated", "in progress", "in_progress", "auth"]);
+        const cancelledUnmappedSet = new Set([
+          "usercancelled",
+          "user_cancelled",
+          "user cancelled",
+          "cancelled",
+          "canceled",
+          "cancel",
+          "dropped",
+          "bounced",
+          "abandoned",
+          "auto_cancelled",
+        ]);
+        isSuccess = rawStatus === "success" || rawUnmapped === "captured";
+        isCancelled =
+          !isSuccess &&
+          (cancelledUnmappedSet.has(rawUnmapped) ||
+            rawUnmapped.includes("cancel") ||
+            rawStatus === "cancel" ||
+            rawStatus === "cancelled" ||
+            rawStatus === "canceled" ||
+            rawStatus === "dropped" ||
+            rawStatus === "bounced" ||
+            rawStatus === "aborted" ||
+            errLower.includes("cancel") ||
+            errLower.includes("dropped") ||
+            errLower.includes("abandoned"));
+        isPending = !isSuccess && !isCancelled && (rawStatus === "pending" || pendingSet.has(rawUnmapped));
+        gatewayPaymentId = transObj?.mihpayid || "";
+
+        if (isSuccess && expectedAmount && transObj?.amt !== undefined && transObj?.amt !== "") {
+          const paidAmt = parseFloat(String(transObj.amt));
+          if (!isNaN(paidAmt) && Math.round(paidAmt * 100) < Math.round(expectedAmount * 100)) {
+            logger.error(`PayU sync amount mismatch for ${gatewayOrderId}: expected ${expectedAmount}, got ${paidAmt}`);
+            isSuccess = false;
+            isPending = false;
+            failureReason = "Amount mismatch detected";
+          }
         }
-      }
-      if (!isSuccess && !isPending && errMsg && errMsg.toLowerCase() !== "no error") {
-        failureReason = errMsg;
+        if (!isSuccess && !isPending && !isCancelled && errMsg && errLower !== "no error") {
+          failureReason = errMsg;
+        }
       }
     } else if (gateway === "ccavenue") {
       const ccPayload =
@@ -1539,14 +1670,35 @@ export class OrderService {
           : liveStatus;
       const ccStatus = String(ccPayload?.order_status || ccPayload?.status || "").trim().toLowerCase();
       const ccErrMsg = String(ccPayload?.status_message || ccPayload?.order_bank_response || "").trim();
+      const ccErrLower = ccErrMsg.toLowerCase();
 
       isSuccess =
         ccStatus === "success" ||
         ccStatus === "successful" ||
         ccStatus === "shipped" ||
         ccStatus === "captured";
+      isNotInitiated =
+        !isSuccess &&
+        (ccStatus === "not_initiated" ||
+          (ccStatus === "unknown" &&
+            (ccErrLower.includes("not found") ||
+              ccErrLower.includes("invalid order") ||
+              ccErrLower.includes("no record") ||
+              ccErrLower.includes("does not exist"))));
+      isCancelled =
+        !isSuccess &&
+        !isNotInitiated &&
+        (ccStatus === "aborted" ||
+          ccStatus === "cancelled" ||
+          ccStatus === "canceled" ||
+          ccStatus === "cancel" ||
+          ccStatus === "auto-cancelled" ||
+          ccStatus === "dropped" ||
+          ccStatus === "user cancelled");
       isPending =
         !isSuccess &&
+        !isNotInitiated &&
+        !isCancelled &&
         (!ccStatus ||
           ccStatus === "awaited" ||
           ccStatus === "initiated" ||
@@ -1554,13 +1706,6 @@ export class OrderService {
           ccStatus === "timeout" ||
           ccStatus === "unknown" ||
           ccStatus === "network_error");
-      isCancelled =
-        !isSuccess &&
-        !isPending &&
-        (ccStatus === "aborted" ||
-          ccStatus === "cancelled" ||
-          ccStatus === "cancel" ||
-          ccStatus === "user cancelled");
       gatewayPaymentId = String(ccPayload?.tracking_id || ccPayload?.reference_no || "");
 
       const ccAmtRaw = ccPayload?.order_amt ?? ccPayload?.amount;
@@ -1573,7 +1718,7 @@ export class OrderService {
           failureReason = "Amount mismatch detected";
         }
       }
-      if (!isSuccess && !isPending && ccErrMsg && !failureReason) {
+      if (!isSuccess && !isPending && !isCancelled && !isNotInitiated && ccErrMsg && !failureReason) {
         failureReason = ccErrMsg;
       }
     } else if (gateway === "snapmint") {
@@ -1591,8 +1736,22 @@ export class OrderService {
         snapStatus === "completed" ||
         snapStatus === "authorized" ||
         snapStatus === "captured";
+      isNotInitiated =
+        !isSuccess && (snapStatus === "not_initiated" || snapStatus === "not_found");
+      isCancelled =
+        !isSuccess &&
+        !isNotInitiated &&
+        (snapStatus === "cancelled" ||
+          snapStatus === "canceled" ||
+          snapStatus === "aborted" ||
+          snapStatus === "dropped" ||
+          snapStatus === "abandoned" ||
+          snapStatus === "expired" ||
+          snapStatus === "user_cancelled");
       isPending =
         !isSuccess &&
+        !isNotInitiated &&
+        !isCancelled &&
         (!snapStatus ||
           snapStatus === "pending" ||
           snapStatus === "initiated" ||
@@ -1602,13 +1761,6 @@ export class OrderService {
           snapStatus === "awaited" ||
           snapStatus === "unknown" ||
           snapStatus === "network_error");
-      isCancelled =
-        !isSuccess &&
-        !isPending &&
-        (snapStatus === "cancelled" ||
-          snapStatus === "canceled" ||
-          snapStatus === "aborted" ||
-          snapStatus === "user_cancelled");
       gatewayPaymentId = String(snapPayload?.id || snapPayload?.payment_id || snapPayload?.token || "");
 
       const snapAmtRaw = snapPayload?.orderValue ?? snapPayload?.order_value ?? snapPayload?.amount;
@@ -1621,12 +1773,14 @@ export class OrderService {
           failureReason = "Amount mismatch detected";
         }
       }
-      if (!isSuccess && !isPending && snapErrMsg && !failureReason) {
+      if (!isSuccess && !isPending && !isCancelled && !isNotInitiated && snapErrMsg && !failureReason) {
         failureReason = snapErrMsg;
       }
     } else if (gateway === "upi" || gateway === "gpay") {
-      isSuccess = liveStatus?.status === "SUCCESS" || liveStatus?.isSuccess === true;
-      isPending = !isSuccess && String(liveStatus?.status || "").toUpperCase() === "PENDING";
+      const upiStatus = String(liveStatus?.status || "").trim().toUpperCase();
+      isSuccess = upiStatus === "SUCCESS" || liveStatus?.isSuccess === true;
+      isNotInitiated = !isSuccess && (upiStatus === "CREATED" || upiStatus === "NOT_FOUND");
+      isPending = !isSuccess && !isNotInitiated && upiStatus === "PENDING";
       gatewayPaymentId = liveStatus?.gatewayPaymentId || "";
     }
 
@@ -1636,9 +1790,11 @@ export class OrderService {
       ? "pending"
       : isCancelled
       ? "cancelled"
+      : isNotInitiated
+      ? "not_initiated"
       : "failed";
 
-    return { isSuccess, isPending, isCancelled, gatewayPaymentId, failureReason, gatewayStatus };
+    return { isSuccess, isPending, isCancelled, isNotInitiated, gatewayPaymentId, failureReason, gatewayStatus };
   }
 
   static async syncPaymentStatus(
@@ -1744,13 +1900,37 @@ export class OrderService {
           isConfirmed: false,
           isPending: evaluated.isPending,
           isCancelled: evaluated.isCancelled,
+          isNotInitiated: evaluated.isNotInitiated,
           gatewayStatus: evaluated.gatewayStatus,
           isExchangeFee: true,
           message: evaluated.isPending
             ? "Exchange shipping fee is awaiting bank confirmation."
+            : evaluated.isNotInitiated
+            ? "Exchange shipping fee payment was not started at the gateway yet."
+            : evaluated.isCancelled
+            ? "Exchange shipping fee payment was cancelled at the gateway."
             : "Exchange shipping fee payment not confirmed yet.",
         };
-      } catch {}
+      } catch (err: any) {
+        const errMsg = String(err?.message || "");
+        const isConfigOrClientError =
+          (err instanceof AppError && err.statusCode >= 400 && err.statusCode < 500) ||
+          errMsg.toLowerCase().includes("not configured");
+        if (isConfigOrClientError) {
+          return {
+            status: order.status,
+            orderNumber: order.orderNumber,
+            isConfirmed: false,
+            isPending: false,
+            isCancelled: false,
+            isNotInitiated: false,
+            gatewayStatus: "failed",
+            isExchangeFee: true,
+            failureReason: errMsg || "Exchange shipping fee verification failed.",
+            message: errMsg || "Payment gateway configuration or verification error.",
+          };
+        }
+      }
 
       return {
         status: order.status,
@@ -1758,6 +1938,7 @@ export class OrderService {
         isConfirmed: false,
         isPending: true,
         isCancelled: false,
+        isNotInitiated: false,
         gatewayStatus: "pending",
         isExchangeFee: true,
         message: "Exchange shipping fee payment not confirmed yet.",
@@ -1926,8 +2107,24 @@ export class OrderService {
           isConfirmed: false,
           isPending: true,
           isCancelled: false,
+          isNotInitiated: false,
           gatewayStatus: "pending",
           message: "Payment is awaiting confirmation from your bank. Please wait a moment...",
+          ...guestTokenSuffix,
+        };
+      }
+
+      if (evaluated.isNotInitiated) {
+        return {
+          status: order.status,
+          orderNumber: order.orderNumber,
+          paymentMethod: order.paymentMethod,
+          isConfirmed: false,
+          isPending: false,
+          isCancelled: false,
+          isNotInitiated: true,
+          gatewayStatus: "not_initiated",
+          message: "No payment was initiated at the payment gateway yet.",
           ...guestTokenSuffix,
         };
       }
@@ -1939,14 +2136,36 @@ export class OrderService {
         isConfirmed: false,
         isPending: false,
         isCancelled: evaluated.isCancelled,
+        isNotInitiated: false,
         gatewayStatus: evaluated.gatewayStatus,
-        failureReason: evaluated.failureReason || order.failureReason || "Transaction not confirmed or was cancelled at gateway.",
+        failureReason: evaluated.isCancelled
+          ? evaluated.failureReason || "Payment was cancelled or exited before completion."
+          : evaluated.failureReason || order.failureReason || "Transaction not confirmed or was declined at gateway.",
         message: evaluated.isCancelled
           ? "Payment was cancelled at the payment gateway."
           : "Payment has not been completed or was declined.",
         ...guestTokenSuffix,
       };
     } catch (err: any) {
+      const errMsg = String(err?.message || "");
+      const isConfigOrClientError =
+        (err instanceof AppError && err.statusCode >= 400 && err.statusCode < 500) ||
+        errMsg.toLowerCase().includes("not configured");
+      if (isConfigOrClientError) {
+        return {
+          status: order.status,
+          orderNumber: order.orderNumber,
+          paymentMethod: order.paymentMethod,
+          isConfirmed: false,
+          isPending: false,
+          isCancelled: false,
+          isNotInitiated: false,
+          gatewayStatus: "failed",
+          failureReason: errMsg || order.failureReason,
+          message: errMsg || "Payment gateway configuration or verification error.",
+          ...guestTokenSuffix,
+        };
+      }
       return {
         status: order.status,
         orderNumber: order.orderNumber,
@@ -1954,6 +2173,7 @@ export class OrderService {
         isConfirmed: false,
         isPending: true,
         isCancelled: false,
+        isNotInitiated: false,
         gatewayStatus: "pending",
         failureReason: order.failureReason,
         message: "Unable to reach gateway for status update at this moment.",
@@ -1961,7 +2181,12 @@ export class OrderService {
       };
     }
   }
-  static async requestRefund(orderId: string, amount?: number, reason?: string) {
+  static async requestRefund(
+    orderId: string,
+    amount?: number,
+    reason?: string,
+    options?: { restoreStock?: boolean; targetOrderStatus?: "cancelled" | "refunded" }
+  ) {
     // 1. Pre-flight read & validation OUTSIDE write transaction so TransientTransactionError retries can never double-refund
     const initialOrder = await OrderRepository.findById(orderId);
     if (!initialOrder) throw new AppError("Order not found", 404);
@@ -1969,123 +2194,163 @@ export class OrderService {
     if (
       initialOrder.status !== "confirmed" &&
       initialOrder.status !== "processing" &&
+      initialOrder.status !== "packed" &&
       initialOrder.status !== "shipped" &&
       initialOrder.status !== "delivered" &&
+      initialOrder.status !== "cancelled" &&
       initialOrder.status !== "failed"
     ) {
       throw new AppError(`Cannot refund order in ${initialOrder.status} status`, 400);
     }
 
-    const initialPayment = await PaymentRepository.findByGatewayOrderId(initialOrder.gatewayOrderId || "");
+    const initialPayment =
+      (initialOrder.gatewayOrderId
+        ? await PaymentRepository.findByGatewayOrderId(initialOrder.gatewayOrderId)
+        : null) || (await PaymentRepository.findByOrderId(String((initialOrder as any)._id || orderId)));
     if (!initialPayment) throw new AppError("Payment record not found", 404);
 
     if (initialPayment.status !== "captured" && initialPayment.status !== "partially_refunded") {
       throw new AppError(`Cannot refund payment in ${initialPayment.status} status`, 400);
     }
 
+    const initialPaymentIdStr = String((initialPayment as any)._id || initialPayment.id || "");
     const refundAmount = amount !== undefined ? Number(amount) : Number(initialPayment.amount);
     if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
       throw new AppError("Invalid refund amount", 400);
     }
-    const totalRefundedSoFar = initialPayment.refunds?.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) || 0;
 
-    if (totalRefundedSoFar + refundAmount > initialPayment.amount + 0.01) {
-      throw new AppError("Refund amount exceeds total payment amount", 400);
-    }
+    return await this.withPaymentRefundLock(initialPaymentIdStr || orderId, initialPaymentIdStr || undefined, async () => {
+      // Double-checked read inside exclusive lock prevents concurrent Admin double-clicks or Admin+Customer races
+      const lockedPayment =
+        (initialPaymentIdStr && typeof PaymentRepository.findById === "function"
+          ? await PaymentRepository.findById(initialPaymentIdStr)
+          : null) || initialPayment;
 
-    // 2. Call external gateway API ONCE before opening DB write transaction
-    const gateway = PaymentGatewayFactory.create(initialPayment.gateway);
-    const refundResult = await gateway.initiateRefund(initialPayment as unknown as IPayment, refundAmount);
-
-    if (!refundResult.success) {
-      throw new AppError(refundResult.message || "Refund initiation failed", 400);
-    }
-
-    const refundRecord = {
-      refundId: refundResult.refundId || `ref_${Date.now()}`,
-      amount: refundAmount,
-      reason: reason || "Customer request",
-      createdAt: new Date(),
-      status: "processed",
-    };
-
-    const paymentIdStr = String((initialPayment as any)._id || initialPayment.id);
-    const isFullRefund = totalRefundedSoFar + refundAmount + 0.01 >= initialPayment.amount;
-    const newPaymentStatus = isFullRefund ? "refunded" : "partially_refunded";
-    let postCommitEmails: Array<[string, string, string]> = [];
-
-    // 3. Persist financial & inventory mutations atomically inside DB transaction
-    const outcome = await withTransactionSafe(async (session) => {
-      postCommitEmails = [];
-      const order = (await OrderRepository.findById(orderId, session)) || initialOrder;
-      const payment = (await PaymentRepository.findByGatewayOrderId(order.gatewayOrderId || "", session)) || initialPayment;
-
-      await PaymentRepository.addRefund(paymentIdStr, refundRecord as any, session);
-
-      await PaymentRepository.atomicStatusTransition(
-        paymentIdStr,
-        ["captured", "partially_refunded"],
-        newPaymentStatus,
-        {},
-        session
-      );
-
-      if (isFullRefund) {
-        if (order.status === "failed") {
-          await OrderRepository.updateStatus(
-            orderId,
-            "failed",
-            { failureReason: `Manual refund processed (Ref: ${refundRecord.refundId})` },
-            session
-          );
-        } else {
-          await OrderRepository.updateStatus(orderId, "cancelled", { cancelReason: reason || "Refunded" }, session);
-
-          // Restore stock only when inventory had actually been decremented (never inflate stock on failed orders)
-          if (order.items && order.items.length > 0) {
-            for (const itm of order.items) {
-              await ProductRepository.incrementStock(itm.productId, itm.variantId, itm.quantity, session);
-              await ProductRepository.decrementSalesCount(itm.productId, itm.quantity, session);
-            }
-          }
-
-          if (order.pricing?.couponCode) {
-            await CouponService.decrementUsage(order.pricing.couponCode, session);
-          }
-        }
+      if (lockedPayment.status !== "captured" && lockedPayment.status !== "partially_refunded") {
+        throw new AppError(`Cannot refund payment in ${lockedPayment.status} status`, 400);
       }
 
-      const emailTarget = (order as any)?.guestEmail || (order as any)?.customerEmail;
-      if (emailTarget) {
-        postCommitEmails.push([
-          emailTarget,
-          `Refund Initiated — Order #${order.orderNumber || orderId}`,
-          `A ${isFullRefund ? "full" : "partial"} refund of INR ${refundAmount} (Ref: ${refundRecord.refundId}) has been initiated and will reflect in 1-5 business days per RBI TAT.`,
-        ]);
-      } else if (order.userId) {
-        const user = await UserRepository.findById(order.userId);
-        if (user?.email) {
+      const totalRefundedSoFar =
+        lockedPayment.refunds?.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) || 0;
+
+      if (totalRefundedSoFar + refundAmount > lockedPayment.amount + 0.01) {
+        throw new AppError("Refund amount exceeds total payment amount", 400);
+      }
+
+      // 2. Call external gateway API ONCE inside exclusive lock before opening DB write transaction
+      const gateway = PaymentGatewayFactory.create(lockedPayment.gateway);
+      const refundResult = await gateway.initiateRefund(lockedPayment as unknown as IPayment, refundAmount);
+
+      if (!refundResult.success) {
+        throw new AppError(refundResult.message || "Refund initiation failed", 400);
+      }
+
+      const refundRecord = {
+        refundId: refundResult.refundId || `ref_${Date.now()}`,
+        amount: refundAmount,
+        reason: reason || "Customer request",
+        createdAt: new Date(),
+        status: "processed",
+      };
+
+      const paymentIdStr = String((lockedPayment as any)._id || lockedPayment.id);
+      const isFullRefund = totalRefundedSoFar + refundAmount + 0.01 >= lockedPayment.amount;
+      const newPaymentStatus = isFullRefund ? "refunded" : "partially_refunded";
+      const shouldRestoreStock =
+        options?.restoreStock !== undefined
+          ? Boolean(options.restoreStock)
+          : !["failed", "cancelled"].includes(initialOrder.status);
+      const resolvedFullOrderStatus = options?.targetOrderStatus === "refunded" ? "refunded" : "cancelled";
+      let postCommitEmails: Array<[string, string, string]> = [];
+
+      // 3. Persist financial & inventory mutations atomically inside DB transaction
+      const outcome = await withTransactionSafe(async (session) => {
+        postCommitEmails = [];
+        const order = (await OrderRepository.findById(orderId, session)) || initialOrder;
+        const payment =
+          (order.gatewayOrderId
+            ? await PaymentRepository.findByGatewayOrderId(order.gatewayOrderId, session)
+            : null) ||
+          (await PaymentRepository.findByOrderId(String((order as any)._id || orderId), session)) ||
+          lockedPayment;
+
+        await PaymentRepository.addRefund(paymentIdStr, refundRecord as any, session);
+
+        await PaymentRepository.atomicStatusTransition(
+          paymentIdStr,
+          ["captured", "partially_refunded"],
+          newPaymentStatus,
+          {},
+          session
+        );
+
+        if (typeof OrderRepository.addNote === "function") {
+          await OrderRepository.addNote(
+            orderId,
+            {
+              text: `${isFullRefund ? "Full" : "Partial"} refund initiated (${lockedPayment.gateway.toUpperCase()}): INR ${refundAmount} | Ref: ${refundRecord.refundId} | Reason: ${refundRecord.reason}`,
+              author: "admin",
+              timestamp: new Date(),
+            },
+            session
+          );
+        }
+
+        if (isFullRefund) {
+          if (order.status === "failed") {
+            await OrderRepository.updateStatus(
+              orderId,
+              "failed",
+              { failureReason: `Manual refund processed (Ref: ${refundRecord.refundId})` },
+              session
+            );
+          } else {
+            await OrderRepository.updateStatus(
+              orderId,
+              resolvedFullOrderStatus,
+              resolvedFullOrderStatus === "cancelled" ? { cancelReason: reason || "Refunded" } : {},
+              session
+            );
+
+            // Restore stock only when inventory had actually been decremented (never inflate stock on failed/cancelled orders)
+            if (shouldRestoreStock) {
+              await this.restoreInventoryAndCoupon(order, session);
+            }
+          }
+        }
+
+        const emailTarget = (order as any)?.guestEmail || (order as any)?.customerEmail;
+        if (emailTarget) {
           postCommitEmails.push([
-            user.email,
+            emailTarget,
             `Refund Initiated — Order #${order.orderNumber || orderId}`,
             `A ${isFullRefund ? "full" : "partial"} refund of INR ${refundAmount} (Ref: ${refundRecord.refundId}) has been initiated and will reflect in 1-5 business days per RBI TAT.`,
           ]);
+        } else if (order.userId) {
+          const user = await UserRepository.findById(order.userId);
+          if (user?.email) {
+            postCommitEmails.push([
+              user.email,
+              `Refund Initiated — Order #${order.orderNumber || orderId}`,
+              `A ${isFullRefund ? "full" : "partial"} refund of INR ${refundAmount} (Ref: ${refundRecord.refundId}) has been initiated and will reflect in 1-5 business days per RBI TAT.`,
+            ]);
+          }
         }
+
+        return { success: true, refundId: refundRecord.refundId, status: newPaymentStatus, gatewayRefunded: Boolean(payment) };
+      });
+
+      for (const [to, subject, body] of postCommitEmails) {
+        addEmailJob(to, subject, body);
       }
 
-      return { success: true, refundId: refundRecord.refundId, status: newPaymentStatus, gatewayRefunded: Boolean(payment) };
+      try {
+        const { adminEventHub } = await import("../../core/events/adminEventHub");
+        adminEventHub.publish("ORDER_UPDATED", { orderId });
+      } catch {}
+
+      return { success: true, refundId: outcome.refundId, status: outcome.status };
     });
-
-    for (const [to, subject, body] of postCommitEmails) {
-      addEmailJob(to, subject, body);
-    }
-
-    try {
-      const { adminEventHub } = await import("../../core/events/adminEventHub");
-      adminEventHub.publish("ORDER_UPDATED", { orderId });
-    } catch {}
-
-    return { success: true, refundId: outcome.refundId, status: outcome.status };
   }
 
   static async getOrderById(orderId: string) {
@@ -2119,6 +2384,424 @@ export class OrderService {
     }
 
     return order;
+  }
+
+  private static async restoreInventoryAndCoupon(order: any, session?: any) {
+    if (order?.items && order.items.length > 0) {
+      for (const itm of order.items) {
+        await ProductRepository.incrementStock(itm.productId, itm.variantId, itm.quantity, session);
+        await ProductRepository.decrementSalesCount(itm.productId, itm.quantity, session);
+      }
+    }
+    if (order?.pricing?.couponCode) {
+      await CouponService.decrementUsage(order.pricing.couponCode, session);
+    }
+  }
+
+  private static isRepositoryAvailable(repoMethod: unknown): boolean {
+    return Boolean((repoMethod as any)?.mock || mongoose.connection?.readyState === 1);
+  }
+
+  static async buildPaymentSummaryForOrder(order: any): Promise<IPaymentSummary | undefined> {
+    const dbId = String(order?._id || order?.id || "");
+    if (!dbId && !order?.gatewayOrderId) return undefined;
+    const canQuery =
+      this.isRepositoryAvailable(PaymentRepository.findByGatewayOrderId) ||
+      this.isRepositoryAvailable(PaymentRepository.findByOrderId);
+    if (!canQuery) return undefined;
+
+    try {
+      const payment =
+        (order.gatewayOrderId
+          ? await PaymentRepository.findByGatewayOrderId(order.gatewayOrderId)
+          : null) || (dbId ? await PaymentRepository.findByOrderId(dbId) : null);
+      if (!payment) return undefined;
+
+      const refunds = Array.isArray((payment as any).refunds) ? (payment as any).refunds : [];
+      const totalRefunded =
+        Math.round(refunds.reduce((sum: number, r: any) => sum + (Number(r?.amount) || 0), 0) * 100) / 100;
+      const capturedAmount = Number(payment.amount || 0);
+      const refundableAmount =
+        payment.status === "captured" || payment.status === "partially_refunded"
+          ? Math.max(0, Math.round((capturedAmount - totalRefunded) * 100) / 100)
+          : 0;
+
+      return {
+        id: String((payment as any)._id || payment.id || ""),
+        gateway: payment.gateway,
+        method: payment.method,
+        status: payment.status,
+        amount: capturedAmount,
+        gatewayOrderId: payment.gatewayOrderId,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        totalRefunded,
+        refundableAmount,
+        refunds: refunds.map((r: any) => ({
+          refundId: String(r?.refundId || ""),
+          amount: Number(r?.amount || 0),
+          reason: r?.reason,
+          status: r?.status,
+          createdAt: r?.createdAt,
+        })),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  static async attachPaymentSummary(order: any) {
+    const paymentSummary = await this.buildPaymentSummaryForOrder(order);
+    return { ...order, ...(paymentSummary ? { paymentSummary } : {}) };
+  }
+
+  static async adminGetOrderById(orderId: string) {
+    const order = await this.getOrderById(orderId);
+    return this.attachPaymentSummary(order);
+  }
+
+  static async cancelOrderByCustomer(orderId: string, userId: string, reason: string) {
+    const cleanReason = String(reason || "").trim();
+    if (cleanReason.length < 3) {
+      throw new ValidationError("Please provide a valid cancellation reason (at least 3 characters)");
+    }
+
+    const initialOrder = await OrderRepository.findById(orderId);
+    if (!initialOrder || !initialOrder.userId || String(initialOrder.userId) !== String(userId)) {
+      throw new NotFoundError("Order");
+    }
+
+    const dbId = String((initialOrder as any)._id || initialOrder.id || orderId);
+    const currentStatus = String(initialOrder.status || "").toLowerCase();
+
+    if (!["confirmed", "processing"].includes(currentStatus)) {
+      if (currentStatus === "packed" || currentStatus === "shipped") {
+        throw new ValidationError(
+          "This order has already been packed or dispatched and cannot be cancelled online."
+        );
+      }
+      if (["delivered", "return_requested", "return_approved", "return_picked", "returned"].includes(currentStatus)) {
+        throw new ValidationError("Delivered orders cannot be cancelled online. Please submit an exchange request if eligible.");
+      }
+      if (currentStatus === "cancelled" || currentStatus === "refunded") {
+        throw new ValidationError("This order has already been cancelled.");
+      }
+      throw new ValidationError(`Orders in "${initialOrder.status}" status cannot be cancelled online.`);
+    }
+
+    // Verify courier shipment stage & cancel any un-dispatched AWB before committing cancellation
+    try {
+      const { ShipmentRepository } = await import("../shipping/shipment.repository");
+      if (this.isRepositoryAvailable(ShipmentRepository.findByOrderId)) {
+        const shipments = await ShipmentRepository.findByOrderId(dbId);
+        const forwardShipments = (shipments || []).filter(
+          (s: any) =>
+            s?.shipmentType !== "reverse" &&
+            !["CANCELLED", "FAILED", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED"].includes(
+              String(s?.status || "").toUpperCase()
+            )
+        );
+
+        const lockedShipment = forwardShipments.find((s: any) =>
+          [
+            "SHIPMENT_CREATED",
+            "AWB_ASSIGNED",
+            "READY_TO_SHIP",
+            "PICKED_UP",
+            "IN_TRANSIT",
+            "OUT_FOR_DELIVERY",
+            "DELIVERED",
+            "NDR",
+          ].includes(String(s?.status || "").toUpperCase())
+        );
+        if (lockedShipment) {
+          throw new ValidationError(
+            "This parcel has been packed and is already manifested or handed over to our courier partner and cannot be cancelled online."
+          );
+        }
+
+        if (forwardShipments.length > 0) {
+          const { ShippingProviderFactory } = await import("../../core/shipping/ShippingProviderFactory");
+          for (const ship of forwardShipments) {
+            const shipAny = ship as any;
+            const shipProvider = String(shipAny.provider || "").toLowerCase();
+            if (shipAny.awb && shipProvider && shipProvider !== "manual") {
+              try {
+                const provider = ShippingProviderFactory.create(shipProvider);
+                await provider.cancelShipment(
+                  String(shipAny.providerShipmentId || shipAny.shipmentId || shipAny._id),
+                  shipAny.awb
+                );
+              } catch (shipErr: any) {
+                logger.warn(
+                  `[OrderService.cancelOrderByCustomer] Courier cancel failed for AWB ${shipAny.awb}: ${shipErr?.message || shipErr}`
+                );
+                throw new ValidationError(
+                  "Courier pickup has already been scheduled for this order and could not be cancelled automatically. Please contact support right away."
+                );
+              }
+            }
+            if (this.isRepositoryAvailable(ShipmentRepository.updateStatus)) {
+              await ShipmentRepository.updateStatus(String(shipAny._id), "CANCELLED" as any);
+            }
+          }
+        }
+      }
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      logger.warn("[OrderService.cancelOrderByCustomer] Shipment pre-check skipped safely", { error: (err as any)?.message });
+    }
+
+    const cancelledAt = new Date();
+    const cancelledOrder = await withTransactionSafe(async (session) => {
+      const transitioned = await OrderRepository.atomicStatusTransition(
+        dbId,
+        initialOrder.status,
+        "cancelled",
+        {
+          cancelReason: cleanReason,
+          cancelledAt,
+          cancelledBy: "customer",
+        },
+        session
+      );
+
+      if (!transitioned) {
+        throw new ConflictError(
+          "Order status changed while processing your cancellation. Please refresh to view the latest status."
+        );
+      }
+
+      await this.restoreInventoryAndCoupon(transitioned, session);
+
+      if (typeof OrderRepository.addNote === "function") {
+        await OrderRepository.addNote(
+          dbId,
+          {
+            text: `Order cancelled by customer. Reason: ${cleanReason}`,
+            author: "customer",
+            timestamp: cancelledAt,
+          },
+          session
+        );
+      }
+
+      try {
+        if (mongoose.connection?.readyState === 1) {
+          const { OrderModel } = await import("./order.model");
+          await OrderModel.findByIdAndUpdate(dbId, { $unset: { invoiceUrl: 1 } }).session(session || null);
+        }
+      } catch {}
+
+      return transitioned;
+    });
+
+    // Check captured online payments (Prepaid OR Partial COD online advance)
+    let refundStatus: "not_applicable" | "auto_initiated" | "pending_manual_review" = "not_applicable";
+    let refundAmount = 0;
+    let refundId: string | undefined;
+    let refundGateway: string | undefined;
+
+    const payment =
+      (initialOrder.gatewayOrderId
+        ? await PaymentRepository.findByGatewayOrderId(initialOrder.gatewayOrderId)
+        : null) || (await PaymentRepository.findByOrderId(dbId));
+
+    const hasOnlineCapture = Boolean(
+      payment && ["captured", "partially_refunded"].includes(String(payment.status || "").toLowerCase())
+    );
+
+    if (payment && hasOnlineCapture) {
+      const initialPayIdStr = String((payment as any)._id || payment.id || "");
+      refundGateway = String(payment.gateway || initialOrder.paymentMethod || "").toLowerCase();
+
+      if (refundGateway === "upi" || refundGateway === "gpay") {
+        const alreadyRefunded =
+          payment.refunds?.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) || 0;
+        const remainingAmount = Math.max(0, Math.round((Number(payment.amount || 0) - alreadyRefunded) * 100) / 100);
+        refundAmount = remainingAmount;
+        if (remainingAmount > 0) {
+          refundStatus = "pending_manual_review";
+          if (typeof OrderRepository.addNote === "function") {
+            await OrderRepository.addNote(dbId, {
+              text: `Customer cancelled Direct UPI order — manual bank/UPI refund required for INR ${remainingAmount}. Transfer back to customer and record via Issue Refund.`,
+              author: "system",
+              timestamp: new Date(),
+            });
+          }
+        }
+      } else {
+        try {
+          const lockOutcome = await this.withPaymentRefundLock(
+            initialPayIdStr || dbId,
+            initialPayIdStr || undefined,
+            async (): Promise<{
+              status: "not_applicable" | "auto_initiated" | "pending_manual_review";
+              amount: number;
+              refundId?: string;
+            }> => {
+              const lockedPayment =
+                (initialPayIdStr && typeof PaymentRepository.findById === "function"
+                  ? await PaymentRepository.findById(initialPayIdStr)
+                  : null) || payment;
+              const lockedStatus = String(lockedPayment.status || "").toLowerCase();
+
+              if (lockedStatus === "refunded") {
+                const existingRefund = Array.isArray(lockedPayment.refunds)
+                  ? lockedPayment.refunds[lockedPayment.refunds.length - 1]
+                  : null;
+                return {
+                  status: "auto_initiated",
+                  amount: Number(existingRefund?.amount || lockedPayment.amount || 0),
+                  refundId: existingRefund?.refundId,
+                };
+              }
+
+              if (!["captured", "partially_refunded"].includes(lockedStatus)) {
+                return { status: "not_applicable", amount: 0 };
+              }
+
+              const alreadyRefunded =
+                lockedPayment.refunds?.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) || 0;
+              const remainingAmount = Math.max(
+                0,
+                Math.round((Number(lockedPayment.amount || 0) - alreadyRefunded) * 100) / 100
+              );
+              if (remainingAmount <= 0) {
+                return { status: "not_applicable", amount: 0 };
+              }
+
+              const gateway = PaymentGatewayFactory.create(lockedPayment.gateway);
+              const refundResult = await gateway.initiateRefund(lockedPayment as unknown as IPayment, remainingAmount);
+              if (refundResult?.success) {
+                const resolvedRefundId = refundResult.refundId || `ref_cust_${Date.now()}`;
+                const paymentIdStr = String((lockedPayment as any)._id || lockedPayment.id || initialPayIdStr);
+                const refundRecord = {
+                  refundId: resolvedRefundId,
+                  amount: remainingAmount,
+                  reason: `Customer cancelled: ${cleanReason}`,
+                  createdAt: new Date(),
+                  status: "processed",
+                };
+
+                await withTransactionSafe(async (session) => {
+                  await PaymentRepository.addRefund(paymentIdStr, refundRecord as any, session);
+                  await PaymentRepository.atomicStatusTransition(
+                    paymentIdStr,
+                    ["captured", "partially_refunded"],
+                    "refunded",
+                    {},
+                    session
+                  );
+                  if (typeof OrderRepository.addNote === "function") {
+                    await OrderRepository.addNote(
+                      dbId,
+                      {
+                        text: `Automatic refund initiated via ${refundGateway!.toUpperCase()}: INR ${remainingAmount} | Ref: ${resolvedRefundId}`,
+                        author: "system",
+                        timestamp: new Date(),
+                      },
+                      session
+                    );
+                  }
+                });
+                return { status: "auto_initiated", amount: remainingAmount, refundId: resolvedRefundId };
+              }
+
+              if (typeof OrderRepository.addNote === "function") {
+                await OrderRepository.addNote(dbId, {
+                  text: `Customer cancelled order, but automatic ${refundGateway!.toUpperCase()} refund of INR ${remainingAmount} did not complete (${refundResult?.message || "Gateway rejected"}). Use Issue Refund in Admin Panel to process manually.`,
+                  author: "system",
+                  timestamp: new Date(),
+                });
+              }
+              return { status: "pending_manual_review", amount: remainingAmount };
+            }
+          );
+          refundStatus = lockOutcome.status;
+          refundAmount = lockOutcome.amount;
+          refundId = lockOutcome.refundId;
+        } catch (refErr: any) {
+          logger.error(`[OrderService.cancelOrderByCustomer] Auto-refund error for ${dbId}:`, refErr?.message || refErr);
+          const alreadyRefunded =
+            payment.refunds?.reduce((sum: number, r: any) => sum + (Number(r.amount) || 0), 0) || 0;
+          refundAmount = Math.max(0, Math.round((Number(payment.amount || 0) - alreadyRefunded) * 100) / 100);
+          refundStatus = "pending_manual_review";
+          if (typeof OrderRepository.addNote === "function") {
+            await OrderRepository.addNote(dbId, {
+              text:
+                refErr instanceof ConflictError
+                  ? `Customer cancelled order while another refund operation was already in progress for INR ${refundAmount}. Verify payment ledger before issuing any refund.`
+                  : `Customer cancelled order, but automatic ${refundGateway.toUpperCase()} refund of INR ${refundAmount} failed (${refErr?.message || "Network/Gateway error"}). Use Issue Refund in Admin Panel to process manually.`,
+              author: "system",
+              timestamp: new Date(),
+            });
+          }
+        }
+      }
+    } else if (
+      String(initialOrder.paymentMethod || "").toLowerCase() !== "cod" ||
+      (initialOrder.pricing?.codPartialPaymentAmount || 0) > 0
+    ) {
+      const expectedPaid =
+        String(initialOrder.paymentMethod || "").toLowerCase() === "cod"
+          ? Number(initialOrder.pricing?.codPartialPaymentAmount || 0)
+          : Number(initialOrder.pricing?.total || 0);
+      if (expectedPaid > 0 && (!payment || payment.status !== "refunded")) {
+        refundStatus = "pending_manual_review";
+        refundAmount = expectedPaid;
+        refundGateway = String(initialOrder.paymentMethod || "").toLowerCase();
+        if (typeof OrderRepository.addNote === "function") {
+          await OrderRepository.addNote(dbId, {
+            text: `Customer cancelled order — verify payment ledger and issue refund of INR ${expectedPaid} if settled at gateway.`,
+            author: "system",
+            timestamp: new Date(),
+          });
+        }
+      }
+    }
+
+    const orderNum = String((cancelledOrder as any).orderNumber || initialOrder.orderNumber || dbId);
+    let userMessage = "Order cancelled successfully. No online payment was charged.";
+    if (refundStatus === "auto_initiated") {
+      userMessage = `Order #${orderNum} cancelled! Automatic refund of ₹${refundAmount} has been initiated via ${(refundGateway || "gateway").toUpperCase()} (Ref: ${refundId}) and will reflect in 1–5 business days per RBI guidelines.`;
+    } else if (refundStatus === "pending_manual_review") {
+      userMessage = `Order #${orderNum} cancelled! Your refund of ₹${refundAmount} is queued for priority processing by our team within 24–48 hours.`;
+    }
+
+    // Queue confirmation email to customer
+    try {
+      let recipientEmail = (initialOrder as any)?.customerEmail || (initialOrder as any)?.guestEmail || "";
+      if (!recipientEmail && initialOrder.userId) {
+        const user = await UserRepository.findById(initialOrder.userId);
+        recipientEmail = user?.email || "";
+      }
+      if (recipientEmail) {
+        addEmailJob(
+          recipientEmail,
+          `Order Cancelled — #${orderNum}`,
+          `Your Order #${orderNum} has been cancelled as requested.\nReason: ${cleanReason}\n${userMessage}`
+        );
+      }
+    } catch {}
+
+    await this.invalidateAdminCountsCache();
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_STATUS_CHANGED", { orderId: dbId, status: "cancelled" });
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbId });
+    } catch {}
+
+    const latestOrder = (await OrderRepository.findById(dbId)) || cancelledOrder;
+    const enrichedOrder = await this.attachPaymentSummary(latestOrder);
+
+    return {
+      order: enrichedOrder,
+      refundStatus,
+      refundAmount,
+      refundId,
+      gateway: refundGateway,
+      message: userMessage,
+    };
   }
 
   static async getAllAdmin(query: any, page: number, limit: number) {
@@ -2458,17 +3141,7 @@ export class OrderService {
     const isNowCancelledOrRefunded = newStatus === "cancelled" || newStatus === "refunded";
 
     if (wasConfirmed && isNowCancelledOrRefunded) {
-      // 1. Restore product stock & decrement sales count
-      if (order.items && order.items.length > 0) {
-        for (const itm of order.items) {
-          await ProductRepository.incrementStock(itm.productId, itm.variantId, itm.quantity);
-          await ProductRepository.decrementSalesCount(itm.productId, itm.quantity);
-        }
-      }
-      // 2. Restore coupon usage quota
-      if (order.pricing?.couponCode) {
-        await CouponService.decrementUsage(order.pricing.couponCode);
-      }
+      await this.restoreInventoryAndCoupon(order);
     } else if ((order.status === "cancelled" || order.status === "refunded") && activeConfirmedStatuses.includes(newStatus)) {
       // Re-deduct stock & re-increment coupon if transitioning back to active
       if (order.items && order.items.length > 0) {
@@ -2483,12 +3156,31 @@ export class OrderService {
     }
 
     const dbId = String((order as any)._id || order.id || orderId);
-    const updatedOrder = await OrderRepository.updateStatus(dbId, newStatus);
+    const preserveDeliveredAt =
+      newStatus === "delivered" && (order as any).deliveredAt
+        ? { deliveredAt: (order as any).deliveredAt }
+        : undefined;
+    const updatedOrder = await OrderRepository.updateStatus(dbId, newStatus, preserveDeliveredAt);
     if (updatedOrder) {
       try {
-        const { OrderModel } = await import("./order.model");
-        await OrderModel.findByIdAndUpdate(dbId, { $unset: { invoiceUrl: 1 } });
+        if (mongoose.connection?.readyState === 1) {
+          const { OrderModel } = await import("./order.model");
+          await OrderModel.findByIdAndUpdate(dbId, { $unset: { invoiceUrl: 1 } });
+        }
       } catch {}
+
+      if (newStatus === "cancelled" && order.status !== "cancelled") {
+        try {
+          const pSummary = await this.buildPaymentSummaryForOrder(order);
+          if (pSummary && pSummary.refundableAmount > 0 && typeof OrderRepository.addNote === "function") {
+            await OrderRepository.addNote(dbId, {
+              text: `Order marked Cancelled by staff — ${pSummary.gateway.toUpperCase()} still holds refundable INR ${pSummary.refundableAmount}. Admin must click 'Issue Refund' (full if unshipped, or partial after deducting shipping if dispatched/RTO).`,
+              author: "system",
+              timestamp: new Date(),
+            });
+          }
+        } catch {}
+      }
     }
     try {
       const { adminEventHub } = await import("../../core/events/adminEventHub");
@@ -3795,7 +4487,9 @@ export class OrderService {
         if (!orderDbId) continue;
 
         let shouldExpire = true;
-        if (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod") {
+        const hasGatewaySession = Boolean(staleOrder.gatewayOrderId && String(staleOrder.gatewayOrderId).trim());
+        // Include Partial COD orders (paymentMethod === "cod" with a PayU gatewayOrderId) in pre-expiry S2S verification
+        if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
           try {
             const syncResult = await this.syncPaymentStatus(orderRef);
             if (syncResult?.isConfirmed) {

@@ -301,8 +301,11 @@ export class SnapmintGateway implements PaymentGateway {
       (rawStatus === "cancelled" ||
         rawStatus === "canceled" ||
         rawStatus === "aborted" ||
+        rawStatus === "dropped" ||
+        rawStatus === "abandoned" ||
         rawMessage.includes("cancel") ||
-        rawMessage.includes("abort"));
+        rawMessage.includes("abort") ||
+        rawMessage.includes("drop"));
 
     const eventName = isRefund
       ? "refund.processed"
@@ -369,7 +372,7 @@ export class SnapmintGateway implements PaymentGateway {
       if (!response.ok) {
         const errorText = await response.text();
         logger.error("Snapmint S2S order status query failed", { status: response.status, errorText });
-        return { status: "unknown", error: errorText };
+        return { status: response.status === 404 ? "not_found" : "unknown", error: errorText };
       }
 
       const data = await response.json();

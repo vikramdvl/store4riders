@@ -38,6 +38,14 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
     expect(html).toContain("/newsletter/unsubscribe?email=rider%40example.com&token=tok_123");
   });
 
+  it("rejects temporary/disposable email domains on newsletter subscribe", async () => {
+    await expect(
+      NewsletterService.subscribe("temp@yopmail.com", "footer")
+    ).rejects.toThrow(/Temporary emails aren't allowed/i);
+    expect(NewsletterRepository.upsertSubscriber).not.toHaveBeenCalled();
+    expect(addEmailJob).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid unsubscribe token while preserving tokenless unsubscribe", async () => {
     vi.mocked(NewsletterRepository.unsubscribe).mockResolvedValueOnce(null);
 

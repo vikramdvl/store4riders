@@ -209,7 +209,36 @@ describe("CCavenueGateway", () => {
     expect(status.Order_Status_Result.order_status).toBe("Shipped");
     expect(status.Order_Status_Result.reference_no).toBe("998877");
 
+    const sentStatusBody = new URLSearchParams(String((fetchSpy.mock.calls[0]?.[1] as any)?.body || ""));
+    expect(sentStatusBody.get("enc_request")).toBeTruthy();
+    expect(sentStatusBody.get("request_data")).toBeNull();
+
     fetchSpy.mockRestore();
+  });
+
+  it("should send enc_request (not request_data) when calling DoWebTrans refundOrder", async () => {
+    const decPayload = JSON.stringify({
+      Refund_Order_Result: { refund_status: "0", reason: "" },
+    });
+    const encResp = encryptResponse(decPayload, testWorkingKey);
+
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+      text: async () => `status=0&enc_response=${encResp}`,
+    } as any);
+
+    try {
+      const res = await gateway.initiateRefund(
+        { gatewayOrderId: "OD-REF-1", gatewayPaymentId: "312009876599", amount: 1500 } as any,
+        500
+      );
+      expect(res.success).toBe(true);
+      const sentBody = new URLSearchParams(String((fetchSpy.mock.calls[0]?.[1] as any)?.body || ""));
+      expect(sentBody.get("command")).toBe("refundOrder");
+      expect(sentBody.get("enc_request")).toBeTruthy();
+      expect(sentBody.get("request_data")).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("should emit refund.processed for CCAvenue Refunded webhook with deterministic dedup ID", async () => {

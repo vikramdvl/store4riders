@@ -1,7 +1,10 @@
 import mongoose, { Schema, Document } from "mongoose";
 import { IPayment } from "@store4riders/shared-types";
 
-export interface PaymentDocument extends Omit<IPayment, 'id'>, Document {}
+export interface PaymentDocument extends Omit<IPayment, 'id'>, Document {
+  refundLockToken?: string;
+  refundLockExpiresAt?: Date;
+}
 
 const refundSchema = new Schema(
   {
@@ -43,6 +46,8 @@ const paymentSchema = new Schema<PaymentDocument>(
     refunds: { type: [refundSchema], default: [] },
     webhookEvents: { type: [String], default: [] },
     idempotencyKey: { type: String, required: false },
+    refundLockToken: { type: String, required: false },
+    refundLockExpiresAt: { type: Date, required: false },
   },
   {
     timestamps: true,
@@ -67,6 +72,12 @@ if ((cachedPaymentModel as any)?.schema && typeof (cachedPaymentModel as any).sc
         index: true,
       },
     });
+  }
+  if (!(cachedPaymentModel as any).schema.path("refundLockToken")) {
+    (cachedPaymentModel as any).schema.add({ refundLockToken: { type: String, required: false } });
+  }
+  if (!(cachedPaymentModel as any).schema.path("refundLockExpiresAt")) {
+    (cachedPaymentModel as any).schema.add({ refundLockExpiresAt: { type: Date, required: false } });
   }
 }
 

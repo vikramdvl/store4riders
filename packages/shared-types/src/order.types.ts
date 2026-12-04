@@ -142,6 +142,27 @@ export interface IOrderNote {
   timestamp: Date;
 }
 
+export interface IPaymentRefundSummary {
+  refundId: string;
+  amount: number;
+  reason?: string;
+  status?: string;
+  createdAt?: Date | string;
+}
+
+export interface IPaymentSummary {
+  id: string;
+  gateway: string;
+  method?: string;
+  status: string;
+  amount: number;
+  gatewayOrderId?: string;
+  gatewayPaymentId?: string;
+  totalRefunded: number;
+  refundableAmount: number;
+  refunds: IPaymentRefundSummary[];
+}
+
 export interface IOrder {
   id?: string;
   orderNumber: string;
@@ -149,6 +170,9 @@ export interface IOrder {
   guestEmail?: string;
   customerEmail?: string;
   failureReason?: string;
+  cancelReason?: string;
+  cancelledAt?: Date | string;
+  cancelledBy?: string;
   status: IOrderStatus;
   items: IOrderItem[];
   pricing: IOrderPricing;
@@ -166,6 +190,7 @@ export interface IOrder {
   deliveredAt?: Date | string;
   exchangeDetails?: IExchangeDetails;
   exchanges?: IExchangeDetails[];
+  paymentSummary?: IPaymentSummary;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -36,6 +36,7 @@ interface ProductInfoProps {
   maxCartQty?: number;
   onColorChange?: (color: string) => void;
   onSizeChange?: (size: string) => void;
+  compareItem?: CompareProductItem;
 }
 
 import { toast } from "sonner";
@@ -44,6 +45,8 @@ import { apiClient } from "@/core/api/client";
 import { useQueryClient } from "@tanstack/react-query";
 import { useWishlist } from "@/core/hooks/useWishlist";
 import { useAuthStore } from "@/stores/useAuthStore";
+import { CompareButton } from "@/components/ui/CompareButton";
+import type { CompareProductItem } from "@/stores/useCompareStore";
 
 export const ProductInfo: React.FC<ProductInfoProps> = ({
   id,
@@ -74,6 +77,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
   maxCartQty,
   onColorChange,
   onSizeChange,
+  compareItem,
 }) => {
   const router = useRouter();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
@@ -137,8 +141,10 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
           {rating > 0 ? (
             <div 
               onClick={() => {
-                const el = document.getElementById("customer-reviews") || document.getElementById("customer-reviews-section");
-                el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                const visibleEl = Array.from(
+                  document.querySelectorAll('[id="customer-reviews"], [id="customer-reviews-section"]')
+                ).find((el) => (el as HTMLElement).offsetParent !== null) as HTMLElement | undefined;
+                visibleEl?.scrollIntoView({ behavior: "smooth", block: "center" });
               }}
               className="flex items-center gap-1 bg-yellow-100/50 px-1.5 py-0.5 rounded-sm cursor-pointer hover:bg-yellow-200/50 transition-colors"
               title="Click to view customer reviews"
@@ -149,8 +155,11 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
           ) : (
             <div 
               onClick={() => {
-                const el = document.getElementById("customer-reviews") || document.getElementById("customer-reviews-section");
-                el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                const visibleEl = Array.from(
+                  document.querySelectorAll('[id="customer-reviews"], [id="customer-reviews-section"]')
+                ).find((el) => (el as HTMLElement).offsetParent !== null) as HTMLElement | undefined;
+                visibleEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+                window.dispatchEvent(new CustomEvent("open-write-review-modal"));
               }}
               className="flex items-center gap-1.5 text-[9px] font-bold text-neutral-400 uppercase tracking-widest cursor-pointer hover:text-blue-700 transition-colors group"
               title="Click to write the first review"
@@ -187,52 +196,55 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
             )}
           </div>
 
-          <button
-            suppressHydrationWarning
-            onClick={(e) => {
-              e.preventDefault();
-              if (!isAuthenticated) {
-                toast.error("Please login to save to wishlist");
-                const currentPath = typeof window !== "undefined" ? window.location.pathname : `/products/${id}`;
-                router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
-                return;
-              }
+          <div className="flex items-center gap-2 shrink-0">
+            {compareItem && <CompareButton item={compareItem} size="md" showCompareLink />}
+            <button
+              suppressHydrationWarning
+              onClick={(e) => {
+                e.preventDefault();
+                if (!isAuthenticated) {
+                  toast.error("Please login to save to wishlist");
+                  const currentPath = typeof window !== "undefined" ? window.location.pathname : `/products/${id}`;
+                  router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
+                  return;
+                }
 
-              const prev = isWishlisted;
-              setIsWishlisted(!prev);
+                const prev = isWishlisted;
+                setIsWishlisted(!prev);
 
-              apiClient.post("/wishlist/toggle", { productId: id })
-                .then((res) => {
-                  queryClient.invalidateQueries({ queryKey: ["wishlist_ids"] });
-                  queryClient.invalidateQueries({ queryKey: ["wishlist"] });
-                  if (res.data?.data?.added || !prev) {
-                    toast.success("Saved to wishlist!");
-                  } else {
-                    toast.error("Removed from wishlist");
-                  }
-                })
-                .catch((err) => {
-                  setIsWishlisted(prev); // revert on error
-                  if (err.response?.status === 401) {
-                    toast.error("Please login to save to wishlist");
-                    const currentPath = typeof window !== "undefined" ? window.location.pathname : `/products/${id}`;
-                    router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
-                  } else {
-                    toast.error("Failed to update wishlist");
-                  }
-                });
-            }}
-            className={`flex items-center justify-center w-8 h-8 rounded-full transition-all active:scale-95 border ${isWishlisted
-                ? "text-red-500 bg-red-50 border-red-200 shadow-sm"
-                : "text-neutral-400 bg-neutral-50 border-neutral-200 hover:text-brand hover:bg-red-50 hover:border-red-200"
-              }`}
-            title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-            aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" fill={isWishlisted ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={isWishlisted ? 0 : 2} stroke="currentColor" className="w-4 h-4">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
-            </svg>
-          </button>
+                apiClient.post("/wishlist/toggle", { productId: id })
+                  .then((res) => {
+                    queryClient.invalidateQueries({ queryKey: ["wishlist_ids"] });
+                    queryClient.invalidateQueries({ queryKey: ["wishlist"] });
+                    if (res.data?.data?.added || !prev) {
+                      toast.success("Saved to wishlist!");
+                    } else {
+                      toast.error("Removed from wishlist");
+                    }
+                  })
+                  .catch((err) => {
+                    setIsWishlisted(prev); // revert on error
+                    if (err.response?.status === 401) {
+                      toast.error("Please login to save to wishlist");
+                      const currentPath = typeof window !== "undefined" ? window.location.pathname : `/products/${id}`;
+                      router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
+                    } else {
+                      toast.error("Failed to update wishlist");
+                    }
+                  });
+              }}
+              className={`flex items-center justify-center w-8 h-8 rounded-full transition-all active:scale-95 border ${isWishlisted
+                  ? "text-red-500 bg-red-50 border-red-200 shadow-sm"
+                  : "text-neutral-400 bg-neutral-50 border-neutral-200 hover:text-brand hover:bg-red-50 hover:border-red-200"
+                }`}
+              title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+              aria-label={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" fill={isWishlisted ? "currentColor" : "none"} viewBox="0 0 24 24" strokeWidth={isWishlisted ? 0 : 2} stroke="currentColor" className="w-4 h-4">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 8.25c0-2.485-2.099-4.5-4.688-4.5-1.935 0-3.597 1.126-4.312 2.733-.715-1.607-2.377-2.733-4.313-2.733C5.1 3.75 3 5.765 3 8.25c0 7.22 9 12 9 12s9-4.78 9-12z" />
+              </svg>
+            </button>
+          </div>
         </div>
 
         {/* Live SKU & Stock Availability Indicator (updates immediately on variant change) */}

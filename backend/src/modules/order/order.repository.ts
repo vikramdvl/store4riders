@@ -177,8 +177,8 @@ export class OrderRepository {
   static async findRecentFailedGatewayOrders(sinceDate: Date, limit = 100): Promise<IOrder[]> {
     return OrderModel.find({
       status: "failed",
-      paymentMethod: { $ne: "cod" },
-      gatewayOrderId: { $exists: true, $ne: "" },
+      // Include Partial COD orders (paymentMethod: "cod") that opened a gateway advance session
+      gatewayOrderId: { $exists: true, $nin: ["", null] },
       createdAt: { $gte: sinceDate },
     })
       .sort({ createdAt: -1 })
@@ -208,7 +208,10 @@ export class OrderRepository {
     const setFields: any = { status };
     const unsetFields: any = {};
     if (status === "delivered") {
-      setFields.deliveredAt = new Date();
+      setFields.deliveredAt = gatewayData?.deliveredAt || new Date();
+    }
+    if (status === "cancelled") {
+      setFields.cancelledAt = gatewayData?.cancelledAt || new Date();
     }
     if (status === "confirmed") {
       unsetFields.failureReason = 1;
@@ -218,6 +221,9 @@ export class OrderRepository {
       if (gatewayData.paymentId) setFields.paymentId = gatewayData.paymentId;
       if (gatewayData.paymentSignature) setFields.paymentSignature = gatewayData.paymentSignature;
       if (gatewayData.failureReason) setFields.failureReason = gatewayData.failureReason;
+      if (gatewayData.cancelReason) setFields.cancelReason = gatewayData.cancelReason;
+      if (gatewayData.cancelledAt) setFields.cancelledAt = gatewayData.cancelledAt;
+      if (gatewayData.cancelledBy) setFields.cancelledBy = gatewayData.cancelledBy;
     }
     const updateDoc: any = { $set: setFields };
     if (Object.keys(unsetFields).length > 0) {

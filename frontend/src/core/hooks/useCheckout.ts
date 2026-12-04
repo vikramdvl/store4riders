@@ -13,7 +13,8 @@ export interface SyncPaymentStatusResponse {
   isConfirmed: boolean;
   isPending?: boolean;
   isCancelled?: boolean;
-  gatewayStatus?: "confirmed" | "pending" | "cancelled" | "failed";
+  isNotInitiated?: boolean;
+  gatewayStatus?: "confirmed" | "pending" | "cancelled" | "not_initiated" | "failed";
   isExchangeFee?: boolean;
   reconciled?: boolean;
   failureReason?: string;

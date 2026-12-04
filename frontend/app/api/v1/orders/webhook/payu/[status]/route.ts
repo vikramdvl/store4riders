@@ -49,11 +49,20 @@ export async function POST(
 
     const isCancelled =
       unmappedstatus.includes("cancel") ||
+      unmappedstatus === "dropped" ||
+      unmappedstatus === "bounced" ||
+      unmappedstatus === "abandoned" ||
       errorMsg.includes("cancel") ||
+      errorMsg.includes("dropped") ||
+      errorMsg.includes("abandoned") ||
       status === "cancel" ||
       status === "cancelled" ||
       payuStatus === "cancel" ||
-      payuStatus === "cancelled";
+      payuStatus === "cancelled" ||
+      payuStatus === "canceled" ||
+      payuStatus === "dropped" ||
+      payuStatus === "bounced" ||
+      payuStatus === "aborted";
 
     const orderParam = txnid ? `&orderId=${encodeURIComponent(txnid)}` : "";
     const cleanBackend = normalizeBackendBase();
@@ -135,7 +144,20 @@ export async function GET(
     }
   }
 
-  if (status === "cancel" || status === "cancelled") {
+  const getPayuStatus = (req.nextUrl.searchParams.get("status") || "").trim().toLowerCase();
+  const getUnmapped = (req.nextUrl.searchParams.get("unmappedstatus") || "").trim().toLowerCase();
+  const getErrorMsg = (req.nextUrl.searchParams.get("error_Message") || "").trim().toLowerCase();
+  const isCancelledGet =
+    status === "cancel" ||
+    status === "cancelled" ||
+    getUnmapped.includes("cancel") ||
+    getUnmapped === "dropped" ||
+    getUnmapped === "bounced" ||
+    getUnmapped === "abandoned" ||
+    getErrorMsg.includes("cancel") ||
+    ["cancel", "cancelled", "canceled", "dropped", "bounced", "aborted"].includes(getPayuStatus);
+
+  if (isCancelledGet) {
     return NextResponse.redirect(`${origin}/checkout?cancelled=true${orderParam}`, 303);
   }
   if (txnid) {

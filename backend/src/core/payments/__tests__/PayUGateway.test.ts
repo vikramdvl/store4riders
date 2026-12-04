@@ -241,5 +241,85 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       expect(res.id).toBe('dispute:987654:bank_comm_sent');
       expect(res.payload.dueDate).toBe('2026-12-10');
     });
+
+    it('treats PayU dropped and bounced webhooks as cancelled exits', async () => {
+      const salt = 'test_salt';
+      const key = 'test_key';
+      for (const unmappedstatus of ['dropped', 'bounced']) {
+        const txnid = `TXN_${unmappedstatus}`;
+        const hashString = `${salt}|failure|||||||||||rider@example.com|Rider|Helmet|1499.00|${txnid}|${key}`;
+        const hash = crypto.createHash('sha512').update(hashString).digest('hex');
+        const rawBody = `status=failure&unmappedstatus=${unmappedstatus}&txnid=${txnid}&amount=1499.00&productinfo=Helmet&firstname=Rider&email=rider@example.com&hash=${hash}&mihpayid=MP_${unmappedstatus}&key=${key}`;
+        const res = await gateway.handleWebhook({}, rawBody);
+
+        expect(res.event).toBe('payment.failed');
+        expect(res.payload.isCancelled).toBe(true);
+        expect(res.payload.unmappedStatus).toBe(unmappedstatus);
+      }
+
+      // Even if status arrives as pending, unmappedstatus=dropped must resolve to payment.failed (isCancelled=true)
+      const droppedPendingHash = crypto
+        .createHash('sha512')
+        .update(`${salt}|pending|||||||||||rider@example.com|Rider|Helmet|1499.00|TXN_DROP_PEND|${key}`)
+        .digest('hex');
+      const droppedPendingRes = await gateway.handleWebhook(
+        {},
+        `status=pending&unmappedstatus=dropped&txnid=TXN_DROP_PEND&amount=1499.00&productinfo=Helmet&firstname=Rider&email=rider@example.com&hash=${droppedPendingHash}&mihpayid=MP_DP&key=${key}`
+      );
+      expect(droppedPendingRes.event).toBe('payment.failed');
+      expect(droppedPendingRes.payload.isCancelled).toBe(true);
+    });
+
+    it('sends unique token in var2 and refund amount in var3 for PayU cancel_refund_transaction', async () => {
+      const fetchSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
+        json: async () => ({ status: 1, request_id: 'PAYU_REQ_99', msg: 'Refund Request Queued' }),
+      } as any);
+
+      try {
+        const res = await gateway.initiateRefund(
+          { gatewayOrderId: 'TXN_ORDER_1', gatewayPaymentId: '4039937155', amount: 2499 } as any,
+          500
+        );
+
+        expect(res.success).toBe(true);
+        expect(res.refundId).toBe('PAYU_REQ_99');
+
+        const callBody = String((fetchSpy.mock.calls[0]?.[1] as any)?.body || '');
+        const sent = new URLSearchParams(callBody);
+        expect(sent.get('command')).toBe('cancel_refund_transaction');
+        expect(sent.get('var1')).toBe('4039937155');
+        expect(sent.get('var2')).toMatch(/^ref_/);
+        expect(sent.get('var3')).toBe('500.00');
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    });
+
+    it('verifies X-PayU-Dispute-Webhook-Signature-V1 and rejects forged dispute headers in live mode', async () => {
+      const payload = {
+        event: 'dispute',
+        txn_id: 'TXN_DISP_1',
+        cb_amount: '2499.00',
+        cb_id: 'CB12345',
+        cb_type: 'RBI/BO',
+        cb_status: 'Open',
+      };
+      const rawBody = JSON.stringify(payload);
+      const validSig = crypto
+        .createHash('sha512')
+        .update('test_key|TXN_DISP_1|2499.00|CB12345|RBI/BO|Open|test_salt', 'utf8')
+        .digest('hex');
+
+      const validRes = await gateway.handleWebhook(
+        { 'X-PayU-Dispute-Webhook-Signature-V1': validSig },
+        rawBody
+      );
+      expect(validRes.event).toBe('payment.disputed');
+      expect(validRes.gatewayOrderId).toBe('TXN_DISP_1');
+
+      await expect(
+        gateway.handleWebhook({ 'X-PayU-Dispute-Webhook-Signature-V1': 'bad_sig' }, rawBody)
+      ).rejects.toThrow('Invalid PayU webhook signature');
+    });
   });
 });

@@ -1,9 +1,11 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { OrderDetails } from "../OrderDetails";
 
-const mockOrderData = {
+let mockOrderState: any = {};
+
+const baseShippedOrder = {
   _id: "674000000000000000a58b62",
   orderNumber: "A58B62",
   status: "shipped",
@@ -38,9 +40,11 @@ const mockOrderData = {
   ],
 };
 
+const mockCancelOrderMutate = vi.fn();
+
 vi.mock("@tanstack/react-query", () => ({
   useQuery: () => ({
-    data: { success: true, data: mockOrderData },
+    data: { success: true, data: mockOrderState },
     isLoading: false,
     error: null,
   }),
@@ -61,18 +65,33 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+let mockReturnWindowDays = 7;
+
 vi.mock("@/core/hooks/usePaymentSettings", () => ({
   usePublicSettings: () => ({
     data: {
       enabledGateways: ["payu"],
-      returnWindowDays: 7,
+      returnWindowDays: mockReturnWindowDays,
       exchangeShippingFee: 299,
       whatsappNumber: "+91 7263007788",
     },
   }),
 }));
 
+let mockShipmentsState: any[] = [];
+
+vi.mock("@/core/hooks/useShipments", () => ({
+  useOrderShipments: () => ({
+    data: mockShipmentsState,
+    isLoading: false,
+  }),
+}));
+
 vi.mock("@/core/hooks/useOrderActions", () => ({
+  useCancelOrder: () => ({
+    mutate: mockCancelOrderMutate,
+    isPending: false,
+  }),
   usePayExchangeFee: () => ({
     mutate: vi.fn(),
     isPending: false,
@@ -94,15 +113,36 @@ vi.mock("@/modules/checkout/components/DirectUpiModal", () => ({
 describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockOrderState = { ...baseShippedOrder };
+    mockShipmentsState = [];
+    mockReturnWindowDays = 7;
   });
 
-  it("renders order header, tracking route link, items, payment breakdown, and support routes", () => {
+  it("renders order header, tracking route link, items, payment breakdown, live courier ETD, and hides Cancel button when shipped", () => {
+    const futureEtd = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
+    mockShipmentsState = [
+      {
+        _id: "ship_live_1",
+        shipmentType: "forward",
+        provider: "delhivery",
+        courierName: "Delhivery Surface",
+        awb: "142890111222",
+        status: "OUT_FOR_DELIVERY",
+        estimatedDeliveryDate: futureEtd,
+      },
+    ];
     render(<OrderDetails orderId="674000000000000000a58b62" />);
 
     expect(screen.getByText(/Order #A58B62/i)).toBeInTheDocument();
     expect(screen.getByText("In Transit")).toBeInTheDocument();
+    expect(screen.getByText("Delhivery Surface")).toBeInTheDocument();
+    expect(screen.getByText(/AWB: 142890111222/i)).toBeInTheDocument();
+    expect(screen.getByText(/Expected by/i)).toBeInTheDocument();
     expect(screen.getByText("Axor Apex Venomous Helmet")).toBeInTheDocument();
     expect(screen.getByText("Size: L")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /cancel order/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/self-cancellation closes once an order is packed or shipped/i)).toBeInTheDocument();
+    expect(screen.queryByText(/refuse delivery|doorstep|reach out via whatsapp/i)).not.toBeInTheDocument();
 
     const trackLink = screen.getByRole("link", { name: /track shipment/i });
     expect(trackLink).toHaveAttribute(
@@ -115,5 +155,95 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
 
     const policyLink = screen.getByRole("link", { name: /exchange policy/i });
     expect(policyLink).toHaveAttribute("href", "/returns-replacements-store4riders");
+  });
+
+  it("lets customer cancel a confirmed order with reason selection and refund transparency", () => {
+    mockOrderState = { ...baseShippedOrder, status: "confirmed" };
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    const cancelBtn = screen.getByRole("button", { name: /cancel order/i });
+    fireEvent.click(cancelBtn);
+
+    expect(screen.getByText(/Automatic Online Refund/i)).toBeInTheDocument();
+    const confirmBtn = screen.getByRole("button", { name: /confirm cancel order/i });
+    fireEvent.click(confirmBtn);
+
+    expect(mockCancelOrderMutate).toHaveBeenCalledWith(
+      {
+        orderId: "674000000000000000a58b62",
+        reason: "Ordered by mistake / Changed my mind",
+      },
+      expect.any(Object)
+    );
+  });
+
+  it("displays cancellation reason and automatic refund ledger summary on cancelled orders", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "cancelled",
+      cancelReason: "Ordered wrong size or model",
+      paymentSummary: {
+        id: "pay_1",
+        gateway: "payu",
+        status: "refunded",
+        amount: 4999,
+        totalRefunded: 4999,
+        refundableAmount: 0,
+        refunds: [{ refundId: "PAYU_REF_777", amount: 4999 }],
+      },
+    };
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.getByText("Order Cancelled")).toBeInTheDocument();
+    expect(screen.getByText(/Ordered wrong size or model/i)).toBeInTheDocument();
+    expect(screen.getByText(/Refund Initiated:/i)).toBeInTheDocument();
+    expect(screen.getByText(/PAYU_REF_777/i)).toBeInTheDocument();
+  });
+
+  it("hides Cancel Order immediately once order status becomes packed", () => {
+    mockOrderState = { ...baseShippedOrder, status: "packed" };
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.queryByRole("button", { name: /cancel order/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/self-cancellation closes once an order is packed or shipped/i)).toBeInTheDocument();
+    expect(screen.queryByText(/refuse delivery|doorstep|reach out via whatsapp/i)).not.toBeInTheDocument();
+  });
+
+  it("hides Cancel Order immediately when Logistic pushes a Shiprocket shipment (SHIPMENT_CREATED)", () => {
+    mockOrderState = { ...baseShippedOrder, status: "processing" };
+    mockShipmentsState = [
+      {
+        _id: "ship_sr_opt_b",
+        shipmentType: "forward",
+        provider: "shiprocket",
+        courierName: "Shiprocket Dashboard",
+        status: "SHIPMENT_CREATED",
+      },
+    ];
+    render(<OrderDetails orderId="674000000000000000a58b62" />);
+
+    expect(screen.queryByRole("button", { name: /cancel order/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/self-cancellation closes once an order is packed or shipped/i)).toBeInTheDocument();
+    expect(screen.queryByText(/refuse delivery|doorstep|reach out via whatsapp/i)).not.toBeInTheDocument();
+  });
+
+  it("shows Request Exchange within Admin 2-day deliveredAt window and Exchange Closed (2d) once expired", () => {
+    mockReturnWindowDays = 2;
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "delivered",
+      deliveredAt: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    const { rerender } = render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.getAllByRole("button", { name: /request exchange/i }).length).toBeGreaterThan(0);
+
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "delivered",
+      deliveredAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+    };
+    rerender(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.queryByRole("button", { name: /request exchange/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText("Exchange Closed (2d)").length).toBeGreaterThan(0);
   });
 });

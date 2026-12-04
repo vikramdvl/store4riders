@@ -95,7 +95,43 @@ export class OrderController {
     if (!order || !order.userId || String(order.userId) !== String(userId)) {
       return ApiResponse.error("Order not found", 404);
     }
-    return ApiResponse.success(order, "Order fetched successfully");
+    const enrichedOrder =
+      typeof OrderService.attachPaymentSummary === "function"
+        ? await OrderService.attachPaymentSummary(order)
+        : order;
+    return ApiResponse.success(enrichedOrder, "Order fetched successfully");
+  }
+
+  static async cancelOrder(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const { reason } = await OrderValidator.validateCustomerCancel(req);
+    const result = await OrderService.cancelOrderByCustomer(id, userId, reason);
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: result.refundAmount > 0 ? "PAYMENT" : "SYSTEM",
+        action: "ORDER_CANCELLED_BY_CUSTOMER",
+        severity: result.refundStatus === "pending_manual_review" ? "warning" : "info",
+        actorUserId: userId,
+        resource: {
+          type: "Order",
+          id,
+          label: (result.order as any)?.orderNumber || id,
+        },
+        changes: {
+          after: {
+            status: "cancelled",
+            reason,
+            refundStatus: result.refundStatus,
+            refundAmount: result.refundAmount,
+            refundId: result.refundId,
+          },
+        },
+        req,
+        message: `Customer cancelled order ${(result.order as any)?.orderNumber || id} (${result.refundStatus})`,
+      });
+    } catch {}
+    return ApiResponse.success(result, result.message);
   }
 
   static async webhook(req: NextRequest, routePath?: string[]) {
@@ -171,6 +207,35 @@ export class OrderController {
         return true;
       }
       try {
+        const trimmed = (rawBody || "").trim();
+        let fields: Record<string, string> = {};
+        if (trimmed.startsWith("{")) {
+          const parsed = JSON.parse(trimmed);
+          for (const [k, v] of Object.entries(parsed || {})) {
+            if (v !== undefined && v !== null) fields[k.toLowerCase()] = String(v).trim().toLowerCase();
+          }
+        } else if (trimmed) {
+          const params = new URLSearchParams(trimmed);
+          params.forEach((v, k) => {
+            fields[k.toLowerCase()] = String(v).trim().toLowerCase();
+          });
+        }
+
+        const unmapped = fields.unmappedstatus || "";
+        const statusVal = fields.status || fields.order_status || "";
+        const errText = fields.error_message || fields.field9 || fields.status_message || fields.message || "";
+        const cancelTokens = ["usercancelled", "user cancelled", "user_cancelled", "cancelled", "canceled", "cancel", "dropped", "bounced", "aborted", "abandoned"];
+
+        if (
+          cancelTokens.some((tok) => unmapped.includes(tok)) ||
+          ["cancel", "cancelled", "canceled", "aborted", "dropped", "bounced", "abandoned"].includes(statusVal) ||
+          errText.includes("cancel") ||
+          errText.includes("dropped") ||
+          errText.includes("abandoned")
+        ) {
+          return true;
+        }
+
         const bodyLower = rawBody.toLowerCase();
         return (
           bodyLower.includes("usercancelled") ||
@@ -192,6 +257,7 @@ export class OrderController {
         isSuccessRoute: boolean;
         isFailureRoute: boolean;
         isCancelledHint: boolean;
+        isExplicitDeclineHint?: boolean;
         hadWebhookError: boolean;
         isExchangeFeeHint?: boolean;
         guestOrderToken?: string;
@@ -253,9 +319,8 @@ export class OrderController {
         opts.isPendingHint ||
         Boolean(syncResult?.isPending) ||
         opts.isSuccessRoute ||
-        opts.hadWebhookError ||
         syncFailed ||
-        !opts.isFailureRoute;
+        (!opts.isFailureRoute && opts.hadWebhookError);
 
       if (isExchangeFee && resolvedOrderId) {
         const feeStatus = shouldAutoVerify ? "pending" : "false";
@@ -267,6 +332,12 @@ export class OrderController {
 
       if (shouldAutoVerify) {
         return NextResponse.redirect(`${frontendUrl}/checkout?verifying=true${resolvedOrderParam}${guestParam}`, 303);
+      }
+
+      // If gateway S2S confirms no transaction was ever initiated (e.g. customer pressed Back before paying)
+      // and webhook did not report an explicit bank decline, route to ?cancelled=true instead of scary failure.
+      if (syncResult?.isNotInitiated && !opts.isExplicitDeclineHint) {
+        return NextResponse.redirect(`${frontendUrl}/checkout?cancelled=true${resolvedOrderParam}${guestParam}`, 303);
       }
 
       return NextResponse.redirect(`${frontendUrl}/checkout?failed=true${resolvedOrderParam}${guestParam}`, 303);
@@ -320,6 +391,9 @@ export class OrderController {
           isSuccessRoute,
           isFailureRoute: Boolean(isFailureRoute),
           isCancelledHint: isCancelled,
+          isExplicitDeclineHint: Boolean(
+            webhookResult && !webhookResult.isCancelled && webhookResult.eventName === "payment.failed"
+          ),
           hadWebhookError: false,
           isExchangeFeeHint: Boolean(webhookResult?.isExchangeFee),
           guestOrderToken: webhookResult?.guestOrderToken,
@@ -431,7 +505,7 @@ export class OrderController {
     if (!allowed.includes(role)) {
       throw new ForbiddenError("Staff access required");
     }
-    const order = await OrderService.getOrderById(id);
+    const order = await OrderService.adminGetOrderById(id);
     return ApiResponse.success(order, "Order details fetched");
   }
 
@@ -494,6 +568,43 @@ export class OrderController {
       });
     } catch {}
     return ApiResponse.success(null, "Order deleted successfully");
+  }
+
+  static async adminRefundOrder(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    if (role !== "admin" && role !== "super_admin") {
+      throw new ForbiddenError("Only Admins can initiate payment refunds");
+    }
+    const { amount, reason, restoreStock } = await OrderValidator.validateAdminRefund(req);
+    let prevOrder: any = null;
+    try {
+      prevOrder = await OrderRepository.findById(id);
+    } catch {}
+
+    const result = await OrderService.requestRefund(id, amount, reason, {
+      restoreStock,
+      targetOrderStatus: "refunded",
+    });
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "PAYMENT",
+        action: "ORDER_REFUND_INITIATED",
+        severity: "critical",
+        actorUserId: userId,
+        resource: { type: "Order", id, label: prevOrder?.orderNumber || id },
+        changes: {
+          before: { status: prevOrder?.status },
+          after: { paymentStatus: result.status, refundId: result.refundId, amount, reason, restoreStock },
+        },
+        req,
+        message: `Initiated ${result.status === "refunded" ? "full" : "partial"} refund (Ref: ${result.refundId}) for order ${prevOrder?.orderNumber || id}`,
+      });
+    } catch {}
+
+    return ApiResponse.success(result, "Refund initiated successfully");
   }
 
   static async adminAddNote(req: NextRequest, id: string) {

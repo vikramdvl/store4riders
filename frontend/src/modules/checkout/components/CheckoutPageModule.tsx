@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { preload } from "react-dom";
+import { preload, preconnect } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
 
@@ -21,6 +21,11 @@ if (typeof window !== "undefined") {
   PAYMENT_GATEWAY_ICONS.forEach((src) => {
     preload(src, { as: "image", type: "image/svg+xml" });
   });
+  if (typeof preconnect === "function") {
+    ["https://secure.payu.in", "https://secure.ccavenue.com", "https://pay.snapmint.com"].forEach((origin) => {
+      preconnect(origin);
+    });
+  }
 }
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -70,7 +75,8 @@ import {
   ShieldCheckIcon,
   LockClosedIcon,
   TagIcon,
-  ShoppingBagIcon
+  ShoppingBagIcon,
+  ClockIcon
 } from "@heroicons/react/24/outline";
 import { COUNTRIES } from "@/core/utils/countries";
 
@@ -222,16 +228,37 @@ export const CheckoutPageModule = () => {
 
   const isSuccessParam = searchParams?.get("success") === "true";
   const isVerifyingParam = searchParams?.get("verifying") === "true";
+  const isPendingUrlParam = searchParams?.get("pending") === "true";
   const isFailedParam = searchParams?.get("failed") === "true";
   const isCancelledParam = searchParams?.get("cancelled") === "true";
-  const hasPaymentIssue = isFailedParam || isCancelledParam;
   const orderIdParam = searchParams?.get("orderId");
+  const guestTokenParam = searchParams?.get("guestToken");
+  const urlNoticeSignature = `${isVerifyingParam}:${isPendingUrlParam}:${isFailedParam}:${isCancelledParam}:${orderIdParam || ""}`;
+  const hasPaymentUrlNotice = Boolean(
+    isVerifyingParam || isPendingUrlParam || isFailedParam || isCancelledParam || orderIdParam
+  );
+  const [dismissedUrlSignature, setDismissedUrlSignature] = useState<string | null>(null);
+  const isUrlNoticeActive = dismissedUrlSignature !== urlNoticeSignature;
+
+  const activeIsVerifyingParam = isUrlNoticeActive && isVerifyingParam;
+  const activeIsPendingUrlParam = isUrlNoticeActive && isPendingUrlParam;
+  const activeIsFailedParam = isUrlNoticeActive && isFailedParam;
+  const activeIsCancelledParam = isUrlNoticeActive && isCancelledParam;
+  const hasPaymentIssue = activeIsFailedParam || activeIsCancelledParam;
+  const activeOrderIdParam = isUrlNoticeActive ? orderIdParam : null;
+
   const [isOrderCompleted, setIsOrderCompleted] = useState(false);
 
   // Automatic verification & polling state when returning from PayU/CCAvenue/Snapmint in pending state
   const [verificationPhase, setVerificationPhase] = useState<
     "idle" | "verifying" | "pending_timeout" | "confirmed" | "failed" | "cancelled"
-  >(isVerifyingParam && orderIdParam ? "verifying" : "idle");
+  >(
+    isVerifyingParam && orderIdParam
+      ? "verifying"
+      : isPendingUrlParam && orderIdParam
+      ? "pending_timeout"
+      : "idle"
+  );
   const [verificationAttempt, setVerificationAttempt] = useState(1);
   const [verifiedGatewayMethod, setVerifiedGatewayMethod] = useState<string | undefined>(undefined);
   const [isCheckingVerificationNow, setIsCheckingVerificationNow] = useState(false);
@@ -241,12 +268,14 @@ export const CheckoutPageModule = () => {
   const [recoveredOrderId, setRecoveredOrderId] = useState<string | null>(null);
   const [isRecoveringPendingOrder, setIsRecoveringPendingOrder] = useState(false);
   const [isRecoveryCheckDone, setIsRecoveryCheckDone] = useState(false);
+  const [isCheckingPendingStatus, setIsCheckingPendingStatus] = useState(false);
+  const [pendingStatusNote, setPendingStatusNote] = useState<string | null>(null);
   const totalVerifySeconds = React.useMemo(
     () => Math.max(15, Math.ceil(PAYMENT_VERIFY_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0) / 1000)),
     []
   );
   const [verifySecondsLeft, setVerifySecondsLeft] = useState(totalVerifySeconds);
-  const activeVerifyOrderId = orderIdParam || recoveredOrderId;
+  const activeVerifyOrderId = activeOrderIdParam || recoveredOrderId;
 
   useEffect(() => {
     if (verificationPhase !== "verifying") {
@@ -261,9 +290,25 @@ export const CheckoutPageModule = () => {
   }, [verificationPhase, totalVerifySeconds]);
   
   // 2-Step Checkout: 1: Details & Shipping (Scrollable), 2: Payment, 3: Success
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(isSuccessParam ? 3 : 1);
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(
+    isSuccessParam ? 3 : isPendingUrlParam || isFailedParam || isCancelledParam ? 2 : 1
+  );
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSnapshot | null>(null);
   const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string) => void) | null>(null);
+
+  const handleDismissPaymentNotice = React.useCallback(() => {
+    setDismissedUrlSignature(urlNoticeSignature);
+    setVerificationPhase("idle");
+    setRecoveredOrderId(null);
+    setResolvedFailureReason(undefined);
+    setIsRecoveringPendingOrder(false);
+    setIsCheckingPendingStatus(false);
+    setPendingStatusNote(null);
+    clearPendingPaymentOrder();
+    if (typeof window !== "undefined" && (window.location.search || hasPaymentUrlNotice)) {
+      window.history.replaceState(null, "", "/checkout");
+    }
+  }, [urlNoticeSignature, hasPaymentUrlNotice]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -542,6 +587,31 @@ export const CheckoutPageModule = () => {
         submitLockRef.current = false;
         setIsRedirectingToGateway(false);
         setIsProcessing(false);
+
+        const pending = loadPendingPaymentOrder();
+        const pendingRef = pending?.orderNumber || pending?.gatewayOrderId || "";
+        if (pendingRef) {
+          void syncOrderPaymentStatus(pendingRef)
+            .then((result) => {
+              if (!result) return;
+              if (result.isConfirmed) {
+                clearPendingPaymentOrder();
+                handleVerifiedSuccess(
+                  result.orderNumber || pendingRef,
+                  result.paymentMethod || pending?.paymentMethod
+                );
+              } else if (result.isNotInitiated || result.isCancelled || (!result.isPending && result.gatewayStatus === "failed")) {
+                clearPendingPaymentOrder();
+              } else if (result.isPending) {
+                const resolvedNum = result.orderNumber || pendingRef;
+                setGeneratedOrderNumber(resolvedNum);
+                if (result.paymentMethod) setVerifiedGatewayMethod(result.paymentMethod);
+                setRecoveredOrderId(resolvedNum);
+                setVerificationPhase("verifying");
+              }
+            })
+            .catch(() => {});
+        }
       }
     };
     window.addEventListener("pageshow", handlePageShow);
@@ -648,7 +718,7 @@ export const CheckoutPageModule = () => {
   // Crash / battery-off / tab-kill recovery: if user reopens /checkout without gateway callback query params,
   // check for a recent in-flight payment in persistent storage before rendering checkout again (prevents double charge).
   useEffect(() => {
-    if (isSuccessParam || isVerifyingParam || hasPaymentIssue || orderIdParam || isOrderCompleted) {
+    if (isSuccessParam || isVerifyingParam || isPendingUrlParam || hasPaymentIssue || orderIdParam || isOrderCompleted) {
       setIsRecoveryCheckDone(true);
       return;
     }
@@ -697,6 +767,12 @@ export const CheckoutPageModule = () => {
             result.orderNumber || pendingRef,
             result.paymentMethod || pending.paymentMethod
           );
+          return;
+        }
+
+        // User backed out / closed gateway before initiating any transaction: clear silently with zero panic banners
+        if (result?.isNotInitiated || result?.gatewayStatus === "not_initiated") {
+          clearPendingPaymentOrder();
           return;
         }
 
@@ -760,11 +836,11 @@ export const CheckoutPageModule = () => {
     return () => {
       cancelled = true;
     };
-  }, [isSuccessParam, isVerifyingParam, hasPaymentIssue, orderIdParam, isOrderCompleted, handleVerifiedSuccess]);
+  }, [isSuccessParam, isVerifyingParam, isPendingUrlParam, hasPaymentIssue, orderIdParam, isOrderCompleted, handleVerifiedSuccess]);
 
   // Automatic progressive-backoff polling when returning from gateway with ?verifying=true&orderId=... or crash recovery
   useEffect(() => {
-    if (!isVerifyingParam && !recoveredOrderId) {
+    if (!activeIsVerifyingParam && !recoveredOrderId) {
       return;
     }
     if (!activeVerifyOrderId) {
@@ -825,6 +901,19 @@ export const CheckoutPageModule = () => {
           return;
         }
 
+        if (result?.isNotInitiated || result?.gatewayStatus === "not_initiated") {
+          clearPendingPaymentOrder();
+          setDismissedUrlSignature(urlNoticeSignature);
+          setRecoveredOrderId(null);
+          setVerificationPhase("idle");
+          setCurrentStep(2);
+          if (typeof window !== "undefined") {
+            window.history.replaceState(null, "", "/checkout");
+          }
+          toast.info("No payment was attempted at the gateway. You can choose any payment method below.");
+          return;
+        }
+
         if (result?.isCancelled) {
           clearPendingPaymentOrder();
           setVerificationPhase("cancelled");
@@ -870,8 +959,21 @@ export const CheckoutPageModule = () => {
       if (currentAttempt < maxAttempts) {
         scheduleNextCheck(currentAttempt);
       } else {
+        // Clear persistent pending recovery key so reopening /checkout later never loops indefinitely
+        clearPendingPaymentOrder();
+        setGeneratedOrderNumber(activeVerifyOrderId);
+        setRecoveredOrderId(null);
+        setPendingStatusNote(null);
         setVerificationPhase("pending_timeout");
         setCurrentStep(2);
+        if (typeof window !== "undefined") {
+          const guestSuffix = guestTokenParam ? `&guestToken=${encodeURIComponent(guestTokenParam)}` : "";
+          window.history.replaceState(
+            null,
+            "",
+            `/checkout?pending=true&orderId=${encodeURIComponent(activeVerifyOrderId)}${guestSuffix}`
+          );
+        }
       }
     };
 
@@ -920,45 +1022,171 @@ export const CheckoutPageModule = () => {
         window.removeEventListener("offline", handleOffline);
       }
     };
-  }, [isVerifyingParam, recoveredOrderId, activeVerifyOrderId, handleVerifiedSuccess]);
+  }, [activeIsVerifyingParam, recoveredOrderId, activeVerifyOrderId, handleVerifiedSuccess, guestTokenParam, urlNoticeSignature]);
 
   // Handle failed or cancelled payment redirect
   useEffect(() => {
-    if (hasPaymentIssue) {
+    if (hasPaymentIssue || activeIsPendingUrlParam) {
       clearPendingPaymentOrder();
-      if (!orderIdParam) {
-        toast.info(isCancelledParam ? "Payment cancelled. Your items are still safely in your cart." : "Payment session ended. Your items are still safely in your cart.");
+      if (hasPaymentIssue && !activeOrderIdParam) {
+        toast.info(activeIsCancelledParam ? "Payment cancelled. Your items are still safely in your cart." : "Payment session ended. Your items are still safely in your cart.");
       }
       setCurrentStep(2);
     }
-  }, [hasPaymentIssue, isCancelledParam, orderIdParam]);
+  }, [hasPaymentIssue, activeIsCancelledParam, activeIsPendingUrlParam, activeOrderIdParam]);
 
   // If orderId is provided in URL, update generatedOrderNumber
   useEffect(() => {
-    if (orderIdParam) {
-      setGeneratedOrderNumber(orderIdParam);
+    if (activeOrderIdParam) {
+      setGeneratedOrderNumber(activeOrderIdParam);
     }
-  }, [orderIdParam]);
+  }, [activeOrderIdParam]);
+
+  const pendingDisplayOrderRef = activeOrderIdParam || recoveredOrderId || generatedOrderNumber || "";
+  const isDedicatedPendingView =
+    (verificationPhase === "pending_timeout" || activeIsPendingUrlParam) &&
+    !isRecoveringPendingOrder &&
+    verificationPhase !== "verifying" &&
+    currentStep !== 3;
+
+  const applyPendingResolution = React.useCallback(
+    (result: Awaited<ReturnType<typeof syncOrderPaymentStatus>> | undefined, refToCheck: string, isManual: boolean) => {
+      if (!result) return false;
+      if (result.paymentMethod) {
+        setVerifiedGatewayMethod(result.paymentMethod);
+      }
+      if (result.isConfirmed) {
+        clearPendingPaymentOrder();
+        toast.success(result.message || "Payment verified with bank! Your order is confirmed.");
+        handleVerifiedSuccess(result.orderNumber || refToCheck, result.paymentMethod);
+        return true;
+      }
+      if (result.isNotInitiated || result.gatewayStatus === "not_initiated") {
+        toast.info("No payment was made for this order. You can choose a payment method below.");
+        handleDismissPaymentNotice();
+        setCurrentStep(2);
+        return true;
+      }
+      if (result.isCancelled) {
+        clearPendingPaymentOrder();
+        setResolvedFailureReason(result.failureReason);
+        setGeneratedOrderNumber(result.orderNumber || refToCheck);
+        setVerificationPhase("cancelled");
+        setCurrentStep(2);
+        if (typeof window !== "undefined") {
+          window.history.replaceState(
+            null,
+            "",
+            `/checkout?cancelled=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}`
+          );
+        }
+        toast.info("Payment was not completed at the gateway. No money was captured.");
+        return true;
+      }
+      if (result.gatewayStatus === "failed" && !result.isPending) {
+        clearPendingPaymentOrder();
+        setResolvedFailureReason(result.failureReason);
+        setGeneratedOrderNumber(result.orderNumber || refToCheck);
+        setVerificationPhase("failed");
+        setCurrentStep(2);
+        if (typeof window !== "undefined") {
+          window.history.replaceState(
+            null,
+            "",
+            `/checkout?failed=true&orderId=${encodeURIComponent(result.orderNumber || refToCheck)}`
+          );
+        }
+        return true;
+      }
+      if (isManual) {
+        const msg =
+          result.message ||
+          "Bank is still processing confirmation. You can safely close this page — we'll email you once it clears.";
+        setPendingStatusNote(msg);
+        toast.info("Still awaiting confirmation from your bank.");
+      }
+      return false;
+    },
+    [handleDismissPaymentNotice, handleVerifiedSuccess]
+  );
+
+  // Silent reconnect / visibility sync while viewing the dedicated pending confirmation screen
+  useEffect(() => {
+    if (!isDedicatedPendingView || !pendingDisplayOrderRef) return;
+    let cancelled = false;
+    let inFlight = false;
+    let lastCheckedAt = 0;
+
+    const handleReconnectCheck = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (Date.now() - lastCheckedAt < 1200) return;
+
+      inFlight = true;
+      lastCheckedAt = Date.now();
+      try {
+        const result = await syncOrderPaymentStatus(pendingDisplayOrderRef);
+        if (!cancelled) {
+          applyPendingResolution(result, pendingDisplayOrderRef, false);
+        }
+      } catch {
+        // Non-fatal: webhook and scheduled reconciliation continue server-side
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    window.addEventListener("focus", handleReconnectCheck);
+    window.addEventListener("online", handleReconnectCheck);
+    document.addEventListener("visibilitychange", handleReconnectCheck);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", handleReconnectCheck);
+      window.removeEventListener("online", handleReconnectCheck);
+      document.removeEventListener("visibilitychange", handleReconnectCheck);
+    };
+  }, [isDedicatedPendingView, pendingDisplayOrderRef, applyPendingResolution]);
+
+  const handleCheckPendingTimeoutNow = React.useCallback(async () => {
+    if (!pendingDisplayOrderRef || isCheckingPendingStatus) {
+      if (!pendingDisplayOrderRef) {
+        toast.error("No active order reference found to check status.");
+      }
+      return;
+    }
+    try {
+      setIsCheckingPendingStatus(true);
+      const result = await syncOrderPaymentStatus(pendingDisplayOrderRef);
+      applyPendingResolution(result, pendingDisplayOrderRef, true);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Could not reach bank status right now. Please try again.");
+    } finally {
+      setIsCheckingPendingStatus(false);
+    }
+  }, [pendingDisplayOrderRef, isCheckingPendingStatus, applyPendingResolution]);
 
   // Redirect to cart ONLY if mounted, cart storage has loaded, recovery check has completed (or URL carries callback context),
   // cart is truly empty, and checkout is not verifying/completed/reconciling.
   useEffect(() => {
     const hasCallbackContext =
       isSuccessParam ||
-      isVerifyingParam ||
+      activeIsVerifyingParam ||
+      activeIsPendingUrlParam ||
       hasPaymentIssue ||
-      Boolean(orderIdParam) ||
+      Boolean(activeOrderIdParam) ||
       Boolean(recoveredOrderId);
 
     const isVerifyingActive =
-      isVerifyingParam ||
+      activeIsVerifyingParam ||
+      activeIsPendingUrlParam ||
       Boolean(recoveredOrderId) ||
       verificationPhase === "verifying" ||
       verificationPhase === "pending_timeout" ||
       verificationPhase === "confirmed";
     const isReconcilingIssue =
       (hasPaymentIssue || verificationPhase === "failed" || verificationPhase === "cancelled") &&
-      Boolean(orderIdParam || recoveredOrderId);
+      Boolean(activeOrderIdParam || recoveredOrderId);
 
     if (
       mounted &&
@@ -980,10 +1208,11 @@ export const CheckoutPageModule = () => {
     currentStep,
     isSuccessParam,
     isOrderCompleted,
-    isVerifyingParam,
+    activeIsVerifyingParam,
+    activeIsPendingUrlParam,
     verificationPhase,
     hasPaymentIssue,
-    orderIdParam,
+    activeOrderIdParam,
     recoveredOrderId,
     isRecoveryCheckDone,
     router,
@@ -1514,11 +1743,19 @@ export const CheckoutPageModule = () => {
       }
     }
 
+    // Clear any prior gateway notice/URL state before starting a fresh payment attempt
+    setDismissedUrlSignature(urlNoticeSignature);
+    setVerificationPhase("idle");
+    setRecoveredOrderId(null);
+    setResolvedFailureReason(undefined);
+    if (typeof window !== "undefined" && window.location.search) {
+      window.history.replaceState(null, "", "/checkout");
+    }
+
     submitLockRef.current = true;
     setIsProcessing(true);
-    
-    // Look up the dial code to construct the full phone number
-    const { COUNTRIES } = await import("@/core/utils/countries");
+
+    // Look up the dial code to construct the full phone number (using static import)
     const dialCode = COUNTRIES.find(c => c.code === formData.countryCode)?.dialCode || "+91";
     const selectedCountryObj = COUNTRIES.find(c => c.code.toUpperCase() === (formData.country || "").toUpperCase() || c.name.toLowerCase() === (formData.country || "").toLowerCase());
     const selectedCountryName = selectedCountryObj?.name || (formData.country && formData.country.length >= 2 ? formData.country : "India");
@@ -1997,14 +2234,26 @@ export const CheckoutPageModule = () => {
         {/* ========================================================================= */}
         {/* ACTIVE GATEWAY VERIFICATION SCREEN (Auto-polling bank confirmation)       */}
         {/* ========================================================================= */}
-        {(isRecoveringPendingOrder || verificationPhase === "verifying") && currentStep !== 3 ? (
+        {isRecoveringPendingOrder && verificationPhase !== "verifying" && currentStep !== 3 ? (
+          <div className="max-w-xl mx-auto py-8 sm:py-12 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in duration-200 my-4 sm:my-6">
+            <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-900 flex items-center justify-center mb-4">
+              <div className="w-6 h-6 border-[3px] border-slate-900 border-t-transparent rounded-full animate-spin" />
+            </div>
+            <h1 className="font-sans text-lg sm:text-xl font-black text-slate-900 tracking-tight uppercase mb-1.5">
+              CHECKING CHECKOUT SESSION...
+            </h1>
+            <p className="text-slate-600 text-xs sm:text-sm max-w-md leading-relaxed font-sans">
+              Checking whether your previous checkout session was completed before continuing.
+            </p>
+          </div>
+        ) : verificationPhase === "verifying" && currentStep !== 3 ? (
           <div className="max-w-xl mx-auto py-8 sm:py-12 px-4 sm:px-8 text-center flex flex-col items-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in duration-300 my-4 sm:my-6">
             <div className="w-14 h-14 rounded-2xl bg-slate-900 text-white flex items-center justify-center mb-5 relative">
               <div className="w-7 h-7 border-[3px] border-white border-t-transparent rounded-full animate-spin" />
             </div>
 
             <h1 className="font-sans text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase mb-2">
-              {isRecoveringPendingOrder ? "RESUMING PAYMENT CHECK..." : "CONFIRMING YOUR PAYMENT..."}
+              CONFIRMING YOUR PAYMENT...
             </h1>
 
             {(activeVerifyOrderId || generatedOrderNumber) && (
@@ -2019,52 +2268,48 @@ export const CheckoutPageModule = () => {
             </p>
 
             {/* Circular Countdown Timer */}
-            {!isRecoveringPendingOrder && (
-              <div className="mb-4 flex flex-col items-center gap-1.5">
-                <div className="relative w-20 h-20 flex items-center justify-center">
-                  <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80">
-                    <circle
-                      cx="40"
-                      cy="40"
-                      r="34"
-                      fill="none"
-                      stroke="#e2e8f0"
-                      strokeWidth="5"
-                    />
-                    <circle
-                      cx="40"
-                      cy="40"
-                      r="34"
-                      fill="none"
-                      stroke="#2563eb"
-                      strokeWidth="5"
-                      strokeLinecap="round"
-                      strokeDasharray={2 * Math.PI * 34}
-                      strokeDashoffset={
-                        2 * Math.PI * 34 * (1 - verifySecondsLeft / totalVerifySeconds)
-                      }
-                      className="transition-all duration-1000 ease-linear"
-                    />
-                  </svg>
-                  <div className="absolute inset-0 flex flex-col items-center justify-center">
-                    <span className="text-sm font-black font-mono text-slate-900 tabular-nums leading-none">
-                      00:{String(verifySecondsLeft).padStart(2, "0")}
-                    </span>
-                    <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mt-0.5">
-                      sec
-                    </span>
-                  </div>
+            <div className="mb-4 flex flex-col items-center gap-1.5">
+              <div className="relative w-20 h-20 flex items-center justify-center">
+                <svg className="w-20 h-20 -rotate-90" viewBox="0 0 80 80" aria-hidden="true">
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="34"
+                    fill="none"
+                    stroke="#e2e8f0"
+                    strokeWidth="5"
+                  />
+                  <circle
+                    cx="40"
+                    cy="40"
+                    r="34"
+                    fill="none"
+                    stroke="#2563eb"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={2 * Math.PI * 34}
+                    strokeDashoffset={
+                      2 * Math.PI * 34 * (1 - verifySecondsLeft / totalVerifySeconds)
+                    }
+                    className="transition-all duration-1000 ease-linear"
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-sm font-black font-mono text-slate-900 tabular-nums leading-none">
+                    00:{String(verifySecondsLeft).padStart(2, "0")}
+                  </span>
+                  <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400 mt-0.5">
+                    sec
+                  </span>
                 </div>
               </div>
-            )}
+            </div>
 
             <div className="w-full max-w-md bg-blue-50/80 border border-blue-200/80 rounded-xl p-3.5 text-left flex items-start gap-2.5">
               <span className="inline-block w-2.5 h-2.5 rounded-full bg-blue-600 animate-ping mt-1 shrink-0" />
               <div className="flex flex-col gap-0.5 text-xs text-blue-950 flex-1">
                 <span className="font-bold">
-                  {isRecoveringPendingOrder
-                    ? "Checking status of your unfinished payment before continuing..."
-                    : `Checking bank settlement status (Check ${verificationAttempt} of ${PAYMENT_VERIFY_RETRY_DELAYS_MS.length + 1})...`}
+                  {`Checking bank settlement status (Check ${verificationAttempt} of ${PAYMENT_VERIFY_RETRY_DELAYS_MS.length + 1})...`}
                 </span>
                 <span className="text-[11px] text-blue-800 leading-relaxed">
                   Bank and UPI settlements typically take 2–15 seconds to confirm after redirect. If money was debited, your order will be confirmed automatically.
@@ -2078,20 +2323,151 @@ export const CheckoutPageModule = () => {
               </div>
             )}
 
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => manualVerifyTriggerRef.current?.()}
+                disabled={isCheckingVerificationNow}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-2"
+              >
+                {isCheckingVerificationNow ? (
+                  <>
+                    <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>Checking Bank Status...</span>
+                  </>
+                ) : (
+                  <span>Check Status Now</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  handleDismissPaymentNotice();
+                  setCurrentStep(2);
+                }}
+                className="px-4 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+              >
+                Didn&apos;t pay? Back to Checkout
+              </button>
+            </div>
+          </div>
+        ) : isDedicatedPendingView ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="relative max-w-2xl mx-auto py-7 sm:py-10 px-4 sm:px-8 flex flex-col items-center text-center bg-white rounded-xl sm:rounded-2xl shadow-[0_1px_3px_rgba(15,23,42,0.04)] border border-slate-200/90 animate-in fade-in duration-300 my-4 sm:my-6"
+          >
             <button
               type="button"
-              onClick={() => manualVerifyTriggerRef.current?.()}
-              disabled={isCheckingVerificationNow || isRecoveringPendingOrder}
-              className="mt-4 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer flex items-center gap-2"
+              onClick={handleDismissPaymentNotice}
+              aria-label="Dismiss payment notice"
+              className="absolute top-3.5 right-3.5 min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             >
-              {isCheckingVerificationNow || isRecoveringPendingOrder ? (
-                <>
-                  <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  <span>Checking Bank Status...</span>
-                </>
-              ) : (
-                <span>Check Status Now</span>
+              <XMarkIcon className="w-4 h-4 stroke-[2]" aria-hidden="true" />
+            </button>
+
+            <div className="w-14 h-14 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center mb-4">
+              <ClockIcon className="w-7 h-7 stroke-[2]" aria-hidden="true" />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2 mb-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 px-2.5 py-0.5 rounded-full border border-amber-200">
+                Awaiting Bank Confirmation
+              </span>
+              {pendingDisplayOrderRef && (
+                <span className="text-[11px] font-mono font-bold bg-slate-100 text-slate-800 px-2.5 py-0.5 rounded-md border border-slate-200">
+                  Order Ref: #{pendingDisplayOrderRef}
+                </span>
               )}
+            </div>
+
+            <h1 className="font-sans text-xl sm:text-2xl font-black text-slate-900 tracking-tight uppercase mb-2">
+              Bank Confirmation Still Processing
+            </h1>
+
+            <p className="text-slate-700 text-xs sm:text-sm max-w-lg mb-5 leading-relaxed font-sans">
+              <strong className="text-slate-900">You don&apos;t need to wait on this page.</strong>{" "}
+              It is completely safe to close this tab or continue shopping. If money was deducted,{" "}
+              <strong className="text-slate-900">please do not pay again</strong> — our system is automatically synced with your bank.
+            </p>
+
+            <div className="w-full bg-slate-50 border border-slate-200/90 rounded-xl p-4 sm:p-5 text-left space-y-3 mb-5">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                What happens next
+              </p>
+              <div className="flex items-start gap-2.5 text-xs text-slate-700 leading-relaxed">
+                <span className="w-2 h-2 rounded-full bg-emerald-600 mt-1.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <strong className="text-slate-900 block">If your payment goes through (usually 2–15 minutes):</strong>
+                  <span>
+                    Your order will confirm automatically and we&apos;ll send your Order Confirmation email &amp; WhatsApp
+                    {(formData.email || user?.email) ? (
+                      <> to <strong className="text-slate-900">{formData.email || user?.email}</strong></>
+                    ) : null}
+                    .
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-start gap-2.5 text-xs text-slate-700 leading-relaxed">
+                <span className="w-2 h-2 rounded-full bg-amber-600 mt-1.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <strong className="text-slate-900 block">If your payment wasn&apos;t captured:</strong>
+                  <span>
+                    No order will be billed twice. Any temporary hold or deduction is automatically refunded by your bank within <strong>24–48 hours (UPI)</strong> or <strong>1–5 business days (cards/netbanking)</strong>.
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {pendingStatusNote && (
+              <div className="w-full mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-950 font-medium text-left">
+                {pendingStatusNote}
+              </div>
+            )}
+
+            <div className="w-full flex flex-col sm:flex-row items-center justify-center gap-2.5">
+              {pendingDisplayOrderRef && (
+                <button
+                  type="button"
+                  onClick={handleCheckPendingTimeoutNow}
+                  disabled={isCheckingPendingStatus}
+                  className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-2"
+                >
+                  {isCheckingPendingStatus ? (
+                    <>
+                      <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Checking Bank Status...</span>
+                    </>
+                  ) : (
+                    <span>Check Status Now</span>
+                  )}
+                </button>
+              )}
+
+              {user && pendingDisplayOrderRef && (
+                <Link
+                  href={`/account/orders/${encodeURIComponent(pendingDisplayOrderRef)}`}
+                  className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-banner hover:bg-[#e8451c] text-white font-bold text-xs uppercase tracking-wider rounded-lg transition-colors inline-flex items-center justify-center"
+                >
+                  View Order Status
+                </Link>
+              )}
+
+              <Link
+                href="/products"
+                className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-xs uppercase tracking-wider rounded-lg transition-colors inline-flex items-center justify-center"
+              >
+                Continue Shopping
+              </Link>
+            </div>
+
+            <button
+              type="button"
+              onClick={handleDismissPaymentNotice}
+              className="mt-4 px-3 py-2 text-xs font-semibold text-slate-500 hover:text-slate-900 underline underline-offset-4 transition-colors cursor-pointer"
+            >
+              Didn&apos;t pay? Dismiss
             </button>
           </div>
         ) : currentStep === 3 ? (
@@ -2361,19 +2737,33 @@ export const CheckoutPageModule = () => {
                 {currentStep === 2 && (
                   <CheckoutPaymentStep
                     generatedOrderNumber={generatedOrderNumber}
-                    orderReference={orderIdParam || recoveredOrderId || undefined}
+                    orderReference={activeOrderIdParam || recoveredOrderId || undefined}
                     paymentOption={paymentOption}
                     setPaymentOption={setPaymentOption}
                     setCurrentStep={setCurrentStep as (step: 1 | 2) => void}
                     handleAgreeToPay={handleAgreeToPay}
                     onPreOrderCreate={handleCreateOrderForGooglePay}
                     onVerifiedSuccess={handleVerifiedSuccess}
+                    onDismissNotice={handleDismissPaymentNotice}
+                    onResolvedCancelled={(ordNum, reason) => {
+                      setResolvedFailureReason(reason);
+                      if (ordNum) setGeneratedOrderNumber(ordNum);
+                      setVerificationPhase("cancelled");
+                      if (typeof window !== "undefined") {
+                        window.history.replaceState(
+                          null,
+                          "",
+                          ordNum ? `/checkout?cancelled=true&orderId=${encodeURIComponent(ordNum)}` : "/checkout?cancelled=true"
+                        );
+                      }
+                    }}
+                    onResolvedNotInitiated={handleDismissPaymentNotice}
                     isProcessing={isProcessing || isPlacingOrder}
                     isRedirecting={isRedirectingToGateway}
-                    isFailedParam={isFailedParam || verificationPhase === "failed"}
-                    isCancelledParam={isCancelledParam || verificationPhase === "cancelled"}
-                    isPendingParam={verificationPhase === "pending_timeout"}
-                    skipAutoVerify={verificationPhase === "failed"}
+                    isFailedParam={activeIsFailedParam || verificationPhase === "failed"}
+                    isCancelledParam={activeIsCancelledParam || verificationPhase === "cancelled"}
+                    isPendingParam={activeIsPendingUrlParam || verificationPhase === "pending_timeout"}
+                    skipAutoVerify={verificationPhase === "failed" || verificationPhase === "pending_timeout"}
                     failureReason={resolvedFailureReason}
                     shippingAddressSummary={
                       effectiveAddresses.find((a) => (a.id || String((a as any)._id)) === selectedAddressId)
@@ -2489,7 +2879,10 @@ export const CheckoutPageModule = () => {
       {/* Direct UPI / Google Pay Modal */}
       <DirectUpiModal
         isOpen={upiModalData.isOpen}
-        onClose={() => setUpiModalData((prev) => ({ ...prev, isOpen: false }))}
+        onClose={() => {
+          clearPendingPaymentOrder();
+          setUpiModalData((prev) => ({ ...prev, isOpen: false }));
+        }}
         orderNumber={upiModalData.orderNumber}
         amount={upiModalData.amount}
         upiUri={upiModalData.upiUri}

@@ -118,6 +118,11 @@ export function useAdminLiveStream() {
               case "ORDER_UPDATED":
               case "ORDER_STATUS_CHANGED":
                 queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
+                queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+                queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
+                if (data.payload?.orderId) {
+                  queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderId)] });
+                }
                 queryClient.invalidateQueries({ queryKey: ["admin", "recent-orders"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
@@ -125,16 +130,39 @@ export function useAdminLiveStream() {
                 break;
 
               case "SHIPMENT_CREATED":
-              case "SHIPMENT_UPDATED":
+              case "SHIPMENT_UPDATED": {
                 queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
-                if (data.payload?.awb) {
-                  toast.info(`Shipment Dispatched`, {
-                    description: `AWB: ${data.payload.awb} (${data.payload.courierName || "Courier"})`,
+                queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+                if (data.payload?.orderId) {
+                  queryClient.invalidateQueries({ queryKey: ["admin-order", String(data.payload.orderId)] });
+                  queryClient.invalidateQueries({ queryKey: ["shipments", "order", String(data.payload.orderId)] });
+                }
+                const shipSt = String(data.payload?.status || "").toUpperCase();
+                if (shipSt.startsWith("RTO_") || shipSt === "NDR") {
+                  toast.warning(
+                    shipSt === "NDR" ? "Delivery Failed (NDR)" : `Return Alert: ${shipSt.replace(/_/g, " ")}`,
+                    {
+                      description: `AWB: ${data.payload?.awb || "N/A"} (${data.payload?.courierName || "Courier"})`,
+                    }
+                  );
+                } else if (shipSt === "DELIVERED") {
+                  toast.success("Shipment Delivered", {
+                    description: `AWB: ${data.payload?.awb || "N/A"} (${data.payload?.courierName || "Courier"})`,
                   });
+                } else if (data.payload?.awb) {
+                  toast.info(
+                    data.type === "SHIPMENT_CREATED"
+                      ? "Shipment Dispatched"
+                      : `Shipment Update: ${shipSt ? shipSt.replace(/_/g, " ") : "Updated"}`,
+                    {
+                      description: `AWB: ${data.payload.awb} (${data.payload.courierName || "Courier"})`,
+                    }
+                  );
                 }
                 break;
+              }
 
               case "DASHBOARD_REFRESH":
                 queryClient.invalidateQueries({ queryKey: ["admin"] });

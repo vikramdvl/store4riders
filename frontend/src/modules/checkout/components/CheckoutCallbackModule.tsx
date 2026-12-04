@@ -18,6 +18,7 @@ export const CheckoutCallbackModule = () => {
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const isCancelled = status === "cancel" || status === "cancelled";
+  const isFailed = status === "failed" || status === "failure";
   const isSuccess = status === "success";
   const isVerifying = status === "pending" || status === "verifying";
 
@@ -40,13 +41,18 @@ export const CheckoutCallbackModule = () => {
           ? `/checkout?cancelled=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`
           : "/checkout?cancelled=true";
         router.push(cancelledUrl);
+      } else if (isFailed) {
+        const failedUrl = orderId
+          ? `/checkout?failed=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`
+          : "/checkout?failed=true";
+        router.push(failedUrl);
       } else if (orderId) {
         router.push(`/checkout?verifying=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`);
       } else {
         router.push("/checkout?failed=true");
       }
     }
-  }, [countdown, router, isSuccess, isCancelled, isVerifying, orderId, guestTokenSuffix]);
+  }, [countdown, router, isSuccess, isCancelled, isFailed, isVerifying, orderId, guestTokenSuffix]);
 
   return (
     <div className="min-h-[60vh] flex flex-col items-center justify-center p-4">
@@ -84,16 +90,18 @@ export const CheckoutCallbackModule = () => {
             if (isSuccess) {
               router.push("/account/orders");
             } else if (isCancelled) {
-              router.push(orderId ? `/checkout?cancelled=true&orderId=${encodeURIComponent(orderId)}` : "/checkout?cancelled=true");
+              router.push(orderId ? `/checkout?cancelled=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}` : "/checkout?cancelled=true");
+            } else if (isFailed) {
+              router.push(orderId ? `/checkout?failed=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}` : "/checkout?failed=true");
             } else if (orderId) {
-              router.push(`/checkout?verifying=true&orderId=${encodeURIComponent(orderId)}`);
+              router.push(`/checkout?verifying=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`);
             } else {
               router.push("/checkout?failed=true");
             }
           }}
           className="w-full"
         >
-          {isSuccess ? "View Orders Now" : isCancelled ? "Back to Checkout" : "Verify Payment Status"}
+          {isSuccess ? "View Orders Now" : isCancelled || isFailed ? "Back to Checkout" : "Verify Payment Status"}
         </Button>
       </div>
     </div>

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { apiClient } from "@/core/api/client";
+import { extractApiErrorInfo } from "@/core/utils/apiError";
 import { IFooterLink } from "@store4riders/shared-types";
 
 const DEFAULT_ABOUT_LINKS: IFooterLink[] = [
@@ -53,16 +54,28 @@ const DEFAULT_BOTTOM_LINKS: IFooterLink[] = [
  * - Column 4: Newsletter Subscription with editable title, subtitle, and placeholder
  * - Bottom Bar: Dynamic Copyright text (with {year} token) & editable policy links
  */
+const NEWSLETTER_STORAGE_KEY = "s4r_newsletter_subscribed_email";
+
 export const Footer: React.FC = () => {
   const { data: settings } = usePublicSettings({ includePolicyPages: false });
   const { isAuthenticated } = useAuthStore();
   const [email, setEmail] = useState("");
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const [subscribedEmail, setSubscribedEmail] = useState<string | null>(null);
+  const [isUnsubscribing, setIsUnsubscribing] = useState(false);
   const [openSection, setOpenSection] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
     setMounted(true);
+    try {
+      const saved = window.localStorage.getItem(NEWSLETTER_STORAGE_KEY);
+      if (saved && saved.includes("@")) {
+        setSubscribedEmail(saved);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
   }, []);
 
   const toggleSection = (section: string) => {
@@ -165,19 +178,53 @@ export const Footer: React.FC = () => {
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = email.trim();
-    if (!trimmed || !trimmed.includes("@")) {
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
       toast.error("Please enter a valid email address.");
       return;
     }
     setIsSubscribing(true);
     try {
       const response = await apiClient.post("/newsletter/subscribe", { email: trimmed });
+      const normalized = trimmed.toLowerCase();
+      setSubscribedEmail(normalized);
+      try {
+        window.localStorage.setItem(NEWSLETTER_STORAGE_KEY, normalized);
+      } catch {
+        // Ignore storage errors
+      }
       toast.success(response.data?.message || "Thank you for subscribing to Store4Riders updates!");
       setEmail("");
     } catch (err: any) {
-      toast.error(err.response?.data?.error || err.response?.data?.message || "Subscription failed. Please try again.");
+      toast.error(
+        extractApiErrorInfo(err, "Subscription failed. Please try again.").message
+      );
     } finally {
       setIsSubscribing(false);
+    }
+  };
+
+  const handleUnsubscribe = async () => {
+    if (!subscribedEmail || isUnsubscribing) return;
+    setIsUnsubscribing(true);
+    try {
+      const response = await apiClient.post("/newsletter/unsubscribe", {
+        email: subscribedEmail,
+      });
+      setSubscribedEmail(null);
+      try {
+        window.localStorage.removeItem(NEWSLETTER_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      toast.success(
+        response.data?.message || "You have been unsubscribed from Store4Riders updates."
+      );
+    } catch (err: any) {
+      toast.error(
+        extractApiErrorInfo(err, "Could not unsubscribe right now. Please try again.").message
+      );
+    } finally {
+      setIsUnsubscribing(false);
     }
   };
 
@@ -450,41 +497,66 @@ export const Footer: React.FC = () => {
             </ul>
           </div>
 
-          {/* Column 6: Subscribe Us */}
+          {/* Column 6: Subscribe Us / Unsubscribe */}
           <div className="flex flex-col sm:col-span-2 md:col-span-3 lg:col-span-1 pt-2 lg:pt-0">
             <h3 className="text-xs sm:text-sm font-semibold tracking-wider text-white uppercase mb-4 sm:mb-6">
-              {newsletterTitle}
+              {subscribedEmail ? "UNSUBSCRIBE" : newsletterTitle}
             </h3>
-            {newsletterSubtitle && (
-              <p className="text-xs text-neutral-400 mb-3">
-                {newsletterSubtitle}
-              </p>
-            )}
-            <form noValidate onSubmit={handleSubscribe} className="relative flex items-center w-full max-w-md bg-[#4E5866] rounded-xs px-3 py-2.5 shadow-xs">
-              <Mail className="w-4 h-4 text-neutral-200 shrink-0 mr-2" />
-              <input
-                type="email"
-                suppressHydrationWarning
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder={newsletterPlaceholder || "Enter your email"}
-                className="w-full bg-transparent text-white placeholder-neutral-300 text-xs sm:text-sm outline-none pr-8 font-sans"
-                required
-              />
-              <button
-                type="submit"
-                disabled={isSubscribing}
-                suppressHydrationWarning
-                aria-label="Subscribe to newsletter"
-                className="absolute right-3 text-neutral-200 hover:text-white disabled:opacity-50 transition-colors flex items-center justify-center p-1 cursor-pointer"
-              >
-                {isSubscribing ? (
-                  <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <ArrowRight className="w-4 h-4" />
+            {subscribedEmail ? (
+              <div className="space-y-3 w-full max-w-md">
+                <p className="text-xs text-neutral-300 leading-relaxed break-all">
+                  Subscribed with <span className="font-semibold text-white">{subscribedEmail}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={handleUnsubscribe}
+                  disabled={isUnsubscribing}
+                  className="inline-flex items-center justify-center gap-2 bg-[#4E5866] hover:bg-[#5b6676] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xs transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {isUnsubscribing ? (
+                    <>
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      <span>Unsubscribing...</span>
+                    </>
+                  ) : (
+                    <span>Unsubscribe</span>
+                  )}
+                </button>
+              </div>
+            ) : (
+              <>
+                {newsletterSubtitle && (
+                  <p className="text-xs text-neutral-400 mb-3">
+                    {newsletterSubtitle}
+                  </p>
                 )}
-              </button>
-            </form>
+                <form noValidate onSubmit={handleSubscribe} className="relative flex items-center w-full max-w-md bg-[#4E5866] rounded-xs px-3 py-2.5 shadow-xs">
+                  <Mail className="w-4 h-4 text-neutral-200 shrink-0 mr-2" />
+                  <input
+                    type="email"
+                    suppressHydrationWarning
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={newsletterPlaceholder || "Enter your email"}
+                    className="w-full bg-transparent text-white placeholder-neutral-300 text-xs sm:text-sm outline-none pr-8 font-sans caret-white [&:-webkit-autofill]:shadow-[inset_0_0_0px_1000px_#4E5866] [&:-webkit-autofill]:[-webkit-text-fill-color:#ffffff] [&:-webkit-autofill:hover]:shadow-[inset_0_0_0px_1000px_#4E5866] [&:-webkit-autofill:focus]:shadow-[inset_0_0_0px_1000px_#4E5866]"
+                    required
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSubscribing}
+                    suppressHydrationWarning
+                    aria-label="Subscribe to newsletter"
+                    className="absolute right-3 text-neutral-200 hover:text-white disabled:opacity-50 transition-colors flex items-center justify-center p-1 cursor-pointer"
+                  >
+                    {isSubscribing ? (
+                      <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    ) : (
+                      <ArrowRight className="w-4 h-4" />
+                    )}
+                  </button>
+                </form>
+              </>
+            )}
           </div>
         </div>
 

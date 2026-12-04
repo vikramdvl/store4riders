@@ -240,8 +240,13 @@ export class CCavenueGateway implements PaymentGateway {
         !isPending &&
         (normalizedStatus === "aborted" ||
           normalizedStatus === "cancelled" ||
+          normalizedStatus === "canceled" ||
           normalizedStatus === "cancel" ||
-          statusMessage.toLowerCase().includes("cancel"));
+          normalizedStatus === "auto-cancelled" ||
+          normalizedStatus === "dropped" ||
+          normalizedStatus === "abandoned" ||
+          statusMessage.toLowerCase().includes("cancel") ||
+          statusMessage.toLowerCase().includes("abort"));
 
       const eventName = isRefund
         ? "refund.processed"
@@ -323,7 +328,7 @@ export class CCavenueGateway implements PaymentGateway {
       params.append("command", "refundOrder");
       params.append("response_type", "JSON");
       params.append("version", "1.1");
-      params.append("request_data", encryptedData);
+      params.append("enc_request", encryptedData);
 
       const ccavUrl = mode === "live"
         ? "https://api.ccavenue.com/apis/servlet/DoWebTrans"
@@ -390,7 +395,7 @@ export class CCavenueGateway implements PaymentGateway {
       params.append("command", "orderStatusTracker");
       params.append("response_type", "JSON");
       params.append("version", "1.1");
-      params.append("request_data", encryptedData);
+      params.append("enc_request", encryptedData);
 
       const ccavUrl = mode === "live"
         ? "https://api.ccavenue.com/apis/servlet/DoWebTrans"

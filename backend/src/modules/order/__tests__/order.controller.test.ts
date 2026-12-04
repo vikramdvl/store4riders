@@ -9,6 +9,15 @@ vi.mock("../order.service", () => ({
   OrderService: {
     handleWebhook: vi.fn(),
     syncPaymentStatus: vi.fn(),
+    requestRefund: vi.fn(),
+    cancelOrderByCustomer: vi.fn(),
+    attachPaymentSummary: vi.fn(async (o: any) => o),
+  },
+}));
+
+vi.mock("../order.repository", () => ({
+  OrderRepository: {
+    findById: vi.fn().mockResolvedValue({ _id: "ord_ref_1", orderNumber: "OD-REF-1", status: "confirmed" }),
   },
 }));
 
@@ -365,6 +374,76 @@ describe("OrderController.webhook PayU redirect reconciliation", () => {
       }
     }
   });
+
+  it("redirects PayU failure callback with dropped/bounced or '+'-encoded Cancelled reason to ?cancelled=true", async () => {
+    vi.mocked(OrderService.handleWebhook).mockResolvedValue({
+      success: false,
+      isPending: false,
+      isCancelled: true,
+      isExchangeFee: false,
+      orderNumber: "OD-S4R-DROP-1",
+      orderId: "ord_drop_1",
+      eventName: "payment.failed",
+      message: "Cancelled",
+    } as any);
+
+    const dropReq = makeWebhookReq(
+      "https://api.store4riders.com/api/v1/orders/webhook/payu/failure",
+      "txnid=OD-S4R-DROP-1&status=failure&unmappedstatus=dropped&error_Message=User+dropped+out"
+    );
+    const dropRes = await OrderController.webhook(dropReq, ["webhook", "payu", "failure"]);
+    expect(dropRes.status).toBe(303);
+    expect(dropRes.headers.get("location")).toBe(
+      "https://www.store4riders.com/checkout?cancelled=true&orderId=OD-S4R-DROP-1"
+    );
+
+    vi.mocked(OrderService.handleWebhook).mockRejectedValue(new Error("Missing PayU hash"));
+    vi.mocked(OrderService.syncPaymentStatus).mockResolvedValue({
+      status: "pending_payment",
+      orderNumber: "OD-S4R-BACK-1",
+      isConfirmed: false,
+      isPending: false,
+      isCancelled: false,
+      isNotInitiated: true,
+      gatewayStatus: "not_initiated",
+      message: "Not initiated",
+    } as any);
+
+    const plusCancelReq = makeWebhookReq(
+      "https://api.store4riders.com/api/v1/orders/webhook/payu/failure",
+      "txnid=OD-S4R-BACK-1&status=failure&error_Message=Cancelled+by+user"
+    );
+    const plusCancelRes = await OrderController.webhook(plusCancelReq, ["webhook", "payu", "failure"]);
+    expect(plusCancelRes.status).toBe(303);
+    expect(plusCancelRes.headers.get("location")).toBe(
+      "https://www.store4riders.com/checkout?cancelled=true&orderId=OD-S4R-BACK-1"
+    );
+  });
+
+  it("redirects unverified failure callback whose S2S sync reports not_initiated to ?cancelled=true rather than ?verifying=true", async () => {
+    vi.mocked(OrderService.handleWebhook).mockRejectedValue(new Error("Missing PayU hash"));
+    vi.mocked(OrderService.syncPaymentStatus).mockResolvedValue({
+      status: "pending_payment",
+      orderNumber: "OD-S4R-NI-1",
+      isConfirmed: false,
+      isPending: false,
+      isCancelled: false,
+      isNotInitiated: true,
+      gatewayStatus: "not_initiated",
+      message: "No payment initiated",
+    } as any);
+
+    const req = makeWebhookReq(
+      "https://api.store4riders.com/api/v1/orders/webhook/payu/failure",
+      "txnid=OD-S4R-NI-1&status=failure"
+    );
+    const res = await OrderController.webhook(req, ["webhook", "payu", "failure"]);
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(
+      "https://www.store4riders.com/checkout?cancelled=true&orderId=OD-S4R-NI-1"
+    );
+  });
 });
 
 describe("OrderValidator.validateAdminGetQuery", () => {
@@ -380,5 +459,91 @@ describe("OrderValidator.validateAdminGetQuery", () => {
     const parsedDefault = OrderValidator.validateAdminGetQuery(reqNoParams);
     expect(parsedDefault.page).toBe(1);
     expect(parsedDefault.limit).toBe(20);
+  });
+});
+
+describe("OrderController.adminRefundOrder", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("blocks non-admin staff roles with ForbiddenError and delegates verified admin refunds cleanly", async () => {
+    const extractSpy = vi.spyOn(OrderValidator, "extractUserId").mockReturnValue("staff_1");
+    const roleSpy = vi.spyOn(UserService, "getRole").mockResolvedValue("customer_care" as any);
+
+    const denyReq = new NextRequest("https://api.store4riders.com/api/v1/orders/admin/ord_ref_1/refund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: 500, reason: "Customer cancelled", restoreStock: true }),
+    });
+
+    await expect(OrderController.adminRefundOrder(denyReq, "ord_ref_1")).rejects.toThrow(
+      "Only Admins can initiate payment refunds"
+    );
+
+    roleSpy.mockResolvedValue("admin" as any);
+    vi.mocked(OrderService.requestRefund).mockResolvedValue({
+      success: true,
+      refundId: "PAYU_REF_500",
+      status: "partially_refunded",
+    });
+
+    const okReq = new NextRequest("https://api.store4riders.com/api/v1/orders/admin/ord_ref_1/refund", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount: 500, reason: "Partial COD advance refund", restoreStock: false }),
+    });
+
+    const res = await OrderController.adminRefundOrder(okReq, "ord_ref_1");
+    expect(res.status).toBe(200);
+    expect(OrderService.requestRefund).toHaveBeenCalledWith(
+      "ord_ref_1",
+      500,
+      "Partial COD advance refund",
+      { restoreStock: false, targetOrderStatus: "refunded" }
+    );
+
+    extractSpy.mockRestore();
+    roleSpy.mockRestore();
+  });
+});
+
+describe("OrderController.cancelOrder", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("validates cancellation reason and delegates to OrderService.cancelOrderByCustomer for authenticated owners", async () => {
+    const extractSpy = vi.spyOn(OrderValidator, "extractUserId").mockReturnValue("cust_1");
+    vi.mocked(OrderService.cancelOrderByCustomer).mockResolvedValue({
+      order: { _id: "ord_cust_1", orderNumber: "OD-C-1", status: "cancelled" },
+      refundStatus: "auto_initiated",
+      refundAmount: 2499,
+      refundId: "PAYU_REF_C1",
+      gateway: "payu",
+      message: "Order #OD-C-1 cancelled! Automatic refund initiated.",
+    } as any);
+
+    const badReq = new NextRequest("https://api.store4riders.com/api/v1/orders/ord_cust_1/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "x" }),
+    });
+    await expect(OrderController.cancelOrder(badReq, "ord_cust_1")).rejects.toThrow();
+
+    const okReq = new NextRequest("https://api.store4riders.com/api/v1/orders/ord_cust_1/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "Ordered wrong size" }),
+    });
+    const res = await OrderController.cancelOrder(okReq, "ord_cust_1");
+    expect(res.status).toBe(200);
+    expect(OrderService.cancelOrderByCustomer).toHaveBeenCalledWith(
+      "ord_cust_1",
+      "cust_1",
+      "Ordered wrong size"
+    );
+
+    extractSpy.mockRestore();
   });
 });

@@ -3,7 +3,7 @@ import crypto from "crypto";
 import { UserRepository } from "../user/user.repository";
 import { UserModel } from "../user/user.model";
 import { generateTokens, verifyToken, getSessionConfigForRole, resolveAuthScope, type AuthScope } from "../../core/utils/jwt";
-import { UnauthorizedError, ForbiddenError, ConflictError, ValidationError, AppError } from "../../core/errors/AppError";
+import { UnauthorizedError, ForbiddenError, ConflictError, ValidationError, NotFoundError, AppError } from "../../core/errors/AppError";
 import {
   getCache,
   setCache,
@@ -23,6 +23,7 @@ import {
 import { renderRegistrationOtpEmail, renderPasswordResetEmail } from "../../core/email/emailTemplates";
 import { sendSmtpEmail } from "../../core/email/smtp";
 import { logger } from "../../core/utils/logger";
+import { assertDeliverableEmail } from "../../core/utils/emailValidator";
 
 const REGISTER_OTP_TTL_SECONDS = 10 * 60; // 10 minutes
 const REGISTER_OTP_COOLDOWN_SECONDS = 60; // 1 minute resend cooldown
@@ -70,6 +71,7 @@ export class AuthService {
 
   static async sendRegisterOtp(data: SendRegisterOtpInput) {
     const normalizedEmail = data.email.trim().toLowerCase();
+    await assertDeliverableEmail(normalizedEmail);
 
     const existing = await UserRepository.findByEmail(normalizedEmail);
     if (existing) {
@@ -186,6 +188,7 @@ export class AuthService {
   
   static async register(data: RegisterInput) {
     const normalizedEmail = data.email.trim().toLowerCase();
+    await assertDeliverableEmail(normalizedEmail);
     const existing = await UserRepository.findByEmail(normalizedEmail);
     if (existing) throw new ConflictError("Email already in use");
 
@@ -500,13 +503,17 @@ export class AuthService {
     const requestedScope: AuthScope = data.scope || requestScope || "customer";
     const cleanEmail = data.email.trim();
     const normalizedEmail = cleanEmail.toLowerCase();
+    await assertDeliverableEmail(normalizedEmail);
     const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const user =
       (await UserModel.findOne({ email: normalizedEmail })) ||
       (await UserModel.findOne({ email: new RegExp(`^${escaped}$`, "i") }));
     if (!user) {
-      // Return successfully to prevent email enumeration attacks
+      if (requestedScope === "customer") {
+        throw new NotFoundError("Account with this email");
+      }
+      // Keep admin forgot-password silent to avoid leaking admin account existence
       return;
     }
 
@@ -657,6 +664,7 @@ export class AuthService {
     const requestedScope: AuthScope = data.scope || requestScope || "customer";
     const cleanEmail = data.email.trim();
     const normalizedEmail = cleanEmail.toLowerCase();
+    await assertDeliverableEmail(normalizedEmail);
     const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const user =

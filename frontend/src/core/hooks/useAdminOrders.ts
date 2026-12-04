@@ -121,6 +121,39 @@ export function useAdminAddOrderNote() {
   });
 }
 
+export function useAdminRefundOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      orderId,
+      amount,
+      reason,
+      restoreStock,
+    }: {
+      orderId: string;
+      amount?: number;
+      reason: string;
+      restoreStock?: boolean;
+    }) => {
+      const response = await apiClient.post(`/orders/admin/${orderId}/refund`, {
+        ...(amount !== undefined ? { amount } : {}),
+        reason,
+        ...(restoreStock !== undefined ? { restoreStock } : {}),
+      });
+      return response.data.data as { success: boolean; refundId: string; status: string };
+    },
+    onSuccess: (data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", variables.orderId] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
+      toast.success(`Refund processed (Ref: ${data?.refundId || "Confirmed"})`);
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || error?.response?.data?.message || "Refund initiation failed");
+    },
+  });
+}
+
 export function useAdminHandleReturn() {
   const queryClient = useQueryClient();
   return useMutation({

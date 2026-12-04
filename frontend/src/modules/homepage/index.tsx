@@ -90,9 +90,17 @@ export const HomepageModule: React.FC<{
   ];
 
   // Featured product cards matching Figma floating card elements
+  const featuredCandidates = React.useMemo(() => {
+    const explicitlyFeatured = backendProductsList.filter((p: any) => Boolean(p?.isFeatured));
+    if (explicitlyFeatured.length >= 2) return explicitlyFeatured.slice(0, 2);
+    const seen = new Set(explicitlyFeatured.map((p: any) => String(p._id || p.id || "")));
+    const fill = backendProductsList.filter((p: any) => !seen.has(String(p._id || p.id || "")));
+    return [...explicitlyFeatured, ...fill].slice(0, 2);
+  }, [backendProductsList]);
+
   const featuredProducts: HeroProductCardData[] = (homepageConfig?.hero?.featuredCards && homepageConfig.hero.featuredCards.length > 0)
     ? homepageConfig.hero.featuredCards
-    : backendProductsList.slice(0, 2).map((p: any, idx: number) => {
+    : featuredCandidates.map((p: any, idx: number) => {
         let effectivePrice = p.basePrice || 0;
         if (effectivePrice === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
           const vp = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
