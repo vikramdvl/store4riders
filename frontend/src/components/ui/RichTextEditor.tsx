@@ -17,6 +17,7 @@ interface RichTextEditorProps {
   onChange: (value: string) => void;
   placeholder?: string;
   minHeight?: string;
+  showSeoTip?: boolean;
 }
 
 /**
@@ -263,6 +264,7 @@ export function RichTextEditor({
   onChange,
   placeholder = "Write detailed description, specifications, and buyer guidance...",
   minHeight = "320px",
+  showSeoTip = true,
 }: RichTextEditorProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -1617,18 +1619,20 @@ export function RichTextEditor({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
-          {seoStats.isStructured ? (
-            <span className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 text-[10px]">
-              <Check size={11} className="text-emerald-600" />
-              SEO Semantic Structure: Optimized
-            </span>
-          ) : (
-            <span className="text-amber-800 font-medium bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 text-[10px]">
-              <span>💡 SEO Tip: Add an H2 heading &amp; comparison table for Google ranking</span>
-            </span>
-          )}
-        </div>
+        {showSeoTip && (
+          <div className="flex items-center gap-2">
+            {seoStats.isStructured ? (
+              <span className="text-emerald-700 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 text-[10px]">
+                <Check size={11} className="text-emerald-600" />
+                SEO Semantic Structure: Optimized
+              </span>
+            ) : (
+              <span className="text-amber-800 font-medium bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full flex items-center gap-1 text-[10px]">
+                <span>💡 SEO Tip: Add an H2 heading &amp; comparison table for Google ranking</span>
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* MODAL 1: Insert Image Dialog */}

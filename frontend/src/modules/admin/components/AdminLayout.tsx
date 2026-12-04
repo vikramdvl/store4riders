@@ -18,6 +18,7 @@ const KNOWN_DASHBOARD_ROUTES = [
   "/admin/coupons",
   "/admin/homepage",
   "/admin/inquiries",
+  "/admin/newsletter",
   "/admin/orders",
   "/admin/products",
   "/admin/redirects",

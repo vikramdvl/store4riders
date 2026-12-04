@@ -88,5 +88,29 @@ export async function cronRouter(req: NextRequest, routePath: string[]) {
     }
   }
 
+  if (method === "GET" && (routePath[0] === "send-newsletters" || routePath[0] === "newsletters")) {
+    try {
+      const headers: Record<string, string> = {};
+      req.headers.forEach((val, key) => { headers[key.toLowerCase()] = val; });
+
+      validateCronAuth({
+        headers,
+        searchParams: req.nextUrl.searchParams,
+      });
+
+      await connectToDatabase();
+      const { NewsletterService } = await import("../newsletter/newsletter.service");
+      const result = await NewsletterService.processScheduledCampaigns();
+
+      return ApiResponse.success(
+        result,
+        `Processed ${result.processed} scheduled newsletter campaign(s).`
+      );
+    } catch (err: any) {
+      logger.error("Newsletter cron dispatch failed", { error: err.message });
+      return ApiResponse.error(err.message, err.statusCode || 500);
+    }
+  }
+
   return ApiResponse.error("Cron endpoint not found", 404);
 }

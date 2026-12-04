@@ -59,6 +59,10 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
   // that cannot execute in Next.js and would otherwise render as raw code on guides/product pages
   clean = clean.replace(/<(?:p|div)[^>]*>\s*(?:&nbsp;|\s)*\{\{(?:widget|block|config|customVar)\b[\s\S]*?\}\}(?:&nbsp;|\s)*<\/(?:p|div)>/gi, "");
   clean = clean.replace(/\{\{(?:widget|block|config|customVar)\b[\s\S]*?\}\}/gi, "");
+  // 1b. Strip legacy Magento embedded newsletter forms/popups that post to the old site
+  clean = clean.replace(/<div[^>]*class=["'][^"']*popup-content-ads[^"']*["'][^>]*>[\s\S]*?<\/form>\s*(?:<\/div>\s*){1,4}/gi, "");
+  clean = clean.replace(/<form[^>]*newsletter[^>]*>[\s\S]*?<\/form>/gi, "");
+  clean = clean.replace(/<p[^>]*class=["'][^"']*popup-content-desc[^"']*["'][^>]*>[\s\S]*?<\/p>/gi, "");
 
   // 2. Strip inline typography & legacy colors/widths/justify alignment to enforce uniform left-aligned prose
   clean = clean.replace(/style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_match, doubleStyles, singleStyles) => {

@@ -36,6 +36,7 @@ import {
   Phone,
   Activity,
   CornerUpRight,
+  Mail,
 } from "lucide-react";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useLogout } from "@/core/hooks/useAuth";
@@ -123,6 +124,12 @@ const navItems: NavItem[] = [
     name: "Promo Coupons", 
     href: "/admin/coupons", 
     icon: Ticket, 
+    allowedRoles: ["super_admin", "admin"] 
+  },
+  { 
+    name: "Newsletter", 
+    href: "/admin/newsletter", 
+    icon: Mail, 
     allowedRoles: ["super_admin", "admin"] 
   },
   // 6. Homepage Experience

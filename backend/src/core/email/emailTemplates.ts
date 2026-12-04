@@ -12,7 +12,7 @@ function getEmailBrandUrls() {
     rawFrontend.startsWith("https://") &&
     !rawFrontend.includes("localhost") &&
     !rawFrontend.includes("127.0.0.1");
-  const siteUrl = isPublicHttps ? rawFrontend : "https://store4riders.com";
+  const siteUrl = rawFrontend || "https://store4riders.com";
   const logoUrl =
     (process.env.EMAIL_LOGO_URL || "").trim() ||
     (isPublicHttps && !isIpStaging
@@ -46,6 +46,7 @@ export const EmailSubjects = {
     `Tax Invoice for Order #${orderNumber} | Store4Riders`,
   newsletterWelcome: () =>
     `Welcome to Store4Riders | Riding Gear Drops & Exclusive Offers`,
+  newsletterCampaign: (subject: string) => subject,
 };
 
 export interface OrderEmailData {
@@ -435,9 +436,36 @@ export function renderRefundProcessedEmail(data: {
 }
 
 /**
+ * Strips dangerous tags/attributes from admin-authored newsletter HTML while keeping safe formatting.
+ */
+function sanitizeNewsletterHtml(html: string): string {
+  return String(html || "")
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, "")
+    .replace(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript:/gi, "");
+}
+
+function buildUnsubscribeFooter(email: string, unsubscribeToken?: string): string {
+  const { siteUrl } = getEmailBrandUrls();
+  if (unsubscribeToken) {
+    const unsubUrl = `${siteUrl}/newsletter/unsubscribe?email=${encodeURIComponent(email)}&token=${encodeURIComponent(unsubscribeToken)}`;
+    return `
+    <p style="margin: 0; font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.5;">
+      You received this email because you subscribed at Store4Riders.
+      <a href="${unsubUrl}" target="_blank" style="color: #64748b; text-decoration: underline;">Unsubscribe</a>
+    </p>`;
+  }
+  return `
+    <p style="margin: 0; font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.5;">
+      You received this confirmation because you subscribed at Store4Riders. To unsubscribe at any time, contact <a href="mailto:support@store4riders.com" style="color: #64748b; text-decoration: underline;">support@store4riders.com</a>.
+    </p>`;
+}
+
+/**
  * 5. Newsletter Subscription Welcome Email
  */
-export function renderNewsletterWelcomeEmail(email: string): string {
+export function renderNewsletterWelcomeEmail(email: string, unsubscribeToken?: string): string {
   const { siteUrl } = getEmailBrandUrls();
   const content = `
     <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
@@ -462,9 +490,158 @@ export function renderNewsletterWelcomeEmail(email: string): string {
       </a>
     </div>
 
-    <p style="margin: 0; font-size: 11px; color: #94a3b8; text-align: center; line-height: 1.5;">
-      You received this confirmation because you subscribed at Store4Riders. To unsubscribe at any time, contact <a href="mailto:support@store4riders.com" style="color: #64748b; text-decoration: underline;">support@store4riders.com</a>.
+    ${buildUnsubscribeFooter(email, unsubscribeToken)}
+  `;
+
+  return emailWrapper(content);
+}
+
+const CAMPAIGN_BADGE_MAP: Record<string, { label: string; bg: string; border: string; text: string }> = {
+  new_arrival: { label: "NEW ARRIVALS", bg: "#FEF2F2", border: "#FECACA", text: "#AB1509" },
+  promo: { label: "EXCLUSIVE OFFER", bg: "#FFF7ED", border: "#FED7AA", text: "#C2410C" },
+  guide: { label: "RIDER GUIDE", bg: "#EFF6FF", border: "#BFDBFE", text: "#1D4ED8" },
+  announcement: { label: "STORE4RIDERS DISPATCH", bg: "#F8FAFC", border: "#CBD5E1", text: "#334155" },
+};
+
+/**
+ * 5b. Newsletter Broadcast Campaign Email (Enterprise Responsive Layout)
+ */
+export function renderNewsletterCampaignEmail(data: {
+  email: string;
+  unsubscribeToken?: string;
+  category?: string;
+  headline: string;
+  bodyHtml: string;
+  ctaText?: string;
+  ctaUrl?: string;
+  badgeText?: string;
+  accentColor?: string;
+  heroImageUrl?: string;
+  promoCode?: string;
+}): string {
+  const { siteUrl } = getEmailBrandUrls();
+  const safeBody = sanitizeNewsletterHtml(data.bodyHtml);
+  const accent = /^#[0-9a-fA-F]{6}$/.test((data.accentColor || "").trim())
+    ? (data.accentColor || "").trim()
+    : "#AB1509";
+  const rawCtaUrl = (data.ctaUrl || "").trim();
+  const resolvedCtaUrl = rawCtaUrl
+    ? rawCtaUrl.startsWith("/")
+      ? `${siteUrl}${rawCtaUrl}`
+      : /^https?:\/\//i.test(rawCtaUrl)
+        ? rawCtaUrl
+        : `${siteUrl}/products`
+    : "";
+
+  const badge = CAMPAIGN_BADGE_MAP[data.category || "announcement"] || CAMPAIGN_BADGE_MAP.announcement;
+  const resolvedBadgeLabel = (data.badgeText || "").trim() || badge.label;
+
+  const rawHero = (data.heroImageUrl || "").trim();
+  const safeHeroUrl =
+    /^https?:\/\//i.test(rawHero) || rawHero.startsWith("/")
+      ? rawHero.startsWith("/")
+        ? `${siteUrl}${rawHero}`
+        : rawHero
+      : "";
+
+  const heroBlock = safeHeroUrl
+    ? `
+    <div style="margin: 0 0 20px 0; border-radius: 8px; overflow: hidden; border: 1px solid #e2e8f0;">
+      <img src="${escapeEmailHtml(safeHeroUrl)}" alt="${escapeEmailHtml(data.headline)}" width="540" style="display: block; width: 100%; max-width: 100%; height: auto; border: 0;" />
+    </div>`
+    : "";
+
+  const promoClean = (data.promoCode || "").trim();
+  const promoBlock = promoClean
+    ? `
+    <table width="100%" cellpadding="0" cellspacing="0" bgcolor="#fef2f2" style="background-color: #fef2f2; border: 1px dashed ${accent}; border-radius: 8px; margin: 18px 0;">
+      <tr>
+        <td align="center" style="padding: 14px 16px;">
+          <p style="margin: 0 0 4px 0; font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: #64748b; font-weight: 700;">
+            Use Promo Code at Checkout
+          </p>
+          <p style="margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 1.5px; color: ${accent};">
+            ${escapeEmailHtml(promoClean)}
+          </p>
+        </td>
+      </tr>
+    </table>`
+    : "";
+
+  const ctaBlock =
+    data.ctaText && resolvedCtaUrl
+      ? `
+    <table width="100%" cellpadding="0" cellspacing="0" style="margin: 24px 0 20px 0;">
+      <tr>
+        <td align="center">
+          <a href="${escapeEmailHtml(resolvedCtaUrl)}" target="_blank" style="background-color: ${accent}; color: #ffffff; padding: 14px 32px; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 14px; letter-spacing: 0.3px; display: inline-block;">
+            ${escapeEmailHtml(data.ctaText)} &rarr;
+          </a>
+        </td>
+      </tr>
+    </table>`
+      : "";
+
+  const content = `
+    <!-- Quick Category Nav Strip -->
+    <table width="100%" cellpadding="0" cellspacing="0" style="border-bottom: 1px solid #e2e8f0; margin-bottom: 20px;">
+      <tr>
+        <td align="center" style="padding: 0 0 14px 0; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; text-transform: uppercase;">
+          <a href="${siteUrl}/motorcycle-helmets" target="_blank" style="color: #334155; text-decoration: none; padding: 0 8px;">Helmets</a>
+          <span style="color: #cbd5e1;">|</span>
+          <a href="${siteUrl}/riding-gear/riding-jackets" target="_blank" style="color: #334155; text-decoration: none; padding: 0 8px;">Jackets</a>
+          <span style="color: #cbd5e1;">|</span>
+          <a href="${siteUrl}/riding-gear/riding-gloves" target="_blank" style="color: #334155; text-decoration: none; padding: 0 8px;">Gloves</a>
+          <span style="color: #cbd5e1;">|</span>
+          <a href="${siteUrl}/riding-gear/motorcycle-riding-boots" target="_blank" style="color: #334155; text-decoration: none; padding: 0 8px;">Boots</a>
+          <span style="color: #cbd5e1;">|</span>
+          <a href="${siteUrl}/products?onSale=true" target="_blank" style="color: ${accent}; text-decoration: none; padding: 0 8px;">Sale</a>
+        </td>
+      </tr>
+    </table>
+
+    ${heroBlock}
+    <div style="margin-bottom: 14px;">
+      <span style="display: inline-block; background-color: ${badge.bg}; border: 1px solid ${badge.border}; color: ${accent}; font-size: 10px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; padding: 5px 11px; border-radius: 999px;">
+        ${escapeEmailHtml(resolvedBadgeLabel)}
+      </span>
+    </div>
+
+    <h2 style="margin: 0 0 12px 0; font-size: 24px; font-weight: 800; color: #0f172a; line-height: 1.28; letter-spacing: -0.3px;">
+      ${escapeEmailHtml(data.headline)}
+    </h2>
+    <div style="width: 44px; height: 3px; background-color: ${accent}; border-radius: 2px; margin-bottom: 20px;"></div>
+
+    <div style="font-size: 15px; color: #334155; line-height: 1.7; margin-bottom: 16px;">
+      ${safeBody}
+    </div>
+
+    ${promoBlock}
+    ${ctaBlock}
+
+    <!-- Store4Riders Trust Strip -->
+    <table width="100%" cellpadding="0" cellspacing="0" bgcolor="#f8fafc" style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; margin: 20px 0 14px 0;">
+      <tr>
+        <td width="33%" align="center" style="padding: 12px 6px; font-size: 11px; font-weight: 700; color: #334155; border-right: 1px solid #e2e8f0;">
+          100% Genuine Gear
+        </td>
+        <td width="34%" align="center" style="padding: 12px 6px; font-size: 11px; font-weight: 700; color: #334155; border-right: 1px solid #e2e8f0;">
+          COD &amp; EMI Available
+        </td>
+        <td width="33%" align="center" style="padding: 12px 6px; font-size: 11px; font-weight: 700; color: #334155;">
+          Pan-India Dispatch
+        </td>
+      </tr>
+    </table>
+
+    <!-- Social & Store Links -->
+    <p style="margin: 0 0 12px 0; font-size: 11px; color: #64748b; text-align: center;">
+      Follow Store4Riders:
+      <a href="https://www.instagram.com/store4riders/" target="_blank" style="color: #334155; font-weight: 600; text-decoration: none; margin: 0 6px;">Instagram</a> &bull;
+      <a href="https://www.facebook.com/store4riders/" target="_blank" style="color: #334155; font-weight: 600; text-decoration: none; margin: 0 6px;">Facebook</a>
     </p>
+
+    ${buildUnsubscribeFooter(data.email, data.unsubscribeToken)}
   `;
 
   return emailWrapper(content);

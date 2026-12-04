@@ -6,6 +6,8 @@ import Image from "next/image";
 import { notFound, useRouter } from "next/navigation";
 import { IBlogPost, IGuidePost } from "@store4riders/shared-types";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
+import { apiClient } from "@/core/api/client";
+import { toast } from "sonner";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { useRelatedBlogPosts } from "@/core/hooks/useBlog";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
@@ -37,6 +39,30 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const post = initialPost;
   const [copied, setCopied] = useState(false);
   const [currentUrl, setCurrentUrl] = useState("");
+  const [guideEmail, setGuideEmail] = useState("");
+  const [isSubscribing, setIsSubscribing] = useState(false);
+
+  const handleGuideSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = guideEmail.trim();
+    if (!trimmed) {
+      toast.error("Please enter your email address");
+      return;
+    }
+    setIsSubscribing(true);
+    try {
+      const res = await apiClient.post("/newsletter/subscribe", {
+        email: trimmed,
+        source: "guides",
+      });
+      toast.success(res.data?.message || "Subscribed to Store4Riders updates!");
+      setGuideEmail("");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Could not subscribe. Please try again.");
+    } finally {
+      setIsSubscribing(false);
+    }
+  };
 
   const { data: relatedPosts = [] } = useRelatedBlogPosts(post?.slug || slug, 3, {
     initialData: initialRelatedPosts,
@@ -344,13 +370,50 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
         </div>
 
         {/* Author Bio Card */}
-        <div className="mb-14">
+        <div className="mb-10">
           <GuideAuthorCard
             author={authorCardData}
             publishedDate={typeof rawPublishedDate === "string" ? rawPublishedDate : rawPublishedDate?.toISOString?.()}
             readingTimeMinutes={post.readingTimeMinutes}
           />
         </div>
+
+        {/* Store4Riders Guides Newsletter Subscribe Card */}
+        <section className="mb-14 bg-neutral-950 text-white rounded-2xl p-6 sm:p-8 border border-neutral-800 shadow-sm">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+            <div className="max-w-lg">
+              <span className="inline-block text-[10px] font-bold uppercase tracking-widest text-amber-400 mb-1.5">
+                Rider Updates &amp; Gear Drops
+              </span>
+              <h3 className="text-lg sm:text-xl font-bold text-white leading-snug">
+                Get New Rider Guides &amp; Exclusive Gear Deals
+              </h3>
+              <p className="text-xs sm:text-sm text-neutral-400 mt-1">
+                Join fellow Indian riders for helmet reviews, touring checklists, and early access to offers.
+              </p>
+            </div>
+            <form
+              onSubmit={handleGuideSubscribe}
+              className="flex flex-col sm:flex-row gap-2.5 w-full md:w-auto md:min-w-[340px]"
+            >
+              <input
+                type="email"
+                required
+                value={guideEmail}
+                onChange={(e) => setGuideEmail(e.target.value)}
+                placeholder="Enter your email address"
+                className="flex-1 px-4 py-2.5 rounded-lg bg-neutral-900 border border-neutral-700 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-brand"
+              />
+              <button
+                type="submit"
+                disabled={isSubscribing}
+                className="px-5 py-2.5 rounded-lg bg-brand hover:opacity-90 text-white text-sm font-bold transition-opacity disabled:opacity-60 shrink-0 cursor-pointer"
+              >
+                {isSubscribing ? "Subscribing..." : "Subscribe"}
+              </button>
+            </form>
+          </div>
+        </section>
 
         {/* Related Guides Section */}
         {relatedPosts.length > 0 && (
