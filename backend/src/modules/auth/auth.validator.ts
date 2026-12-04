@@ -6,6 +6,7 @@ import {
   loginSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  forgotPasswordOtpResetSchema,
 } from "@store4riders/shared-validation";
 import { ValidationError } from "../../core/errors/AppError";
 
@@ -73,5 +74,14 @@ export class AuthValidator {
   static async validateResetPassword(req: NextRequest) {
     const body = await parseJsonBody(req);
     return resetPasswordSchema.parse(body);
+  }
+
+  static async validateResetPasswordOtp(req: NextRequest) {
+    const body = await parseJsonBody(req);
+    return forgotPasswordOtpResetSchema.parse(body);
+  }
+
+  static async validateAdminResetPasswordOtp(req: NextRequest) {
+    return await this.validateResetPasswordOtp(req);
   }
 }

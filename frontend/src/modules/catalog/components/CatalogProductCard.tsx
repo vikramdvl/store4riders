@@ -10,7 +10,7 @@ import { CatalogProduct } from "../types/catalog.types";
 import { useCartStore } from "@/stores/useCartStore";
 import { DeferredMedia } from "@/components/ui/DeferredMedia";
 import { parseColorToBackground, isValidCssSwatch } from "@/core/utils/colorSwatchHelper";
-import { getProductCandidateImages, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
+import { getProductCandidateImages, toCatalogCdnWebpUrl, preloadImageUrls } from "@/core/utils/mediaUrlHelper";
 
 const QuickAddModal = dynamic(
   () => import("./QuickAddModal").then((mod) => mod.QuickAddModal),
@@ -54,12 +54,12 @@ const ProductCardTopBadge: React.FC<{ product: CatalogProduct; isMobile?: boolea
 export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: boolean; deferImage?: boolean }> = ({ product, priority = false, deferImage = false }) => {
   const router = useRouter();
   const [imgSrc, setImgSrc] = useState(() => toCatalogCdnWebpUrl(product.imageUrl) || product.imageUrl);
-  const [fadeKey, setFadeKey] = useState(0);
+  const requestedRawUrlRef = React.useRef<string>(product.imageUrl);
   const triedUrlsRef = React.useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
+    requestedRawUrlRef.current = product.imageUrl;
     setImgSrc(toCatalogCdnWebpUrl(product.imageUrl) || product.imageUrl);
-    setFadeKey(prev => prev + 1);
     triedUrlsRef.current.clear();
   }, [product.imageUrl]);
 
@@ -67,9 +67,13 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
     if (imgSrc) {
       triedUrlsRef.current.add(imgSrc);
     }
+    const requestedRawUrl = requestedRawUrlRef.current;
+    if (requestedRawUrl && !triedUrlsRef.current.has(requestedRawUrl)) {
+      setImgSrc(requestedRawUrl);
+      return;
+    }
     if (product.imageUrl && !triedUrlsRef.current.has(product.imageUrl)) {
       setImgSrc(product.imageUrl);
-      setFadeKey((prev) => prev + 1);
       return;
     }
     if (product.rawProduct) {
@@ -77,7 +81,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
       const nextCandidate = candidates.find((url) => url && !triedUrlsRef.current.has(url));
       if (nextCandidate) {
         setImgSrc(nextCandidate);
-        setFadeKey((prev) => prev + 1);
         return;
       }
     }
@@ -113,12 +116,27 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   }, [product.colors]);
 
   const updateImage = (newUrl: string) => {
+    requestedRawUrlRef.current = newUrl;
     const cdnUrl = toCatalogCdnWebpUrl(newUrl) || newUrl;
     if (cdnUrl && cdnUrl !== imgSrc) {
       setImgSrc(cdnUrl);
-      setFadeKey(prev => prev + 1);
     }
   };
+
+  const preloadColorImages = React.useCallback(() => {
+    if (!uniqueColors || uniqueColors.length === 0) return;
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      !window.matchMedia("(hover: hover)").matches
+    ) {
+      return;
+    }
+    preloadImageUrls(
+      uniqueColors.map((colorObj) => colorObj.imageUrl),
+      { convertToCdnWebp: true }
+    );
+  }, [uniqueColors]);
 
   const handleQuickAdd = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -136,7 +154,10 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   }, [selectedColorName, product.productUrl, product.rawSlug]);
 
   return (
-    <div className="group w-full relative select-none">
+    <div
+      className="group w-full relative select-none"
+      onMouseEnter={preloadColorImages}
+    >
       {/* Absolute Link covering the entire card to handle routing without wrapping interactive elements */}
       <Link 
         href={dynamicHref} 
@@ -150,7 +171,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
         {deferImage ? (
           <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
             <Image
-              key={`mob-${fadeKey}`}
               src={imgSrc}
               alt={product.name}
               fill
@@ -166,7 +186,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           </DeferredMedia>
         ) : (
           <Image
-            key={`mob-${fadeKey}`}
             src={imgSrc}
             alt={product.name}
             fill
@@ -257,7 +276,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           {deferImage ? (
             <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
               <Image
-                key={`desk-${fadeKey}`}
                 src={imgSrc}
                 alt={product.name}
                 fill
@@ -273,7 +291,6 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             </DeferredMedia>
           ) : (
             <Image
-              key={`desk-${fadeKey}`}
               src={imgSrc}
               alt={product.name}
               fill

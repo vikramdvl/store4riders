@@ -12,7 +12,14 @@ import {
   incrementCacheCounter,
   consumeCacheOnce,
 } from "../../core/cache/redis";
-import { SendRegisterOtpInput, RegisterInput, LoginInput, ForgotPasswordInput, ResetPasswordInput } from "@store4riders/shared-validation";
+import {
+  SendRegisterOtpInput,
+  RegisterInput,
+  LoginInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  ForgotPasswordOtpResetInput,
+} from "@store4riders/shared-validation";
 import { renderRegistrationOtpEmail, renderPasswordResetEmail } from "../../core/email/emailTemplates";
 import { sendSmtpEmail } from "../../core/email/smtp";
 import { logger } from "../../core/utils/logger";
@@ -489,7 +496,8 @@ export class AuthService {
     }
   }
 
-  static async forgotPassword(data: ForgotPasswordInput) {
+  static async forgotPassword(data: ForgotPasswordInput, requestScope?: AuthScope) {
+    const requestedScope: AuthScope = data.scope || requestScope || "customer";
     const cleanEmail = data.email.trim();
     const normalizedEmail = cleanEmail.toLowerCase();
     const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -502,47 +510,79 @@ export class AuthService {
       return;
     }
 
-    const cooldownKey = `fp_cd:${normalizedEmail}`;
+    const userScope = resolveAuthScope(user.role || "customer");
+    if (requestedScope !== userScope || (user as any).isActive === false) {
+      // Enforce strict scope isolation & active status silently without leaking account/role existence
+      return;
+    }
+
+    const cooldownKey = `fp_cd:${requestedScope}:${normalizedEmail}`;
     const canSend = await setCacheIfAbsent(cooldownKey, { at: Date.now() }, 60);
     if (!canSend) {
       // Silently ignore bursts within 60s without leaking email existence
       return;
     }
 
-    const resetToken = crypto.randomBytes(20).toString("hex");
-    const hashedToken = crypto.createHash("sha256").update(resetToken).digest("hex");
+    const isAdminScope = requestedScope === "admin";
+    const resetUserId = (user as any)._id?.toString() || user.id;
 
-    // Token expires in 1 hour
-    (user as any).resetPasswordToken = hashedToken;
-    (user as any).resetPasswordExpire = new Date(Date.now() + 60 * 60 * 1000);
-    await user.save();
+    // Unified 6-digit OTP forgot-password flow for both Admin and Customer (10-min TTL, sha256 hashed in Redis)
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+    const otpKey = `fp_otp:${requestedScope}:${normalizedEmail}`;
 
-    const frontendBaseUrl = (
-      process.env.FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      process.env.NEXT_PUBLIC_SITE_URL ||
-      "http://localhost:3000"
-    ).replace(/\/+$/, "");
-    const resetUrl = `${frontendBaseUrl}/reset-password/${resetToken}`;
-    const message = renderPasswordResetEmail({
-      customerName: (user as any).firstName || "Rider",
+    await setCache(otpKey, { otpHash, userId: resetUserId, scope: requestedScope, attempts: 0 }, 10 * 60);
+
+    const message = renderRegistrationOtpEmail({
       email: user.email,
-      resetUrl,
-      expiryMinutes: 60,
+      otp,
+      expiryMinutes: 10,
     });
 
     try {
-      await sendSmtpEmail(user.email, "Password Reset - Store4Riders", message);
-    } catch (err) {
+      await sendSmtpEmail(
+        user.email,
+        isAdminScope ? "Admin Password Reset OTP - Store4Riders" : "Password Reset OTP - Store4Riders",
+        message
+      );
+    } catch {
       await deleteCache(cooldownKey);
-      (user as any).resetPasswordToken = undefined;
-      (user as any).resetPasswordExpire = undefined;
-      await user.save();
+      await deleteCache(otpKey).catch(() => {});
       throw new AppError("Email could not be sent", 500);
+    }
+
+    if ((user as any).phone) {
+      import("../../core/notifications/whatsapp")
+        .then(({ sendAuthOtpWhatsApp }) =>
+          sendAuthOtpWhatsApp(
+            (user as any).phone,
+            otp,
+            (user as any).firstName || (isAdminScope ? "Admin" : "Rider"),
+            10
+          )
+        )
+        .catch(() => {});
+    }
+
+    if (isAdminScope && resetUserId) {
+      try {
+        const { AuditLogService } = await import("../audit-log/audit-log.service");
+        await AuditLogService.record({
+          category: "AUTH",
+          action: "ADMIN_PASSWORD_RESET_REQUESTED",
+          severity: "warning",
+          actor: { userId: resetUserId, email: user.email, role: user.role || "admin" },
+          resource: { type: "User", id: resetUserId, label: user.email },
+          message: `Admin password reset OTP issued for ${user.email}`,
+        });
+      } catch {
+        // Non-blocking audit failure
+      }
     }
   }
 
-  static async resetPassword(data: ResetPasswordInput) {
+  static async resetPassword(data: ResetPasswordInput, requestScope?: AuthScope) {
+    const requestedScope: AuthScope = data.scope || requestScope || "customer";
     const hashedToken = crypto.createHash("sha256").update(data.token).digest("hex");
 
     const user = await UserModel.findOne({
@@ -551,6 +591,30 @@ export class AuthService {
     });
 
     if (!user) throw new AppError("Invalid or expired reset token", 400);
+
+    const userScope = resolveAuthScope(user.role || "customer");
+    if (userScope !== requestedScope) {
+      throw new AppError("Invalid or expired reset token", 400);
+    }
+
+    const resetUserId = (user as any)._id?.toString() || user.id;
+    const resetScopeKey = `reset_scope:${hashedToken}`;
+    try {
+      const boundScope = await getCache<{ scope?: AuthScope; userId?: string }>(resetScopeKey);
+      if (
+        boundScope &&
+        ((boundScope.scope && boundScope.scope !== requestedScope) ||
+          (boundScope.userId && boundScope.userId !== resetUserId))
+      ) {
+        throw new AppError("Invalid or expired reset token", 400);
+      }
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+    }
+
+    if ((user as any).isActive === false) {
+      throw new UnauthorizedError("Your account has been disabled. Please contact administrator.");
+    }
 
     const hashedPassword = await bcrypt.hash(data.password, 12);
     
@@ -561,7 +625,9 @@ export class AuthService {
     
     await user.save();
 
-    const resetUserId = (user as any)._id?.toString() || user.id;
+    try {
+      await deleteCache(resetScopeKey);
+    } catch {}
     if (resetUserId) {
       try {
         await deleteCache(`auth_user_state:${resetUserId}`);
@@ -577,7 +643,7 @@ export class AuthService {
         const { AuditLogService } = await import("../audit-log/audit-log.service");
         await AuditLogService.record({
           category: "AUTH",
-          action: "PASSWORD_RESET",
+          action: userScope === "admin" ? "ADMIN_PASSWORD_RESET" : "PASSWORD_RESET",
           severity: "warning",
           actor: { userId: resetUserId, email: user.email, role: user.role || "customer" },
           resource: { type: "User", id: resetUserId, label: user.email },
@@ -585,5 +651,75 @@ export class AuthService {
         });
       } catch {}
     }
+  }
+
+  static async resetPasswordWithOtp(data: ForgotPasswordOtpResetInput, requestScope?: AuthScope) {
+    const requestedScope: AuthScope = data.scope || requestScope || "customer";
+    const cleanEmail = data.email.trim();
+    const normalizedEmail = cleanEmail.toLowerCase();
+    const escaped = cleanEmail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const user =
+      (await UserModel.findOne({ email: normalizedEmail })) ||
+      (await UserModel.findOne({ email: new RegExp(`^${escaped}$`, "i") }));
+
+    if (!user || resolveAuthScope(user.role || "customer") !== requestedScope || (user as any).isActive === false) {
+      throw new AppError("Invalid or expired verification code", 400);
+    }
+
+    const otpKey = `fp_otp:${requestedScope}:${normalizedEmail}`;
+    const pending = await getCache<{ otpHash: string; userId?: string; scope?: AuthScope; attempts: number }>(otpKey);
+    if (!pending?.otpHash || (pending.scope && pending.scope !== requestedScope)) {
+      throw new AppError("Invalid or expired verification code", 400);
+    }
+
+    const incomingHash = crypto.createHash("sha256").update(data.otp.trim()).digest("hex");
+    const hashesMatch =
+      incomingHash.length === pending.otpHash.length &&
+      crypto.timingSafeEqual(Buffer.from(incomingHash, "hex"), Buffer.from(pending.otpHash, "hex"));
+
+    if (!hashesMatch) {
+      const nextAttempts = (pending.attempts || 0) + 1;
+      if (nextAttempts >= 5) {
+        await deleteCache(otpKey).catch(() => {});
+        throw new AppError("Too many failed attempts. Please request a new OTP.", 400);
+      }
+      await setCache(otpKey, { ...pending, attempts: nextAttempts }, 10 * 60).catch(() => {});
+      throw new AppError("Invalid or expired verification code", 400);
+    }
+
+    const hashedPassword = await bcrypt.hash(data.password, 12);
+    (user as any).password = hashedPassword;
+    (user as any).resetPasswordToken = undefined;
+    (user as any).resetPasswordExpire = undefined;
+    (user as any).tokenVersion = (typeof (user as any).tokenVersion === "number" ? (user as any).tokenVersion : 0) + 1;
+    await user.save();
+
+    await deleteCache(otpKey).catch(() => {});
+
+    const resetUserId = (user as any)._id?.toString() || user.id;
+    if (resetUserId) {
+      try {
+        await deleteCache(`auth_user_state:${resetUserId}`);
+      } catch {}
+      try {
+        await setCache(`blacklist:${resetUserId}`, String(Date.now()), 7 * 24 * 60 * 60);
+      } catch {}
+      try {
+        const { AuditLogService } = await import("../audit-log/audit-log.service");
+        await AuditLogService.record({
+          category: "AUTH",
+          action: requestedScope === "admin" ? "ADMIN_PASSWORD_RESET" : "PASSWORD_RESET",
+          severity: "warning",
+          actor: { userId: resetUserId, email: user.email, role: user.role || "customer" },
+          resource: { type: "User", id: resetUserId, label: user.email },
+          message: `Password was reset via OTP for ${user.email} and prior sessions were revoked`,
+        });
+      } catch {}
+    }
+  }
+
+  static async resetAdminPasswordWithOtp(data: ForgotPasswordOtpResetInput) {
+    return await this.resetPasswordWithOtp({ ...data, scope: "admin" }, "admin");
   }
 }

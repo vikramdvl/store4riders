@@ -1063,4 +1063,49 @@ export function toCatalogCdnWebpUrl(rawUrl?: string | null): string {
   return `${CDN_MEDIA_BASE}/catalog/product/${encodeMediaPathSegments(webpPath)}`;
 }
 
+const PRELOADED_IMAGE_CACHE_MAX = 500;
+const preloadedImageUrlCache = new Set<string>();
+
+/**
+ * Quietly warms the browser cache for the given image URLs without blocking rendering.
+ * Deduplicates across calls and falls back to the raw URL if a CloudFront WebP variant fails.
+ */
+export function preloadImageUrls(
+  urls: Array<string | null | undefined>,
+  options: { convertToCdnWebp?: boolean } = {}
+): void {
+  if (typeof window === "undefined" || typeof window.Image !== "function") return;
+  const convertToCdnWebp = options.convertToCdnWebp !== false;
+
+  for (const rawInput of urls) {
+    const rawUrl = normalizeExternalImageUrl(rawInput);
+    if (!rawUrl || rawUrl === "/no-image.svg" || rawUrl.startsWith("data:") || rawUrl.startsWith("blob:")) {
+      continue;
+    }
+
+    const primaryUrl = convertToCdnWebp ? toCatalogCdnWebpUrl(rawUrl) || rawUrl : rawUrl;
+    if (!primaryUrl || preloadedImageUrlCache.has(primaryUrl)) continue;
+
+    if (preloadedImageUrlCache.size >= PRELOADED_IMAGE_CACHE_MAX) {
+      preloadedImageUrlCache.clear();
+    }
+    preloadedImageUrlCache.add(primaryUrl);
+
+    const img = new window.Image();
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    if (rawUrl !== primaryUrl) {
+      img.onerror = () => {
+        if (preloadedImageUrlCache.has(rawUrl)) return;
+        preloadedImageUrlCache.add(rawUrl);
+        const fallbackImg = new window.Image();
+        fallbackImg.decoding = "async";
+        fallbackImg.referrerPolicy = "no-referrer";
+        fallbackImg.src = rawUrl;
+      };
+    }
+    img.src = primaryUrl;
+  }
+}
+
 

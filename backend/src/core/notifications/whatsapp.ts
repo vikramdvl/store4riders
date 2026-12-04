@@ -271,3 +271,29 @@ export async function sendPaymentFailedWhatsApp(
     ],
   });
 }
+
+/**
+ * Dispatches the Password Reset / Auth OTP WhatsApp template when configured in .env.
+ * Template params order: [userName, otp, expiryMinutes]
+ */
+export async function sendAuthOtpWhatsApp(
+  phone: string | undefined | null,
+  otp: string,
+  userName = "Rider",
+  expiryMinutes = 10
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_AUTH_OTP || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_AUTH_OTP is not configured" };
+  }
+  if (!phone) {
+    return { sent: false, skipped: true, reason: "Recipient phone number is missing" };
+  }
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName,
+    templateParams: [userName, otp, String(expiryMinutes)],
+  });
+}

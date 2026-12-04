@@ -1,5 +1,11 @@
 import { NextRequest } from "next/server";
-import { updateProfileSchema, addressSchema, changePasswordSchema } from "@store4riders/shared-validation";
+import {
+  updateProfileSchema,
+  addressSchema,
+  changePasswordSchema,
+  requestEmailChangeOtpSchema,
+  confirmEmailChangeSchema,
+} from "@store4riders/shared-validation";
 import { extractUserFromAuth, extractVerifiedAuth } from "../../core/middlewares/auth";
 import { IUser, IUserAddress } from "@store4riders/shared-types";
 import { ValidationError } from "../../core/errors/AppError";
@@ -64,6 +70,38 @@ export class UserValidator {
       throw new ValidationError(result.error.errors[0]?.message || "Invalid password data");
     }
     return { userId, currentPassword: result.data.currentPassword, newPassword: result.data.newPassword };
+  }
+
+  static async validateRequestEmailChangeOtp(
+    req: NextRequest
+  ): Promise<{ userId: string; newEmail: string; currentPassword: string }> {
+    const { userId } = await extractVerifiedAuth(req);
+    const body = await this.getBody(req);
+    const result = requestEmailChangeOtpSchema.safeParse(body);
+    if (!result.success) {
+      throw new ValidationError(result.error.errors[0]?.message || "Invalid email change request");
+    }
+    return {
+      userId,
+      newEmail: result.data.newEmail,
+      currentPassword: result.data.currentPassword,
+    };
+  }
+
+  static async validateConfirmEmailChange(
+    req: NextRequest
+  ): Promise<{ userId: string; newEmail: string; otp: string }> {
+    const { userId } = await extractVerifiedAuth(req);
+    const body = await this.getBody(req);
+    const result = confirmEmailChangeSchema.safeParse(body);
+    if (!result.success) {
+      throw new ValidationError(result.error.errors[0]?.message || "Invalid verification code");
+    }
+    return {
+      userId,
+      newEmail: result.data.newEmail,
+      otp: result.data.otp,
+    };
   }
 
   static extractUserId(req: NextRequest): string {

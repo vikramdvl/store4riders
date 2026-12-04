@@ -7,10 +7,16 @@ import { RateLimitError } from "../../errors/AppError";
 import {
   assertLoginRateLimit,
   buildLoginAttemptKey,
+  checkCouponValidateRateLimit,
+  checkGeneralApiRateLimit,
+  checkGeneralWriteRateLimit,
+  checkNewsletterRateLimit,
   checkRegisterRateLimit,
   checkResetPasswordRateLimit,
+  checkSearchRateLimit,
   clearFailedLoginAttempts,
   recordFailedLoginAttempt,
+  resolveRateLimitContext,
   resolveRateLimitKey,
 } from "../rateLimiter";
 
@@ -194,6 +200,55 @@ describe("Client IP Extraction & Normal-User Rate Limiting", () => {
       } finally {
         (process.env as Record<string, string | undefined>).NODE_ENV = origEnv;
       }
+    });
+
+    it("separates write flood limits from read browsing and enforces endpoint-specific caps", async () => {
+      const attackerIp = "198.51.100.200";
+      for (let i = 0; i < 120; i++) {
+        await checkGeneralWriteRateLimit(attackerIp);
+      }
+      await expect(checkGeneralWriteRateLimit(attackerIp)).rejects.toMatchObject({ statusCode: 429 });
+      // Read browsing bucket remains completely independent of write flood
+      await expect(checkGeneralApiRateLimit(attackerIp)).resolves.toBeUndefined();
+
+      for (let i = 0; i < 15; i++) {
+        await checkNewsletterRateLimit(attackerIp);
+      }
+      await expect(checkNewsletterRateLimit(attackerIp)).rejects.toMatchObject({ statusCode: 429 });
+
+      const userKey = "user:coupon_tester_1";
+      for (let i = 0; i < 30; i++) {
+        await checkCouponValidateRateLimit(userKey);
+      }
+      await expect(checkCouponValidateRateLimit(userKey)).rejects.toMatchObject({ statusCode: 429 });
+
+      await expect(checkSearchRateLimit(attackerIp)).resolves.toBeUndefined();
+    });
+
+    it("detects verified admin JWT sessions so dashboard bulk saves/deletes/uploads are not throttled", () => {
+      const adminTokens = generateTokens("admin_77", "super_admin", 0);
+      const customerTokens = generateTokens("cust_77", "customer", 0);
+
+      const adminReq = new NextRequest("https://api.store4riders.com/api/v1/products", {
+        headers: {
+          Authorization: `Bearer ${adminTokens.accessToken}`,
+          "x-auth-scope": "admin",
+        },
+      });
+      expect(resolveRateLimitContext(adminReq, "203.0.113.5")).toEqual({
+        key: "user:admin_77",
+        isAdminSession: true,
+      });
+
+      const custReq = new NextRequest("https://api.store4riders.com/api/v1/products", {
+        headers: {
+          Authorization: `Bearer ${customerTokens.accessToken}`,
+        },
+      });
+      expect(resolveRateLimitContext(custReq, "203.0.113.5")).toEqual({
+        key: "user:cust_77",
+        isAdminSession: false,
+      });
     });
   });
 });

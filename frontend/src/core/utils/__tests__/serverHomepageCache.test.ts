@@ -61,4 +61,33 @@ describe("getCachedHomepageServerData", () => {
     expect(second).toEqual(validPayload);
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
+
+  it("keeps homepage SSR data cached for 5 minutes by default before refreshing", async () => {
+    vi.useFakeTimers();
+    try {
+      const validPayload: HomepageServerPayload = {
+        backendProducts: [{ _id: "1", name: "Helmet" }],
+        browseGearProducts: [],
+        storeSettings: null,
+        homepageConfig: { hero: { title: "Hero" } },
+        storeReviews: [],
+      };
+      const fetcher = vi.fn().mockResolvedValue(validPayload);
+
+      await getCachedHomepageServerData(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Still warm after 4 minutes (past the previous 60s expiry)
+      vi.advanceTimersByTime(4 * 60 * 1000);
+      await getCachedHomepageServerData(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      // Refreshes after full 5-minute TTL expires
+      vi.advanceTimersByTime(61 * 1000);
+      await getCachedHomepageServerData(fetcher);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

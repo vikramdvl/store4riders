@@ -43,6 +43,23 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
   // 1b. Resolve Magento media directives, legacy domains, and S3 description paths
   clean = resolveMagentoMediaUrls(clean);
 
+  // 1c. Resolve Magento {{store url="..."}} / {{store direct_url="..."}} directives into internal paths
+  clean = clean.replace(
+    /\{\{store\s+(?:direct_)?url=(?:&quot;|"|'|\\")?([^"'}]+?)(?:&quot;|"|'|\\")?\s*\}\}/gi,
+    (_match, path) => {
+      const normalized = String(path || "")
+        .trim()
+        .replace(/^\/+/, "")
+        .replace(/\.html$/i, "");
+      return normalized ? `/${normalized}` : "/";
+    }
+  );
+
+  // 1d. Strip raw Magento CMS template directives ({{widget ...}}, {{block ...}}, {{config ...}}, {{customVar ...}})
+  // that cannot execute in Next.js and would otherwise render as raw code on guides/product pages
+  clean = clean.replace(/<(?:p|div)[^>]*>\s*(?:&nbsp;|\s)*\{\{(?:widget|block|config|customVar)\b[\s\S]*?\}\}(?:&nbsp;|\s)*<\/(?:p|div)>/gi, "");
+  clean = clean.replace(/\{\{(?:widget|block|config|customVar)\b[\s\S]*?\}\}/gi, "");
+
   // 2. Strip inline typography & legacy colors/widths/justify alignment to enforce uniform left-aligned prose
   clean = clean.replace(/style\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_match, doubleStyles, singleStyles) => {
     const styles = doubleStyles ?? singleStyles ?? "";

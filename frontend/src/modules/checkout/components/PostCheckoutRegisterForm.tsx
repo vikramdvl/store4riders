@@ -90,10 +90,10 @@ export function PostCheckoutRegisterForm({
         onSuccess: () => {
           setResetSent(true);
           setResetCooldownSeconds(60);
-          toast.success(`Password reset link sent to ${email}`);
+          toast.success(`6-digit password reset OTP sent to ${email}`);
         },
         onError: (err: any) => {
-          toast.error(err.response?.data?.error || "Failed to send reset link");
+          toast.error(err.response?.data?.error || "Failed to send verification OTP");
         },
       }
     );
@@ -353,10 +353,16 @@ export function PostCheckoutRegisterForm({
           <div className="bg-emerald-50 border border-emerald-200 p-2.5 rounded text-emerald-900 text-[11px] leading-relaxed">
             <div className="flex items-center gap-1.5 font-bold text-emerald-800 mb-0.5">
               <CheckCircleIcon className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Reset Link Sent Directly to Email!</span>
+              <span>6-Digit OTP Sent Directly to Email!</span>
             </div>
             <p className="text-emerald-700">
-              We sent a password reset link to <strong>{email}</strong>. Check your inbox and click the button inside to set your password.
+              We sent a 6-digit verification OTP to <strong>{email}</strong>.{" "}
+              <a
+                href={`/forgot-password?email=${encodeURIComponent(email)}`}
+                className="font-bold underline text-emerald-900"
+              >
+                Enter OTP &amp; set new password &rarr;
+              </a>
             </p>
             <div className="mt-1.5 pt-1 border-t border-emerald-100 flex items-center justify-between text-[10px]">
               <span className="text-neutral-500">Didn&apos;t get the email?</span>
@@ -370,7 +376,7 @@ export function PostCheckoutRegisterForm({
                   ? "Sending..."
                   : resetCooldownSeconds > 0
                   ? `Resend in ${resetCooldownSeconds}s`
-                  : "Resend Link"}
+                  : "Resend OTP"}
               </button>
             </div>
           </div>

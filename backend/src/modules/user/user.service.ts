@@ -1,8 +1,8 @@
-import { randomUUID } from "crypto";
+import crypto, { randomUUID } from "crypto";
 import { UserRepository } from "./user.repository";
 import { IUser, IUserAddress, UserRole } from "@store4riders/shared-types";
 import { NotFoundError, ForbiddenError, ConflictError, ValidationError, UnauthorizedError } from "../../core/errors/AppError";
-import { setCache, deleteCache } from "../../core/cache/redis";
+import { getCache, setCache, deleteCache } from "../../core/cache/redis";
 import { generateTokens, getSessionConfigForRole, type AuthScope } from "../../core/utils/jwt";
 
 /**
@@ -133,6 +133,156 @@ export class UserService {
     };
   }
 
+  static async requestEmailChangeOtp(
+    userId: string,
+    newEmail: string,
+    currentPassword: string
+  ): Promise<void> {
+    const user = await UserRepository.findByIdWithPassword(userId);
+    if (!user) throw new NotFoundError("User");
+    if (user.isActive === false) {
+      throw new UnauthorizedError("Account has been disabled");
+    }
+    if (!user.password) {
+      throw new ValidationError("Account does not have a local password configured");
+    }
+
+    const bcrypt = await import("bcryptjs");
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    if (!isMatch) {
+      throw new ValidationError("Current password is incorrect");
+    }
+
+    const targetEmail = newEmail.trim().toLowerCase();
+    const currentEmail = String(user.email || "").trim().toLowerCase();
+    if (targetEmail === currentEmail) {
+      throw new ValidationError("New email must be different from your current email");
+    }
+
+    const existing = await UserRepository.findByEmail(targetEmail);
+    if (existing) {
+      throw new ConflictError("This email is already in use by another account");
+    }
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const otpHash = crypto.createHash("sha256").update(otp).digest("hex");
+    const cacheKey = `email_chg:${userId}`;
+
+    await setCache(cacheKey, { otpHash, newEmail: targetEmail, attempts: 0 }, 10 * 60);
+
+    try {
+      const { renderRegistrationOtpEmail } = await import("../../core/email/emailTemplates");
+      const { sendSmtpEmail } = await import("../../core/email/smtp");
+      const html = renderRegistrationOtpEmail({
+        email: targetEmail,
+        otp,
+        expiryMinutes: 10,
+      });
+      await sendSmtpEmail(targetEmail, "Verify Your New Email - Store4Riders", html);
+    } catch (err) {
+      await deleteCache(cacheKey).catch(() => {});
+      throw err;
+    }
+  }
+
+  static async confirmEmailChange(
+    userId: string,
+    newEmail: string,
+    otp: string
+  ): Promise<{
+    user: IUser;
+    tokens: { accessToken: string; refreshToken: string };
+    scope: AuthScope;
+    sessionMaxAgeSeconds: number;
+  }> {
+    const user = await UserRepository.findById(userId);
+    if (!user) throw new NotFoundError("User");
+    if (user.isActive === false) {
+      throw new UnauthorizedError("Account has been disabled");
+    }
+
+    const targetEmail = newEmail.trim().toLowerCase();
+    const oldEmail = String(user.email || "").trim().toLowerCase();
+    const cacheKey = `email_chg:${userId}`;
+
+    const pending = await getCache<{ otpHash: string; newEmail: string; attempts: number }>(cacheKey);
+    if (!pending || pending.newEmail !== targetEmail) {
+      throw new ValidationError("Verification code expired or invalid. Please request a new one.");
+    }
+
+    const incomingHash = crypto.createHash("sha256").update(otp.trim()).digest("hex");
+    const hashesMatch =
+      incomingHash.length === pending.otpHash.length &&
+      crypto.timingSafeEqual(Buffer.from(incomingHash, "hex"), Buffer.from(pending.otpHash, "hex"));
+
+    if (!hashesMatch) {
+      const nextAttempts = (pending.attempts || 0) + 1;
+      if (nextAttempts >= 5) {
+        await deleteCache(cacheKey).catch(() => {});
+        throw new ValidationError("Too many failed attempts. Please request a new verification code.");
+      }
+      await setCache(cacheKey, { ...pending, attempts: nextAttempts }, 10 * 60).catch(() => {});
+      throw new ValidationError("Invalid verification code");
+    }
+
+    const existing = await UserRepository.findByEmail(targetEmail);
+    if (existing && String((existing as any)._id || existing.id) !== String(userId)) {
+      throw new ConflictError("This email is already in use by another account");
+    }
+
+    const updatedUser = await UserRepository.update(userId, {
+      email: targetEmail,
+      isEmailVerified: true,
+      emailVerifiedAt: new Date(),
+    } as any);
+    if (!updatedUser) throw new NotFoundError("User");
+
+    await deleteCache(cacheKey).catch(() => {});
+
+    const fallbackNextVersion = typeof (user as any).tokenVersion === "number" ? (user as any).tokenVersion + 1 : 1;
+    const incrementedVersion =
+      typeof UserRepository.incrementTokenVersion === "function"
+        ? await UserRepository.incrementTokenVersion(userId)
+        : null;
+    const nextTokenVersion = typeof incrementedVersion === "number" ? incrementedVersion : fallbackNextVersion;
+
+    const revocationTimestampMs = Math.max(0, (Math.floor(Date.now() / 1000) - 1) * 1000);
+    try {
+      await Promise.all([
+        setCache(`blacklist:${userId}`, String(revocationTimestampMs), 7 * 24 * 60 * 60),
+        deleteCache(`auth_user_state:${userId}`),
+      ]);
+    } catch {
+      // Cache unavailability must not fail email update once tokenVersion is incremented
+    }
+
+    const role = updatedUser.role || "customer";
+    const tokens = generateTokens(userId, role, nextTokenVersion);
+    const { scope, refreshMaxAgeSeconds } = getSessionConfigForRole(role);
+
+    try {
+      const { AuditLogService } = await import("../audit-log/audit-log.service");
+      await AuditLogService.record({
+        category: "AUTH",
+        action: "EMAIL_CHANGED",
+        severity: "warning",
+        actor: { userId, email: targetEmail, role },
+        resource: { type: "User", id: userId, label: targetEmail },
+        changes: { before: { email: oldEmail }, after: { email: targetEmail } },
+        message: `Account email changed from ${oldEmail} to ${targetEmail} and prior sessions were revoked`,
+      });
+    } catch {
+      // Audit logging failure must not fail email updates
+    }
+
+    return {
+      user: updatedUser,
+      tokens,
+      scope,
+      sessionMaxAgeSeconds: refreshMaxAgeSeconds,
+    };
+  }
+
   static async getAddresses(userId: string): Promise<IUserAddress[]> {
     const user = await this.getProfile(userId);
     return Array.isArray(user.addresses) ? user.addresses : [];
@@ -251,6 +401,55 @@ export class UserService {
     const user = await UserRepository.update(userId, { role });
     if (!user) throw new NotFoundError("User");
     return user;
+  }
+
+  static async adminResetStaffPassword(
+    targetUserId: string,
+    newPassword: string,
+    requestingUserId?: string
+  ): Promise<IUser> {
+    const targetUser = await UserRepository.findById(targetUserId);
+    if (!targetUser) throw new NotFoundError("User");
+
+    const targetRole = targetUser.role || "customer";
+    if (targetRole === "customer") {
+      throw new ForbiddenError("Cannot reset customer password from staff management");
+    }
+
+    if (requestingUserId) {
+      const reqRole = await this.getRole(requestingUserId);
+      if (reqRole !== "super_admin" && reqRole !== "admin") {
+        throw new ForbiddenError("Only Administrators can reset staff passwords");
+      }
+      if ((targetRole === "super_admin" || targetRole === "admin") && reqRole !== "super_admin") {
+        throw new ForbiddenError("Only Super Admin can reset Admin or Super Admin passwords");
+      }
+    }
+
+    const bcrypt = await import("bcryptjs");
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
+
+    await UserRepository.update(targetUserId, {
+      password: hashedPassword,
+      resetPasswordToken: undefined,
+      resetPasswordExpire: undefined,
+    } as any);
+
+    if (typeof UserRepository.incrementTokenVersion === "function") {
+      await UserRepository.incrementTokenVersion(targetUserId);
+    }
+
+    const revocationTimestampMs = Math.max(0, (Math.floor(Date.now() / 1000) - 1) * 1000);
+    try {
+      await Promise.all([
+        setCache(`blacklist:${targetUserId}`, String(revocationTimestampMs), 7 * 24 * 60 * 60),
+        deleteCache(`auth_user_state:${targetUserId}`),
+      ]);
+    } catch {
+      // Cache unavailability must not fail password reset once tokenVersion is incremented
+    }
+
+    return targetUser;
   }
 
   static async updateStatus(userId: string, isActive: boolean, requestingUserId?: string): Promise<IUser> {

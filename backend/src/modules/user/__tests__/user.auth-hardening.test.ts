@@ -42,6 +42,10 @@ vi.mock("../../../core/utils/logger", () => ({
   },
 }));
 
+vi.mock("../../../core/email/smtp", () => ({
+  sendSmtpEmail: vi.fn().mockResolvedValue(undefined),
+}));
+
 describe("Customer User Auth Hardening", () => {
   beforeEach(() => {
     memCache.clear();
@@ -254,5 +258,133 @@ describe("Customer User Auth Hardening", () => {
     const refreshed = await AuthService.refreshToken(body.data.refreshToken, "customer");
     expect(refreshed.accessToken).toBeDefined();
     expect(refreshed.refreshToken).toBeDefined();
+  });
+
+  it("hashes staff password with bcrypt, increments tokenVersion, and enforces role hierarchy in adminResetStaffPassword", async () => {
+    let savedHash = "";
+    let tokenVersion = 1;
+
+    vi.spyOn(UserRepository, "findById").mockImplementation(async (id: string) => {
+      if (id === "staff_logistic_1") {
+        return { _id: id, email: "worker@store4riders.local", role: "logistic", isActive: true } as any;
+      }
+      if (id === "admin_1") {
+        return { _id: id, email: "admin@store4riders.com", role: "admin", isActive: true } as any;
+      }
+      if (id === "cust_1") {
+        return { _id: id, email: "rider@example.com", role: "customer", isActive: true } as any;
+      }
+      if (id === "super_1") {
+        return { _id: id, email: "super@store4riders.com", role: "super_admin", isActive: true } as any;
+      }
+      return null;
+    });
+
+    vi.spyOn(UserRepository, "update").mockImplementation(async (_id: string, data: any) => {
+      if (data.password) savedHash = data.password;
+      return { _id: _id, email: "worker@store4riders.local", role: "logistic" } as any;
+    });
+
+    vi.spyOn(UserRepository, "incrementTokenVersion").mockImplementation(async () => {
+      tokenVersion += 1;
+      return tokenVersion;
+    });
+
+    // 1. Admin resets a logistic worker's password (no real Gmail needed)
+    await UserService.adminResetStaffPassword("staff_logistic_1", "WorkerPass@123", "admin_1");
+    expect(savedHash).not.toBe("WorkerPass@123");
+    expect(await bcrypt.compare("WorkerPass@123", savedHash)).toBe(true);
+    expect(tokenVersion).toBe(2);
+
+    // 2. Non-super_admin cannot reset another admin's password
+    await expect(
+      UserService.adminResetStaffPassword("admin_1", "WorkerPass@123", "admin_1")
+    ).rejects.toThrow("Only Super Admin can reset Admin or Super Admin passwords");
+
+    // 3. Cannot reset a customer's password via staff management
+    await expect(
+      UserService.adminResetStaffPassword("cust_1", "WorkerPass@123", "super_1")
+    ).rejects.toThrow("Cannot reset customer password from staff management");
+  });
+
+  it("requires current password and new-email OTP verification for self email change, and revokes old sessions", async () => {
+    const oldEmail = "super@store4riders.local";
+    const newEmail = "founder@gmail.com";
+    const hashed = await bcrypt.hash("AdminSecret@123", 10);
+    let currentStoredEmail = oldEmail;
+    let tokenVersion = 1;
+    const redisStore = new Map<string, any>();
+
+    const { setCache, getCache, deleteCache } = await import("../../../core/cache/redis");
+    vi.mocked(setCache).mockImplementation(async (key: string, val: any) => {
+      redisStore.set(key, val);
+    });
+    vi.mocked(getCache).mockImplementation(async (key: string) => redisStore.get(key) ?? null);
+    vi.mocked(deleteCache).mockImplementation(async (key: string) => {
+      redisStore.delete(key);
+    });
+
+    vi.spyOn(UserRepository, "findByIdWithPassword").mockResolvedValue({
+      _id: "super_1",
+      email: oldEmail,
+      password: hashed,
+      role: "super_admin",
+      isActive: true,
+      tokenVersion,
+    } as any);
+
+    vi.spyOn(UserRepository, "findById").mockImplementation(async () => ({
+      _id: "super_1",
+      email: currentStoredEmail,
+      role: "super_admin",
+      isActive: true,
+      tokenVersion,
+    }) as any);
+
+    vi.spyOn(UserRepository, "findByEmail").mockResolvedValue(null);
+    vi.spyOn(UserRepository, "update").mockImplementation(async (_id: string, data: any) => {
+      if (data.email) currentStoredEmail = data.email;
+      return {
+        _id: "super_1",
+        email: currentStoredEmail,
+        role: "super_admin",
+        isActive: true,
+      } as any;
+    });
+    vi.spyOn(UserRepository, "incrementTokenVersion").mockImplementation(async () => {
+      tokenVersion += 1;
+      return tokenVersion;
+    });
+
+    // Wrong current password is rejected
+    await expect(
+      UserService.requestEmailChangeOtp("super_1", newEmail, "WrongPass@123")
+    ).rejects.toThrow("Current password is incorrect");
+
+    // Valid password stores OTP hash in Redis
+    await UserService.requestEmailChangeOtp("super_1", newEmail, "AdminSecret@123");
+    const pending = redisStore.get("email_chg:super_1");
+    expect(pending).toBeDefined();
+    expect(pending.newEmail).toBe(newEmail);
+
+    // Wrong OTP is rejected
+    await expect(
+      UserService.confirmEmailChange("super_1", newEmail, "000000")
+    ).rejects.toThrow("Invalid verification code");
+
+    // Matching OTP hash updates email and rotates tokenVersion
+    const crypto = await import("crypto");
+    const knownOtp = "654321";
+    redisStore.set("email_chg:super_1", {
+      otpHash: crypto.createHash("sha256").update(knownOtp).digest("hex"),
+      newEmail,
+      attempts: 0,
+    });
+
+    const result = await UserService.confirmEmailChange("super_1", newEmail, knownOtp);
+    expect(result.user.email).toBe(newEmail);
+    expect(result.scope).toBe("admin");
+    expect(tokenVersion).toBe(2);
+    expect(redisStore.has("email_chg:super_1")).toBe(false);
   });
 });

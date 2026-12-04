@@ -116,6 +116,26 @@ describe('cleanRichContent Utility', () => {
     expect(cleaned).toContain('Stormproof dry bag description');
     expect(cleaned).toContain('<td class="border border-neutral-200 p-2 align-top text-xs sm:text-sm">&nbsp;</td>');
   });
+
+  it('should strip raw Magento widget/block/config directives and resolve store URLs without touching normal prose', () => {
+    const magentoHtml = `
+      <p>They are comfortable for using whole day.</p>
+      <p>{{widget
+        type="Codazon\\ProductFilter\\Block\\Product\\ProductsList"
+        display_type="all_products"
+        products_count="10"
+        items_0="2"}}</p>
+      <div>{{block class="Magento\\Cms\\Block\\Block" block_id="promo_banner"}}</div>
+      <p>Browse <a href="{{store direct_url="riding-pants.html"}}">Riding Pants</a> now.</p>
+    `;
+    const cleaned = cleanRichContent(magentoHtml, { preserveFaqs: true });
+
+    expect(cleaned).toContain('They are comfortable for using whole day.');
+    expect(cleaned).not.toContain('{{widget');
+    expect(cleaned).not.toContain('Codazon\\ProductFilter');
+    expect(cleaned).not.toContain('{{block');
+    expect(cleaned).toContain('href="/riding-pants"');
+  });
 });
 
 describe('stripHtml Utility', () => {

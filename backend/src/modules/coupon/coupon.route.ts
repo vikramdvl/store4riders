@@ -3,6 +3,7 @@ import { CouponController } from "./coupon.controller";
 import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { checkAdmin } from "../../core/middlewares/admin";
 import { UserService } from "../user/user.service";
+import { checkCouponValidateRateLimit } from "../../core/middlewares/rateLimiter";
 
 /**
  * @swagger
@@ -23,6 +24,7 @@ export async function couponRouter(req: NextRequest, routePath: string[]): Promi
   // 2. POST /api/v1/coupons/validate (Checkout - Strictly Registered Users Only)
   if (method === "POST" && pathLen === 1 && routePath[0] === "validate") {
     const userId = extractUserFromAuth(req);
+    await checkCouponValidateRateLimit(`user:${userId}`);
     return await CouponController.validate(req, userId);
   }
 

@@ -56,6 +56,16 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
       return await AuthController.resetPassword(req);
     }
 
+    if (action === "reset-password-otp") {
+      await checkResetPasswordRateLimit(ip);
+      return await AuthController.resetPasswordWithOtp(req);
+    }
+
+    if (action === "admin-reset-password-otp") {
+      await checkResetPasswordRateLimit(ip);
+      return await AuthController.resetAdminPasswordWithOtp(req);
+    }
+
     if (action === "check-email") {
       await checkEmailRateLimit(ip);
       return await AuthController.checkEmail(req);

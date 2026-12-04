@@ -7,8 +7,14 @@ import {
   useUpdateUserRole, 
   useUpdateUserStatus,
   useCreateStaffUser,
-  useDeleteAdminUser
+  useDeleteAdminUser,
+  useResetStaffPassword
 } from "@/core/hooks/useAdminUsers";
+import {
+  useRequestEmailChangeOtp,
+  useConfirmEmailChange,
+} from "@/core/hooks/useAuth";
+import { adminSetStaffPasswordSchema } from "@store4riders/shared-validation";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
 import Link from "next/link";
@@ -28,7 +34,11 @@ import {
   Power,
   PowerOff,
   CheckCircle2,
-  Lock
+  Lock,
+  KeyRound,
+  Eye,
+  EyeOff,
+  Mail
 } from "lucide-react";
 
 const STAFF_ROLES = [
@@ -107,6 +117,26 @@ export function AdminUsers() {
 
   // Loading state tracking for specific user ID during status toggle
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [staffToResetPassword, setStaffToResetPassword] = useState<{
+    id: string;
+    name: string;
+    email: string;
+    role: string;
+  } | null>(null);
+  const [newStaffPassword, setNewStaffPassword] = useState("");
+  const [confirmStaffPassword, setConfirmStaffPassword] = useState("");
+  const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
+  const { mutate: resetStaffPassword, isPending: resettingStaffPassword } = useResetStaffPassword();
+
+  // Self Email Change Modal States
+  const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
+  const [emailChangeStep, setEmailChangeStep] = useState<"request" | "verify">("request");
+  const [newAdminEmail, setNewAdminEmail] = useState("");
+  const [currentAdminPassword, setCurrentAdminPassword] = useState("");
+  const [showCurrentAdminPassword, setShowCurrentAdminPassword] = useState(false);
+  const [emailOtp, setEmailOtp] = useState("");
+  const { mutate: requestEmailOtp, isPending: sendingEmailOtp } = useRequestEmailChangeOtp();
+  const { mutate: confirmEmailChange, isPending: confirmingEmailChange } = useConfirmEmailChange();
 
   // Queries
   const { data: staffData, isLoading: isStaffLoading } = useAdminUsers(
@@ -468,22 +498,59 @@ export function AdminUsers() {
                             )}
                           </td>
 
-                          {/* Action Buttons: Delete */}
+                          {/* Action Buttons: Set Password & Delete */}
                           <td className="px-6 py-4 text-right">
                             <div className="flex items-center justify-end gap-2">
                               {canDelete ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewStaffPassword("");
+                                      setConfirmStaffPassword("");
+                                      setShowNewStaffPassword(false);
+                                      setStaffToResetPassword({
+                                        id: targetId,
+                                        name: `${u.firstName} ${u.lastName || ""}`.trim(),
+                                        email: u.email,
+                                        role: u.role
+                                      });
+                                    }}
+                                    className="p-1.5 text-slate-400 hover:text-brand hover:bg-brand/10 rounded transition cursor-pointer"
+                                    title="Set / Reset Staff Password"
+                                  >
+                                    <KeyRound className="w-4 h-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setUserToDelete({
+                                      id: targetId,
+                                      name: `${u.firstName} ${u.lastName || ""}`.trim(),
+                                      email: u.email,
+                                      role: u.role
+                                    })}
+                                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
+                                    title="Delete Staff Member"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </>
+                              ) : isSelf && isAdminOrSuperAdmin ? (
                                 <button
                                   type="button"
-                                  onClick={() => setUserToDelete({
-                                    id: targetId,
-                                    name: `${u.firstName} ${u.lastName || ""}`.trim(),
-                                    email: u.email,
-                                    role: u.role
-                                  })}
-                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition cursor-pointer"
-                                  title="Delete Staff Member"
+                                  onClick={() => {
+                                    setEmailChangeStep("request");
+                                    setNewAdminEmail("");
+                                    setCurrentAdminPassword("");
+                                    setShowCurrentAdminPassword(false);
+                                    setEmailOtp("");
+                                    setIsEmailModalOpen(true);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/15 rounded-md transition cursor-pointer"
+                                  title="Change your login email/username"
                                 >
-                                  <Trash2 className="w-4 h-4" />
+                                  <Mail className="w-3.5 h-3.5" />
+                                  <span>Change Email</span>
                                 </button>
                               ) : (
                                 <span className="text-xs text-slate-400 font-medium italic">
@@ -878,6 +945,312 @@ export function AdminUsers() {
                 {deletingUser ? "Deleting..." : "Delete Account"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 3: SET / RESET STAFF PASSWORD */}
+      {/* ========================================================================= */}
+      {staffToResetPassword && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-brand/10 text-brand rounded-full">
+                  <KeyRound className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-lg">Set Staff Password</h3>
+                  <p className="text-xs text-slate-500">
+                    {staffToResetPassword.name} ({staffToResetPassword.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStaffToResetPassword(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (resettingStaffPassword) return;
+                const parsed = adminSetStaffPasswordSchema.safeParse({ password: newStaffPassword });
+                if (!parsed.success) {
+                  toast.error(parsed.error.issues[0]?.message || "Password is too weak");
+                  return;
+                }
+                if (newStaffPassword !== confirmStaffPassword) {
+                  toast.error("Passwords do not match");
+                  return;
+                }
+                resetStaffPassword(
+                  { userId: staffToResetPassword.id, password: newStaffPassword },
+                  {
+                    onSuccess: () => {
+                      toast.success(`Password updated for ${staffToResetPassword.name}. Active sessions revoked.`);
+                      setStaffToResetPassword(null);
+                      setNewStaffPassword("");
+                      setConfirmStaffPassword("");
+                    },
+                    onError: (err: any) => {
+                      toast.error(err?.response?.data?.error || "Failed to update staff password");
+                    },
+                  }
+                );
+              }}
+              className="space-y-4 mt-4"
+            >
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+                  New Password
+                </label>
+                <div className="relative">
+                  <input
+                    type={showNewStaffPassword ? "text" : "password"}
+                    value={newStaffPassword}
+                    onChange={(e) => setNewStaffPassword(e.target.value)}
+                    disabled={resettingStaffPassword}
+                    className="w-full px-3.5 py-2.5 pr-10 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewStaffPassword((prev) => !prev)}
+                    aria-label={showNewStaffPassword ? "Hide password" : "Show password"}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                  >
+                    {showNewStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Min 8 chars with uppercase, lowercase, number, and special character.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+                  Confirm Password
+                </label>
+                <input
+                  type={showNewStaffPassword ? "text" : "password"}
+                  value={confirmStaffPassword}
+                  onChange={(e) => setConfirmStaffPassword(e.target.value)}
+                  disabled={resettingStaffPassword}
+                  className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setStaffToResetPassword(null)}
+                  disabled={resettingStaffPassword}
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={resettingStaffPassword}
+                  className="px-5 py-2 bg-brand text-white rounded-lg text-sm font-semibold hover:bg-brand/90 transition shadow-sm disabled:opacity-50 flex items-center gap-2"
+                >
+                  {resettingStaffPassword && (
+                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  )}
+                  <span>{resettingStaffPassword ? "Updating..." : "Update Password"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL 4: SELF EMAIL / USERNAME CHANGE (PASSWORD + OTP VERIFIED) */}
+      {/* ========================================================================= */}
+      {isEmailModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-brand/10 text-brand rounded-full">
+                  <Mail className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-lg">Change Login Email</h3>
+                  <p className="text-xs text-slate-500">
+                    Current: {currentUser?.email}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsEmailModalOpen(false)}
+                disabled={sendingEmailOtp || confirmingEmailChange}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {emailChangeStep === "request" ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (sendingEmailOtp) return;
+                  requestEmailOtp(
+                    { newEmail: newAdminEmail.trim(), currentPassword: currentAdminPassword },
+                    {
+                      onSuccess: () => {
+                        toast.success(`Verification OTP sent to ${newAdminEmail.trim().toLowerCase()}`);
+                        setEmailChangeStep("verify");
+                      },
+                      onError: (err: any) => {
+                        toast.error(err?.response?.data?.error || "Failed to send verification code");
+                      },
+                    }
+                  );
+                }}
+                className="space-y-4 mt-4"
+              >
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+                    New Email Address
+                  </label>
+                  <input
+                    type="email"
+                    value={newAdminEmail}
+                    onChange={(e) => setNewAdminEmail(e.target.value)}
+                    disabled={sendingEmailOtp}
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+                    Current Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showCurrentAdminPassword ? "text" : "password"}
+                      value={currentAdminPassword}
+                      onChange={(e) => setCurrentAdminPassword(e.target.value)}
+                      disabled={sendingEmailOtp}
+                      className="w-full px-3.5 py-2.5 pr-10 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentAdminPassword((prev) => !prev)}
+                      aria-label={showCurrentAdminPassword ? "Hide password" : "Show password"}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      {showCurrentAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setIsEmailModalOpen(false)}
+                    disabled={sendingEmailOtp}
+                    className="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={sendingEmailOtp}
+                    className="px-5 py-2 bg-brand text-white rounded-lg text-sm font-semibold hover:bg-brand/90 transition shadow-sm disabled:opacity-50 flex items-center gap-2"
+                  >
+                    {sendingEmailOtp && (
+                      <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    )}
+                    <span>{sendingEmailOtp ? "Sending OTP..." : "Send OTP"}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (confirmingEmailChange) return;
+                  confirmEmailChange(
+                    { newEmail: newAdminEmail.trim(), otp: emailOtp.trim() },
+                    {
+                      onSuccess: () => {
+                        toast.success("Login email updated successfully!");
+                        setIsEmailModalOpen(false);
+                      },
+                      onError: (err: any) => {
+                        toast.error(err?.response?.data?.error || "Invalid or expired OTP");
+                      },
+                    }
+                  );
+                }}
+                className="space-y-4 mt-4"
+              >
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Enter the 6-digit verification code sent to <strong className="text-slate-900">{newAdminEmail.trim().toLowerCase()}</strong>.
+                </p>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1.5">
+                    6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={emailOtp}
+                    onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    disabled={confirmingEmailChange}
+                    className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg text-sm tracking-widest font-mono focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                    required
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setEmailChangeStep("request")}
+                    disabled={confirmingEmailChange}
+                    className="text-xs font-semibold text-slate-500 hover:text-slate-800 underline"
+                  >
+                    Change Email
+                  </button>
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setIsEmailModalOpen(false)}
+                      disabled={confirmingEmailChange}
+                      className="px-4 py-2 border border-slate-300 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-50 transition"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={confirmingEmailChange || emailOtp.length !== 6}
+                      className="px-5 py-2 bg-brand text-white rounded-lg text-sm font-semibold hover:bg-brand/90 transition shadow-sm disabled:opacity-50 flex items-center gap-2"
+                    >
+                      {confirmingEmailChange && (
+                        <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                      )}
+                      <span>{confirmingEmailChange ? "Verifying..." : "Verify & Update"}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

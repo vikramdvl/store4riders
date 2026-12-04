@@ -1,4 +1,4 @@
-const DEFAULT_HOMEPAGE_CACHE_TTL_MS = 60 * 1000;
+const DEFAULT_HOMEPAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export interface HomepageServerPayload {
   backendProducts: any[];

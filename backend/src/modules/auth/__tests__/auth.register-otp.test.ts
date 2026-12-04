@@ -401,20 +401,20 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
     expect(OrderRepository.linkGuestOrders).not.toHaveBeenCalled();
   });
 
-  it("applies silent 60s cooldown and escapes HTML in forgotPassword emails", async () => {
+  it("applies silent 60s cooldown and issues 6-digit OTP in customer forgotPassword emails", async () => {
     const mockSave = vi.fn().mockResolvedValue(undefined);
     vi.mocked(UserModel.findOne).mockResolvedValue({
       _id: "fp_user_1",
       email: "rider@example.com",
-      firstName: '<script>alert("xss")</script>',
+      role: "customer",
+      isActive: true,
       save: mockSave,
     } as any);
 
     await AuthService.forgotPassword({ email: "  RIDER@Example.com " });
     expect(sendSmtpEmail).toHaveBeenCalledTimes(1);
     const htmlSent = vi.mocked(sendSmtpEmail).mock.calls[0][2];
-    expect(htmlSent).not.toContain("<script>");
-    expect(htmlSent).toContain("&lt;script&gt;");
+    expect(htmlSent).toMatch(/>\s*\d{6}\s*</);
 
     // Second request within 60s is silently dropped without throwing
     await AuthService.forgotPassword({ email: "rider@example.com" });
@@ -444,5 +444,124 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
     expect(checkEmailSchema.parse({ email: "  Test@Example.com " })).toEqual({
       email: "Test@Example.com",
     });
+  });
+
+  it("enforces strict scope isolation on forgotPassword and resetPassword for admin vs customer", async () => {
+    const adminSave = vi.fn().mockResolvedValue(undefined);
+    const adminUser = {
+      _id: "admin_fp_1",
+      email: "admin@store4riders.com",
+      firstName: "Vikram",
+      role: "admin",
+      isActive: true,
+      save: adminSave,
+    };
+
+    // 1. Customer forgotPassword MUST NOT trigger reset for an admin account
+    vi.mocked(UserModel.findOne).mockResolvedValue(adminUser as any);
+    await AuthService.forgotPassword({ email: "admin@store4riders.com", scope: "customer" }, "customer");
+    expect(sendSmtpEmail).not.toHaveBeenCalled();
+    expect(adminSave).not.toHaveBeenCalled();
+
+    // 2. Admin forgotPassword issues a 6-digit OTP email (not a link) for active admin
+    await AuthService.forgotPassword({ email: "admin@store4riders.com", scope: "admin" }, "admin");
+    expect(sendSmtpEmail).toHaveBeenCalledTimes(1);
+    const [sentTo, sentSubject, sentHtml] = vi.mocked(sendSmtpEmail).mock.calls[0];
+    expect(sentTo).toBe("admin@store4riders.com");
+    expect(sentSubject).toContain("Admin Password Reset OTP");
+    expect(sentHtml).toMatch(/\b\d{6}\b/);
+
+    // 3. Wrong OTP is rejected and valid OTP resets admin password with bcrypt + tokenVersion bump
+    const otpMatch = sentHtml.match(/>\s*(\d{6})\s*</);
+    const issuedOtp = otpMatch![1];
+
+    await expect(
+      AuthService.resetAdminPasswordWithOtp({
+        email: "admin@store4riders.com",
+        otp: "000000",
+        password: "StrongPassword@123",
+      })
+    ).rejects.toThrow("Invalid or expired verification code");
+
+    await AuthService.resetAdminPasswordWithOtp({
+      email: "admin@store4riders.com",
+      otp: issuedOtp,
+      password: "StrongPassword@123",
+    });
+    expect(adminSave).toHaveBeenCalledTimes(1);
+    expect(await bcrypt.compare("StrongPassword@123", (adminUser as any).password)).toBe(true);
+    expect((adminUser as any).tokenVersion).toBe(1);
+
+    // 4. Cross-scope tampering in resetPassword (customer scope trying to reset admin token) is rejected
+    vi.mocked(UserModel.findOne).mockResolvedValue(adminUser as any);
+    await expect(
+      AuthService.resetPassword(
+        { token: "valid-looking-token", password: "StrongPassword@123", scope: "customer" },
+        "customer"
+      )
+    ).rejects.toThrow("Invalid or expired reset token");
+  });
+
+  it("locks and deletes forgot-password OTP after 5 wrong attempts and rejects disabled accounts", async () => {
+    const custUser = {
+      _id: "cust_fp_lock",
+      email: "rider-lock@example.com",
+      role: "customer",
+      isActive: true,
+      save: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.mocked(UserModel.findOne).mockResolvedValue(custUser as any);
+
+    await AuthService.forgotPassword({ email: "rider-lock@example.com", scope: "customer" }, "customer");
+    const sentHtml = vi.mocked(sendSmtpEmail).mock.calls[0][2];
+    const issuedOtp = sentHtml.match(/>\s*(\d{6})\s*</)![1];
+    const wrongOtp = issuedOtp === "111111" ? "222222" : "111111";
+
+    for (let i = 0; i < 4; i++) {
+      await expect(
+        AuthService.resetPasswordWithOtp(
+          { email: "rider-lock@example.com", otp: wrongOtp, password: "StrongPassword@123", scope: "customer" },
+          "customer"
+        )
+      ).rejects.toThrow("Invalid or expired verification code");
+    }
+
+    // 5th failed attempt locks/deletes the OTP
+    await expect(
+      AuthService.resetPasswordWithOtp(
+        { email: "rider-lock@example.com", otp: wrongOtp, password: "StrongPassword@123", scope: "customer" },
+        "customer"
+      )
+    ).rejects.toThrow("Too many failed attempts");
+
+    // Previously valid OTP is now invalidated
+    await expect(
+      AuthService.resetPasswordWithOtp(
+        { email: "rider-lock@example.com", otp: issuedOtp, password: "StrongPassword@123", scope: "customer" },
+        "customer"
+      )
+    ).rejects.toThrow("Invalid or expired verification code");
+
+    // Disabled user is silently ignored on forgotPassword
+    vi.mocked(sendSmtpEmail).mockClear();
+    vi.mocked(UserModel.findOne).mockResolvedValue({
+      ...custUser,
+      email: "disabled@example.com",
+      isActive: false,
+    } as any);
+    await AuthService.forgotPassword({ email: "disabled@example.com", scope: "customer" }, "customer");
+    expect(sendSmtpEmail).not.toHaveBeenCalled();
+  });
+
+  it("formats 429 RateLimitError with Retry-After header, retryAfterSeconds, and wait time in errorHandler", async () => {
+    const { errorHandler } = await import("../../../core/middlewares/errorHandler");
+    const { RateLimitError } = await import("../../../core/errors/AppError");
+
+    const res = errorHandler(new RateLimitError("Too many login attempts.", 75));
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Retry-After")).toBe("75");
+    const body = await res.json();
+    expect(body.retryAfterSeconds).toBe(75);
+    expect(body.error).toBe("Too many login attempts. Please try again in 1m 15s.");
   });
 });

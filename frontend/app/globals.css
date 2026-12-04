@@ -17,6 +17,7 @@ html {
   text-size-adjust: 100%;
   scrollbar-gutter: stable;
   background-color: #f8fafc;
+  overflow-x: clip;
 }
 
 @layer base {
@@ -166,6 +167,29 @@ textarea {
 :is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose) a,
 :is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose) code {
   overflow-wrap: anywhere;
+}
+
+.guide-article-body {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  overflow-wrap: break-word;
+}
+
+.guide-article-body :is(h1, h2, h3, h4, h5, h6, p, li, blockquote, span, div, td, th) {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
+.guide-article-body :is(img, video, iframe, svg, figure, picture, canvas) {
+  max-width: 100% !important;
+  height: auto;
+}
+
+.guide-article-body pre {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .spec-heading-balance {

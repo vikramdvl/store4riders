@@ -36,7 +36,7 @@ export const GuideCard: React.FC<GuideCardProps> = ({ post, priority = false }) 
   const excerpt = (post as IBlogPost).excerpt || (post as IGuidePost).description || "";
 
   return (
-    <article className="group bg-white rounded-2xl border border-neutral-200/90 shadow-sm hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full hover:-translate-y-1">
+    <article className="group bg-white rounded-2xl border border-neutral-200/90 shadow-sm hover:shadow-xl transition-all duration-300 overflow-hidden flex flex-col h-full min-w-0 hover:-translate-y-1">
       {/* Featured Image */}
       <Link
         href={`/guides/post/${post.slug}`}

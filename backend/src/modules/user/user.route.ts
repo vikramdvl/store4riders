@@ -5,6 +5,8 @@ import { NextRequest, NextResponse } from "next/server";
  */
 import { UserController } from "./user.controller";
 import { extractVerifiedAuth } from "../../core/middlewares/auth";
+import { checkEmailRateLimit } from "../../core/middlewares/rateLimiter";
+import { getClientIp } from "../../core/utils/clientIp";
 
 export async function userRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
@@ -20,6 +22,17 @@ export async function userRouter(req: NextRequest, routePath: string[]): Promise
 
   if (pathLen === 2 && routePath[0] === "me" && routePath[1] === "password") {
     if (method === "PUT") return await UserController.changePassword(req);
+  }
+
+  if (pathLen === 3 && routePath[0] === "me" && routePath[1] === "email" && routePath[2] === "send-otp") {
+    if (method === "POST") {
+      await checkEmailRateLimit(getClientIp(req));
+      return await UserController.requestEmailChangeOtp(req);
+    }
+  }
+
+  if (pathLen === 2 && routePath[0] === "me" && routePath[1] === "email") {
+    if (method === "PUT") return await UserController.confirmEmailChange(req);
   }
 
   if (pathLen === 2 && routePath[0] === "me" && routePath[1] === "addresses") {

@@ -45,6 +45,33 @@ export class UserController {
     return res;
   }
 
+  static async requestEmailChangeOtp(req: NextRequest) {
+    const { userId, newEmail, currentPassword } = await UserValidator.validateRequestEmailChangeOtp(req);
+    await UserService.requestEmailChangeOtp(userId, newEmail, currentPassword);
+    return ApiResponse.success(null, "Verification code sent to your new email address");
+  }
+
+  static async confirmEmailChange(req: NextRequest) {
+    const { userId, newEmail, otp } = await UserValidator.validateConfirmEmailChange(req);
+    const { user, tokens, scope, sessionMaxAgeSeconds } = await UserService.confirmEmailChange(
+      userId,
+      newEmail,
+      otp
+    );
+    const res = ApiResponse.success(
+      {
+        user,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        scope,
+      },
+      "Email updated successfully"
+    );
+    const { setAuthCookies } = await import("../auth/auth.controller");
+    setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, sessionMaxAgeSeconds, scope);
+    return res;
+  }
+
   static async getAddresses(req: NextRequest) {
     const userId = UserValidator.extractUserId(req);
     const addresses = await UserService.getAddresses(userId);

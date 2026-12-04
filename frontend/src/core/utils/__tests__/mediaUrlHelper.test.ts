@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   normalizeForCompare,
   detectImageColor,
@@ -13,6 +13,7 @@ import {
   isUtilityOrInfographicImage,
   getPreferredInStockColor,
   toCatalogCdnWebpUrl,
+  preloadImageUrls,
 } from "../mediaUrlHelper";
 
 describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
@@ -528,6 +529,107 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       expect(toCatalogCdnWebpUrl("https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg")).toBe(
         "https://s3.ap-south-2.amazonaws.com/store4riders/brand-logos/rolon.jpg"
       );
+    });
+  });
+
+  describe("preloadImageUrls - Quiet Image Cache Warmer", () => {
+    const originalImage = window.Image;
+
+    afterEach(() => {
+      window.Image = originalImage;
+      vi.restoreAllMocks();
+    });
+
+    it("skips empty, fallback placeholder, data, and blob URLs while deduplicating repeated loads", () => {
+      const created: Array<{ src: string; decoding: string; referrerPolicy: string }> = [];
+      class MockImage {
+        decoding = "";
+        referrerPolicy = "";
+        onerror: (() => void) | null = null;
+        private _src = "";
+        get src() {
+          return this._src;
+        }
+        set src(val: string) {
+          this._src = val;
+          created.push({
+            src: val,
+            decoding: this.decoding,
+            referrerPolicy: this.referrerPolicy,
+          });
+        }
+      }
+      window.Image = MockImage as unknown as typeof window.Image;
+
+      preloadImageUrls([
+        null,
+        undefined,
+        "",
+        "/no-image.svg",
+        "data:image/png;base64,abc",
+        "blob:https://example.com/123",
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/t/e/preload-dedup-1.jpg",
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/t/e/preload-dedup-1.jpg",
+      ]);
+      preloadImageUrls([
+        "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/t/e/preload-dedup-1.jpg",
+      ]);
+
+      expect(created).toHaveLength(1);
+      expect(created[0]).toEqual({
+        src: "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/t/e/preload-dedup-1.webp",
+        decoding: "async",
+        referrerPolicy: "no-referrer",
+      });
+    });
+
+    it("falls back to raw external URL when the CloudFront WebP preload triggers onerror", () => {
+      const instances: Array<{ src: string; onerror: (() => void) | null }> = [];
+      class MockImage {
+        decoding = "";
+        referrerPolicy = "";
+        onerror: (() => void) | null = null;
+        src = "";
+        constructor() {
+          instances.push(this);
+        }
+      }
+      window.Image = MockImage as unknown as typeof window.Image;
+
+      const rawUrl = "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/t/e/preload-fallback-2.jpg";
+      preloadImageUrls([rawUrl]);
+
+      expect(instances).toHaveLength(1);
+      expect(instances[0].src).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/t/e/preload-fallback-2.webp"
+      );
+      expect(typeof instances[0].onerror).toBe("function");
+
+      instances[0].onerror?.();
+      expect(instances).toHaveLength(2);
+      expect(instances[1].src).toBe(rawUrl);
+
+      // Re-firing onerror must not create a duplicate fallback load
+      instances[0].onerror?.();
+      expect(instances).toHaveLength(2);
+    });
+
+    it("respects convertToCdnWebp: false option", () => {
+      const loadedSrcs: string[] = [];
+      class MockImage {
+        decoding = "";
+        referrerPolicy = "";
+        onerror: (() => void) | null = null;
+        set src(val: string) {
+          loadedSrcs.push(val);
+        }
+      }
+      window.Image = MockImage as unknown as typeof window.Image;
+
+      const rawUrl = "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/t/e/preload-raw-3.jpg";
+      preloadImageUrls([rawUrl], { convertToCdnWebp: false });
+
+      expect(loadedSrcs).toEqual([rawUrl]);
     });
   });
 });

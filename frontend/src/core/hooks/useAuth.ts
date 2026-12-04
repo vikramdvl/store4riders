@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiClient, isAdminPortalContext } from "../api/client";
+import { apiClient, getAdminLoginPath, isAdminPortalContext } from "../api/client";
+import { extractApiErrorInfo } from "../utils/apiError";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { useCartStore } from "@/stores/useCartStore";
 import { toast } from "sonner";
@@ -55,7 +56,7 @@ export function useLogin(options?: { disableRedirect?: boolean; scope?: "admin" 
       }
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || "Invalid email or password");
+      toast.error(extractApiErrorInfo(error, "Invalid email or password").message);
     },
   });
 }
@@ -70,7 +71,7 @@ export function useSendRegisterOtp() {
       toast.success(`Verification code sent to ${variables.email}`);
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || "Failed to send verification code");
+      toast.error(extractApiErrorInfo(error, "Failed to send verification code").message);
     },
   });
 }
@@ -100,42 +101,87 @@ export function useRegister(options?: { disableRedirect?: boolean }) {
       }
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || "Registration failed");
+      toast.error(extractApiErrorInfo(error, "Registration failed").message);
     },
   });
 }
 
-export function useForgotPassword() {
+export function useForgotPassword(options?: { scope?: "admin" | "customer" }) {
+  const scope: "admin" | "customer" = options?.scope || "customer";
+
   return useMutation({
     mutationFn: async (data: { email: string }) => {
-      const response = await apiClient.post("/auth/forgot-password", data);
+      const response = await apiClient.post(
+        "/auth/forgot-password",
+        { ...data, scope },
+        { headers: { "x-auth-scope": scope } }
+      );
       return response.data;
     },
     onSuccess: () => {
-      toast.success("If an account exists, a password reset link has been sent.");
+      toast.success("If an account exists, a 6-digit verification OTP has been sent.");
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || "Failed to request password reset");
+      toast.error(extractApiErrorInfo(error, "Failed to request password reset").message);
     },
   });
 }
 
-export function useResetPassword() {
+export function useResetPassword(options?: { scope?: "admin" | "customer"; redirectTo?: string }) {
   const router = useRouter();
-  
+  const scope: "admin" | "customer" = options?.scope || "customer";
+
   return useMutation({
     mutationFn: async (data: { token: string; password: string }) => {
-      const response = await apiClient.post("/auth/reset-password", data);
+      const response = await apiClient.post(
+        "/auth/reset-password",
+        { ...data, scope },
+        { headers: { "x-auth-scope": scope } }
+      );
       return response.data;
     },
     onSuccess: () => {
       toast.success("Password reset successfully. You can now log in.");
-      router.push("/login");
+      router.push(options?.redirectTo || (scope === "admin" ? getAdminLoginPath() : "/login"));
     },
     onError: (error: any) => {
-      toast.error(error.response?.data?.error || "Failed to reset password. Link may be expired.");
+      toast.error(
+        extractApiErrorInfo(error, "Failed to reset password. Link may be expired.").message
+      );
     },
   });
+}
+
+export function useResetPasswordWithOtp(options?: {
+  scope?: "admin" | "customer";
+  redirectTo?: string;
+}) {
+  const router = useRouter();
+  const scope: "admin" | "customer" = options?.scope || "customer";
+
+  return useMutation({
+    mutationFn: async (data: { email: string; otp: string; password: string }) => {
+      const response = await apiClient.post(
+        "/auth/reset-password-otp",
+        { ...data, scope },
+        { headers: { "x-auth-scope": scope } }
+      );
+      return response.data;
+    },
+    onSuccess: () => {
+      toast.success("Password reset successfully. You can now log in.");
+      router.push(options?.redirectTo || (scope === "admin" ? getAdminLoginPath() : "/login"));
+    },
+    onError: (error: any) => {
+      toast.error(
+        extractApiErrorInfo(error, "Invalid or expired verification code.").message
+      );
+    },
+  });
+}
+
+export function useAdminResetPasswordWithOtp(options?: { redirectTo?: string }) {
+  return useResetPasswordWithOtp({ scope: "admin", redirectTo: options?.redirectTo });
 }
 
 export function useLogout() {
@@ -174,6 +220,34 @@ export function useLogout() {
       toast.success("Logged out successfully");
       router.replace("/");
       setTimeout(() => setLoggingOut(false), 500);
+    },
+  });
+}
+
+export function useRequestEmailChangeOtp() {
+  return useMutation({
+    mutationFn: async (payload: { newEmail: string; currentPassword: string }) => {
+      const response = await apiClient.post("/users/me/email/send-otp", payload);
+      return response.data;
+    },
+  });
+}
+
+export function useConfirmEmailChange() {
+  const queryClient = useQueryClient();
+  const setAuth = useAuthStore((state) => state.setAuth);
+
+  return useMutation({
+    mutationFn: async (payload: { newEmail: string; otp: string }) => {
+      const response = await apiClient.put("/users/me/email", payload);
+      return response.data;
+    },
+    onSuccess: (res) => {
+      const data = res?.data;
+      if (data?.user && data?.accessToken) {
+        setAuth(data.user, data.accessToken, data.refreshToken);
+      }
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"], refetchType: "all" });
     },
   });
 }

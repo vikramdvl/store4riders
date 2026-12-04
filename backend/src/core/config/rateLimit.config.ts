@@ -16,6 +16,10 @@ export interface RateLimitRule {
   duration: number;
   /** Optional cooldown duration if limit is exceeded (in seconds) */
   blockDuration?: number;
+  /** In-memory DDoS circuit-breaker: blocks abusive keys in process RAM once exceeded without hitting Redis */
+  inMemoryBlockOnConsumed?: number;
+  /** Duration in seconds for in-memory DDoS circuit-breaker */
+  inMemoryBlockDuration?: number;
   /** User-friendly error message returned with HTTP 429 */
   errorMessage: string;
 }
@@ -33,6 +37,8 @@ export const RATE_LIMIT_CONFIG = {
     points: isDev ? 60 : 25,
     duration: 15 * 60,
     blockDuration: 5 * 60,
+    inMemoryBlockOnConsumed: isDev ? 120 : 50,
+    inMemoryBlockDuration: 5 * 60,
     errorMessage: "Too many failed sign-in attempts from your network. Please wait a few minutes or reset your password.",
   },
 
@@ -46,6 +52,8 @@ export const RATE_LIMIT_CONFIG = {
     points: isDev ? 20 : 8,
     duration: 15 * 60,
     blockDuration: 5 * 60,
+    inMemoryBlockOnConsumed: isDev ? 40 : 16,
+    inMemoryBlockDuration: 5 * 60,
     errorMessage: "Too many incorrect password attempts for this account. Please wait a few minutes or use Forgot Password.",
   },
 
@@ -58,6 +66,8 @@ export const RATE_LIMIT_CONFIG = {
     points: isDev ? 40 : 20,
     duration: 15 * 60,
     blockDuration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 80 : 40,
+    inMemoryBlockDuration: 15 * 60,
     errorMessage: "Too many failed admin sign-in attempts from this network. Please wait a few minutes and try again.",
   },
 
@@ -69,6 +79,8 @@ export const RATE_LIMIT_CONFIG = {
     points: isDev ? 15 : 8,
     duration: 15 * 60,
     blockDuration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 30 : 16,
+    inMemoryBlockDuration: 15 * 60,
     errorMessage: "Too many incorrect admin password attempts for this account. Please wait a few minutes and try again.",
   },
 
@@ -80,6 +92,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_register_v2_dev" : "rl_register_v2",
     points: isDev ? 60 : 25,
     duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 120 : 50,
+    inMemoryBlockDuration: 60,
     errorMessage: "Too many registration attempts right now. Please wait a moment and try again.",
   },
 
@@ -91,6 +105,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_reset_pwd_v2_dev" : "rl_reset_pwd_v2",
     points: isDev ? 40 : 15,
     duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 80 : 30,
+    inMemoryBlockDuration: 60,
     errorMessage: "Too many password reset attempts right now. Please wait a moment and try again.",
   },
 
@@ -102,6 +118,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_reg_otp_v2_dev" : "rl_reg_otp_v2",
     points: isDev ? 60 : 30,
     duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 120 : 60,
+    inMemoryBlockDuration: 60,
     errorMessage: "Too many verification code requests right now. Please wait a moment and try again.",
   },
 
@@ -113,6 +131,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_check_email_v2_dev" : "rl_check_email_v2",
     points: isDev ? 120 : 60,
     duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 240 : 120,
+    inMemoryBlockDuration: 60,
     errorMessage: "Too many email checks right now. Please wait a moment before trying again.",
   },
 
@@ -124,6 +144,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_forgot_pwd_v2_dev" : "rl_forgot_pwd_v2",
     points: isDev ? 40 : 20,
     duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 80 : 40,
+    inMemoryBlockDuration: 60,
     errorMessage: "Too many password reset requests right now. Please wait a moment before trying again.",
   },
 
@@ -135,6 +157,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_order_v2_dev" : "rl_order_v2",
     points: isDev ? 60 : 20,
     duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 120 : 40,
+    inMemoryBlockDuration: 30,
     errorMessage: "Too many checkout attempts. Please wait a moment before trying again.",
   },
 
@@ -144,20 +168,36 @@ export const RATE_LIMIT_CONFIG = {
    */
   UPLOAD: {
     keyPrefix: isDev ? "rl_upload_v2_dev" : "rl_upload_v2",
-    points: isDev ? 120 : 60,
+    points: isDev ? 2000 : 1000,
     duration: 60,
     errorMessage: "Upload rate limit exceeded. Please wait a moment before uploading more images.",
   },
 
   /**
-   * 4. Global Baseline API Limiter
-   * Protects: ALL non-webhook/non-health endpoints (keyed by userId when signed in, else IP)
+   * 4a. Global Baseline API Read Limiter (GET / HEAD)
+   * Generous budget so shared family Wi-Fi, CGNAT, and multi-tab browsing never hit limits,
+   * with an in-memory DDoS circuit breaker protecting Redis under bot floods.
    */
   GENERAL_API: {
     keyPrefix: isDev ? "rl_general_v2_dev" : "rl_general_v2",
-    points: isDev ? 1200 : 400,
+    points: isDev ? 1500 : 600,
     duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 2500 : 900,
+    inMemoryBlockDuration: 30,
     errorMessage: "Too many requests in a short time. Please wait a few seconds and try again.",
+  },
+
+  /**
+   * 4b. Global Baseline API Write Limiter (POST / PUT / PATCH / DELETE)
+   * Tighter mutation cap stops automated write/spam floods much earlier than read browsing.
+   */
+  GENERAL_API_WRITE: {
+    keyPrefix: isDev ? "rl_general_write_v2_dev" : "rl_general_write_v2",
+    points: isDev ? 400 : 120,
+    duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 600 : 180,
+    inMemoryBlockDuration: 30,
+    errorMessage: "Too many actions submitted in a short time. Please wait a few seconds and try again.",
   },
 
   /**
@@ -167,6 +207,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_ship_svc_v2_dev" : "rl_ship_svc_v2",
     points: isDev ? 60 : 30,
     duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 120 : 60,
+    inMemoryBlockDuration: 30,
     errorMessage: "Too many serviceability checks. Please wait a moment before trying again.",
   },
 
@@ -177,6 +219,8 @@ export const RATE_LIMIT_CONFIG = {
     keyPrefix: isDev ? "rl_ship_rates_v2_dev" : "rl_ship_rates_v2",
     points: isDev ? 40 : 20,
     duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 80 : 40,
+    inMemoryBlockDuration: 30,
     errorMessage: "Too many rate comparison requests. Please wait a moment before trying again.",
   },
 
@@ -222,6 +266,42 @@ export const RATE_LIMIT_CONFIG = {
     points: isDev ? 30 : 15,
     duration: 15 * 60,
     errorMessage: "Too many support inquiries submitted right now. Please wait a moment before submitting another.",
+  },
+
+  /**
+   * 11. Search & Autocomplete Scraper Protection
+   * Allows 3 requests/sec sustained for fast typing while protecting Meilisearch/MongoDB from scrapers.
+   */
+  SEARCH: {
+    keyPrefix: isDev ? "rl_search_v2_dev" : "rl_search_v2",
+    points: isDev ? 400 : 180,
+    duration: 60,
+    inMemoryBlockOnConsumed: isDev ? 800 : 300,
+    inMemoryBlockDuration: 30,
+    errorMessage: "Too many search requests right now. Please wait a few seconds and try again.",
+  },
+
+  /**
+   * 12. Newsletter Subscription Anti-Spam Limiter
+   */
+  NEWSLETTER: {
+    keyPrefix: isDev ? "rl_newsletter_v2_dev" : "rl_newsletter_v2",
+    points: isDev ? 40 : 15,
+    duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 80 : 30,
+    inMemoryBlockDuration: 60,
+    errorMessage: "Too many newsletter requests right now. Please wait a moment before trying again.",
+  },
+
+  /**
+   * 13. Coupon Validation Brute-Force Protection
+   * Prevents automated coupon code guessing while allowing plenty of retries at checkout.
+   */
+  COUPON_VALIDATE: {
+    keyPrefix: isDev ? "rl_coupon_val_v2_dev" : "rl_coupon_val_v2",
+    points: isDev ? 60 : 30,
+    duration: 15 * 60,
+    errorMessage: "Too many coupon code attempts. Please wait a moment before trying another code.",
   },
 } as const;
 

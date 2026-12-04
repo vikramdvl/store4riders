@@ -33,6 +33,9 @@ vi.mock("../../../core/middlewares/rateLimiter", () => ({
   checkUploadRateLimit: vi.fn().mockResolvedValue(undefined),
   checkPaymentSyncRateLimit: vi.fn().mockResolvedValue(undefined),
   checkGeneralApiRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkGeneralWriteRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkShippingServiceabilityRateLimit: vi.fn().mockResolvedValue(undefined),
+  checkShippingRatesRateLimit: vi.fn().mockResolvedValue(undefined),
   resolveRateLimitKey: vi.fn((_req: unknown, ip: string) => ip),
 }));
 

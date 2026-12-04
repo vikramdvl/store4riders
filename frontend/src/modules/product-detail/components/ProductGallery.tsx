@@ -4,7 +4,7 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import Image from "next/image";
 import { Play, ZoomIn, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductImage } from "../types/product-detail.types";
-import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl } from "@/core/utils/mediaUrlHelper";
+import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl, preloadImageUrls } from "@/core/utils/mediaUrlHelper";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 import { isDesktopViewport } from "@/core/utils/viewport";
 
@@ -153,6 +153,19 @@ export const ProductGallery: React.FC<{
   const rafId = useRef<number | null>(null);
 
   useBodyScrollLock(isLightboxOpen);
+
+  useEffect(() => {
+    const urlsToWarm = [
+      ...displayedImages.slice(1, 5).map((img) => img?.url),
+      ...(colors || []).slice(0, 4).map((c) => c?.imageUrl),
+    ];
+    if (urlsToWarm.length === 0) return;
+
+    const timer = window.setTimeout(() => {
+      preloadImageUrls(urlsToWarm, { convertToCdnWebp: true });
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [displayedImages, colors]);
 
   useEffect(() => {
     if (!isLightboxOpen) return;

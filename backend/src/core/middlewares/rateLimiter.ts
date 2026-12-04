@@ -11,7 +11,7 @@ import * as redisModule from "../cache/redis";
 import { RateLimitError } from "../errors/AppError";
 import { RATE_LIMIT_CONFIG, RateLimitTier, RateLimitRule } from "../config/rateLimit.config";
 import { logger } from "../utils/logger";
-import { resolveOptionalAuthenticatedUserId } from "./auth";
+import { resolveOptionalAuthenticatedContext } from "./auth";
 
 // Store instances of RateLimiterRedis keyed by tier name
 const limiterInstances = new Map<string, RateLimiterRedis>();
@@ -38,6 +38,9 @@ function getLimiter(rule: RateLimitRule): RateLimiterRedis | null {
         points: rule.points,
         duration: rule.duration,
         blockDuration: rule.blockDuration,
+        inMemoryBlockOnConsumed: rule.inMemoryBlockOnConsumed,
+        inMemoryBlockDuration: rule.inMemoryBlockDuration,
+        rejectIfRedisNotReady: true,
       })
     );
   }
@@ -173,12 +176,28 @@ export function buildLoginAttemptKey(ip: string, email: string): string {
 }
 
 /**
+ * Resolves rate-limit key and whether the caller holds a cryptographically verified Admin JWT session.
+ */
+export function resolveRateLimitContext(
+  req: NextRequest,
+  fallbackIp: string
+): { key: string; isAdminSession: boolean } {
+  const ctx = resolveOptionalAuthenticatedContext(req);
+  if (!ctx?.userId) {
+    return { key: fallbackIp, isAdminSession: false };
+  }
+  return {
+    key: `user:${ctx.userId}`,
+    isAdminSession: ctx.scope === "admin",
+  };
+}
+
+/**
  * Resolves a rate-limit key preferring verified userId (`user:<id>`) over raw IP
  * so authenticated users on shared CGNAT/office networks never exhaust one bucket.
  */
 export function resolveRateLimitKey(req: NextRequest, fallbackIp: string): string {
-  const userId = resolveOptionalAuthenticatedUserId(req);
-  return userId ? `user:${userId}` : fallbackIp;
+  return resolveRateLimitContext(req, fallbackIp).key;
 }
 
 // =============================================================================
@@ -313,10 +332,52 @@ export const checkUploadRateLimit = async (key: string) => {
 };
 
 /**
- * Global Baseline API Rate Limiter
+ * Global Baseline API Read Rate Limiter (GET / HEAD)
  */
 export const checkGeneralApiRateLimit = async (key: string) => {
   await consumeRateLimit(RATE_LIMIT_CONFIG.GENERAL_API, key);
+};
+
+/**
+ * Global Baseline API Write Rate Limiter (POST / PUT / PATCH / DELETE)
+ */
+export const checkGeneralWriteRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.GENERAL_API_WRITE, key);
+};
+
+/**
+ * Shipping Serviceability Check Rate Limiter
+ */
+export const checkShippingServiceabilityRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.SHIPPING_SERVICEABILITY, key);
+};
+
+/**
+ * Shipping Live Rates Comparison Rate Limiter
+ */
+export const checkShippingRatesRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.SHIPPING_RATES, key);
+};
+
+/**
+ * Search & Autocomplete Scraper Limiter
+ */
+export const checkSearchRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.SEARCH, key);
+};
+
+/**
+ * Newsletter Subscription Anti-Spam Limiter
+ */
+export const checkNewsletterRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.NEWSLETTER, key);
+};
+
+/**
+ * Coupon Validation Brute-Force Limiter
+ */
+export const checkCouponValidateRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.COUPON_VALIDATE, key);
 };
 
 /**

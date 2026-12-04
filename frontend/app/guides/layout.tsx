@@ -9,7 +9,7 @@ export default function GuidesLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="w-full min-h-screen flex flex-col font-sans bg-neutral-50/60 selection:bg-brand selection:text-white">
+    <div className="w-full min-w-0 min-h-screen flex flex-col font-sans bg-neutral-50/60 selection:bg-brand selection:text-white">
       {/* 1. Header Global Area */}
       <header>
         <TopBanner
@@ -22,7 +22,7 @@ export default function GuidesLayout({
       </header>
 
       {/* 2. Main Guides Content */}
-      <div className="flex-1 w-full flex flex-col">
+      <div className="flex-1 w-full min-w-0 flex flex-col">
         {children}
       </div>
 

@@ -64,6 +64,11 @@ export async function adminRouter(req: NextRequest, routePath: string[]): Promis
       await checkPermission(userId, PermissionAction.MANAGE_USERS, UserService.getRole);
       return await AdminController.updateStatus(req, targetUserId, userId);
     }
+
+    if (method === "PUT" && routePath[2] === "password") {
+      await checkPermission(userId, PermissionAction.MANAGE_USERS, UserService.getRole);
+      return await AdminController.resetStaffPassword(req, targetUserId, userId);
+    }
   }
 
   if (pathLen === 2 && routePath[0] === "dashboard") {

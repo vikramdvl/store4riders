@@ -2,18 +2,32 @@ import { NextResponse } from "next/server";
 import { AppError } from "../errors/AppError";
 import { ApiResponse } from "../response/ApiResponse";
 import { logger } from "../utils/logger";
+import { formatRateLimitMessage } from "@store4riders/shared-utils";
 
 export const errorHandler = (error: unknown): NextResponse => {
   if (error instanceof AppError) {
     if (error.statusCode === 500) {
       logger.error("AppError (500):", error.message);
     }
-    const res = ApiResponse.error(error.message, error.statusCode);
     const retryAfterSeconds = (error as { retryAfterSeconds?: number }).retryAfterSeconds;
     if (error.statusCode === 429 && typeof retryAfterSeconds === "number" && retryAfterSeconds > 0) {
-      res.headers.set("Retry-After", String(Math.ceil(retryAfterSeconds)));
+      const roundedRetry = Math.ceil(retryAfterSeconds);
+      const formattedMessage = formatRateLimitMessage(error.message, roundedRetry);
+      const res = NextResponse.json(
+        {
+          success: false,
+          error: formattedMessage,
+          retryAfterSeconds: roundedRetry,
+          statusCode: 429,
+          timestamp: new Date().toISOString(),
+        },
+        { status: 429 }
+      );
+      res.headers.set("Retry-After", String(roundedRetry));
+      res.headers.set("Access-Control-Expose-Headers", "Retry-After");
+      return res;
     }
-    return res;
+    return ApiResponse.error(error.message, error.statusCode);
   }
 
   // Mongoose CastError (e.g. invalid ObjectId)

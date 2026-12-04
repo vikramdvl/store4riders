@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { userRoleSchema, createStaffUserSchema } from "@store4riders/shared-validation";
+import { userRoleSchema, createStaffUserSchema, adminSetStaffPasswordSchema } from "@store4riders/shared-validation";
 import { UserRole } from "@store4riders/shared-types";
 import { NextRequest } from "next/server";
 
@@ -35,5 +35,9 @@ export class AdminValidator {
 
   static validateCreateStaffUser(body: any) {
     return createStaffUserSchema.parse(body);
+  }
+
+  static validateSetStaffPassword(body: unknown) {
+    return adminSetStaffPasswordSchema.parse(body);
   }
 }

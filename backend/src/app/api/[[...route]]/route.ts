@@ -6,7 +6,11 @@ import { applyRequestId } from "@/core/middlewares/requestId";
 import { errorHandler } from "@/core/middlewares/errorHandler";
 import { connectToDatabase, resetDatabaseConnectionCache } from "@/core/database/connection";
 import { logger } from "@/core/utils/logger";
-import { checkGeneralApiRateLimit, resolveRateLimitKey } from "@/core/middlewares/rateLimiter";
+import {
+  checkGeneralApiRateLimit,
+  checkGeneralWriteRateLimit,
+  resolveRateLimitContext,
+} from "@/core/middlewares/rateLimiter";
 import { ApiResponse } from "@/core/response/ApiResponse";
 import { BlockedIpService } from "@/modules/blocked-ip/blocked-ip.service";
 import { AuditLogService } from "@/modules/audit-log/audit-log.service";
@@ -66,14 +70,20 @@ const handleRequest = async (
       (routePath[0] === "orders" && routePath[1] === "webhook") ||
       (routePath[0] === "payments" && routePath[1] === "webhook");
 
+    const isReadMethod = req.method === "GET" || req.method === "HEAD";
+    const rateLimitCtx = resolveRateLimitContext(req, ip);
     const skipBaselineRateLimit =
       routePath[0] === "health" ||
       isWebhookEndpoint ||
-      (isInternalLocal && (req.method === "GET" || process.env.NODE_ENV !== "production"));
+      rateLimitCtx.isAdminSession ||
+      (isInternalLocal && (isReadMethod || process.env.NODE_ENV !== "production"));
 
     if (!skipBaselineRateLimit) {
-      const rateLimitKey = resolveRateLimitKey(req, ip);
-      await checkGeneralApiRateLimit(rateLimitKey);
+      if (isReadMethod) {
+        await checkGeneralApiRateLimit(rateLimitCtx.key);
+      } else {
+        await checkGeneralWriteRateLimit(rateLimitCtx.key);
+      }
     }
 
     // Fast cached IP blocklist check (skips health checks and gateway webhooks)
@@ -102,6 +112,23 @@ const handleRequest = async (
     if (isStateChanging && requestOrigin && !hasBearerAuth && !isWebhookEndpoint && !isOriginAllowed(requestOrigin)) {
       const csrfRes = ApiResponse.error("Cross-origin request denied", 403);
       return applyHeaders(csrfRes, req);
+    }
+
+    // Payload size DoS/OOM guard: cap standard JSON bodies at 10 MB while allowing 50 MB for media/CSV uploads
+    if (isStateChanging && !isWebhookEndpoint) {
+      const contentLength = Number(req.headers.get("content-length") || "0");
+      if (Number.isFinite(contentLength) && contentLength > 0) {
+        const isLargeUploadRoute =
+          routePath[0] === "upload" ||
+          routePath[0] === "migration" ||
+          (routePath[0] === "products" &&
+            ["bulk", "import", "csv", "bulk-import", "bulk-upsert"].includes(routePath[1] || ""));
+        const maxAllowedBytes = isLargeUploadRoute ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
+        if (contentLength > maxAllowedBytes) {
+          const oversizedRes = ApiResponse.error("Request payload too large", 413);
+          return applyHeaders(oversizedRes, req);
+        }
+      }
     }
     
     // Route to Central Router (auto-recover once on transient MongoDB socket drops for idempotent GET requests)

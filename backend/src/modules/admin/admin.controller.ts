@@ -68,6 +68,23 @@ export class AdminController {
     return ApiResponse.success(user, "User status updated successfully");
   }
 
+  static async resetStaffPassword(req: NextRequest, userId: string, requestingUserId: string) {
+    const body = await req.json();
+    const { password } = AdminValidator.validateSetStaffPassword(body);
+    const user = await UserService.adminResetStaffPassword(userId, password, requestingUserId);
+    const { AuditLogService } = await import("../audit-log/audit-log.service");
+    await AuditLogService.record({
+      category: "ADMIN",
+      action: "STAFF_PASSWORD_RESET",
+      severity: "critical",
+      actorUserId: requestingUserId,
+      resource: { type: "User", id: userId, label: user.email },
+      req,
+      message: `Administrator set a new password for staff account ${user.email} and revoked prior sessions`,
+    });
+    return ApiResponse.success(null, "Staff password updated successfully");
+  }
+
   static async deleteUser(req: NextRequest, userId: string, requestingUserId: string) {
     const { UserRepository } = await import("../user/user.repository");
     const targetUser = await UserRepository.findById(userId);

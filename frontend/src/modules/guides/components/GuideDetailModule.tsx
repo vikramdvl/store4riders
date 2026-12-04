@@ -121,7 +121,7 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   };
 
   return (
-    <article className="min-h-screen bg-neutral-50/50 pb-20">
+    <article className="w-full min-w-0 min-h-screen bg-neutral-50/50 pb-20">
       {/* Breadcrumb Navigation */}
       <Breadcrumb items={breadcrumbItems} containerClassName="max-w-4xl" />
 
@@ -149,7 +149,7 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
           </div>
 
           {/* Headline - CSS Selector matched in speakable spec */}
-          <h1 className="guide-headline text-xl sm:text-2xl lg:text-[28px] font-sans font-bold text-neutral-900 tracking-tight leading-snug mb-2.5">
+          <h1 className="guide-headline text-xl sm:text-2xl lg:text-[28px] font-sans font-bold text-neutral-900 tracking-tight leading-snug mb-2.5 break-words">
             {post.title}
           </h1>
 
@@ -258,10 +258,10 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
         ) : null}
 
         {/* Article Body - CSS Selector matched in speakable spec */}
-        <div className="bg-white rounded-xl p-5 sm:p-7 lg:p-9 border border-neutral-200/80 shadow-xs mb-10">
+        <div className="bg-white rounded-xl p-5 sm:p-7 lg:p-9 border border-neutral-200/80 shadow-xs mb-10 min-w-0">
           <div
             onClick={(e) => handleRichTextClick(e, router)}
-            className="guide-article-body prose prose-neutral prose-sm sm:prose-base text-left prose-p:text-left max-w-none 
+            className="guide-article-body w-full min-w-0 prose prose-neutral prose-sm sm:prose-base text-left prose-p:text-left max-w-none 
               prose-headings:font-bold prose-headings:tracking-tight prose-headings:text-neutral-900
               prose-h1:text-xl sm:prose-h1:text-2xl prose-h1:mt-5 prose-h1:mb-3
               prose-h2:text-lg sm:prose-h2:text-xl prose-h2:mt-7 prose-h2:mb-2.5 prose-h2:border-b prose-h2:border-neutral-100 prose-h2:pb-1.5
@@ -355,7 +355,7 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
         {/* Related Guides Section */}
         {relatedPosts.length > 0 && (
           <section className="mt-14">
-            <div className="flex items-center justify-between mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
               <div>
                 <h3 className="text-xl sm:text-2xl font-bold text-neutral-900 tracking-tight">
                   Related Guides &amp; Tips

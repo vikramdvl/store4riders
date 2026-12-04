@@ -5,6 +5,12 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { checkPermission } from "../../core/middlewares/permission";
 import { PermissionAction } from "../../core/config/permissions";
 import { UserService } from "../user/user.service";
+import {
+  checkShippingRatesRateLimit,
+  checkShippingServiceabilityRateLimit,
+  resolveRateLimitKey,
+} from "../../core/middlewares/rateLimiter";
+import { getClientIp } from "../../core/utils/clientIp";
 
 /**
  * @swagger
@@ -96,11 +102,15 @@ export async function shippingRouter(req: NextRequest, routePath: string[]) {
 
   // Pincode Serviceability Check: POST /api/v1/shipping/serviceability
   if (method === "POST" && routePath.length === 1 && routePath[0] === "serviceability") {
+    const key = resolveRateLimitKey(req, getClientIp(req));
+    await checkShippingServiceabilityRateLimit(key);
     return await ShippingController.checkServiceability(req);
   }
 
   // Live Shipping Rates: POST /api/v1/shipping/rates
   if (method === "POST" && routePath.length === 1 && routePath[0] === "rates") {
+    const key = resolveRateLimitKey(req, getClientIp(req));
+    await checkShippingRatesRateLimit(key);
     return await ShippingController.calculateRates(req);
   }
 

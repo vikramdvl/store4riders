@@ -404,14 +404,29 @@ export class AuthController {
 
   static async forgotPassword(req: NextRequest) {
     const validatedData = await AuthValidator.validateForgotPassword(req);
-    await AuthService.forgotPassword(validatedData);
-    return ApiResponse.success(null, "If an account exists with that email, a reset link has been sent");
+    const requestScope = resolveRequestedScope(req, validatedData.scope) || "customer";
+    await AuthService.forgotPassword(validatedData, requestScope);
+    return ApiResponse.success(null, "If an account exists with that email, a verification OTP has been sent");
   }
 
   static async resetPassword(req: NextRequest) {
     const validatedData = await AuthValidator.validateResetPassword(req);
-    await AuthService.resetPassword(validatedData);
+    const requestScope = resolveRequestedScope(req, validatedData.scope) || "customer";
+    await AuthService.resetPassword(validatedData, requestScope);
     return ApiResponse.success(null, "Password reset successfully");
+  }
+
+  static async resetPasswordWithOtp(req: NextRequest) {
+    const validatedData = await AuthValidator.validateResetPasswordOtp(req);
+    const requestScope = resolveRequestedScope(req, validatedData.scope) || "customer";
+    await AuthService.resetPasswordWithOtp(validatedData, requestScope);
+    return ApiResponse.success(null, "Password reset successfully");
+  }
+
+  static async resetAdminPasswordWithOtp(req: NextRequest) {
+    const validatedData = await AuthValidator.validateAdminResetPasswordOtp(req);
+    await AuthService.resetAdminPasswordWithOtp(validatedData);
+    return ApiResponse.success(null, "Admin password reset successfully");
   }
 
   static async checkEmail(req: NextRequest) {

@@ -17,13 +17,23 @@ const resetPasswordSchema = z.object({
 
 type ResetPasswordInputs = z.infer<typeof resetPasswordSchema>;
 
-export default function ResetPasswordForm({ token }: { token: string }) {
+interface ResetPasswordFormProps {
+  token: string;
+  scope?: "admin" | "customer";
+  redirectTo?: string;
+}
+
+export default function ResetPasswordForm({
+  token,
+  scope = "customer",
+  redirectTo,
+}: ResetPasswordFormProps) {
   const [showPassword, setShowPassword] = useState(false);
   const { register, handleSubmit, watch, formState: { errors } } = useForm<ResetPasswordInputs>({
     resolver: zodResolver(resetPasswordSchema)
   });
 
-  const resetMutation = useResetPassword();
+  const resetMutation = useResetPassword({ scope, redirectTo });
   const passwordValue = watch("password", "");
 
   const hasMinLength = passwordValue.length >= 8;
@@ -104,9 +114,16 @@ export default function ResetPasswordForm({ token }: { token: string }) {
         <button
           type="submit"
           disabled={resetMutation.isPending || !hasMinLength || !hasNumber || !hasUpperAndLowerCase || !hasSymbol}
-          className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-banner hover:bg-orange-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-banner disabled:opacity-70 transition-colors"
+          className="w-full flex items-center justify-center gap-2 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-banner hover:bg-orange-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-banner disabled:opacity-70 disabled:cursor-not-allowed transition-colors"
         >
-          {resetMutation.isPending ? "Resetting..." : "Reset Password"}
+          {resetMutation.isPending ? (
+            <>
+              <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+              <span>Resetting...</span>
+            </>
+          ) : (
+            "Reset Password"
+          )}
         </button>
       </div>
     </form>

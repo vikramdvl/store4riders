@@ -103,12 +103,14 @@ export const updateProfileSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: z.string().email(),
+  email: z.string().trim().email("Please enter a valid email address").max(255, "Email is too long"),
+  scope: z.enum(["customer", "admin"]).optional(),
 });
 
 export const resetPasswordSchema = z.object({
-  token: z.string().min(1, "Token is required"),
-  password: z.string().min(8, "Password must be at least 8 characters long"),
+  token: z.string().trim().min(1, "Token is required").max(128, "Invalid token"),
+  password: strongPasswordSchema,
+  scope: z.enum(["customer", "admin"]).optional(),
 });
 
 export const changePasswordSchema = z.object({
@@ -125,6 +127,29 @@ export const changePasswordSchema = z.object({
     path: ["newPassword"],
   });
 
+export const adminSetStaffPasswordSchema = z.object({
+  password: strongPasswordSchema,
+});
+
+export const requestEmailChangeOtpSchema = z.object({
+  newEmail: z.string().trim().email("Please enter a valid email address").max(255, "Email is too long"),
+  currentPassword: z.string().min(1, "Current password is required").max(100, "Password is too long"),
+});
+
+export const confirmEmailChangeSchema = z.object({
+  newEmail: z.string().trim().email("Please enter a valid email address").max(255, "Email is too long"),
+  otp: otpCodeSchema,
+});
+
+export const forgotPasswordOtpResetSchema = z.object({
+  email: z.string().trim().email("Please enter a valid email address").max(255, "Email is too long"),
+  otp: otpCodeSchema,
+  password: strongPasswordSchema,
+  scope: z.enum(["customer", "admin"]).optional(),
+});
+
+export const adminForgotPasswordOtpResetSchema = forgotPasswordOtpResetSchema;
+
 export type SendRegisterOtpInput = z.infer<typeof sendRegisterOtpSchema>;
 export type CheckEmailInput = z.infer<typeof checkEmailSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
@@ -135,3 +160,8 @@ export type AddressInput = z.infer<typeof addressSchema>;
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export type AdminSetStaffPasswordInput = z.infer<typeof adminSetStaffPasswordSchema>;
+export type RequestEmailChangeOtpInput = z.infer<typeof requestEmailChangeOtpSchema>;
+export type ConfirmEmailChangeInput = z.infer<typeof confirmEmailChangeSchema>;
+export type ForgotPasswordOtpResetInput = z.infer<typeof forgotPasswordOtpResetSchema>;
+export type AdminForgotPasswordOtpResetInput = z.infer<typeof adminForgotPasswordOtpResetSchema>;

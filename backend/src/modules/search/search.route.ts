@@ -5,6 +5,8 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { checkPermission } from "../../core/middlewares/permission";
 import { PermissionAction } from "../../core/config/permissions";
 import { UserService } from "../user/user.service";
+import { checkSearchRateLimit, resolveRateLimitKey } from "../../core/middlewares/rateLimiter";
+import { getClientIp } from "../../core/utils/clientIp";
 
 /**
  * @swagger
@@ -15,6 +17,7 @@ import { UserService } from "../user/user.service";
 
 export async function searchRouter(req: NextRequest, routePath: string) {
   const method = req.method;
+  const searchKey = resolveRateLimitKey(req, getClientIp(req));
 
   /**
    * @swagger
@@ -34,6 +37,7 @@ export async function searchRouter(req: NextRequest, routePath: string) {
    *         description: Suggestions retrieved successfully
    */
   if (method === "GET" && routePath === "suggest") {
+    await checkSearchRateLimit(searchKey);
     return await SearchController.suggest(req);
   }
 
@@ -48,6 +52,7 @@ export async function searchRouter(req: NextRequest, routePath: string) {
    *         description: Trending searches fetched successfully
    */
   if (method === "GET" && (routePath === "trending" || routePath === "popular")) {
+    await checkSearchRateLimit(searchKey);
     return await SearchController.trending(req);
   }
 
@@ -69,6 +74,7 @@ export async function searchRouter(req: NextRequest, routePath: string) {
    *         description: Returns whether a redirect is active and target URL
    */
   if (method === "GET" && routePath === "redirect") {
+    await checkSearchRateLimit(searchKey);
     return await SearchController.checkRedirect(req);
   }
 

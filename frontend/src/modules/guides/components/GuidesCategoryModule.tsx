@@ -98,7 +98,7 @@ export const GuidesCategoryModule: React.FC<GuidesCategoryModuleProps> = ({
     : null;
 
   return (
-    <div className="min-h-screen bg-neutral-50/60 pb-20">
+    <div className="w-full min-w-0 min-h-screen bg-neutral-50/60 pb-20">
       {/* Breadcrumb */}
       <Breadcrumb
         items={[

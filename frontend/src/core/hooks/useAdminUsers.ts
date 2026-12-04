@@ -109,3 +109,12 @@ export function useDeleteAdminUser() {
     },
   });
 }
+
+export function useResetStaffPassword() {
+  return useMutation({
+    mutationFn: async ({ userId, password }: { userId: string; password: string }) => {
+      const response = await apiClient.put(`/admin/users/${userId}/password`, { password });
+      return response.data;
+    },
+  });
+}

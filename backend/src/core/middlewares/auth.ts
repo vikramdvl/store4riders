@@ -201,10 +201,12 @@ export const extractVerifiedAuth = async (
  * during background tab switches) so authenticated users never collide on a shared IP.
  * Returns null for unauthenticated or tampered requests.
  */
-export const resolveOptionalAuthenticatedUserId = (req: NextRequest): string | null => {
+export const resolveOptionalAuthenticatedContext = (
+  req: NextRequest
+): { userId: string; scope?: AuthScope } | null => {
   try {
     const ctx = extractAuthContext(req);
-    if (ctx?.userId) return ctx.userId;
+    if (ctx?.userId) return { userId: ctx.userId, scope: ctx.scope };
   } catch {
     // Fall through to alternate scope / refresh token verification
   }
@@ -212,7 +214,7 @@ export const resolveOptionalAuthenticatedUserId = (req: NextRequest): string | n
   if (req.cookies.get(ADMIN_ACCESS_COOKIE)?.value) {
     try {
       const adminCtx = extractAuthContext(req, { requiredScope: "admin" });
-      if (adminCtx?.userId) return adminCtx.userId;
+      if (adminCtx?.userId) return { userId: adminCtx.userId, scope: adminCtx.scope || "admin" };
     } catch {
       // Ignore invalid/expired admin access cookie
     }
@@ -228,11 +230,15 @@ export const resolveOptionalAuthenticatedUserId = (req: NextRequest): string | n
     if (!rt) continue;
     try {
       const decoded = verifyToken(rt, true);
-      if (decoded?.userId) return decoded.userId;
+      if (decoded?.userId) return { userId: decoded.userId, scope: decoded.scope };
     } catch {
       // Invalid or expired refresh token
     }
   }
 
   return null;
+};
+
+export const resolveOptionalAuthenticatedUserId = (req: NextRequest): string | null => {
+  return resolveOptionalAuthenticatedContext(req)?.userId || null;
 };

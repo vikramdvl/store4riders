@@ -76,6 +76,47 @@ export const formatCouponScopeLabel = (coupon?: {
 };
 
 /**
+ * Formats a retry-after duration in seconds into a concise human-readable wait string.
+ */
+export const formatRetryAfterDuration = (seconds: number): string => {
+  const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+  if (total <= 0) return "a moment";
+  if (total < 60) {
+    return `${total} second${total === 1 ? "" : "s"}`;
+  }
+  if (total < 3600) {
+    const mins = Math.floor(total / 60);
+    const rem = total % 60;
+    if (rem === 0) {
+      return `${mins} minute${mins === 1 ? "" : "s"}`;
+    }
+    return `${mins}m ${rem}s`;
+  }
+  const hours = Math.ceil(total / 3600);
+  return `${hours} hour${hours === 1 ? "" : "s"}`;
+};
+
+/**
+ * Appends a clear wait-time hint to a rate-limit error message when retryAfterSeconds is known.
+ */
+export const formatRateLimitMessage = (
+  baseMessage: string,
+  retryAfterSeconds?: number | null
+): string => {
+  const cleanBase = String(baseMessage || "Too many requests.").trim();
+  const secs = typeof retryAfterSeconds === "number" ? Math.ceil(retryAfterSeconds) : 0;
+  if (secs <= 0) return cleanBase;
+
+  const waitLabel = formatRetryAfterDuration(secs);
+  if (/\b\d+\s*(?:second|minute|hour|m\s+\d+s)/i.test(cleanBase)) {
+    return cleanBase;
+  }
+  const withoutGenericLater = cleanBase.replace(/\s*Please try again later\.?$/i, "").trim();
+  const separator = withoutGenericLater.endsWith(".") ? " " : ". ";
+  return `${withoutGenericLater}${separator}Please try again in ${waitLabel}.`;
+};
+
+/**
  * Checks whether any item currently in the cart satisfies a coupon's brand/category targeting scope.
  * Returns `{ eligible: true }` when items lack scope metadata so legacy cached items are never falsely blocked.
  */

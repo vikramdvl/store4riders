@@ -3,6 +3,7 @@ import { useQuery, keepPreviousData, useMutation, useQueryClient } from "@tansta
 import { ISpecFieldDefinition, IProductSpecification } from "@store4riders/shared-types";
 import { apiClient } from "../api/client";
 import { revalidateStorefrontPaths, collectProductStorefrontPaths } from "../utils/revalidateStorefront";
+import { getProductThumbnailUrl, preloadImageUrls } from "../utils/mediaUrlHelper";
 
 /**
  * Frontend interface matching the ACTUAL MongoDB product schema.
@@ -247,12 +248,19 @@ export function useProducts(
 export function usePrefetchProducts() {
   const queryClient = useQueryClient();
   return useCallback(
-    (params: UseProductsParams) => {
-      return queryClient.prefetchQuery({
+    async (params: UseProductsParams) => {
+      await queryClient.prefetchQuery({
         queryKey: getProductsQueryKey(params),
         queryFn: () => fetchProductsPage(params),
         staleTime: 1000 * 60 * 3,
       });
+      const cachedPage = queryClient.getQueryData<PaginatedProductsResult>(getProductsQueryKey(params));
+      if (cachedPage?.items?.length) {
+        preloadImageUrls(
+          cachedPage.items.slice(0, 4).map((item) => getProductThumbnailUrl(item)),
+          { convertToCdnWebp: true }
+        );
+      }
     },
     [queryClient]
   );
