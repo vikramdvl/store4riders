@@ -11,5 +11,6 @@ export * from "./size-sorter";
 export * from "./homepage-links";
 export * from "./instagram";
 export * from "./quantity";
+export * from "./catalog-filters";
 
 

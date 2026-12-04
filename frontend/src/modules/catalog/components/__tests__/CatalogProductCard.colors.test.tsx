@@ -177,4 +177,28 @@ describe("CatalogProductCard - Color Swatch Switching & Preloading", () => {
 
     window.matchMedia = originalMatchMedia;
   });
+
+  it("propagates active catalog color and size filters into the PDP link and updates when another swatch is clicked", () => {
+    const filteredProduct: CatalogProduct = {
+      ...product,
+      rawSlug: "rynox-storm-helmet",
+      productUrl: "/rynox-storm-helmet?color=Matte+Black&size=M",
+      selectedFilterColor: "Matte Black",
+      selectedFilterSize: "M",
+    };
+
+    render(<CatalogProductCard product={filteredProduct} />);
+
+    const cardLinks = screen.getAllByRole("link");
+    expect(cardLinks[0].getAttribute("href")).toBe("/rynox-storm-helmet?color=Matte+Black&size=M");
+
+    const redButtons = screen
+      .getAllByRole("button")
+      .filter((btn) => /Racing Red/i.test(btn.getAttribute("aria-label") || btn.getAttribute("title") || ""));
+    fireEvent.click(redButtons[0]);
+
+    expect(screen.getAllByRole("link")[0].getAttribute("href")).toBe(
+      "/rynox-storm-helmet?color=Racing+Red&size=M"
+    );
+  });
 });

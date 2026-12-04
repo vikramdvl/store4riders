@@ -22,7 +22,18 @@ vi.mock("@/core/utils/shallowUrl", () => ({
     mockUpdateQueryUrlShallow(url),
 }));
 
-const MOCK_AGGREGATIONS = {
+const MOCK_AGGREGATIONS: {
+  isLoading: boolean;
+  data: {
+    priceStats: { min: number; max: number };
+    priceCounts?: Record<string, number>;
+    brands: { name: string; count: number }[];
+    sizes: { name: string; count: number }[];
+    colors: { name: string; count: number }[];
+    categories: never[];
+    dynamicAttributes: Record<string, any>;
+  };
+} = {
   isLoading: false,
   data: {
     priceStats: { min: 1500, max: 15000 },
@@ -172,5 +183,41 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
     expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByText("₹3,000.00 - ₹5,999.99"));
     expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("renders price bucket counts and hides zero-count price buckets when priceCounts is provided", () => {
+    currentSearchParams = new URLSearchParams("minPrice=3000&maxPrice=6000");
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        priceCounts: {
+          "under-3k": 0,
+          "3k-6k": 17,
+          "6k-10k": 9,
+          "above-10k": 0,
+        },
+      },
+    });
+
+    try {
+      render(<SidebarFilters />);
+
+      expect(screen.getByText("₹3,000.00 - ₹5,999.99")).toBeInTheDocument();
+      expect(screen.getByText("(17)")).toBeInTheDocument();
+      expect(screen.getByText("₹6,000.00 - ₹9,999.99")).toBeInTheDocument();
+      expect(screen.getByText("(9)")).toBeInTheDocument();
+      expect(screen.queryByText("₹0.00 - ₹2,999.99")).toBeNull();
+      expect(screen.queryByText("₹10,000.00 and above")).toBeNull();
+
+      expect(mockUseProductAggregations).toHaveBeenCalledWith(
+        expect.objectContaining({
+          minPrice: "3000",
+          maxPrice: "6000",
+        })
+      );
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
   });
 });

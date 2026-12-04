@@ -151,9 +151,9 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-full font-medium border border-emerald-200 flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] px-2.5 py-1 bg-emerald-50 text-emerald-700 rounded-full font-medium border border-emerald-200 inline-flex items-center gap-1.5 whitespace-nowrap">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             Live Sync
           </span>
         </div>
@@ -163,16 +163,16 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
         {/* ================= COLUMN 1: CATALOG LISTING CARD (Parent Cover) ================= */}
         <div className="bg-slate-50/70 rounded-xl p-5 border border-slate-200/80 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-5 h-5 rounded-full bg-slate-900 text-white font-bold text-xs flex items-center justify-center shrink-0">
                 1
               </span>
               <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                 Catalog Listing View (Parent Cover)
               </h4>
             </div>
-            <span className="text-[10px] bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-semibold border border-amber-200">
+            <span className="text-[10px] bg-amber-50 text-amber-800 px-2 py-0.5 rounded-md font-semibold border border-amber-200 whitespace-nowrap shrink-0">
               Primary Thumbnail
             </span>
           </div>
@@ -279,17 +279,17 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
 
         {/* ================= COLUMN 2: PDP DETAIL PAGE & COLOR SWAP SIMULATOR ================= */}
         <div className="bg-slate-50/70 rounded-xl p-5 border border-slate-200/80 space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-5 h-5 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
                 2
               </span>
               <h4 className="text-sm font-bold text-slate-900 tracking-tight">
                 Interactive Storefront Simulator
               </h4>
             </div>
-            <span className="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded font-semibold border border-blue-200">
-              Detail Page & Swatches
+            <span className="text-[10px] bg-blue-50 text-blue-700 px-2 py-0.5 rounded-md font-semibold border border-blue-200 whitespace-nowrap shrink-0">
+              Detail Page &amp; Swatches
             </span>
           </div>
 
@@ -357,39 +357,42 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
           )}
 
           {/* Swapped Image & Variant Status Display */}
-          <div className="bg-white rounded-xl p-4 border border-slate-200 flex flex-col sm:flex-row gap-4 items-center shadow-2xs">
+          <div className="bg-white rounded-xl p-4 border border-slate-200 flex flex-col sm:flex-row gap-4 items-start shadow-2xs">
             {/* Swapped Photo Preview */}
-            <div className="relative w-32 h-32 bg-[#f8f8f8] rounded-lg shrink-0 border border-slate-200 overflow-hidden flex items-center justify-center shadow-inner">
+            <div className="relative w-28 h-28 bg-[#f8f8f8] rounded-lg shrink-0 border border-slate-200 overflow-hidden flex items-center justify-center shadow-inner mx-auto sm:mx-0">
               <Image
                 src={activeColorImage}
                 alt={activeColorData ? `${name} - ${activeColorData.color}` : "Swapped Preview"}
                 fill
-                sizes="128px"
+                sizes="112px"
                 className="object-contain mix-blend-multiply p-1.5"
               />
-              <div className="absolute top-1 left-1 bg-slate-900/80 text-white text-[8px] font-semibold px-1.5 py-0.5 rounded">
+              <div className="absolute top-1 left-1 bg-slate-900/80 text-white text-[9px] font-semibold px-1.5 py-0.5 rounded">
                 Active Photo
               </div>
             </div>
 
             {/* Status Breakdown for this Color */}
-            <div className="flex-1 space-y-2 text-xs w-full">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-medium">Selected Color:</span>
-                <strong className="text-slate-900 text-sm">
+            <div className="flex-1 min-w-0 space-y-2.5 text-xs w-full">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-slate-500 font-medium whitespace-nowrap">Selected Color:</span>
+                <strong className="text-slate-900 text-sm truncate">
                   {activeColorData?.color || "Standard / Single"}
                 </strong>
               </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500 font-medium">Photo Link Status:</span>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-slate-500 font-medium whitespace-nowrap">Photo Status:</span>
                 {activeColorData?.imageUrl ? (
-                  <span className="text-emerald-700 font-semibold flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    <Check size={11} /> Custom Photo Linked
+                  <span className="text-emerald-700 font-semibold inline-flex items-center gap-1 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 whitespace-nowrap shrink-0">
+                    <Check size={11} className="shrink-0" /> Custom Photo Linked
                   </span>
                 ) : (
-                  <span className="text-amber-800 font-semibold flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200" title="No custom photo assigned to this color variant; displaying catalog cover image as fallback.">
-                    <AlertCircle size={11} /> Using Catalog Cover
+                  <span
+                    className="text-amber-800 font-semibold inline-flex items-center gap-1 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200 whitespace-nowrap shrink-0"
+                    title="No custom photo assigned to this color variant; displaying catalog cover image as fallback."
+                  >
+                    <AlertCircle size={11} className="shrink-0" /> Using Catalog Cover
                   </span>
                 )}
               </div>
@@ -397,7 +400,7 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
               {activeColorData?.sizes && activeColorData.sizes.length > 0 && (
                 <div>
                   <span className="text-slate-500 font-medium block mb-1">Available Sizes:</span>
-                  <div className="flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1.5">
                     {activeColorData.sizes.map((sz) => (
                       <span
                         key={sz}
@@ -417,10 +420,10 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
                     variant="outline"
                     size="sm"
                     onClick={() => onSelectColorPhoto(activeColorData.color)}
-                    className="w-full text-xs flex items-center justify-center gap-1.5 bg-white border-slate-300 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer"
+                    className="w-full h-auto min-h-9 py-2 px-3 text-xs flex items-center justify-center gap-1.5 bg-white border-slate-300 text-slate-700 hover:text-slate-900 hover:bg-slate-50 cursor-pointer whitespace-normal text-center"
                   >
-                    <Camera size={13} />
-                    <span>Assign / Change Photo for &quot;{activeColorData.color}&quot;</span>
+                    <Camera size={13} className="shrink-0" />
+                    <span>Change Photo for &quot;{activeColorData.color}&quot;</span>
                   </Button>
                 </div>
               )}

@@ -8,6 +8,14 @@ import { indexProduct, removeProductFromIndex } from "../../core/search/meilisea
 import { getCache, setCache } from "../../core/cache/redis";
 
 const UNSETTLED_ORDER_STATUSES = ["failed", "pending_payment", "cancelled", "refunded", "returned"] as const;
+const REVENUE_ELIGIBLE_ORDER_STATUSES = [
+  "confirmed",
+  "processing",
+  "packed",
+  "shipped",
+  "delivered",
+  "return_requested",
+] as const;
 
 export class AdminService {
   private static async getUnsettledPaymentIssueMap(
@@ -111,6 +119,69 @@ export class AdminService {
       })
       .map((ord) => ord._id);
   }
+  private static async getPartialRefundTotalsByOrderIds(
+    orderIds: string[]
+  ): Promise<Map<string, number>> {
+    const refundMap = new Map<string, number>();
+    if (orderIds.length === 0) return refundMap;
+
+    const partialPayments = await PaymentModel.find({
+      orderId: { $in: orderIds },
+      paymentPurpose: { $ne: "exchange_fee" },
+      status: "partially_refunded",
+    })
+      .select("orderId refunds")
+      .lean()
+      .exec();
+
+    for (const p of partialPayments) {
+      const oid = String((p as any).orderId);
+      const refunded = Array.isArray((p as any).refunds)
+        ? (p as any).refunds.reduce((sum: number, r: any) => sum + (Number(r?.amount) || 0), 0)
+        : 0;
+      if (refunded > 0) {
+        refundMap.set(oid, (refundMap.get(oid) || 0) + refunded);
+      }
+    }
+    return refundMap;
+  }
+
+  private static async getUnsettledPaymentOrderIds(
+    extraMatch: Record<string, any> = {}
+  ): Promise<{ unsettledOrderIds: any[]; eligibleOrderDates: Map<string, string>; eligibleOrderIds: string[] }> {
+    const candidateOrders = await OrderModel.find({
+      status: { $in: [...REVENUE_ELIGIBLE_ORDER_STATUSES] },
+      ...extraMatch,
+    })
+      .select("_id createdAt")
+      .lean()
+      .exec();
+
+    if (!candidateOrders || candidateOrders.length === 0) {
+      return { unsettledOrderIds: [], eligibleOrderDates: new Map(), eligibleOrderIds: [] };
+    }
+
+    const candidateIds = candidateOrders.map((o) => String(o._id));
+    const paymentIssueMap = await this.getUnsettledPaymentIssueMap(candidateIds);
+    const unsettledOrderIds: any[] = [];
+    const eligibleOrderIds: string[] = [];
+    const eligibleOrderDates = new Map<string, string>();
+
+    for (const o of candidateOrders) {
+      const oid = String(o._id);
+      if (paymentIssueMap.has(oid)) {
+        unsettledOrderIds.push(o._id);
+      } else {
+        eligibleOrderIds.push(oid);
+        if ((o as any).createdAt) {
+          eligibleOrderDates.set(oid, new Date((o as any).createdAt).toISOString().slice(0, 10));
+        }
+      }
+    }
+
+    return { unsettledOrderIds, eligibleOrderDates, eligibleOrderIds };
+  }
+
   static async getDashboardStats(userRole?: string) {
     const isLogisticRole = userRole === "logistic";
     const cacheKey = `admin_dashboard_stats_${isLogisticRole ? "logistic" : "all"}`;
@@ -119,17 +190,33 @@ export class AdminService {
       return cachedStats;
     }
 
-    const [totalOrders, customers, products, lowStockCount, pendingFulfillments, activeShipments, revenueResult] = await Promise.all([
-      OrderModel.countDocuments({ status: { $nin: ["failed", "pending_payment"] } }),
+    const { unsettledOrderIds: unsettledPaymentOrderIds, eligibleOrderIds } =
+      await this.getUnsettledPaymentOrderIds();
+    const unsettledIdExclusion =
+      unsettledPaymentOrderIds.length > 0 ? { _id: { $nin: unsettledPaymentOrderIds } } : {};
+
+    const [totalOrders, customers, products, lowStockCount, pendingFulfillments, activeShipments, revenueResult, partialRefundMap] = await Promise.all([
+      OrderModel.countDocuments({
+        status: { $nin: ["failed", "pending_payment", "pending"] },
+        ...unsettledIdExclusion,
+      }),
       isLogisticRole ? Promise.resolve(0) : UserModel.countDocuments({ role: "customer" }),
       ProductModel.countDocuments(),
       ProductModel.countDocuments({ stockStatus: 0 }),
-      OrderModel.countDocuments({ status: { $in: ["confirmed", "processing", "packed"] } }),
+      OrderModel.countDocuments({
+        status: { $in: ["confirmed", "processing", "packed"] },
+        ...unsettledIdExclusion,
+      }),
       ShipmentModel.countDocuments({ status: { $in: ["IN_TRANSIT", "OUT_FOR_DELIVERY", "PICKED_UP"] } }),
       isLogisticRole 
         ? Promise.resolve([])
         : OrderModel.aggregate([
-            { $match: { status: { $nin: ["cancelled", "failed", "pending_payment", "refunded", "returned"] } } },
+            {
+              $match: {
+                status: { $in: [...REVENUE_ELIGIBLE_ORDER_STATUSES] },
+                ...unsettledIdExclusion,
+              },
+            },
             {
               $group: {
                 _id: null,
@@ -150,10 +237,19 @@ export class AdminService {
                 }
               }
             }
-          ])
+          ]),
+      isLogisticRole
+        ? Promise.resolve(new Map<string, number>())
+        : this.getPartialRefundTotalsByOrderIds(eligibleOrderIds),
     ]);
 
-    const totalRevenue = isLogisticRole ? 0 : (revenueResult[0]?.totalRevenue || 0);
+    let partialRefundTotal = 0;
+    for (const amount of partialRefundMap.values()) {
+      partialRefundTotal += amount;
+    }
+
+    const grossRevenue = isLogisticRole ? 0 : (revenueResult[0]?.totalRevenue || 0);
+    const totalRevenue = isLogisticRole ? 0 : Math.max(0, grossRevenue - partialRefundTotal);
 
     const result = {
       totalOrders,
@@ -615,41 +711,63 @@ export class AdminService {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-    const data = await OrderModel.aggregate([
-      {
-        $match: {
-          createdAt: { $gte: thirtyDaysAgo },
-          status: { $nin: ["cancelled", "failed", "pending_payment", "refunded", "returned"] }
-        }
-      },
-      {
-        $group: {
-          _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
-          revenue: {
-            $sum: {
-              $cond: {
-                if: { $ne: ["$paymentMethod", "cod"] },
-                then: "$pricing.total",
-                else: {
-                  $cond: {
-                    if: { $eq: ["$status", "delivered"] },
-                    then: "$pricing.total",
-                    else: { $ifNull: ["$pricing.codPartialPaymentAmount", 0] }
+    const {
+      unsettledOrderIds: unsettledPaymentOrderIds,
+      eligibleOrderDates,
+      eligibleOrderIds,
+    } = await this.getUnsettledPaymentOrderIds({
+      createdAt: { $gte: thirtyDaysAgo },
+    });
+
+    const [data, partialRefundMap] = await Promise.all([
+      OrderModel.aggregate([
+        {
+          $match: {
+            createdAt: { $gte: thirtyDaysAgo },
+            status: { $in: [...REVENUE_ELIGIBLE_ORDER_STATUSES] },
+            ...(unsettledPaymentOrderIds.length > 0
+              ? { _id: { $nin: unsettledPaymentOrderIds } }
+              : {}),
+          }
+        },
+        {
+          $group: {
+            _id: { $dateToString: { format: "%Y-%m-%d", date: "$createdAt" } },
+            revenue: {
+              $sum: {
+                $cond: {
+                  if: { $ne: ["$paymentMethod", "cod"] },
+                  then: "$pricing.total",
+                  else: {
+                    $cond: {
+                      if: { $eq: ["$status", "delivered"] },
+                      then: "$pricing.total",
+                      else: { $ifNull: ["$pricing.codPartialPaymentAmount", 0] }
+                    }
                   }
                 }
               }
             }
           }
+        },
+        {
+          $sort: { _id: 1 }
         }
-      },
-      {
-        $sort: { _id: 1 }
-      }
+      ]),
+      this.getPartialRefundTotalsByOrderIds(eligibleOrderIds),
     ]);
+
+    const partialRefundByDate = new Map<string, number>();
+    for (const [oid, refundedAmount] of partialRefundMap.entries()) {
+      const dateStr = eligibleOrderDates.get(oid);
+      if (dateStr) {
+        partialRefundByDate.set(dateStr, (partialRefundByDate.get(dateStr) || 0) + refundedAmount);
+      }
+    }
 
     const result = data.map(item => ({
       date: item._id,
-      revenue: item.revenue
+      revenue: Math.max(0, item.revenue - (partialRefundByDate.get(item._id) || 0))
     }));
 
     await setCache(cacheKey, result, 300); // 5 min TTL

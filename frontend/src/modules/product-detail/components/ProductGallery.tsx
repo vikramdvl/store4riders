@@ -137,9 +137,50 @@ export const ProductGallery: React.FC<{
     return images;
   }, [images, selectedColor, knownColorNames.length, activeVariantImageUrl, colorImages, colors, productTitle]);
 
-  const [activeIndex, setActiveIndex] = useState(0);
+  const resolveTargetMatch = useCallback(
+    (targetColor?: string, targetVariantUrl?: string) => {
+      const normSelected = normalizeForCompare(targetColor || "");
+      const colorFromSwatches = normSelected
+        ? colors?.find((c) => normalizeForCompare(c.name) === normSelected)?.imageUrl
+        : undefined;
+      const colorFromMap =
+        normSelected && colorImages
+          ? Object.entries(colorImages).find(([k]) => normalizeForCompare(k) === normSelected)?.[1]
+          : undefined;
+      const colorTarget = colorFromSwatches || colorFromMap;
+      const variantTarget = targetVariantUrl;
+      const resolvedRawTarget = normalizeExternalImageUrl(variantTarget || colorTarget);
+
+      let matchedIdx = resolvedRawTarget
+        ? displayedImages.findIndex((img) => normalizeExternalImageUrl(img.url) === resolvedRawTarget)
+        : -1;
+      if (matchedIdx < 0 && normSelected) {
+        matchedIdx = displayedImages.findIndex((img) => {
+          const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
+          return imgColor && normalizeForCompare(imgColor) === normSelected;
+        });
+      }
+
+      const nextIdx = matchedIdx >= 0 ? matchedIdx : 0;
+      const targetUrl = toGalleryCdnUrl(variantTarget || colorTarget || displayedImages?.[nextIdx]?.url);
+      return { nextIdx, targetUrl };
+    },
+    [colors, colorImages, displayedImages, knownColorNames]
+  );
+
+  const initialMatch = useMemo(
+    () => (selectedColor ? resolveTargetMatch(selectedColor, activeVariantImageUrl) : null),
+    // Initial mount snapshot only; reactive changes are handled by the sync effect below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  const [activeIndex, setActiveIndex] = useState(() => initialMatch?.nextIdx ?? 0);
   const [mainSrc, setMainSrc] = useState(
-    () => toGalleryCdnUrl(activeVariantImageUrl || displayedImages?.[0]?.url || images?.[0]?.url) || FALLBACK_IMAGE
+    () =>
+      (initialMatch?.targetUrl && initialMatch.targetUrl !== FALLBACK_IMAGE
+        ? initialMatch.targetUrl
+        : toGalleryCdnUrl(activeVariantImageUrl || displayedImages?.[0]?.url || images?.[0]?.url)) || FALLBACK_IMAGE
   );
   const [isVideoActive, setIsVideoActive] = useState(false);
   const [isIframeLoading, setIsIframeLoading] = useState(true);
@@ -214,30 +255,12 @@ export const ProductGallery: React.FC<{
       return;
     }
 
-    const normSelected = normalizeForCompare(selectedColor || "");
-    const colorTarget = colors?.find(
-      (c) => normalizeForCompare(c.name) === normSelected
-    )?.imageUrl;
-    const variantTarget = activeVariantImageUrl;
-    const resolvedRawTarget = normalizeExternalImageUrl(variantTarget || colorTarget);
-
-    let matchedIdx = resolvedRawTarget
-      ? displayedImages.findIndex((img) => normalizeExternalImageUrl(img.url) === resolvedRawTarget)
-      : -1;
-    if (matchedIdx < 0 && normSelected) {
-      matchedIdx = displayedImages.findIndex((img) => {
-        const imgColor = img.detectedColor || detectImageColor(img, knownColorNames);
-        return imgColor && normalizeForCompare(imgColor) === normSelected;
-      });
-    }
-
-    const nextIdx = matchedIdx >= 0 ? matchedIdx : 0;
+    const { nextIdx, targetUrl } = resolveTargetMatch(selectedColor, activeVariantImageUrl);
     setActiveIndex(nextIdx);
-    const targetUrl = toGalleryCdnUrl(variantTarget || colorTarget || displayedImages?.[nextIdx]?.url);
     if (targetUrl && targetUrl !== FALLBACK_IMAGE) {
       setMainSrc(targetUrl);
     }
-  }, [selectedColor, activeVariantImageUrl, displayedImages, colors, knownColorNames]);
+  }, [selectedColor, activeVariantImageUrl, displayedImages, resolveTargetMatch]);
 
   const handleSelect = useCallback(
     (idx: number) => {

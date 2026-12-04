@@ -2,6 +2,7 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeftIcon, EnvelopeIcon } from "@heroicons/react/24/outline";
+import { OtpCodeInput } from "./OtpCodeInput";
 
 export interface EmailOtpVerificationStepProps {
   email: string;
@@ -101,33 +102,19 @@ export function EmailOtpVerificationStep({
         >
           6-Digit Verification Code
         </label>
-        <input
-          ref={otpInputRef}
+        <OtpCodeInput
           id={otpId}
-          name="otp"
-          type="text"
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          pattern="\d{6}"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="done"
-          required
+          inputRef={otpInputRef}
+          length={6}
           value={cleanOtp}
-          onChange={(e) => {
-            // Strip non-digits without DOM maxLength truncation so pasted formatted OTPs (e.g. "123 456" or "OTP: 123456") keep all 6 digits
-            const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 6);
+          onChange={(digitsOnly) => {
             if (submitted) setSubmitted(false);
             onOtpChange(digitsOnly);
           }}
           onBlur={() => setTouched(true)}
-          aria-invalid={displayedError ? "true" : "false"}
-          aria-describedby={displayedError ? `${hintId} ${errorId}` : hintId}
-          placeholder="••••••"
-          className={`w-full border ${
-            displayedError ? "border-red-500 bg-red-50/20" : "border-neutral-300"
-          } min-h-[48px] px-3 py-2.5 text-base md:text-lg font-mono font-bold tracking-[0.4em] text-center text-neutral-900 placeholder:text-neutral-300 placeholder:tracking-[0.4em] focus:outline-none focus:border-banner rounded-xs transition-colors bg-neutral-50/50 focus:bg-white`}
+          disabled={isSubmitting}
+          hasError={Boolean(displayedError)}
+          describedBy={displayedError ? `${hintId} ${errorId}` : hintId}
         />
         {displayedError && (
           <span id={errorId} role="alert" className="text-[11px] text-red-600 font-medium">

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useId, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -12,10 +12,12 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
-import { strongPasswordSchema } from "@store4riders/shared-validation";
+import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
+import { PASSWORD_SYMBOL_REGEX, strongPasswordSchema } from "@store4riders/shared-validation";
+import { OtpCodeInput } from "./OtpCodeInput";
 
 const forgotPasswordSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.string().trim().email("Please enter a valid email address"),
 });
 
 type ForgotPasswordInputs = z.infer<typeof forgotPasswordSchema>;
@@ -34,6 +36,7 @@ export default function ForgotPasswordForm({
 
   const { register, handleSubmit, setValue, formState: { errors } } = useForm<ForgotPasswordInputs>({
     resolver: zodResolver(forgotPasswordSchema),
+    mode: "onTouched",
     defaultValues: {
       email: queryEmail,
     },
@@ -52,6 +55,27 @@ export default function ForgotPasswordForm({
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rateLimitMessage, setRateLimitMessage] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const [touched, setTouched] = useState({
+    otp: false,
+    newPassword: false,
+    confirmPassword: false,
+  });
+  const [resetSubmitted, setResetSubmitted] = useState(false);
+
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
+  const newPasswordRef = useRef<HTMLInputElement | null>(null);
+  const confirmPasswordRef = useRef<HTMLInputElement | null>(null);
+
+  const otpId = useId();
+  const otpHintId = useId();
+  const otpErrorId = useId();
+  const newPassId = useId();
+  const newPassRulesId = useId();
+  const newPassErrorId = useId();
+  const confirmPassId = useId();
+  const confirmPassErrorId = useId();
 
   const {
     retryAfterSeconds: cooldownSeconds,
@@ -62,13 +86,15 @@ export default function ForgotPasswordForm({
   const forgotMutation = useForgotPassword({ scope });
   const otpResetMutation = useResetPasswordWithOtp({ scope, redirectTo: loginHref });
 
-  const handleRateLimitOrError = (err: any, fallback: string) => {
+  const handleRateLimitOrError = (err: any, fallback: string, showInline = false) => {
     const info = extractApiErrorInfo(err, fallback);
     if (info.isRateLimited && info.retryAfterSeconds) {
       startCountdown(info.retryAfterSeconds);
       setRateLimitMessage(info.message);
+      if (showInline) setServerError(null);
     } else {
       setRateLimitMessage(null);
+      if (showInline) setServerError(info.message);
     }
   };
 
@@ -76,12 +102,18 @@ export default function ForgotPasswordForm({
     if (cooldownSeconds > 0 || forgotMutation.isPending) return;
     const cleanEmail = data.email.trim().toLowerCase();
     setRateLimitMessage(null);
+    setServerError(null);
     forgotMutation.mutate(
       { email: cleanEmail },
       {
         onSuccess: () => {
           setSubmittedEmail(cleanEmail);
           setSubmitted(true);
+          setOtp("");
+          setNewPassword("");
+          setConfirmPassword("");
+          setTouched({ otp: false, newPassword: false, confirmPassword: false });
+          setResetSubmitted(false);
           startCountdown(60);
           toast.success(`Verification OTP sent to ${cleanEmail}`);
         },
@@ -95,6 +127,7 @@ export default function ForgotPasswordForm({
   const handleResend = () => {
     if (!submittedEmail || cooldownSeconds > 0 || forgotMutation.isPending) return;
     setRateLimitMessage(null);
+    setServerError(null);
     forgotMutation.mutate(
       { email: submittedEmail },
       {
@@ -103,132 +136,233 @@ export default function ForgotPasswordForm({
           toast.success(`Verification OTP sent again to ${submittedEmail}`);
         },
         onError: (err: any) => {
-          handleRateLimitOrError(err, "Failed to resend verification OTP");
+          handleRateLimitOrError(err, "Failed to resend verification OTP", true);
         },
       }
     );
   };
 
+  const cleanOtp = otp.replace(/\D/g, "").slice(0, 6);
+  const parsedPassword = strongPasswordSchema.safeParse(newPassword);
+
+  const otpError =
+    (resetSubmitted || touched.otp) && cleanOtp.length !== 6
+      ? "Please enter the 6-digit verification OTP."
+      : "";
+
+  const newPasswordError =
+    (resetSubmitted || (touched.newPassword && newPassword.length > 0)) && !parsedPassword.success
+      ? parsedPassword.error.issues[0]?.message || "Password does not meet security requirements."
+      : resetSubmitted && newPassword.length === 0
+        ? "New password is required."
+        : "";
+
+  const confirmPasswordError =
+    resetSubmitted && confirmPassword.length === 0
+      ? "Please confirm your new password."
+      : (resetSubmitted || (touched.confirmPassword && confirmPassword.length > 0)) &&
+          confirmPassword !== newPassword
+        ? "Passwords do not match."
+        : "";
+
+  const hasMinLength = newPassword.length >= 8;
+  const hasNumber = /\d/.test(newPassword);
+  const hasUpperAndLowerCase = /[a-z]/.test(newPassword) && /[A-Z]/.test(newPassword);
+  const hasSymbol = PASSWORD_SYMBOL_REGEX.test(newPassword);
+
   const handleOtpResetSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (otpResetMutation.isPending || cooldownSeconds > 0) return;
-    if (!/^\d{6}$/.test(otp.trim())) {
-      toast.error("Please enter a valid 6-digit OTP");
+    if (otpResetMutation.isPending) return;
+
+    setResetSubmitted(true);
+    setTouched({ otp: true, newPassword: true, confirmPassword: true });
+    setServerError(null);
+
+    if (cleanOtp.length !== 6) {
+      otpInputRef.current?.focus();
       return;
     }
-    const parsedPass = strongPasswordSchema.safeParse(newPassword);
-    if (!parsedPass.success) {
-      toast.error(parsedPass.error.issues[0]?.message || "Password does not meet security requirements");
+    if (!parsedPassword.success) {
+      newPasswordRef.current?.focus();
       return;
     }
     if (newPassword !== confirmPassword) {
-      toast.error("Passwords do not match");
+      confirmPasswordRef.current?.focus();
       return;
     }
+
     setRateLimitMessage(null);
     otpResetMutation.mutate(
       {
         email: submittedEmail,
-        otp: otp.trim(),
+        otp: cleanOtp,
         password: newPassword,
       },
       {
         onError: (err: any) => {
-          handleRateLimitOrError(err, "Invalid or expired verification code");
+          handleRateLimitOrError(err, "Invalid or expired verification code", true);
         },
       }
     );
   };
 
+  const ValidationItem = ({ isValid, text }: { isValid: boolean; text: string }) => (
+    <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 min-w-0">
+      {isValid ? (
+        <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-500 shrink-0" aria-hidden="true" />
+      ) : (
+        <XCircleIcon className="w-3.5 h-3.5 text-neutral-300 shrink-0" aria-hidden="true" />
+      )}
+      <span className={`break-words ${isValid ? "text-neutral-700 font-medium" : ""}`}>{text}</span>
+    </div>
+  );
+
   if (submitted) {
     return (
-      <form noValidate onSubmit={handleOtpResetSubmit} className="space-y-4">
+      <form noValidate method="POST" onSubmit={handleOtpResetSubmit} className="space-y-4 w-full min-w-0">
         <div className="text-center space-y-1.5 mb-2">
           <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
-            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor">
+            <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" strokeWidth="2" stroke="currentColor" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
             </svg>
           </div>
           <h3 className="text-base font-bold text-neutral-900">Check your email for OTP</h3>
-          <p className="text-xs text-neutral-600 leading-relaxed">
-            If <strong className="text-neutral-900">{submittedEmail}</strong> is registered, we&apos;ve sent a 6-digit OTP. Enter it below to set your new password.
+          <p id={otpHintId} className="text-xs text-neutral-600 leading-relaxed break-words">
+            If <strong className="text-neutral-900 break-all">{submittedEmail}</strong> is registered, we&apos;ve sent a 6-digit OTP. Enter it below to set your new password.
           </p>
         </div>
 
         <RateLimitNotice retryAfterSeconds={rateLimitMessage ? cooldownSeconds : 0} message={rateLimitMessage} />
 
-        <div>
-          <label htmlFor="fp-otp" className="block text-xs font-bold text-neutral-700 uppercase tracking-wide mb-1">
+        {serverError && (
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium rounded-md break-words"
+          >
+            {serverError}
+          </div>
+        )}
+
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={otpId} className="block text-xs font-bold text-neutral-700 uppercase tracking-wide">
             6-Digit OTP
           </label>
-          <input
-            id="fp-otp"
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
-            value={otp}
-            onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          <OtpCodeInput
+            id={otpId}
+            inputRef={otpInputRef}
+            length={6}
+            value={cleanOtp}
+            onChange={(val) => {
+              setOtp(val);
+              if (serverError) setServerError(null);
+            }}
+            onBlur={() => setTouched((prev) => ({ ...prev, otp: true }))}
             disabled={otpResetMutation.isPending}
-            className="w-full px-3.5 py-2.5 border border-neutral-300 rounded-md text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner"
+            hasError={Boolean(otpError)}
+            describedBy={otpError ? `${otpHintId} ${otpErrorId}` : otpHintId}
+            autoFocus
           />
+          {otpError && (
+            <p id={otpErrorId} role="alert" className="text-xs text-red-600 font-medium">
+              {otpError}
+            </p>
+          )}
         </div>
 
-        <div>
-          <label htmlFor="fp-new-pass" className="block text-xs font-bold text-neutral-700 uppercase tracking-wide mb-1">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={newPassId} className="block text-xs font-bold text-neutral-700 uppercase tracking-wide">
             New Password
           </label>
+          <div id={newPassRulesId} className="flex flex-col gap-1 pb-0.5">
+            <ValidationItem isValid={hasMinLength} text="Minimum 8 characters" />
+            <ValidationItem isValid={hasNumber} text="Must contain at least 1 number" />
+            <ValidationItem isValid={hasUpperAndLowerCase} text="Must contain capital and lowercase letters" />
+            <ValidationItem isValid={hasSymbol} text="Must contain at least 1 special character" />
+          </div>
           <div className="relative">
             <input
-              id="fp-new-pass"
+              ref={newPasswordRef}
+              id={newPassId}
+              name="newPassword"
               type={showPassword ? "text" : "password"}
+              autoComplete="new-password"
+              enterKeyHint="next"
               value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
+              onChange={(e) => {
+                setNewPassword(e.target.value);
+                if (serverError) setServerError(null);
+              }}
+              onBlur={() => setTouched((prev) => ({ ...prev, newPassword: true }))}
               disabled={otpResetMutation.isPending}
-              className="w-full px-3.5 py-2.5 pr-10 border border-neutral-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner"
+              aria-invalid={newPasswordError ? "true" : "false"}
+              aria-describedby={newPasswordError ? `${newPassRulesId} ${newPassErrorId}` : newPassRulesId}
+              className={`w-full min-h-[44px] px-3.5 py-2.5 pr-11 border ${
+                newPasswordError ? "border-red-500 bg-red-50/20" : "border-neutral-300"
+              } rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner`}
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
+              aria-pressed={showPassword}
               aria-label={showPassword ? "Hide password" : "Show password"}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-neutral-400 hover:text-neutral-700 cursor-pointer"
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
             </button>
           </div>
-          <p className="text-[11px] text-neutral-500 mt-1">
-            Min 8 chars with uppercase, lowercase, number, and special character.
-          </p>
+          {newPasswordError && (
+            <p id={newPassErrorId} role="alert" className="text-xs text-red-600 font-medium">
+              {newPasswordError}
+            </p>
+          )}
         </div>
 
-        <div>
-          <label htmlFor="fp-confirm-pass" className="block text-xs font-bold text-neutral-700 uppercase tracking-wide mb-1">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor={confirmPassId} className="block text-xs font-bold text-neutral-700 uppercase tracking-wide">
             Confirm New Password
           </label>
           <input
-            id="fp-confirm-pass"
+            ref={confirmPasswordRef}
+            id={confirmPassId}
+            name="confirmPassword"
             type={showPassword ? "text" : "password"}
+            autoComplete="new-password"
+            enterKeyHint="done"
             value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
+            onChange={(e) => {
+              setConfirmPassword(e.target.value);
+              if (serverError) setServerError(null);
+            }}
+            onBlur={() => setTouched((prev) => ({ ...prev, confirmPassword: true }))}
             disabled={otpResetMutation.isPending}
-            className="w-full px-3.5 py-2.5 border border-neutral-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner"
+            aria-invalid={confirmPasswordError ? "true" : "false"}
+            aria-describedby={confirmPasswordError ? confirmPassErrorId : undefined}
+            className={`w-full min-h-[44px] px-3.5 py-2.5 border ${
+              confirmPasswordError ? "border-red-500 bg-red-50/20" : "border-neutral-300"
+            } rounded-md text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-banner/20 focus:border-banner`}
           />
+          {confirmPasswordError && (
+            <p id={confirmPassErrorId} role="alert" className="text-xs text-red-600 font-medium">
+              {confirmPasswordError}
+            </p>
+          )}
         </div>
 
         <button
           type="submit"
-          disabled={otpResetMutation.isPending || otp.length !== 6}
-          className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-md text-sm font-semibold text-white bg-banner hover:bg-orange-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          disabled={otpResetMutation.isPending}
+          className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 rounded-md text-sm font-semibold text-white bg-banner hover:bg-orange-600 disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer"
         >
           {otpResetMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           <span>{otpResetMutation.isPending ? "Resetting Password..." : "Verify OTP & Reset Password"}</span>
         </button>
 
-        <div className="pt-2 flex items-center justify-between text-xs border-t border-neutral-100">
+        <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs border-t border-neutral-100">
           <button
             type="button"
             onClick={handleResend}
             disabled={forgotMutation.isPending || cooldownSeconds > 0}
-            className="font-bold text-banner hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            className="font-bold text-banner hover:underline py-1 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {forgotMutation.isPending
               ? "Sending OTP..."
@@ -239,8 +373,14 @@ export default function ForgotPasswordForm({
 
           <button
             type="button"
-            onClick={() => setSubmitted(false)}
-            className="text-neutral-400 hover:text-neutral-600 underline cursor-pointer"
+            onClick={() => {
+              setServerError(null);
+              if (!rateLimitMessage) {
+                startCountdown(0);
+              }
+              setSubmitted(false);
+            }}
+            className="text-neutral-500 hover:text-neutral-700 underline py-1 cursor-pointer"
           >
             Change email address
           </button>
@@ -256,7 +396,7 @@ export default function ForgotPasswordForm({
   }
 
   return (
-    <form noValidate onSubmit={handleSubmit(onSubmit)} className="space-y-6">
+    <form noValidate method="POST" onSubmit={handleSubmit(onSubmit)} className="space-y-5 w-full min-w-0">
       <RateLimitNotice retryAfterSeconds={cooldownSeconds} message={rateLimitMessage} />
 
       <div>
@@ -268,13 +408,23 @@ export default function ForgotPasswordForm({
             id="email"
             type="email"
             autoComplete="email"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="send"
             maxLength={150}
             placeholder={scope === "admin" ? undefined : "rider@store4riders.com"}
+            aria-invalid={errors.email ? "true" : "false"}
+            aria-describedby={errors.email ? "fp-email-error" : undefined}
             {...register("email")}
-            className="appearance-none block w-full px-3 py-2 border border-neutral-300 rounded-md shadow-sm placeholder-neutral-400 focus:outline-none focus:ring-banner focus:border-banner sm:text-sm"
+            className={`appearance-none block w-full min-h-[44px] px-3 py-2 border ${
+              errors.email ? "border-red-500 bg-red-50/20" : "border-neutral-300"
+            } rounded-md shadow-sm placeholder-neutral-400 focus:outline-none focus:ring-banner focus:border-banner text-base sm:text-sm`}
           />
           {errors.email && (
-            <p className="mt-2 text-sm text-red-600">{errors.email.message}</p>
+            <p id="fp-email-error" role="alert" className="mt-2 text-xs sm:text-sm text-red-600 font-medium">
+              {errors.email.message}
+            </p>
           )}
         </div>
       </div>
@@ -283,7 +433,7 @@ export default function ForgotPasswordForm({
         <button
           type="submit"
           disabled={forgotMutation.isPending || cooldownSeconds > 0}
-          className="w-full flex items-center justify-center gap-2 py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-banner hover:bg-orange-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-banner disabled:opacity-70 transition-colors cursor-pointer disabled:cursor-not-allowed"
+          className="w-full min-h-[48px] flex items-center justify-center gap-2 py-2.5 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-banner hover:bg-orange-600 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-banner disabled:opacity-70 transition-colors cursor-pointer disabled:cursor-not-allowed"
         >
           {forgotMutation.isPending && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
           <span>

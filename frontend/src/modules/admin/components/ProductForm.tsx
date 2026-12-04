@@ -81,6 +81,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
   const [activeTab, setActiveTab] = useState<ProductFormTab>("basic");
   const [isReviewModalOpen, setIsReviewModalOpen] = useState(false);
+  const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
 
   // Form State: Basic
   const [name, setName] = useState("");
@@ -341,10 +342,19 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       setSku(existingProduct.sku || "");
       setSlug(existingProduct.slug || "");
       setBrand(existingProduct.brand || "");
-      setCategoryId(existingProduct.categoryId || "");
+      const resolvedCategoryId =
+        (typeof existingProduct.categoryId === "string"
+          ? existingProduct.categoryId
+          : (existingProduct.categoryId as any)?._id ||
+            (existingProduct.categoryId as any)?.id ||
+            (existingProduct.categoryId as any)?.slug ||
+            "") ||
+        (Array.isArray(existingProduct.categorySlugs) && existingProduct.categorySlugs[0]) ||
+        "";
+      setCategoryId(resolvedCategoryId);
       const slugs = Array.isArray(existingProduct.categorySlugs) && existingProduct.categorySlugs.length > 0
         ? existingProduct.categorySlugs
-        : (existingProduct.categoryId ? [existingProduct.categoryId] : []);
+        : (resolvedCategoryId ? [resolvedCategoryId] : []);
       setCategorySlugs(slugs);
       setProductType((existingProduct.productType as any) || "simple");
       setStatus(existingProduct.status || "published");
@@ -995,6 +1005,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   // Submit Handler: Validates and opens Final Review Modal
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setHasAttemptedSubmit(true);
 
     if (!name.trim()) {
       toast.error("Product name is required (Step 1: Basic Info)");
@@ -1432,6 +1443,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     // Step Wizard & Validation status
     isFormValid,
     missingFields,
+    hasAttemptedSubmit,
     handleNextTab,
     handlePrevTab,
     handleTabChange,
@@ -1454,7 +1466,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
   return (
     <ProductFormProvider value={contextValue}>
-      <form onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-28">
+      <form noValidate onSubmit={handleSubmit} className="space-y-6 max-w-6xl mx-auto pb-28">
         {/* Top Header */}
         <div className="flex items-center justify-between flex-wrap gap-4 border-b border-slate-200 pb-5">
           <div className="flex items-center space-x-3">
@@ -1511,7 +1523,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             </Button>
             <Button
               type="submit"
-              disabled={!isFormValid || createProduct.isPending || updateProduct.isPending}
+              disabled={createProduct.isPending || updateProduct.isPending}
               title={
                 !isFormValid
                   ? `Please fill in required fields to save: ${missingFields.join(", ")}`
@@ -1522,7 +1534,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
                   ? "bg-brand text-white opacity-95 cursor-wait shadow-sm"
                   : isFormValid
                   ? "bg-brand hover:bg-brand/90 text-white cursor-pointer"
-                  : "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none"
+                  : "bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
               }`}
             >
               {createProduct.isPending || updateProduct.isPending ? (
@@ -1595,6 +1607,39 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           })}
         </div>
 
+        {/* Validation Banner when user attempts save with missing mandatory fields */}
+        {hasAttemptedSubmit && !isFormValid && (
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-red-50 border border-red-200 text-red-800 px-4 py-3 rounded-xl text-xs">
+            <div className="flex items-center gap-2">
+              <AlertCircle size={16} className="text-red-600 shrink-0" />
+              <span>
+                Please complete all mandatory fields before saving:{" "}
+                <strong className="font-semibold">{missingFields.join(", ")}</strong>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {(!name.trim() || !sku.trim() || !categoryId.trim()) && (
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("basic")}
+                  className="px-2.5 py-1 rounded-md bg-white border border-red-200 text-red-700 font-semibold hover:bg-red-100 cursor-pointer"
+                >
+                  Go to Basic Info
+                </button>
+              )}
+              {(basePrice === "" || Number(basePrice) <= 0) && (
+                <button
+                  type="button"
+                  onClick={() => handleTabChange("pricing")}
+                  className="px-2.5 py-1 rounded-md bg-white border border-red-200 text-red-700 font-semibold hover:bg-red-100 cursor-pointer"
+                >
+                  Go to Pricing &amp; Stock
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Tab Views */}
         {activeTab === "basic" && <ProductBasicTab />}
         {activeTab === "pricing" && <ProductPricingTab />}
@@ -1605,8 +1650,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
         {activeTab === "seo" && <ProductSeoTab />}
 
         {/* Floating Save & Wizard Bar */}
-        <div className="fixed bottom-0 left-0 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 py-3 px-4 sm:px-8 z-30 flex flex-wrap items-center justify-between gap-3 shadow-lg">
-          <div className="flex items-center gap-3">
+        <div className="fixed bottom-0 left-0 lg:left-64 right-0 bg-white/95 backdrop-blur-md border-t border-slate-200 py-3 px-4 sm:px-8 z-30 flex flex-wrap items-center justify-between gap-3 shadow-lg">
+          <div className="flex items-center gap-3 flex-wrap">
             <div className="flex items-center space-x-2 text-xs text-slate-500">
               <span className={`w-2.5 h-2.5 rounded-full inline-block ${isFormValid ? "bg-emerald-500 animate-pulse" : "bg-amber-400"}`} />
               <span className="truncate max-w-[180px] sm:max-w-xs">
@@ -1615,12 +1660,12 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             </div>
 
             {!isFormValid ? (
-              <div className="hidden md:flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
+              <div className="flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full">
                 <AlertCircle size={13} className="text-amber-600 shrink-0" />
                 <span>Missing: <strong className="font-semibold">{missingFields.join(", ")}</strong></span>
               </div>
             ) : (
-              <div className="hidden md:flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+              <div className="hidden sm:flex items-center gap-1.5 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
                 <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
                 <span className="font-medium">Ready to save</span>
               </div>
@@ -1663,7 +1708,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
             <Button
               type="submit"
-              disabled={!isFormValid || createProduct.isPending || updateProduct.isPending}
+              disabled={createProduct.isPending || updateProduct.isPending}
               title={
                 !isFormValid
                   ? `Please fill in required fields to save: ${missingFields.join(", ")}`
@@ -1674,7 +1719,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
                   ? "bg-brand text-white opacity-95 cursor-wait shadow-sm"
                   : isFormValid
                   ? "bg-brand hover:bg-brand/90 text-white cursor-pointer"
-                  : "bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed shadow-none"
+                  : "bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
               }`}
             >
               {createProduct.isPending || updateProduct.isPending ? (

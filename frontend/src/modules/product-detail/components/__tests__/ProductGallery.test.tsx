@@ -132,4 +132,30 @@ describe("ProductGallery — Swipe, Thumbnails & Cross-Device Zoom", () => {
     const mainImg = screen.getAllByAltText("Black Angle 2")[0] as HTMLImageElement;
     expect(mainImg.src).toContain("helmet-black-2.jpg");
   });
+
+  it("initializes main image and active thumbnail directly to selectedColor on mount (no green/first-image flash)", () => {
+    const multiColorImages: ProductImage[] = [
+      { url: "https://cdn.example.com/helmet-green-1.jpg", altText: "Green Angle 1", detectedColor: "Green" },
+      { url: "https://cdn.example.com/helmet-black-1.jpg", altText: "Black Angle 1", detectedColor: "Black" },
+    ];
+    const colors = [
+      { name: "Green", background: "#16A34A", imageUrl: "https://cdn.example.com/helmet-green-1.jpg" },
+      { name: "Black", background: "#111111", imageUrl: "https://cdn.example.com/helmet-black-1.jpg" },
+    ];
+
+    render(
+      <ProductGallery
+        images={multiColorImages}
+        selectedColor="Black"
+        colors={colors}
+        productTitle="Axor Helmet"
+      />
+    );
+
+    expect(screen.getByText("2 / 2")).toBeInTheDocument();
+    const mainImg = screen.getAllByAltText("Black Angle 1")[0] as HTMLImageElement;
+    expect(mainImg.src).toContain("helmet-black-1.jpg");
+    const blackThumbBtn = screen.getAllByAltText("Black Angle 1").at(-1)!.closest("button")!;
+    expect(blackThumbBtn.className).toContain("border-neutral-900");
+  });
 });

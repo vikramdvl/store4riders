@@ -1,11 +1,12 @@
 "use client";
 
 import React from "react";
-import { IndianRupee } from "lucide-react";
+import { IndianRupee, AlertCircle } from "lucide-react";
 import { useProductFormContext } from "../ProductFormContext";
 
 export function ProductPricingTab() {
   const {
+    hasAttemptedSubmit,
     basePrice,
     setBasePrice,
     specialPrice,
@@ -65,9 +66,19 @@ export function ProductPricingTab() {
             }}
             onChange={(e) => setBasePrice(e.target.value === "" ? "" : Math.max(0, Number(e.target.value)))}
             placeholder="e.g. 5499"
-            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+            className={`w-full px-3.5 py-2.5 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:border-transparent ${
+              hasAttemptedSubmit && (basePrice === "" || Number(basePrice) <= 0)
+                ? "border-red-400 bg-red-50/30 focus:ring-red-400"
+                : "border-slate-300 focus:ring-brand"
+            }`}
             required
           />
+          {hasAttemptedSubmit && (basePrice === "" || Number(basePrice) <= 0) && (
+            <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-red-600">
+              <AlertCircle size={12} className="shrink-0" />
+              Valid Base Price (&gt; ₹0) is required.
+            </span>
+          )}
         </div>
 
         <div>

@@ -11,6 +11,7 @@ export interface CatalogProduct {
   productUrl: string;
   colors?: { name: string; imageUrl?: string; background?: string }[];
   rawSlug?: string;
+  selectedFilterColor?: string;
   selectedFilterSize?: string;
   isFeatured?: boolean;
   isBestSeller?: boolean;

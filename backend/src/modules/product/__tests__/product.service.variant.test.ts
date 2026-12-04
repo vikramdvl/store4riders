@@ -1,167 +1,327 @@
-import 'dotenv/config';
-import { describe, it, expect, beforeAll } from 'vitest';
-import mongoose from 'mongoose';
-import { ProductService } from '../product.service';
-import { ProductRepository } from '../product.repository';
-import { ProductModel } from '../product.model';
-import { connectToDatabase } from '../../../core/database/connection';
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-// Run live database integration tests whenever MONGODB_URI is provided
-const shouldRunLiveDbTests = Boolean(
-  process.env.MONGODB_URI &&
-  process.env.MONGODB_URI !== ''
-);
+const {
+  memCache,
+  productStore,
+  mockProductFind,
+  mockProductFindOne,
+  mockCategoryFind,
+  mockCategoryFindOne,
+  mockBrandFindOne,
+  mockIndexProduct,
+  mockRemoveProductFromIndex,
+} = vi.hoisted(() => {
+  const memCache = new Map<string, any>();
+  const productStore: any[] = [];
 
-describe.skipIf(!shouldRunLiveDbTests)(
-  'ProductService End-to-End Variant SpecialPrice & Relations Resolution',
-  { timeout: 60000 },
-  () => {
-    beforeAll(async () => {
-      try {
-        await connectToDatabase();
-        if (mongoose.connection.readyState === 1) {
-          // 1. Ensure 'test-helmet' fixture exists for Test 1
-          const helmet = await ProductModel.findOne({ slug: 'test-helmet' }).lean().exec();
-          if (!helmet) {
-            await ProductModel.create({
-              name: 'Test Helmet',
-              slug: 'test-helmet',
-              sku: 'TEST-HELMET-FIXTURE',
-              description: 'Test Helmet Description',
-              basePrice: 2499,
-              specialPrice: 1999,
-              productType: 'configurable',
-              status: 'published',
-              visibility: 'Catalog, Search',
-              variants: [
-                {
-                  id: 'var-helmet-1',
-                  sku: 'TEST-HELMET-M',
-                  price: 2499,
-                  specialPrice: 1899,
-                  stock: 10,
-                  attributes: { size: 'M', color: 'Gloss Black' },
-                },
-              ],
-            });
-          }
-
-          // 2. Ensure parent & child fixtures exist for Test 2 & Test 3
-          const fixtureSkus = [
-            {
-              sku: 'BARJ',
-              name: 'Barj Jacket',
-              variants: [{ id: 'v-barj-1', sku: 'BARJ-S-Black', price: 1000, stock: 5 }],
-              visibility: 'Catalog, Search',
-              qty: 5,
-              stockStatus: 1,
-            },
-            {
-              sku: 'AASBG',
-              name: 'Aasbg Bag',
-              variants: [{ id: 'v-aasbg-1', sku: 'AASBG-XL-Black/Flu. Green', price: 1000, stock: 5 }],
-              visibility: 'Catalog, Search',
-              qty: 5,
-              stockStatus: 1,
-            },
-            {
-              sku: 'S4R-PROD-UPLO-763',
-              name: 'S4R Upload Product',
-              variants: [],
-              visibility: 'Catalog, Search',
-              qty: 10,
-              stockStatus: 1,
-            },
-            {
-              sku: 'AATGFFH-S-Black/Blue',
-              name: 'Standalone Child Variant',
-              variants: [],
-              visibility: 'Catalog, Search',
-              qty: 10,
-              stockStatus: 1,
-            },
-          ];
-
-          for (const item of fixtureSkus) {
-            const exists = await ProductModel.findOne({
-              $or: [{ sku: item.sku }, { 'variants.sku': item.sku }],
-            }).lean().exec();
-
-            if (!exists) {
-              await ProductModel.create({
-                name: item.name,
-                slug: `fixture-${item.sku.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
-                sku: item.sku,
-                description: `${item.name} description`,
-                basePrice: 1000,
-                productType: item.variants.length > 0 ? 'configurable' : 'simple',
-                status: 'published',
-                visibility: item.visibility,
-                variants: item.variants,
-                qty: item.qty ?? 10,
-                stockStatus: item.stockStatus ?? 1,
-              });
-            } else {
-              await ProductModel.updateOne(
-                { _id: (exists as any)._id },
-                {
-                  $set: {
-                    status: 'published',
-                    visibility: item.visibility,
-                    stockStatus: item.stockStatus ?? 1,
-                    qty: item.qty ?? 10,
-                    ...(item.variants && item.variants.length > 0 ? { variants: item.variants } : {}),
-                  },
-                }
-              );
-            }
-          }
-        }
-      } catch {
-        // Handled if database is unreachable
+  const matchesQuery = (doc: any, query: any): boolean => {
+    if (!query || typeof query !== "object") return true;
+    return Object.entries(query).every(([key, cond]) => {
+      if (key === "$or" && Array.isArray(cond)) {
+        return cond.some((sub) => matchesQuery(doc, sub));
       }
-    }, 30000);
+      if (key === "$and" && Array.isArray(cond)) {
+        return cond.every((sub) => matchesQuery(doc, sub));
+      }
+      if (key === "variants.sku") {
+        const skus = (doc.variants || []).map((v: any) => String(v.sku || ""));
+        if (cond && typeof cond === "object" && Array.isArray((cond as any).$in)) {
+          return skus.some((s: string) =>
+            (cond as any).$in.some((c: any) => (c instanceof RegExp ? c.test(s) : c === s))
+          );
+        }
+        return cond instanceof RegExp ? skus.some((s: string) => cond.test(s)) : skus.includes(String(cond));
+      }
+      if (key === "variants.stock" && cond && typeof cond === "object" && "$gt" in cond) {
+        return (doc.variants || []).some((v: any) => Number(v.stock || 0) > Number((cond as any).$gt));
+      }
+      if (key === "variants.0" && cond && typeof cond === "object" && "$exists" in cond) {
+        return Boolean(doc.variants && doc.variants.length > 0) === Boolean((cond as any).$exists);
+      }
+      const val = doc[key];
+      if (cond instanceof RegExp) return cond.test(String(val || ""));
+      if (cond && typeof cond === "object" && !Array.isArray(cond)) {
+        if ("$in" in cond) {
+          return (cond as any).$in.some((c: any) => (c instanceof RegExp ? c.test(String(val || "")) : c === val));
+        }
+        if ("$nin" in cond) {
+          return !(cond as any).$nin.includes(val);
+        }
+        if ("$ne" in cond) {
+          return String(val) !== String((cond as any).$ne);
+        }
+        if ("$gt" in cond) {
+          return Number(val || 0) > Number((cond as any).$gt);
+        }
+      }
+      return String(val) === String(cond);
+    });
+  };
 
-    it('should fetch test-helmet with variants and specialPrice', async () => {
-      if (mongoose.connection.readyState !== 1) return;
-      const product = await ProductService.getProductBySlug('test-helmet');
+  const makeChain = (rowsFn: () => any) => {
+    const chain: any = {
+      select: vi.fn(() => chain),
+      sort: vi.fn(() => chain),
+      lean: vi.fn(() => chain),
+      exec: vi.fn(async () => structuredClone(rowsFn())),
+    };
+    return chain;
+  };
 
-      expect(product).toBeDefined();
-      expect(product.variants).toBeDefined();
-      expect(product.variants.length).toBeGreaterThan(0);
-      expect(product.variants[0].specialPrice).toBe(1899);
-    }, 30000);
+  const mockProductFind = vi.fn((query: any = {}) =>
+    makeChain(() => productStore.filter((doc) => matchesQuery(doc, query)))
+  );
+  const mockProductFindOne = vi.fn((query: any = {}) =>
+    makeChain(() => productStore.find((doc) => matchesQuery(doc, query)) || null)
+  );
+  const mockCategoryFind = vi.fn(() => makeChain(() => []));
+  const mockCategoryFindOne = vi.fn(() => makeChain(() => null));
+  const mockBrandFindOne = vi.fn(() => makeChain(() => null));
+  const mockIndexProduct = vi.fn().mockResolvedValue(undefined);
+  const mockRemoveProductFromIndex = vi.fn().mockResolvedValue(undefined);
 
-    it('should resolve both child variants and parent products in findBySkus without dropping hidden items', async () => {
-      if (mongoose.connection.readyState !== 1) return;
+  return {
+    memCache,
+    productStore,
+    mockProductFind,
+    mockProductFindOne,
+    mockCategoryFind,
+    mockCategoryFindOne,
+    mockBrandFindOne,
+    mockIndexProduct,
+    mockRemoveProductFromIndex,
+  };
+});
 
-      const skus = ['AATGFFH-S-Black/Blue', 'BARJ-S-Black', 'S4R-PROD-UPLO-763', 'AASBG-XL-Black/Flu. Green'];
-      const resolved = await ProductRepository.findBySkus(skus);
+vi.mock("../../../core/cache/redis", () => ({
+  getCache: vi.fn(async (key: string) => (memCache.has(key) ? structuredClone(memCache.get(key)) : null)),
+  setCache: vi.fn(async (key: string, val: any) => {
+    memCache.set(key, structuredClone(val));
+  }),
+  deleteCache: vi.fn(async (key: string) => {
+    memCache.delete(key);
+  }),
+  clearProductCaches: vi.fn(async (preserveDetails: boolean = false) => {
+    for (const k of Array.from(memCache.keys())) {
+      if (k.startsWith("products_") || k.startsWith("aggs_") || (!preserveDetails && k.startsWith("product_"))) {
+        memCache.delete(k);
+      }
+    }
+  }),
+}));
 
-      expect(resolved.length).toBe(4);
-      
-      const resolvedSkus = resolved.map((p) => p.sku);
-      // Should resolve child variants to parents where parents exist:
-      expect(resolvedSkus).toContain('BARJ');
-      expect(resolvedSkus).toContain('AASBG');
-      expect(resolvedSkus).toContain('S4R-PROD-UPLO-763');
-      // Standalone child variant without parent in catalog is preserved:
-      expect(resolvedSkus).toContain('AATGFFH-S-Black/Blue');
-    }, 30000);
+vi.mock("../../../core/search/meilisearch", () => ({
+  indexProduct: mockIndexProduct,
+  removeProductFromIndex: mockRemoveProductFromIndex,
+}));
 
-    it('should create product with variant specialPrice, update it, invalidate cache, and verify', async () => {
-      if (mongoose.connection.readyState !== 1) return;
+vi.mock("../../category/category.model", () => ({
+  CategoryModel: {
+    find: mockCategoryFind,
+    findOne: mockCategoryFindOne,
+  },
+}));
 
-    const uniqueSuffix = Date.now();
-    const testSku = `TEST-E2E-VAR-${uniqueSuffix}`;
-    const testSlug = `test-e2e-var-${uniqueSuffix}`;
+vi.mock("../../category/category.repository", () => ({
+  CategoryRepository: {
+    findById: vi.fn().mockResolvedValue(null),
+    findBySlug: vi.fn().mockResolvedValue(null),
+  },
+}));
 
-    // 1. Create Product with variant specialPrice
+vi.mock("../../brand/brand.service", () => ({
+  BrandService: {
+    getAllBrands: vi.fn().mockResolvedValue([]),
+  },
+}));
+
+vi.mock("../../brand/brand.model", () => ({
+  BrandModel: {
+    findById: vi.fn(() => ({ lean: () => ({ exec: vi.fn().mockResolvedValue(null) }) })),
+    findOne: mockBrandFindOne,
+  },
+}));
+
+vi.mock("../product.model", () => ({
+  ProductModel: {
+    find: mockProductFind,
+    findOne: mockProductFindOne,
+  },
+}));
+
+import { ProductService } from "../product.service";
+import { ProductRepository } from "../product.repository";
+
+describe("ProductService Variant SpecialPrice, Cache & Relations (Isolated)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    memCache.clear();
+    productStore.length = 0;
+
+    productStore.push(
+      {
+        _id: "6af1816d8ce2a255f3ce7101",
+        name: "Test Helmet",
+        slug: "test-helmet",
+        sku: "TEST-HELMET-FIXTURE",
+        description: "Test Helmet Description",
+        basePrice: 2499,
+        specialPrice: 1999,
+        productType: "configurable",
+        status: "published",
+        visibility: "Catalog, Search",
+        qty: 10,
+        stockStatus: 1,
+        variants: [
+          {
+            id: "var-helmet-1",
+            sku: "TEST-HELMET-M",
+            price: 2499,
+            specialPrice: 1899,
+            stock: 10,
+            attributes: { size: "M", color: "Gloss Black" },
+          },
+        ],
+      },
+      {
+        _id: "6af1816d8ce2a255f3ce7102",
+        name: "Jacket Fixture",
+        slug: "fixture-jacket",
+        sku: "FIXTURE-JACKET",
+        basePrice: 9000,
+        specialPrice: 8000,
+        productType: "configurable",
+        status: "published",
+        visibility: "Catalog, Search",
+        qty: 5,
+        stockStatus: 1,
+        variants: [
+          {
+            id: "v-jkt-1",
+            sku: "FIXTURE-JACKET-S-Black",
+            price: 9000,
+            specialPrice: 8000,
+            stock: 5,
+            attributes: { size: "S", color: "Black" },
+          },
+        ],
+      },
+      {
+        _id: "6af1816d8ce2a255f3ce7103",
+        name: "Gloves Fixture",
+        slug: "fixture-gloves",
+        sku: "FIXTURE-GLOVES",
+        basePrice: 1646,
+        productType: "configurable",
+        status: "published",
+        visibility: "Catalog, Search",
+        qty: 5,
+        stockStatus: 1,
+        variants: [
+          {
+            id: "v-glv-1",
+            sku: "FIXTURE-GLOVES-XL-Green",
+            price: 1646,
+            stock: 5,
+            attributes: { size: "XL", color: "Green" },
+          },
+        ],
+      },
+      {
+        _id: "6af1816d8ce2a255f3ce7104",
+        name: "Upload Fixture Product",
+        slug: "fixture-upload-prod",
+        sku: "FIXTURE-UPLOAD-763",
+        basePrice: 1000,
+        productType: "simple",
+        status: "published",
+        visibility: "Catalog, Search",
+        qty: 10,
+        stockStatus: 1,
+        variants: [],
+      },
+      {
+        _id: "6af1816d8ce2a255f3ce7105",
+        name: "Standalone Child Variant",
+        slug: "fixture-standalone-child",
+        sku: "FIXTURE-STANDALONE-CHILD",
+        basePrice: 1000,
+        productType: "simple",
+        status: "published",
+        visibility: "Catalog, Search",
+        qty: 10,
+        stockStatus: 1,
+        variants: [],
+      }
+    );
+
+    vi.spyOn(ProductRepository, "findBySlug").mockImplementation(async (slug: string) => {
+      const doc = productStore.find((p) => p.slug === slug);
+      return doc ? structuredClone(doc) : null;
+    });
+
+    vi.spyOn(ProductRepository, "findById").mockImplementation(async (id: string) => {
+      const doc = productStore.find((p) => p._id === id || p.sku === id || p.slug === id);
+      return doc ? structuredClone(doc) : null;
+    });
+
+    vi.spyOn(ProductRepository, "create").mockImplementation(async (data: any) => {
+      const created = {
+        ...structuredClone(data),
+        _id: `6af1816d8ce2a255f3ce${String(productStore.length + 100)}`,
+      };
+      productStore.push(created);
+      return structuredClone(created);
+    });
+
+    vi.spyOn(ProductRepository, "update").mockImplementation(async (id: string, data: any) => {
+      const idx = productStore.findIndex((p) => p._id === id);
+      if (idx === -1) return null;
+      productStore[idx] = { ...productStore[idx], ...structuredClone(data) };
+      return structuredClone(productStore[idx]);
+    });
+
+    vi.spyOn(ProductRepository, "delete").mockImplementation(async (id: string) => {
+      const idx = productStore.findIndex((p) => p._id === id);
+      if (idx !== -1) productStore.splice(idx, 1);
+    });
+  });
+
+  it("fetches configurable product by slug with variant specialPrice intact", async () => {
+    const product = await ProductService.getProductBySlug("test-helmet");
+
+    expect(product).toBeDefined();
+    expect(product.variants).toHaveLength(1);
+    expect(product.variants![0].specialPrice).toBe(1899);
+    expect(product.variants![0].attributes).toEqual({ size: "M", color: "Gloss Black" });
+  });
+
+  it("resolves both child variant SKUs (via parent) and standalone SKUs in findBySkus without dropping items", async () => {
+    const skus = [
+      "FIXTURE-STANDALONE-CHILD",
+      "FIXTURE-JACKET-S-Black",
+      "FIXTURE-UPLOAD-763",
+      "FIXTURE-GLOVES-XL-Green",
+    ];
+    const resolved = await ProductRepository.findBySkus(skus);
+
+    expect(resolved).toHaveLength(4);
+    const resolvedSkus = resolved.map((p) => p.sku);
+    expect(resolvedSkus).toContain("FIXTURE-JACKET");
+    expect(resolvedSkus).toContain("FIXTURE-GLOVES");
+    expect(resolvedSkus).toContain("FIXTURE-UPLOAD-763");
+    expect(resolvedSkus).toContain("FIXTURE-STANDALONE-CHILD");
+  });
+
+  it("creates product with variant specialPrice, updates it, invalidates slug cache, and resolves kit/upsell recommendations", async () => {
+    const testSku = "TEST-UNIT-VAR-1";
+    const testSlug = "test-unit-var-1";
+
     const created = await ProductService.createProduct({
-      name: `Test E2E Product ${uniqueSuffix}`,
+      name: "Test Unit Product",
       sku: testSku,
       slug: testSlug,
-      description: "Test E2E Product Description",
+      description: "Test Unit Product Description",
       basePrice: 5000,
       specialPrice: 4500,
       productType: "configurable",
@@ -170,7 +330,7 @@ describe.skipIf(!shouldRunLiveDbTests)(
       countryOfManufacture: "India",
       variants: [
         {
-          id: `var-1-${uniqueSuffix}`,
+          id: "var-unit-1",
           sku: `${testSku}-M`,
           price: 5000,
           specialPrice: 4200,
@@ -178,7 +338,7 @@ describe.skipIf(!shouldRunLiveDbTests)(
           attributes: { size: "M", color: "Matte Black" },
         },
         {
-          id: `var-2-${uniqueSuffix}`,
+          id: "var-unit-2",
           sku: `${testSku}-L`,
           price: 5000,
           specialPrice: 4100,
@@ -186,57 +346,52 @@ describe.skipIf(!shouldRunLiveDbTests)(
           attributes: { size: "L", color: "Matte Black" },
         },
       ],
-      relatedSkus: ['AASBG-XL-Black/Flu. Green'],
-      upsellSkus: ['AATGFFH-S-Black/Blue'],
+      relatedSkus: ["FIXTURE-GLOVES-XL-Green"],
+      upsellSkus: ["FIXTURE-STANDALONE-CHILD"],
     } as any);
 
-    expect(created).toBeDefined();
-    expect(created.variants[0].specialPrice).toBe(4200);
-    expect(created.variants[1].specialPrice).toBe(4100);
+    expect(created.variants![0].specialPrice).toBe(4200);
+    expect(created.variants![1].specialPrice).toBe(4100);
 
-    // 2. Fetch via getProductBySlug (should populate cache)
     const fetched1 = await ProductService.getProductBySlug(testSlug);
-    expect(fetched1.variants[0].specialPrice).toBe(4200);
+    expect(fetched1.variants![0].specialPrice).toBe(4200);
 
-    // 3. Update variant specialPrice
     const updated = await ProductService.updateProduct(String((created as any)._id), {
       variants: [
         {
-          id: `var-1-${uniqueSuffix}`,
+          id: "var-unit-1",
           sku: `${testSku}-M`,
           price: 5000,
-          specialPrice: 3899, // Updated specialPrice
+          specialPrice: 3899,
           stock: 15,
           attributes: { size: "M", color: "Matte Black" },
         },
         {
-          id: `var-2-${uniqueSuffix}`,
+          id: "var-unit-2",
           sku: `${testSku}-L`,
           price: 5000,
-          specialPrice: 3799, // Updated specialPrice
+          specialPrice: 3799,
           stock: 20,
           attributes: { size: "L", color: "Matte Black" },
         },
       ],
     });
 
-    expect(updated.variants[0].specialPrice).toBe(3899);
+    expect(updated.variants![0].specialPrice).toBe(3899);
 
-    // 4. Fetch again via getProductBySlug (cache should be invalidated and return fresh 3899)
     const fetched2 = await ProductService.getProductBySlug(testSlug);
-    expect(fetched2.variants[0].specialPrice).toBe(3899);
-    expect(fetched2.variants[1].specialPrice).toBe(3799);
+    expect(fetched2.variants![0].specialPrice).toBe(3899);
+    expect(fetched2.variants![1].specialPrice).toBe(3799);
 
-    // 5. Test recommendations
     const kit = await ProductService.getKitRecommendations(testSlug);
-    expect(kit.length).toBeGreaterThan(0);
-    expect(kit[0].sku).toBe('AASBG');
+    expect(kit).toHaveLength(1);
+    expect(kit[0].sku).toBe("FIXTURE-GLOVES");
 
     const upsells = await ProductService.getUpsellRecommendations(testSlug);
-    expect(upsells.length).toBeGreaterThan(0);
-    expect(upsells[0].sku).toBe('AATGFFH-S-Black/Blue');
+    expect(upsells).toHaveLength(1);
+    expect(upsells[0].sku).toBe("FIXTURE-STANDALONE-CHILD");
 
-    // 6. Clean up test product
     await ProductService.deleteProduct(String((created as any)._id));
-  }, 60000);
+    expect(productStore.some((p) => p.slug === testSlug)).toBe(false);
+  });
 });

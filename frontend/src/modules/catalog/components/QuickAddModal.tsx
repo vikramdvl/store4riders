@@ -80,9 +80,13 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       });
     }
 
-    // From rawVariants
+    // From rawVariants (only in-stock colors when variants carry stock data)
     if (rawVariants.length > 0) {
+      const allowBackorders = Boolean(activeProduct?.allowBackorders);
+      const hasAnyInStockVariant = allowBackorders || rawVariants.some((v: any) => (Number(v?.stock) || 0) > 0);
       rawVariants.forEach((v: any) => {
+        const isAvailable = allowBackorders || !hasAnyInStockVariant || (Number(v?.stock) || 0) > 0;
+        if (!isAvailable) return;
         const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
         const cVal = attrs.color || attrs.colour;
         if (cVal && !isJunkVariantVal(cVal)) {

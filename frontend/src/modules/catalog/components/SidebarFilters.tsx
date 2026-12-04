@@ -652,9 +652,14 @@ export function SidebarFilters({
           if (config.code === "price") {
             const minPrice = aggregations?.priceStats?.min || 0;
             const maxPrice = aggregations?.priceStats?.max || Infinity;
+            const priceCounts = aggregations?.priceCounts as Record<string, number> | undefined;
             
-            // Only show price ranges that overlap with the actual products on this page
+            // Show price ranges that actually contain products (when priceCounts is returned)
+            // or fall back to min/max overlap when counts are unavailable
             const applicableRanges = PRICE_RANGES.filter(range => {
+              if (priceCounts && typeof priceCounts[range.id] === "number") {
+                return priceCounts[range.id] > 0 || activePriceId === range.id;
+              }
               const rangeMin = range.min || 0;
               const rangeMax = range.max || Infinity;
               return rangeMax >= minPrice && rangeMin <= maxPrice;
@@ -667,17 +672,25 @@ export function SidebarFilters({
                 <div className="flex flex-col gap-1">
                   {applicableRanges.map((range) => {
                     const active = activePriceId === range.id;
+                    const rangeCount = priceCounts?.[range.id];
                     return (
                       <FilterSingleOptionButton
                         key={range.id}
                         active={active}
                         onClick={() => handlePriceSelect(active ? { id: "all" } : range)}
-                        className={`flex items-center gap-2 ${isDrawer ? "text-[12.5px] py-0.5" : "text-[14px] py-1"} text-left cursor-pointer group touch-manipulation`}
+                        className={`flex items-center justify-between gap-2 w-full ${isDrawer ? "text-[12.5px] py-0.5" : "text-[14px] py-1"} text-left cursor-pointer group touch-manipulation`}
                       >
-                        <ChevronRight className={`${isDrawer ? "w-3.5 h-3.5" : "w-4 h-4"} ${active ? "text-banner" : "text-neutral-400 group-hover:text-banner"}`} />
-                        <span className={active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}>
-                          {range.short}
-                        </span>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <ChevronRight className={`${isDrawer ? "w-3.5 h-3.5" : "w-4 h-4"} shrink-0 ${active ? "text-banner" : "text-neutral-400 group-hover:text-banner"}`} />
+                          <span className={`truncate ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
+                            {range.short}
+                          </span>
+                        </div>
+                        {typeof rangeCount === "number" && (
+                          <span className={`${isDrawer ? "text-[10px]" : "text-[11px]"} text-neutral-400 shrink-0 ml-1.5`}>
+                            ({rangeCount})
+                          </span>
+                        )}
                       </FilterSingleOptionButton>
                     );
                   })}

@@ -649,15 +649,25 @@ export function getProductThumbnailUrl(
   // 1. If preferredColor is specified, try to match it with highest studio fidelity
   if (preferredColor) {
     const normColor = preferredColor.trim().toLowerCase();
+    const colorSlug = normColor.replace(/[\/\s_]+/g, "-");
+    const colorUnderscore = normColor.replace(/[\/\s-]+/g, "_");
+    const matchesImgColor = (img: any) => {
+      if (detectImageColor(img, [preferredColor]) === preferredColor) return true;
+      const alt = (img?.altText || "").toLowerCase();
+      const url = (typeof img === "string" ? img : img?.url || "").toLowerCase();
+      return (
+        alt.includes(normColor) ||
+        url.includes(colorSlug) ||
+        url.includes(colorUnderscore)
+      );
+    };
 
     // 1a. Angle 1 studio cutout matching this color in images array
     if (Array.isArray(product.images) && product.images.length > 0) {
       const matchedAngle1 = product.images.find((img: any) => {
         if (isUtilityOrInfographicImage(img) || isLifestyleOrBannerImage(img)) return false;
         if (!isAngle1StudioImage(img)) return false;
-        const alt = (img?.altText || "").toLowerCase();
-        const url = (typeof img === "string" ? img : img?.url || "").toLowerCase();
-        return alt.includes(normColor) || url.includes(normColor.replace(/\s+/g, "-"));
+        return matchesImgColor(img);
       });
       if (matchedAngle1) {
         const u = typeof matchedAngle1 === "string" ? matchedAngle1 : matchedAngle1.url;
@@ -670,9 +680,7 @@ export function getProductThumbnailUrl(
     if (Array.isArray(product.images) && product.images.length > 0) {
       const matchedImg = product.images.find((img: any) => {
         if (isUtilityOrInfographicImage(img) || isLifestyleOrBannerImage(img)) return false;
-        const alt = (img?.altText || "").toLowerCase();
-        const url = (typeof img === "string" ? img : img?.url || "").toLowerCase();
-        return alt.includes(normColor) || url.includes(normColor.replace(/\s+/g, "-"));
+        return matchesImgColor(img);
       });
       if (matchedImg) {
         const u = typeof matchedImg === "string" ? matchedImg : matchedImg.url;
@@ -717,9 +725,7 @@ export function getProductThumbnailUrl(
     if (Array.isArray(product.images) && product.images.length > 0) {
       const matchedImg = product.images.find((img: any) => {
         if (isUtilityOrInfographicImage(img)) return false;
-        const alt = (img?.altText || "").toLowerCase();
-        const url = (typeof img === "string" ? img : img?.url || "").toLowerCase();
-        return alt.includes(normColor) || url.includes(normColor.replace(/\s+/g, "-"));
+        return matchesImgColor(img);
       });
       if (matchedImg) {
         const u = typeof matchedImg === "string" ? matchedImg : matchedImg.url;

@@ -103,8 +103,9 @@ export function useAdminLiveStream() {
 
             switch (data.type) {
               case "ORDER_CREATED":
-                queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "recent-orders"] });
-                queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "stats"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "recent-orders"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "revenue-chart"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
                 if (data.payload?.orderNumber) {
@@ -117,16 +118,17 @@ export function useAdminLiveStream() {
               case "ORDER_UPDATED":
               case "ORDER_STATUS_CHANGED":
                 queryClient.invalidateQueries({ queryKey: ["admin", "orders"] });
-                queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "recent-orders"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "recent-orders"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
-                queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "stats"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "revenue-chart"] });
                 break;
 
               case "SHIPMENT_CREATED":
               case "SHIPMENT_UPDATED":
                 queryClient.invalidateQueries({ queryKey: ["admin", "shipments"] });
                 queryClient.invalidateQueries({ queryKey: ["admin", "logistics-stats"] });
-                queryClient.invalidateQueries({ queryKey: ["admin", "dashboard", "stats"] });
+                queryClient.invalidateQueries({ queryKey: ["admin", "stats"] });
                 if (data.payload?.awb) {
                   toast.info(`Shipment Dispatched`, {
                     description: `AWB: ${data.payload.awb} (${data.payload.courierName || "Courier"})`,

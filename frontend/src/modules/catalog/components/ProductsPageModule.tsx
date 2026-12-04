@@ -8,8 +8,15 @@ import { useBrand } from "@/core/hooks/useBrands";
 import { CatalogModule } from "@/modules/catalog";
 import { CatalogProduct } from "@/modules/catalog/types/catalog.types";
 import { inferRichColorFromUrl, isValidCssSwatch, parseColorToBackground } from "@/core/utils/colorSwatchHelper";
-import { getProductThumbnailUrl, getPreferredInStockColor, normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
+import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
 import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
+import {
+  buildProductVariantHref,
+  getInStockProductColors,
+  normalizeColorCompareKey,
+  resolveMatchingColorOption,
+  resolveProductPricingSummary,
+} from "@store4riders/shared-utils";
 
 interface ProductsPageModuleProps {
   initialCategoryNode?: any;
@@ -228,48 +235,12 @@ export const ProductsPageModule = ({
       cleanCat = parts.length > 0 ? parts[parts.length - 1] : "ACCESSORIES";
     }
 
-    let effectivePrice = p.basePrice || 0;
-
-    // 1. Resolve price from child variants (standard Magento configurable product structure)
-    if (effectivePrice === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
-      const variantPrices = p.variants
-        .map((v: any) => (typeof v === "object" ? v.price : 0))
-        .filter((pr: number) => pr > 0);
-      if (variantPrices.length > 0) {
-        effectivePrice = Math.min(...variantPrices);
-      }
-    }
-
-    // 2. Fallback to legacy Magento metaTitle price extraction if parent basePrice is 0
-    if (effectivePrice === 0 && p.metaTitle) {
-      const match = p.metaTitle.match(/(?:rs\.?|inr|₹)\s*([0-9,]+)/i);
-      if (match && match[1]) {
-        const parsed = parseFloat(match[1].replace(/,/g, ""));
-        if (parsed > 0) {
-          effectivePrice = parsed;
-        }
-      }
-    }
-
-    // 3. Fallback: if still 0 but specialPrice exists, use it as the price
-    if (effectivePrice === 0 && p.specialPrice && p.specialPrice > 0) {
-      effectivePrice = p.specialPrice;
-    }
-
-    let effectiveSpecialPrice = (p.specialPrice && p.specialPrice > 0) ? p.specialPrice : undefined;
-    if (!effectiveSpecialPrice && Array.isArray(p.variants) && p.variants.length > 0) {
-      const variantSpecials = p.variants
-        .map((v: any) => (typeof v === "object" ? Number(v.specialPrice) || 0 : 0))
-        .filter((pr: number) => pr > 0);
-      if (variantSpecials.length > 0) {
-        effectiveSpecialPrice = Math.min(...variantSpecials);
-      }
-    }
-
-    const hasSaleDiscount = Boolean(
-      effectiveSpecialPrice && effectivePrice > 0 && effectiveSpecialPrice < effectivePrice
-    );
-    const displayPrice = hasSaleDiscount ? effectiveSpecialPrice! : effectivePrice;
+    const {
+      basePrice: effectivePrice,
+      effectivePrice: displayPrice,
+      hasDiscount: hasSaleDiscount,
+      discountPercent: discountPct,
+    } = resolveProductPricingSummary(p);
 
     const formatInrWhole = (amt: number) =>
       new Intl.NumberFormat("en-IN", {
@@ -281,9 +252,6 @@ export const ProductsPageModule = ({
 
     const priceFormatted = displayPrice > 0 ? formatInrWhole(displayPrice) : "Select Options";
     const originalPriceFormatted = hasSaleDiscount ? formatInrWhole(effectivePrice) : undefined;
-    const discountPct = hasSaleDiscount
-      ? Math.round(((effectivePrice - displayPrice) / effectivePrice) * 100)
-      : 0;
     const discountBadge = discountPct > 0 ? `${discountPct}%` : undefined;
 
     const hasVariants = Array.isArray(p.variants) && p.variants.length > 0;
@@ -293,6 +261,24 @@ export const ProductsPageModule = ({
         : p.stockStatus === 0 || (typeof (p as any).qty === "number" && (p as any).qty <= 0)
     );
 
+    const { colors: inStockColorNames, outOfStockVariantColors } = getInStockProductColors(p, {
+      includeOutOfStockFallback: isSoldOut,
+    });
+    const matchedFilterColor = activeColorParam
+      ? resolveMatchingColorOption(inStockColorNames, activeColorParam) ||
+        activeColorParam.split(",")[0]?.trim() ||
+        undefined
+      : undefined;
+
+    // If no explicit color filter, keep Photo #1 unless its color is explicitly out of stock (or a size filter narrows the color)
+    const sizePreferredColor = !matchedFilterColor && singleFilterSize
+      ? getPreferredInStockColor(p, singleFilterSize) || undefined
+      : undefined;
+    const defaultPreferredColor = !matchedFilterColor && !sizePreferredColor && outOfStockVariantColors.size > 0
+      ? getPreferredInStockColor(p) || undefined
+      : undefined;
+    const cardDisplayColor = matchedFilterColor || sizePreferredColor || defaultPreferredColor;
+
     return {
       id: p._id,
       name: p.name,
@@ -301,12 +287,7 @@ export const ProductsPageModule = ({
       originalPriceFormatted,
       discountBadge,
       isSoldOut,
-      imageUrl: (() => {
-        const explicitColor = activeColorParam 
-          ? activeColorParam.split(",")[0]?.trim() 
-          : undefined;
-        return getProductThumbnailUrl(p, explicitColor);
-      })(),
+      imageUrl: getProductThumbnailUrl(p, cardDisplayColor),
       rating:
         p.avgRating &&
         Number(p.avgRating) > 0 &&
@@ -316,55 +297,30 @@ export const ProductsPageModule = ({
       isFeatured: Boolean(p.isFeatured),
       isBestSeller: Boolean(p.isBestSeller),
       showFeaturedBadge: Boolean(p.isFeatured && ((p as any).showFeaturedBadge || p.attributes?.show_featured_badge === "true" || p.attributes?.showFeaturedBadge === "true")),
-      productUrl: `/${p.slug}`,
+      productUrl: buildProductVariantHref(`/${p.slug}`, {
+        color: matchedFilterColor || sizePreferredColor,
+        size: singleFilterSize,
+      }),
       rawSlug: p.slug,
+      selectedFilterColor: matchedFilterColor,
       selectedFilterSize: singleFilterSize,
       rawProduct: p,
       colors: (() => {
-        const colorNames = new Set<string>();
-        if (p.variants && Array.isArray(p.variants)) {
-          p.variants.forEach((v: any) => {
-            if (v.attributes) {
-              const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : v.attributes;
-              const colorKey = Object.keys(attrs).find(k => k.toLowerCase().includes('color') || k.toLowerCase().includes('colour'));
-              if (colorKey && attrs[colorKey]) colorNames.add(attrs[colorKey]);
-            }
-          });
-        }
-        if (colorNames.size === 0 && p.configurableVariations) {
-          const variants = p.configurableVariations.split("|");
-          variants.forEach((variant: string) => {
-            const attrs = variant.split(",");
-            attrs.forEach((attr: string) => {
-              const [key, value] = attr.split("=");
-              if (key && value && (key.trim().toLowerCase().includes('color') || key.trim().toLowerCase().includes('colour'))) {
-                colorNames.add(value.trim());
-              }
-            });
-          });
-        }
-        if (colorNames.size === 0 && p.colorImages) {
-          Object.keys(p.colorImages).forEach(color => colorNames.add(color));
-        }
-        if (colorNames.size === 0 && p.attributes) {
-          const attrs = p.attributes instanceof Map ? Object.fromEntries(p.attributes) : p.attributes;
-          const colorKey = Object.keys(attrs).find(k => k.toLowerCase().includes('color') || k.toLowerCase().includes('colour'));
-          if (colorKey && attrs[colorKey]) colorNames.add(attrs[colorKey]);
-        }
-        const rawList = Array.from(colorNames).map(name => {
-          const colorLower = name.trim().toLowerCase();
+        const rawList = inStockColorNames.map(name => {
+          const colorLower = normalizeColorCompareKey(name);
           let imageUrl = undefined;
           
           if (p.colorImages) {
-            const imageKeys = Object.keys(p.colorImages);
-            const matchedKey = imageKeys.find(k => k.toLowerCase() === colorLower);
-            if (matchedKey && p.colorImages[matchedKey]) imageUrl = p.colorImages[matchedKey];
+            const cMap = p.colorImages instanceof Map ? Object.fromEntries(p.colorImages) : p.colorImages;
+            const imageKeys = Object.keys(cMap);
+            const matchedKey = imageKeys.find(k => normalizeColorCompareKey(k) === colorLower);
+            if (matchedKey && cMap[matchedKey]) imageUrl = cMap[matchedKey];
           }
           
           if (!imageUrl && p.variants && Array.isArray(p.variants)) {
             const matchedVariant = p.variants.find((v: any) => {
               const vColor = v.attributes?.color || v.attributes?.colour;
-              return vColor && vColor.toLowerCase() === colorLower;
+              return vColor && normalizeColorCompareKey(vColor) === colorLower && (isSoldOut || p.allowBackorders || (Number(v.stock) || 0) > 0);
             });
             
             if (matchedVariant?.imageUrl) {

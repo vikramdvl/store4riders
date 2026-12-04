@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { AuthModule } from "@/modules/auth";
+import { AuthSplitPageSkeleton } from "@/modules/auth/components/AuthSkeletons";
 
 export const metadata: Metadata = {
   title: "Create an Account | Store4Riders",
@@ -9,7 +10,7 @@ export const metadata: Metadata = {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<div className="w-full h-screen bg-white" />}>
+    <Suspense fallback={<AuthSplitPageSkeleton fields={3} />}>
       <AuthModule type="register" />
     </Suspense>
   );

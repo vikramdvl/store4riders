@@ -192,6 +192,7 @@ export interface ProductFormContextType {
   // Step Wizard & Validation status
   isFormValid: boolean;
   missingFields: string[];
+  hasAttemptedSubmit: boolean;
   handleNextTab: () => void;
   handlePrevTab: () => void;
   handleTabChange: (targetTab: ProductFormTab) => void;

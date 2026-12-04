@@ -1046,6 +1046,13 @@ export class OrderService {
       addEmailJob(to, subject, body);
     }
 
+    if (paymentRecord?.orderId) {
+      try {
+        const { adminEventHub } = await import("../../core/events/adminEventHub");
+        adminEventHub.publish("ORDER_UPDATED", { orderId: String(paymentRecord.orderId) });
+      } catch {}
+    }
+
     if (stockFailed && paymentRecord) {
       // Initiate refund outside the transaction since it's an external API call
       await this.executeStockFailureAutoRefund(
@@ -1416,6 +1423,10 @@ export class OrderService {
             postCommitEmails.push([order.guestEmail, "Refund Processed", `Your refund of INR ${refundAmount} has been processed (Ref: ${refundRefId}).`]);
           }
           logger.info(`Webhook processed ${isFullRefund ? "full" : "partial"} refund for order ${orderIdStr}`);
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+          } catch {}
         }
         else if (eventName === "payment.disputed") {
           const cbId = String(paymentEntity?.disputeId || paymentEntity?.id || eventId || "N/A");
@@ -2068,6 +2079,11 @@ export class OrderService {
     for (const [to, subject, body] of postCommitEmails) {
       addEmailJob(to, subject, body);
     }
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", { orderId });
+    } catch {}
 
     return { success: true, refundId: outcome.refundId, status: outcome.status };
   }

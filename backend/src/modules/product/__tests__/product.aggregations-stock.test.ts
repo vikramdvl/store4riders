@@ -142,4 +142,77 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
 
     expect(colorNames).toContain("Orange");
   });
+
+  it("calculates priceStats and systematic priceCounts using in-stock variant prices and respects active minPrice/maxPrice", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-price-1",
+        name: "Budget Black Helmet",
+        brand: "Axor",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 8000,
+        specialPrice: 5500, // On sale for ₹5,500 -> belongs in 3k-6k, NOT 6k-10k
+        variants: [{ attributes: { color: "Black", size: "M" }, stock: 4, price: 8000, specialPrice: 5500 }],
+      },
+      {
+        _id: "prod-price-2",
+        name: "Premium Green Helmet",
+        brand: "SMK",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 0,
+        variants: [
+          { attributes: { color: "Red", size: "L" }, stock: 0, price: 2500 }, // OOS cheap variant must NOT pull product under 3k
+          { attributes: { color: "Green", size: "L" }, stock: 3, price: 11500 },
+          { attributes: { color: "green", size: "XL" }, stock: 2, price: 11500 },
+        ],
+      },
+    ]);
+
+    const result = await ProductService.getAggregations({}, "helmets", {
+      category: "helmets",
+      minPrice: 3000,
+      maxPrice: 6000,
+    });
+
+    // Price buckets computed across both helmets before applying active price filter
+    expect(result.priceCounts).toEqual({
+      "under-3k": 0,
+      "3k-6k": 1,
+      "6k-10k": 0,
+      "above-10k": 1,
+    });
+    expect(result.priceStats).toEqual({ min: 5500, max: 11500 });
+
+    // Active price filter (3k-6k) shrinks colors, sizes, and brands to only Budget Black Helmet
+    expect(result.colors).toEqual([{ name: "Black", count: 1 }]);
+    expect(result.sizes).toEqual([{ name: "M", count: 1 }]);
+    expect(result.brands).toEqual([{ name: "Axor", count: 1 }]);
+
+    // Without price filter, case-insensitive colors merge ("Green" + "green")
+    const unfiltered = await ProductService.getAggregations({}, "helmets", { category: "helmets" });
+    expect(unfiltered.colors.find((c: any) => c.name.toLowerCase() === "green")).toEqual({
+      name: "Green",
+      count: 1,
+    });
+  });
+
+  it("excludes out-of-stock configurableVariations entries (qty=0)", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-cfg-1",
+        name: "Legacy Glove",
+        brand: "Rynox",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 3500,
+        configurableVariations: "sku=GL-BLK-M,color=Black,size=M,qty=0|sku=GL-RED-L,color=Red,size=L,qty=5",
+      },
+    ]);
+
+    const result = await ProductService.getAggregations({}, "riding-gloves");
+    expect(result.colors.map((c: any) => c.name)).toEqual(["Red"]);
+    expect(result.sizes.map((s: any) => s.name)).toEqual(["L"]);
+  });
 });

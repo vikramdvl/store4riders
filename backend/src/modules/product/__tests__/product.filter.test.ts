@@ -284,5 +284,16 @@ describe('Product Filter & Query Validation Suite', () => {
       const result = ProductValidator.validateListQuery(req);
       expect(result.sort).toEqual({ isFeatured: -1, createdAt: -1, _id: -1 });
     });
+
+    it('should enforce in-stock variants and discount price guards on storefront price filtering', () => {
+      const req = createMockReq('http://localhost/api/products?minPrice=6000&maxPrice=10000');
+      const result = ProductValidator.validateListQuery(req);
+      const andConditions = (result.filters as any).$and as any[];
+      const priceCond = andConditions.find((cond: any) => cond.$or && cond.$or[0]?.specialPrice?.$gte === 6000);
+
+      expect(priceCond).toBeDefined();
+      expect(priceCond.$or[1].$or).toBeDefined();
+      expect(priceCond.$or[2].variants.$elemMatch.stock).toEqual({ $gt: 0 });
+    });
   });
 });

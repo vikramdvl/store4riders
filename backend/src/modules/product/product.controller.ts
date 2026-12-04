@@ -46,13 +46,26 @@ export class ProductController {
     const { filters, category } = ProductValidator.validateListQuery(req);
     const searchParams = req.nextUrl.searchParams;
     
+    const rawMinPrice = searchParams.get('priceFrom') || searchParams.get('minPrice') || searchParams.get('priceMin');
+    const rawMaxPrice = searchParams.get('priceTo') || searchParams.get('maxPrice') || searchParams.get('priceMax');
+    const parsedMinPrice = rawMinPrice !== null ? parseFloat(rawMinPrice) : NaN;
+    const parsedMaxPrice = rawMaxPrice !== null ? parseFloat(rawMaxPrice) : NaN;
+
     const rawActiveFilters = {
       category: searchParams.get('category') || '',
       search: searchParams.get('search') || searchParams.get('q') || '',
-      brand: searchParams.get('brand') ? searchParams.get('brand')!.split(',').map(b => b.trim()) : [],
-      size: searchParams.get('size') ? searchParams.get('size')!.split(',').map(s => s.trim()) : [],
-      colour: (searchParams.get('colour') || searchParams.get('color')) ? (searchParams.get('colour') || searchParams.get('color'))!.split(',').map(c => c.trim()) : [],
-      motorcycle_model: searchParams.get('motorcycle_model') ? searchParams.get('motorcycle_model')!.split(',').map(m => m.trim()) : []
+      brand: searchParams.get('brand') ? searchParams.get('brand')!.split(',').map(b => b.trim()).filter(Boolean) : [],
+      size: searchParams.get('size') ? searchParams.get('size')!.split(',').map(s => s.trim()).filter(Boolean) : [],
+      colour: (searchParams.get('colour') || searchParams.get('color')) ? (searchParams.get('colour') || searchParams.get('color'))!.split(',').map(c => c.trim()).filter(Boolean) : [],
+      motorcycle_model: searchParams.get('motorcycle_model') ? searchParams.get('motorcycle_model')!.split(',').map(m => m.trim()).filter(Boolean) : [],
+      minPrice: Number.isFinite(parsedMinPrice) ? parsedMinPrice : undefined,
+      maxPrice: Number.isFinite(parsedMaxPrice) ? parsedMaxPrice : undefined,
+      onSale: searchParams.get('onSale') === 'true' || searchParams.get('onSale') === '1',
+      featured: searchParams.get('featured') === 'true' || searchParams.get('featured') === '1' || searchParams.get('isFeatured') === 'true' || searchParams.get('isFeatured') === '1',
+      helmet_type: searchParams.get('helmet_type') ? searchParams.get('helmet_type')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      material: searchParams.get('material') ? searchParams.get('material')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      riding_style: searchParams.get('riding_style') ? searchParams.get('riding_style')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      gender: searchParams.get('gender') ? searchParams.get('gender')!.split(',').map(v => v.trim()).filter(Boolean) : [],
     };
     
     const data = await ProductService.getAggregations(filters, category || undefined, rawActiveFilters);

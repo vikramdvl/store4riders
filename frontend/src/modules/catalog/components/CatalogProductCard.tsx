@@ -11,6 +11,7 @@ import { useCartStore } from "@/stores/useCartStore";
 import { DeferredMedia } from "@/components/ui/DeferredMedia";
 import { parseColorToBackground, isValidCssSwatch } from "@/core/utils/colorSwatchHelper";
 import { getProductCandidateImages, toCatalogCdnWebpUrl, preloadImageUrls } from "@/core/utils/mediaUrlHelper";
+import { buildProductVariantHref } from "@store4riders/shared-utils";
 
 const QuickAddModal = dynamic(
   () => import("./QuickAddModal").then((mod) => mod.QuickAddModal),
@@ -89,7 +90,11 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   const [isAdded, setIsAdded] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const addItem = useCartStore((state) => state.addItem);
-  const [selectedColorName, setSelectedColorName] = useState<string | null>(null);
+  const [selectedColorName, setSelectedColorName] = useState<string | null>(product.selectedFilterColor || null);
+
+  React.useEffect(() => {
+    setSelectedColorName(product.selectedFilterColor || null);
+  }, [product.selectedFilterColor, product.id]);
 
   // Deduplicate product colors so duplicate swatches never appear
   const uniqueColors = React.useMemo(() => {
@@ -145,13 +150,14 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
   };
 
   const dynamicHref = React.useMemo(() => {
-    if (!selectedColorName) return product.productUrl;
-    const [rawPath, rawQuery = ""] = product.productUrl.split("?");
-    const basePath = product.rawSlug ? `/${product.rawSlug}` : rawPath;
-    const urlParams = new URLSearchParams(rawQuery);
-    urlParams.set("color", selectedColorName);
-    return `${basePath}?${urlParams.toString()}`;
-  }, [selectedColorName, product.productUrl, product.rawSlug]);
+    const activeColor = selectedColorName || product.selectedFilterColor;
+    if (!activeColor && !product.selectedFilterSize) return product.productUrl;
+    const basePath = product.rawSlug ? `/${product.rawSlug}` : product.productUrl;
+    return buildProductVariantHref(basePath, {
+      color: activeColor,
+      size: product.selectedFilterSize,
+    });
+  }, [selectedColorName, product.selectedFilterColor, product.selectedFilterSize, product.productUrl, product.rawSlug]);
 
   return (
     <div
@@ -413,7 +419,7 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
           isOpen={isQuickAddOpen}
           onClose={() => setIsQuickAddOpen(false)}
           product={product}
-          initialSelectedColor={selectedColorName}
+          initialSelectedColor={selectedColorName || product.selectedFilterColor || null}
           initialSelectedSize={product.selectedFilterSize}
         />
       )}

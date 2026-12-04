@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import ForgotPasswordForm from "../ForgotPasswordForm";
 
 const mockForgotMutate = vi.fn();
+const mockResetWithOtpMutate = vi.fn();
 
 vi.mock("next/navigation", () => ({
   useSearchParams: () => ({
@@ -24,7 +25,7 @@ vi.mock("@/core/hooks/useAuth", () => ({
     isPending: false,
   }),
   useResetPasswordWithOtp: () => ({
-    mutate: vi.fn(),
+    mutate: mockResetWithOtpMutate,
     isPending: false,
   }),
   useAdminResetPasswordWithOtp: () => ({
@@ -139,5 +140,59 @@ describe("ForgotPasswordForm — Cooldown & Spam Protection", () => {
     });
 
     expect(screen.getByRole("button", { name: /Please wait \(40 seconds\)/i })).toBeDisabled();
+  });
+
+  it("submits OTP verification immediately on first click even while 60s resend cooldown is active", async () => {
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onSuccess?.();
+    });
+
+    render(<ForgotPasswordForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+    expect(await screen.findByText(/Check your email for OTP/i)).toBeInTheDocument();
+
+    // Resend cooldown is active (1 minute)
+    expect(screen.getByRole("button", { name: /Resend in 1 minute/i })).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText(/6-Digit OTP/i), { target: { value: "123456" } });
+    fireEvent.change(screen.getByLabelText(/^New Password$/i), { target: { value: "Rider@1234" } });
+    fireEvent.change(screen.getByLabelText(/Confirm New Password/i), { target: { value: "Rider@1234" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Verify OTP & Reset Password/i }));
+
+    await waitFor(() => {
+      expect(mockResetWithOtpMutate).toHaveBeenCalledTimes(1);
+      expect(mockResetWithOtpMutate).toHaveBeenCalledWith(
+        {
+          email: "rider@example.com",
+          otp: "123456",
+          password: "Rider@1234",
+        },
+        expect.any(Object)
+      );
+    });
+  });
+
+  it("shows inline validation errors when OTP or passwords are invalid on submit", async () => {
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onSuccess?.();
+    });
+
+    render(<ForgotPasswordForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+    expect(await screen.findByText(/Check your email for OTP/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Verify OTP & Reset Password/i }));
+    expect(await screen.findByText(/Please enter the 6-digit verification OTP\./i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/6-Digit OTP/i), { target: { value: "123456" } });
+    fireEvent.change(screen.getByLabelText(/^New Password$/i), { target: { value: "Rider@1234" } });
+    fireEvent.change(screen.getByLabelText(/Confirm New Password/i), { target: { value: "Mismatch@1" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /Verify OTP & Reset Password/i }));
+    expect(await screen.findByText(/Passwords do not match\./i)).toBeInTheDocument();
+    expect(mockResetWithOtpMutate).not.toHaveBeenCalled();
   });
 });

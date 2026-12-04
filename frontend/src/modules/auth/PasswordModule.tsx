@@ -33,6 +33,8 @@ export const PasswordModule: React.FC<{ type: "forgot" | "reset"; token?: string
               alt="Store4Riders Logo" 
               width={160} 
               height={40} 
+              priority
+              loading="eager"
               className="object-contain" 
             />
           </Link>
@@ -40,16 +42,18 @@ export const PasswordModule: React.FC<{ type: "forgot" | "reset"; token?: string
       </div>
 
       {/* Right side: Form Container (Fits 100vh on Desktop, scrollable on mobile) */}
-      <div className="w-full md:w-1/2 flex-1 md:h-full flex flex-col items-center justify-center p-6 sm:p-8 lg:p-12 overflow-y-auto lg:overflow-hidden relative">
+      <div className="w-full md:w-1/2 flex-1 md:h-full flex flex-col items-center justify-start md:justify-center p-4 sm:p-8 lg:p-12 overflow-y-auto overflow-x-hidden lg:overflow-hidden relative min-w-0">
         
         {/* Mobile Logo */}
-        <div className="w-full mb-6 md:hidden">
+        <div className="w-full mb-4 md:hidden">
           <Link href="/" className="flex items-center">
             <Image 
               src="/Store4riders-Logo.webp" 
               alt="Store4Riders Logo" 
               width={150} 
               height={38} 
+              priority
+              loading="eager"
               className="object-contain mix-blend-multiply" 
             />
           </Link>

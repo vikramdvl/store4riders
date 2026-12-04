@@ -226,24 +226,71 @@ export class ProductValidator {
       }
     }
 
-    const minPrice = searchParams.get("priceFrom") || searchParams.get("minPrice") || searchParams.get("priceMin");
-    const maxPrice = searchParams.get("priceTo") || searchParams.get("maxPrice") || searchParams.get("priceMax");
-    if (minPrice || maxPrice) {
+    const rawMinPrice = searchParams.get("priceFrom") || searchParams.get("minPrice") || searchParams.get("priceMin");
+    const rawMaxPrice = searchParams.get("priceTo") || searchParams.get("maxPrice") || searchParams.get("priceMax");
+    const parsedMinPrice = rawMinPrice !== null ? parseFloat(rawMinPrice) : NaN;
+    const parsedMaxPrice = rawMaxPrice !== null ? parseFloat(rawMaxPrice) : NaN;
+    const hasMinPrice = Number.isFinite(parsedMinPrice);
+    const hasMaxPrice = Number.isFinite(parsedMaxPrice);
+    if (hasMinPrice || hasMaxPrice) {
       const baseCond: Record<string, number> = {};
       const variantCond: Record<string, number> = {};
-      if (minPrice) {
-        baseCond.$gte = parseFloat(minPrice);
-        variantCond.$gte = parseFloat(minPrice);
+      if (hasMinPrice) {
+        baseCond.$gte = parsedMinPrice;
+        variantCond.$gte = parsedMinPrice;
       }
-      if (maxPrice) {
-        baseCond.$lte = parseFloat(maxPrice);
-        variantCond.$lte = parseFloat(maxPrice);
+      if (hasMaxPrice) {
+        baseCond.$lte = parsedMaxPrice;
+        variantCond.$lte = parsedMaxPrice;
       }
+
+      const noActiveLowerSpecialPrice = {
+        $or: [
+          { specialPrice: { $exists: false } },
+          { specialPrice: null },
+          { specialPrice: { $lte: 0 } },
+          { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
+        ],
+      };
+
+      const variantBranches: any[] = !isAdmin
+        ? [
+            {
+              variants: {
+                $elemMatch: {
+                  stock: { $gt: 0 },
+                  $or: [
+                    { specialPrice: { ...variantCond, $gt: 0 } },
+                    {
+                      price: variantCond,
+                      $or: [
+                        { specialPrice: { $exists: false } },
+                        { specialPrice: null },
+                        { specialPrice: { $lte: 0 } },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+            {
+              allowBackorders: true,
+              $or: [
+                { "variants.specialPrice": { ...variantCond, $gt: 0 } },
+                { "variants.price": variantCond },
+              ],
+            },
+          ]
+        : [
+            { "variants.price": variantCond },
+            { "variants.specialPrice": { ...variantCond, $gt: 0 } },
+          ];
+
       andConditions.push({
         $or: [
           { specialPrice: { ...baseCond, $gt: 0 } },
-          { basePrice: { ...baseCond, $gt: 0 } },
-          { "variants.price": variantCond },
+          { basePrice: { ...baseCond, $gt: 0 }, ...noActiveLowerSpecialPrice },
+          ...variantBranches,
         ],
       });
     }
@@ -364,6 +411,24 @@ export class ProductValidator {
               }
             }
           },
+          // Size-only variants where color lives on colorImages / top-level attributes
+          {
+            $and: [
+              ...(!isAdmin ? [{ "variants.stock": { $gt: 0 } }, { stockStatus: { $ne: 0 } }] : []),
+              {
+                variants: {
+                  $not: {
+                    $elemMatch: {
+                      $or: [
+                        { "attributes.color": { $exists: true, $nin: ["", null] } },
+                        { "attributes.colour": { $exists: true, $nin: ["", null] } },
+                      ],
+                    },
+                  },
+                },
+              },
+            ],
+          },
           // Standalone / simple product without variants array
           { "variants.0": { $exists: false } },
           ...(!isAdmin ? [{ allowBackorders: true }] : [])
@@ -445,6 +510,24 @@ export class ProductValidator {
                 { stockStatus: { $ne: 0 } },
                 { qty: { $gt: 0 } }
               ]
+            },
+            {
+              $and: [
+                { "variants.stock": { $gt: 0 } },
+                { stockStatus: { $ne: 0 } },
+                {
+                  variants: {
+                    $not: {
+                      $elemMatch: {
+                        $or: [
+                          { "attributes.color": { $exists: true, $nin: ["", null] } },
+                          { "attributes.colour": { $exists: true, $nin: ["", null] } },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
             }
           ]
         });

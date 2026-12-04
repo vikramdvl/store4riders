@@ -1,11 +1,7 @@
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
+import { CATALOG_PRICE_RANGES } from "@store4riders/shared-utils";
 
-export const PRICE_RANGES = [
-  { label: "< ₹3,000", short: "₹0.00 - ₹2,999.99", id: "under-3k", min: undefined, max: 3000 },
-  { label: "₹3k – ₹6k", short: "₹3,000.00 - ₹5,999.99", id: "3k-6k", min: 3000, max: 6000 },
-  { label: "₹6k – ₹10k", short: "₹6,000.00 - ₹9,999.99", id: "6k-10k", min: 6000, max: 10000 },
-  { label: "> ₹10,000", short: "₹10,000.00 and above", id: "above-10k", min: 10000, max: undefined },
-];
+export const PRICE_RANGES = CATALOG_PRICE_RANGES;
 
 export interface ActiveFilterPill {
   label: string;
@@ -79,6 +75,13 @@ export function resolveCatalogAggregationParams(
   const size = searchParams.get("size") || "";
   const colour = searchParams.get("colour") || searchParams.get("color") || "";
   const motorcycleModel = searchParams.get("motorcycle_model") || "";
+  const minPrice = searchParams.get("minPrice") || searchParams.get("priceFrom") || searchParams.get("priceMin") || "";
+  const maxPrice = searchParams.get("maxPrice") || searchParams.get("priceTo") || searchParams.get("priceMax") || "";
+  const helmetType = searchParams.get("helmet_type") || "";
+  const material = searchParams.get("material") || "";
+  const ridingStyle = searchParams.get("riding_style") || "";
+  const gender = searchParams.get("gender") || "";
+  const onSale = searchParams.get("onSale") || "";
 
   return {
     category: category || undefined,
@@ -87,5 +90,12 @@ export function resolveCatalogAggregationParams(
     size: size || undefined,
     colour: colour || undefined,
     motorcycle_model: motorcycleModel || undefined,
+    minPrice: minPrice || undefined,
+    maxPrice: maxPrice || undefined,
+    helmet_type: helmetType || undefined,
+    material: material || undefined,
+    riding_style: ridingStyle || undefined,
+    gender: gender || undefined,
+    onSale: onSale || undefined,
   };
 }

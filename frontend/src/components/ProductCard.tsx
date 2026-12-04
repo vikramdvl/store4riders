@@ -4,7 +4,13 @@ import { memo, useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import Link from "next/link";
-import { formatPrice, resolveOrderQuantityBounds } from "@store4riders/shared-utils";
+import {
+  buildProductVariantHref,
+  formatPrice,
+  getInStockProductColors,
+  resolveMatchingColorOption,
+  resolveOrderQuantityBounds,
+} from "@store4riders/shared-utils";
 import { ShoppingCart, Check, Star, ShieldCheck } from "lucide-react";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -81,8 +87,9 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
 
   const searchParams = useSearchParams();
   const activeColorParam = searchParams?.get("colour") || searchParams?.get("color");
-  const explicitColor = activeColorParam 
-    ? activeColorParam.split(",")[0]?.trim() 
+  const { colors: inStockProductColors } = getInStockProductColors(product, { includeOutOfStockFallback: true });
+  const explicitColor = activeColorParam
+    ? resolveMatchingColorOption(inStockProductColors, activeColorParam) || activeColorParam.split(",")[0]?.trim()
     : undefined;
   const activeSizeParam = searchParams?.get("size");
   const filterSizes = activeSizeParam
@@ -93,10 +100,10 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
 
   const buildProductHref = (colorOverride?: string) => {
     const base = `/${product.slug || product.id || product._id}`;
-    if (colorOverride) {
-      return `${base}?color=${encodeURIComponent(colorOverride)}`;
-    }
-    return base;
+    return buildProductVariantHref(base, {
+      color: colorOverride || explicitColor,
+      size: singleFilterSize,
+    });
   };
 
   const handleBuyNow = (e: React.MouseEvent) => {
@@ -164,63 +171,7 @@ const ProductCard = ({ product, showBuyNow = false, priority = false }: ProductC
   const price = (specialPrice > 0 && specialPrice < basePrice) ? specialPrice : basePrice;
   const originalPrice = specialPrice > 0 && specialPrice < basePrice ? basePrice : Math.round(price * 1.25);
 
-  // Extract unique colors for swatches
-  const colorNamesMap = new Map<string, string>();
-  
-  const normalizeColor = (c: string) => {
-    if (!c) return "";
-    return c.trim()
-            .replace(/\s*\/\s*/g, "/") // Normalize "Yellow / Black" to "Yellow/Black"
-            .replace(/\s+/g, " ");     // Normalize extra spaces
-  };
-
-  const addColor = (c: string) => {
-    if (!c) return;
-    const cleaned = normalizeColor(c);
-    if (!cleaned) return;
-    const key = cleaned.toLowerCase();
-    if (!colorNamesMap.has(key)) {
-      colorNamesMap.set(key, cleaned);
-    }
-  };
-
-  if (product.variants && Array.isArray(product.variants)) {
-    product.variants.forEach((v: any) => {
-      if (v.attributes) {
-        const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : v.attributes;
-        const colorKey = Object.keys(attrs).find(k => k.toLowerCase().includes('color') || k.toLowerCase().includes('colour'));
-        if (colorKey && attrs[colorKey]) {
-           addColor(attrs[colorKey]);
-        }
-      }
-    });
-  }
-  if (colorNamesMap.size === 0 && product.configurableVariations) {
-    const variants = product.configurableVariations.split("|");
-    variants.forEach((variant: string) => {
-      const attrs = variant.split(",");
-      attrs.forEach((attr: string) => {
-        const [key, value] = attr.split("=");
-        if (key && value && (key.trim().toLowerCase().includes('color') || key.trim().toLowerCase().includes('colour'))) {
-          addColor(value);
-        }
-      });
-    });
-  }
-  if (colorNamesMap.size === 0 && product.colorImages) {
-    Object.keys(product.colorImages).forEach(color => {
-      addColor(color);
-    });
-  }
-  if (colorNamesMap.size === 0 && product.attributes) {
-     const attrs = product.attributes instanceof Map ? Object.fromEntries(product.attributes) : product.attributes;
-     const colorKey = Object.keys(attrs).find(k => k.toLowerCase().includes('color') || k.toLowerCase().includes('colour'));
-     if (colorKey && attrs[colorKey]) {
-        addColor(attrs[colorKey]);
-     }
-  }
-
-  const uniqueColors = Array.from(colorNamesMap.values()).slice(0, 4);
+  const uniqueColors = inStockProductColors.slice(0, 4);
   const rawRating = Number(product.avgRating) || Number(product.rating) || 0;
   const hasProductRating =
     rawRating > 0 &&

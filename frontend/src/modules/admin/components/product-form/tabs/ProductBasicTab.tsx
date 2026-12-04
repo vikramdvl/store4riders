@@ -93,6 +93,7 @@ export function ProductBasicTab() {
     setShowFeaturedBadge,
     isFreeShipping,
     setIsFreeShipping,
+    hasAttemptedSubmit,
   } = useProductFormContext();
 
   const openNewBrandModal = () => {
@@ -294,9 +295,19 @@ export function ProductBasicTab() {
             value={name}
             onChange={(e) => handleNameChange(e.target.value)}
             placeholder="e.g. Motul C2 Chain Lube 400ml / Axor Apex Helmet"
-            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+            className={`w-full px-3.5 py-2.5 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:border-transparent ${
+              hasAttemptedSubmit && !name.trim()
+                ? "border-red-400 bg-red-50/30 focus:ring-red-400"
+                : "border-slate-300 focus:ring-brand"
+            }`}
             required
           />
+          {hasAttemptedSubmit && !name.trim() && (
+            <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-red-600">
+              <AlertCircle size={12} className="shrink-0" />
+              Product Name is required.
+            </span>
+          )}
         </div>
 
         <div>
@@ -344,7 +355,7 @@ export function ProductBasicTab() {
               maxLength={30}
               placeholder="e.g. AXOR-APEX-BLK-M / MOT-C2-400ML"
               className={`w-full px-3.5 py-2.5 pr-9 border rounded-lg text-sm font-mono uppercase tracking-wider focus:outline-none focus:ring-2 transition-colors ${
-                skuStatus === "taken"
+                skuStatus === "taken" || (hasAttemptedSubmit && !sku.trim())
                   ? "border-red-400 bg-red-50/30 text-red-900 focus:ring-red-400"
                   : skuStatus === "available"
                   ? "border-emerald-400 bg-emerald-50/20 text-slate-800 focus:ring-emerald-400"
@@ -361,6 +372,12 @@ export function ProductBasicTab() {
 
           {/* Real-time Uniqueness & Length Feedback */}
           <div className="mt-1.5 space-y-1">
+            {hasAttemptedSubmit && !sku.trim() && (
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-red-600">
+                <AlertCircle size={12} className="shrink-0" />
+                SKU is required.
+              </span>
+            )}
             {skuStatus === "taken" && conflictingProduct && (
               <p className="text-xs text-red-600 flex items-center gap-1 font-medium bg-red-50 border border-red-200 p-2 rounded-lg">
                 <AlertCircle size={14} className="shrink-0" />
@@ -651,6 +668,12 @@ export function ProductBasicTab() {
               }}
               dbCategories={categoryTree}
             />
+            {hasAttemptedSubmit && !categoryId.trim() && (
+              <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-red-600">
+                <AlertCircle size={12} className="shrink-0" />
+                Primary Store Category is required.
+              </span>
+            )}
             <p className="text-[11px] text-slate-400 mt-1">
               Main store category. Auto-configures industry specs template, HSN tax code, weight unit &amp; size presets.
             </p>

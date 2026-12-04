@@ -152,30 +152,54 @@ const resolveProductImageForSelection = (product: any, color?: string, variant?:
 
 export const resolveProductInitialColor = (product: any, colorQuery?: string | null, sizeQuery?: string | null): string => {
   if (colorQuery && product.colors?.length > 0) {
-    const normQuery = normalizeColorKey(colorQuery);
-    const exactMatch = product.colors.find((c: any) => normalizeColorKey(c.name) === normQuery);
-    if (exactMatch) return exactMatch.name;
-    const partialMatch = product.colors.find((c: any) => {
-      const normC = normalizeColorKey(c.name);
-      return normC.includes(normQuery) || normQuery.includes(normC);
-    });
-    if (partialMatch) return partialMatch.name;
-
-    // Fuzzy token match (e.g. "Gloss Red" vs "Red", "Black/Red" vs "Red/Black")
-    const queryTokens = normQuery.split(/[\/\s-]+/).filter((t: string) => t.length > 2);
-    if (queryTokens.length > 0) {
-      const allTokensMatch = product.colors.find((c: any) => {
-        const normC = normalizeColorKey(c.name);
-        return queryTokens.every((qt: string) => normC.includes(qt));
-      });
-      if (allTokensMatch) return allTokensMatch.name;
-
-      const anyTokenMatch = product.colors.find((c: any) => {
-        const normC = normalizeColorKey(c.name);
-        return queryTokens.some((qt: string) => normC.includes(qt));
-      });
-      if (anyTokenMatch) return anyTokenMatch.name;
+    // Prefer colors that actually have in-stock variants when matching color query
+    let candidateColors = product.colors;
+    if (Array.isArray(product.rawVariants) && product.rawVariants.length > 0 && !product.allowBackorders) {
+      const inStockColorKeys = new Set<string>();
+      for (const v of product.rawVariants) {
+        if ((Number(v?.stock) || 0) > 0) {
+          const col = extractColorFromAttrs(v?.attributes || {});
+          if (col) inStockColorKeys.add(normalizeColorKey(col));
+        }
+      }
+      if (inStockColorKeys.size > 0) {
+        const inStockPool = product.colors.filter((c: any) => inStockColorKeys.has(normalizeColorKey(c.name)));
+        if (inStockPool.length > 0) {
+          candidateColors = inStockPool;
+        }
+      }
     }
+
+    const matchInPool = (pool: any[]) => {
+      const normQuery = normalizeColorKey(colorQuery);
+      const exactMatch = pool.find((c: any) => normalizeColorKey(c.name) === normQuery);
+      if (exactMatch) return exactMatch.name;
+      const partialMatch = pool.find((c: any) => {
+        const normC = normalizeColorKey(c.name);
+        return normC.includes(normQuery) || normQuery.includes(normC);
+      });
+      if (partialMatch) return partialMatch.name;
+
+      // Fuzzy token match (e.g. "Gloss Red" vs "Red", "Black/Red" vs "Red/Black")
+      const queryTokens = normQuery.split(/[\/\s-]+/).filter((t: string) => t.length > 2);
+      if (queryTokens.length > 0) {
+        const allTokensMatch = pool.find((c: any) => {
+          const normC = normalizeColorKey(c.name);
+          return queryTokens.every((qt: string) => normC.includes(qt));
+        });
+        if (allTokensMatch) return allTokensMatch.name;
+
+        const anyTokenMatch = pool.find((c: any) => {
+          const normC = normalizeColorKey(c.name);
+          return queryTokens.some((qt: string) => normC.includes(qt));
+        });
+        if (anyTokenMatch) return anyTokenMatch.name;
+      }
+      return undefined;
+    };
+
+    const matched = matchInPool(candidateColors) || (candidateColors !== product.colors ? matchInPool(product.colors) : undefined);
+    if (matched) return matched;
   }
 
   // If a size filter was specifically applied (?size=M), find a color that has that size in stock
@@ -300,8 +324,8 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
     }
   }, [selectedColor, disabledSizes, selectedSize, product.sizes]);
 
-  // Dynamically calculate active price based on selected variants
-  const activeVariant = product.rawVariants?.find(v => {
+  // Dynamically calculate active price based on selected variants (preferring in-stock variants)
+  const matchingVariants = (product.rawVariants || []).filter(v => {
     const attrs = v.attributes || {};
     const colStr = extractColorFromAttrs(attrs);
     const szStr = extractSizeFromAttrs(attrs);
@@ -314,6 +338,9 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
 
     return colorMatch && sizeMatch;
   });
+  const activeVariant =
+    matchingVariants.find(v => product.allowBackorders || (Number(v.stock) || 0) > 0) ||
+    matchingVariants[0];
 
   const isSelectionComplete =
     (!product.colors?.length || Boolean(selectedColor)) &&
@@ -563,7 +590,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
               images={product.images} 
               selectedColor={selectedColor}
               selectedSize={selectedSize}
-              activeVariantImageUrl={selectedColor && (product.colors?.length ?? 0) > 1 ? activeVariant?.imageUrl : undefined}
+              activeVariantImageUrl={selectedColor ? (activeVariant?.imageUrl || activeProductImage) : undefined}
               colorImages={product.colorImages}
               colors={product.colors}
               productTitle={product.name}

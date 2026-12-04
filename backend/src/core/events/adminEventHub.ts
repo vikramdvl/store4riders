@@ -1,6 +1,6 @@
 import { EventEmitter } from "events";
 import { logger } from "../utils/logger";
-import { redisClient, isRedisConnected } from "../cache/redis";
+import { redisClient, isRedisConnected, deleteCache } from "../cache/redis";
 
 export type AdminEventType =
   | "ORDER_CREATED"
@@ -79,7 +79,23 @@ export class AdminEventHub {
       originId: this.instanceId,
     };
 
-    // 1. Immediate in-process dispatch (0ms latency, isolated)
+    // 1. Invalidate dashboard caches immediately when order/shipment/dashboard state changes
+    if (
+      type === "ORDER_CREATED" ||
+      type === "ORDER_UPDATED" ||
+      type === "ORDER_STATUS_CHANGED" ||
+      type === "SHIPMENT_CREATED" ||
+      type === "SHIPMENT_UPDATED" ||
+      type === "DASHBOARD_REFRESH"
+    ) {
+      Promise.all([
+        deleteCache("admin_dashboard_stats_all"),
+        deleteCache("admin_dashboard_stats_logistic"),
+        deleteCache("admin_revenue_chart_30d"),
+      ]).catch(() => {});
+    }
+
+    // 2. Immediate in-process dispatch (0ms latency, isolated)
     try {
       this.emitter.emit("admin_event", event);
     } catch (err: any) {

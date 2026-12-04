@@ -12,7 +12,7 @@ import { EyeIcon, EyeSlashIcon } from "@heroicons/react/24/solid";
 import Link from "next/link";
 
 const loginSchema = z.object({
-  email: z.string().email("Invalid email address"),
+  email: z.string().trim().email("Invalid email address"),
   password: z.string().min(1, "Password is required"),
 });
 type LoginFormInputs = z.infer<typeof loginSchema>;
@@ -28,6 +28,7 @@ export function LoginForm() {
     formState: { errors },
   } = useForm<LoginFormInputs>({
     resolver: zodResolver(loginSchema),
+    mode: "onTouched",
   });
 
   const loginMutation = useLogin({ scope: "customer" });
@@ -63,6 +64,10 @@ export function LoginForm() {
           id={emailId}
           type="email"
           autoComplete="email"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          enterKeyHint="next"
           aria-invalid={errors.email ? "true" : "false"}
           className={`w-full border ${errors.email ? "border-red-500 bg-red-50/20" : "border-neutral-300"} p-2.5 md:p-3 text-base md:text-sm text-neutral-800 placeholder:text-neutral-400 focus:outline-none focus:border-banner rounded-xs transition-colors bg-neutral-50/50 focus:bg-white`}
           {...register("email")}

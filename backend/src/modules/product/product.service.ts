@@ -9,7 +9,19 @@ import {
   resolveCategorySpecDefinitions,
   buildSpecificationsFromTemplate,
   sortSizeEntities,
+  CATALOG_PRICE_RANGES,
+  doesProductMatchPriceRange,
+  getProductInStockPriceCandidates,
+  extractVariantAttrValue,
+  isVariantInStock,
+  isJunkVariantValue,
+  normalizeColorCompareKey,
 } from "@store4riders/shared-utils";
+import {
+  resolveFuzzySearchTerms,
+  buildSearchAccessoryExclusionConditions,
+  buildSearchTermConditions,
+} from "../../core/utils/fuzzySearch";
 import { getCache, setCache, deleteCache, clearProductCaches } from "../../core/cache/redis";
 import { buildCategoryExclusionConditions, buildSearchSlugs, resolveCanonicalCategorySlugs } from "./product.category-constants";
 import { supportsTransactions } from "../../core/database/transaction";
@@ -1038,20 +1050,23 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v34_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v35_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
     const { ProductModel } = await import("./product.model");
     
     const baseFilters: any = {
-      $or: [
-        { status: "published" },
-        { status: { $exists: false } }
-      ],
-      visibility: { $ne: "Not Visible Individually" },
-      // Hide out-of-stock products unless they allow backorders or have variant stock
+      status: { $nin: ["draft", "archived"] },
+      visibility: { $nin: ["1", "Not Visible Individually"] },
       $and: [
+        {
+          $or: [
+            { basePrice: { $gt: 0 } },
+            { specialPrice: { $gt: 0 } },
+            { "variants.price": { $gt: 0 } },
+          ],
+        },
         {
           $or: [
             { allowBackorders: true },
@@ -1075,81 +1090,58 @@ export class ProductService {
       }
       
       const searchSlugs = buildSearchSlugs(cleanSlug);
-
       const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
-
       const excludeConditions = buildCategoryExclusionConditions(cleanSlug);
 
-      baseFilters.$and = baseFilters.$and || [];
       baseFilters.$and.push(categoryMatchCondition);
-      
       if (excludeConditions.length > 0) {
         baseFilters.$and.push(...excludeConditions);
       }
+    }
 
-      /*
-      --- LEGACY REGEX GUESSING CODE (COMMENTED OUT AFTER MIGRATION) ---
-      const slugMap: Record<string, string> = {
-        "full-face-helmets": "full-face",
-        "modular-helmets": "modular-flip-up",
-        "half-face-helmets": "open-face",
-        "off-road-motocross": "off-road-motocross-gear",
-        "off-road-riding-boots": "off-road-riding-boots",
-        "riding-jacket": "riding-jackets",
-        "riding-jean": "riding-jeans",
-        "touring-pant": "touring-pants",
-        "knee-guard": "knee-guards",
-        "saddle-bags": "saddle-bags-bikes",
-        "tail-bags": "motorcycle-tail-bags",
-        "women-riding-gear": "riding-gear-for-women"
-      };
-
-      if (slugMap[cleanSlug]) {
-        cleanSlug = slugMap[cleanSlug];
-      }
-
-      if (cleanSlug.includes("off-road-boot") || cleanSlug.includes("off-road-riding-boot")) {
-        ... (100+ lines of legacy code)
-      */
+    if (rawActiveFilters?.onSale) {
+      baseFilters.$and.push({ specialPrice: { $gt: 0 } });
+    }
+    if (rawActiveFilters?.featured) {
+      baseFilters.$and.push({ isFeatured: true });
     }
     
     if (rawActiveFilters?.search && typeof rawActiveFilters.search === "string") {
       const sanitized = rawActiveFilters.search.replace(/[\0\$\{\}\[\]\<\>\\]/g, "").trim().slice(0, 100);
       if (sanitized) {
-        const tokens = sanitized.split(/\s+/).filter(Boolean);
-        baseFilters.$and = baseFilters.$and || [];
-        for (const token of tokens) {
-          const escaped = token.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-          const tokenRegex = new RegExp(escaped, "i");
-          baseFilters.$and.push({
-            $or: [
-              { name: { $regex: tokenRegex } },
-              { brand: { $regex: tokenRegex } },
-              { sku: { $regex: tokenRegex } },
-              { magentoCategories: { $regex: tokenRegex } },
-            ],
+        const escapedFullSearch = sanitized.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const fullSearchRegex = new RegExp(escapedFullSearch, "i");
+        const directSkuCondition = {
+          $or: [
+            { sku: fullSearchRegex },
+            { "variants.sku": fullSearchRegex },
+          ],
+        };
+        const { terms, correctedTerms } = resolveFuzzySearchTerms(sanitized);
+        if (terms.length > 0) {
+          const effectiveTerms = correctedTerms.length > 0 ? correctedTerms : terms;
+          const exclusionConditions = buildSearchAccessoryExclusionConditions(
+            effectiveTerms,
+            rawActiveFilters?.category || categorySlug || undefined
+          );
+          const searchConditions = buildSearchTermConditions(terms, correctedTerms, {
+            exactShortWords: true,
+            includeVariationFields: exclusionConditions.length === 0,
           });
+          baseFilters.$and.push({
+            $or: [directSkuCondition, { $and: searchConditions }],
+          });
+          if (exclusionConditions.length > 0) {
+            baseFilters.$and.push(...exclusionConditions);
+          }
+        } else {
+          baseFilters.$and.push(directSkuCondition);
         }
       }
     }
 
-    baseFilters.$and = baseFilters.$and || [];
-    baseFilters.$and.push({
-      $or: [
-        { allowBackorders: true },
-        { "variants.stock": { $gt: 0 } },
-        {
-          $and: [
-            { "variants.0": { $exists: false } },
-            { stockStatus: { $ne: 0 } },
-            { qty: { $gt: 0 } }
-          ]
-        }
-      ]
-    });
-
     const products = await ProductModel.find(baseFilters)
-      .select("name brand brandId brandSlug gender magentoCategories variants.attributes variants.stock configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
+      .select("name brand brandId brandSlug gender magentoCategories variants.attributes variants.stock variants.price variants.specialPrice configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
       .lean()
       .exec();
 
@@ -1172,21 +1164,56 @@ export class ProductService {
 
     const brandsMap = new Map<string, number>();
     const categoriesMap = new Map<string, number>();
-    const colorsMap = new Map<string, Set<string>>();
-    const sizesMap = new Map<string, Set<string>>();
+    const colorsMap = new Map<string, { name: string; ids: Set<string> }>();
+    const sizesMap = new Map<string, { name: string; ids: Set<string> }>();
+    const priceCounts: Record<string, number> = {};
+    for (const range of CATALOG_PRICE_RANGES) {
+      priceCounts[range.id] = 0;
+    }
     
     const dynamicAttrsMap = new Map<string, Map<string, Set<string>>>();
     const TRACKED_ATTRS = ['material', 'riding_style', 'gender', 'motorcycle_model'];
+    const FILTERABLE_DYNAMIC_ATTRS = ['helmet_type', 'material', 'riding_style', 'gender'] as const;
+    const MODEL_KEYWORDS = ['motorcycle_model', 'bike_compatibility', 'compatible_models', 'bike_model'];
 
-    const activeBrands = rawActiveFilters?.brand?.map((b: string) => b.toLowerCase()) || [];
-    const activeColors = rawActiveFilters?.colour?.map((c: string) => c.toLowerCase()) || [];
-    const activeSizes = rawActiveFilters?.size?.map((s: string) => s.toLowerCase()) || [];
-    const activeModels = rawActiveFilters?.motorcycle_model?.map((m: string) => m.toLowerCase()) || [];
+    const activeBrands = (rawActiveFilters?.brand || []).map((b: string) => b.toLowerCase()).filter(Boolean);
+    const activeColors = (rawActiveFilters?.colour || []).map((c: string) => normalizeColorCompareKey(c)).filter(Boolean);
+    const activeSizes = (rawActiveFilters?.size || []).map((s: string) => s.toLowerCase()).filter(Boolean);
+    const activeModels = (rawActiveFilters?.motorcycle_model || []).map((m: string) => m.toLowerCase()).filter(Boolean);
+    const activeMinPrice = typeof rawActiveFilters?.minPrice === "number" && Number.isFinite(rawActiveFilters.minPrice) ? rawActiveFilters.minPrice : undefined;
+    const activeMaxPrice = typeof rawActiveFilters?.maxPrice === "number" && Number.isFinite(rawActiveFilters.maxPrice) ? rawActiveFilters.maxPrice : undefined;
+    const activeDynamicFilters: Record<string, string[]> = {};
+    for (const attr of FILTERABLE_DYNAMIC_ATTRS) {
+      const vals = rawActiveFilters?.[attr];
+      if (Array.isArray(vals) && vals.length > 0) {
+        activeDynamicFilters[attr] = vals.map((v: string) => String(v).trim().toLowerCase()).filter(Boolean);
+      }
+    }
+
+    const addBucketItem = (
+      bucket: Map<string, { name: string; ids: Set<string> }>,
+      rawDisplay: string,
+      key: string,
+      productId: string
+    ) => {
+      if (!key || !rawDisplay) return;
+      const existing = bucket.get(key);
+      if (!existing) {
+        bucket.set(key, { name: rawDisplay, ids: new Set([productId]) });
+      } else {
+        // Prefer mixed/title-cased display label over all-lowercase legacy values
+        if (existing.name === existing.name.toLowerCase() && rawDisplay !== rawDisplay.toLowerCase()) {
+          existing.name = rawDisplay;
+        }
+        existing.ids.add(productId);
+      }
+    };
 
     let overallMinPrice = Infinity;
     let overallMaxPrice = 0;
 
-    products.forEach((p: any) => {
+    products.forEach((p: any, idx: number) => {
+      const productIdStr = String(p._id ?? p.slug ?? p.name ?? idx);
       const pName = (p.name || "").toLowerCase();
       const rawBrand = String(p.brand || (p.attributes && (p.attributes.brand || p.attributes.Brand)) || "").trim();
       const pBrand = rawBrand.toLowerCase();
@@ -1195,30 +1222,38 @@ export class ProductService {
         (p.brandSlug && brandNameByKey.get(String(p.brandSlug).trim().toLowerCase())) ||
         (pBrand && brandNameByKey.get(pBrand)) ||
         rawBrand;
-      let matchesBrand = true;
-      if (activeBrands.length > 0) {
-        matchesBrand = activeBrands.some((b: string) => matchesBrandFilter(b, pBrand, pName));
-      }
 
+      const matchesBrand = activeBrands.length === 0 || activeBrands.some((b: string) => matchesBrandFilter(b, pBrand, pName));
       let matchesColor = true;
       let matchesSize = true;
       let matchesModel = true;
+
+      // Dynamic attribute matching (helmet_type, material, riding_style, gender)
+      const dynamicMatchStatus: Record<string, boolean> = {};
+      for (const attr of FILTERABLE_DYNAMIC_ATTRS) {
+        const wanted = activeDynamicFilters[attr];
+        if (!wanted || wanted.length === 0) {
+          dynamicMatchStatus[attr] = true;
+          continue;
+        }
+        let rawAttrVal = "";
+        if (attr === "gender" && p.gender) {
+          rawAttrVal = String(p.gender);
+        } else if (p.attributes && typeof p.attributes === "object") {
+          rawAttrVal = extractVariantAttrValue(p.attributes, [attr]) || "";
+        }
+        const productVals = rawAttrVal.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+        dynamicMatchStatus[attr] = wanted.some((w) =>
+          productVals.some((pv) => pv === w || pv.includes(w))
+        );
+      }
+      const matchesAllDynamic = Object.values(dynamicMatchStatus).every(Boolean);
+      const matchesOtherDynamic = (excludeAttr: string) =>
+        Object.entries(dynamicMatchStatus).every(([k, ok]) => k === excludeAttr || ok);
       
       const availableColors = new Set<string>();
       const availableSizes = new Set<string>();
       const availableModels = new Set<string>();
-      
-      const getDynamicAttrLocal = (obj: any, keywords: string[]) => {
-        if (!obj || typeof obj !== 'object') return undefined;
-        const key = Object.keys(obj).find(k => {
-          const lowerK = k.toLowerCase().replace(/[\s\-_]/g, '');
-          if (lowerK.includes('sizechart') || lowerK.includes('size_chart')) return false;
-          return keywords.some(kw => lowerK.includes(kw.replace(/[\s\-_]/g, '')));
-        });
-        return key ? obj[key] : undefined;
-      };
-
-      const MODEL_KEYWORDS = ['motorcycle_model', 'bike_compatibility', 'compatible_models', 'bike_model'];
 
       const hasStructuredVariants = Array.isArray(p.variants) && p.variants.length > 0;
       const isProductInStock = p.stockStatus !== 0 || Boolean(p.allowBackorders);
@@ -1229,24 +1264,24 @@ export class ProductService {
 
       if (hasStructuredVariants) {
         p.variants.forEach((v: any) => {
-          const vCol = getDynamicAttrLocal(v.attributes, ['color', 'colour']);
-          const vColLower = vCol ? String(vCol).trim().toLowerCase() : undefined;
-          const vSiz = getDynamicAttrLocal(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
-          const vSizLower = vSiz ? String(vSiz).trim().toLowerCase() : undefined;
+          const vCol = extractVariantAttrValue(v.attributes, ['color', 'colour']);
+          const vColLower = vCol ? normalizeColorCompareKey(vCol) : undefined;
+          const vSiz = extractVariantAttrValue(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+          const vSizLower = vSiz ? vSiz.toLowerCase() : undefined;
 
-          if (vColLower) allVariantColors.add(vColLower);
-          if (vSizLower) allVariantSizes.add(vSizLower);
+          if (vColLower && !isJunkVariantValue(vCol)) allVariantColors.add(vColLower);
+          if (vSizLower && !isJunkVariantValue(vSiz)) allVariantSizes.add(vSizLower);
 
-          if (v.stock > 0 || p.allowBackorders) {
-            if (vColLower) {
+          if (isVariantInStock(p, v)) {
+            if (vColLower && !isJunkVariantValue(vCol)) {
               availableColors.add(vColLower);
               inStockVariantColors.add(vColLower);
             }
-            if (vSizLower) {
+            if (vSizLower && !isJunkVariantValue(vSiz)) {
               availableSizes.add(vSizLower);
               inStockVariantSizes.add(vSizLower);
             }
-            const vMod = getDynamicAttrLocal(v.attributes, MODEL_KEYWORDS);
+            const vMod = extractVariantAttrValue(v.attributes, MODEL_KEYWORDS);
             if (vMod) {
               vMod.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
             }
@@ -1255,20 +1290,27 @@ export class ProductService {
       } else if (p.configurableVariations && isProductInStock) {
         const vars = p.configurableVariations.split("|");
         for (const variant of vars) {
-          const attrs = variant.split(",");
-          for (const attr of attrs) {
+          let varColor: string | undefined;
+          let varSize: string | undefined;
+          let varModels: string | undefined;
+          let varStock: number | null = null;
+          for (const attr of variant.split(",")) {
             const [k, v] = attr.split("=");
-            if (k && v) {
-              const kl = k.trim().toLowerCase();
-              if (kl === 'color' || kl === 'colour') availableColors.add(v.trim().toLowerCase());
-              if (kl === 'size' || kl === 'eu_size' || kl === 'eu_size_for_boots' || (kl.includes('size') && !kl.includes('chart'))) {
-                availableSizes.add(v.trim().toLowerCase());
-              }
-              if (kl === 'motorcycle_model' || kl === 'bike_compatibility' || kl === 'compatible_models' || kl === 'bike_model') {
-                v.trim().split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
-              }
+            if (!k || !v) continue;
+            const kl = k.trim().toLowerCase();
+            const vl = v.trim();
+            if (kl === 'color' || kl === 'colour') varColor = vl;
+            else if (kl === 'size' || kl === 'eu_size' || kl === 'eu_size_for_boots' || (kl.includes('size') && !kl.includes('chart'))) varSize = vl;
+            else if (kl === 'motorcycle_model' || kl === 'bike_compatibility' || kl === 'compatible_models' || kl === 'bike_model') varModels = vl;
+            else if (kl === 'qty' || kl === 'quantity' || kl === 'stock') {
+              const parsed = Number(vl);
+              if (Number.isFinite(parsed)) varStock = parsed;
             }
           }
+          if (!p.allowBackorders && varStock !== null && varStock <= 0) continue;
+          if (varColor && !isJunkVariantValue(varColor)) availableColors.add(normalizeColorCompareKey(varColor));
+          if (varSize && !isJunkVariantValue(varSize)) availableSizes.add(varSize.toLowerCase());
+          if (varModels) varModels.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
         }
       }
 
@@ -1280,7 +1322,7 @@ export class ProductService {
 
       if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
         Object.keys(p.colorImages).forEach(c => {
-          const cLower = c.trim().toLowerCase();
+          const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
             availableColors.add(cLower);
           }
@@ -1288,7 +1330,7 @@ export class ProductService {
       }
 
       if (p.attributes && typeof p.attributes === 'object') {
-        const topMod = getDynamicAttrLocal(p.attributes, MODEL_KEYWORDS);
+        const topMod = extractVariantAttrValue(p.attributes, MODEL_KEYWORDS);
         if (topMod) {
           topMod.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
         }
@@ -1304,11 +1346,14 @@ export class ProductService {
         matchesModel = activeModels.some((m: string) => availableModels.has(m));
       }
 
-      if (displayBrand && matchesColor && matchesSize && matchesModel) {
+      // Price matching (uses product effective price + in-stock variant selling prices)
+      const matchesPrice = doesProductMatchPriceRange(p, activeMinPrice, activeMaxPrice);
+
+      if (displayBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesAllDynamic) {
         brandsMap.set(displayBrand, (brandsMap.get(displayBrand) || 0) + 1);
       }
 
-      if (p.magentoCategories && matchesBrand && matchesColor && matchesSize && matchesModel) {
+      if (p.magentoCategories && matchesBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesAllDynamic) {
         const paths = p.magentoCategories.split(",");
         for (const path of paths) {
           const pathLower = path.toLowerCase();
@@ -1323,46 +1368,52 @@ export class ProductService {
       }
 
       const extractedVariants: any[] = [];
-      
-      const getDynamicAttr = (obj: any, keywords: string[]) => {
-        if (!obj || typeof obj !== 'object') return undefined;
-        const key = Object.keys(obj).find(k => {
-          const lowerK = k.toLowerCase();
-          if (lowerK.includes('size_chart') || lowerK.includes('sizechart')) return false;
-          return keywords.some(kw => lowerK.includes(kw));
-        });
-        return key ? obj[key] : undefined;
-      };
 
       if (hasStructuredVariants) {
-        const topDefaultColor = getDynamicAttr(p.attributes, ['color', 'colour']);
+        const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
+        const topDefaultColor = rawTopColor && !isJunkVariantValue(rawTopColor) ? rawTopColor : undefined;
         p.variants.forEach((v: any) => {
-          if (v.stock > 0 || p.allowBackorders) {
+          if (isVariantInStock(p, v)) {
+            const vCol = extractVariantAttrValue(v.attributes, ['color', 'colour']);
+            const vSiz = extractVariantAttrValue(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
             extractedVariants.push({ 
-              color: getDynamicAttr(v.attributes, ['color', 'colour']) || topDefaultColor, 
-              size: getDynamicAttr(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']) 
+              color: (vCol && !isJunkVariantValue(vCol)) ? vCol : topDefaultColor, 
+              size: (vSiz && !isJunkVariantValue(vSiz)) ? vSiz : undefined,
             });
           }
         });
       } else if (p.configurableVariations && isProductInStock) {
-        const topDefaultColor = getDynamicAttr(p.attributes, ['color', 'colour']);
+        const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
+        const topDefaultColor = rawTopColor && !isJunkVariantValue(rawTopColor) ? rawTopColor : undefined;
         const vars = p.configurableVariations.split("|");
         for (const variant of vars) {
           const vObj: any = {};
+          let varStock: number | null = null;
           variant.split(",").forEach((attr: string) => {
             const [k, v] = attr.split("=");
-            if (k && v) vObj[k.trim().toLowerCase()] = v.trim();
+            if (k && v) {
+              const kl = k.trim().toLowerCase();
+              const vl = v.trim();
+              vObj[kl] = vl;
+              if (kl === 'qty' || kl === 'quantity' || kl === 'stock') {
+                const parsed = Number(vl);
+                if (Number.isFinite(parsed)) varStock = parsed;
+              }
+            }
           });
+          if (!p.allowBackorders && varStock !== null && varStock <= 0) continue;
+          const vCol = extractVariantAttrValue(vObj, ['color', 'colour']);
+          const vSiz = extractVariantAttrValue(vObj, ['size', 'eu_size', 'eu_size_for_boots']);
           extractedVariants.push({ 
-            color: getDynamicAttr(vObj, ['color', 'colour']) || topDefaultColor, 
-            size: getDynamicAttr(vObj, ['size', 'eu_size', 'eu_size_for_boots']) 
+            color: (vCol && !isJunkVariantValue(vCol)) ? vCol : topDefaultColor, 
+            size: (vSiz && !isJunkVariantValue(vSiz)) ? vSiz : undefined,
           });
         }
       }
       
       if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
         Object.keys(p.colorImages).forEach(c => {
-          const cLower = c.trim().toLowerCase();
+          const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
             extractedVariants.push({ color: c, size: undefined });
           }
@@ -1370,10 +1421,10 @@ export class ProductService {
       }
 
       if (p.attributes && typeof p.attributes === 'object' && isProductInStock) {
-        const rawTopColor = getDynamicAttr(p.attributes, ['color', 'colour']);
-        const rawTopSize = getDynamicAttr(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
-        const topColor = rawTopColor && !isColorOutOfStockInVariants(String(rawTopColor).trim().toLowerCase()) ? rawTopColor : undefined;
-        const topSize = rawTopSize && !isSizeOutOfStockInVariants(String(rawTopSize).trim().toLowerCase()) ? rawTopSize : undefined;
+        const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
+        const rawTopSize = extractVariantAttrValue(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+        const topColor = rawTopColor && !isJunkVariantValue(rawTopColor) && !isColorOutOfStockInVariants(normalizeColorCompareKey(rawTopColor)) ? rawTopColor : undefined;
+        const topSize = rawTopSize && !isJunkVariantValue(rawTopSize) && !isSizeOutOfStockInVariants(rawTopSize.toLowerCase()) ? rawTopSize : undefined;
         if (topColor || topSize) {
           extractedVariants.push({ color: topColor, size: topSize });
         }
@@ -1389,45 +1440,40 @@ export class ProductService {
           else vMatchesSize = matchesSize;
         }
         
-        if (matchesBrand && vMatchesSize && matchesModel && vColor) {
-          if (!colorsMap.has(vColor)) colorsMap.set(vColor, new Set());
-          colorsMap.get(vColor)!.add(p._id.toString());
+        if (matchesBrand && vMatchesSize && matchesModel && matchesPrice && matchesAllDynamic && vColor) {
+          addBucketItem(colorsMap, vColor.trim(), normalizeColorCompareKey(vColor), productIdStr);
         }
 
         let vMatchesColor = true;
         if (activeColors.length > 0) {
-          if (vColor) vMatchesColor = activeColors.includes(vColor.toLowerCase());
+          if (vColor) vMatchesColor = activeColors.includes(normalizeColorCompareKey(vColor));
           else vMatchesColor = matchesColor;
         }
         
-        if (matchesBrand && vMatchesColor && matchesModel && vSize) {
-          if (!sizesMap.has(vSize)) sizesMap.set(vSize, new Set());
-          sizesMap.get(vSize)!.add(p._id.toString());
+        if (matchesBrand && vMatchesColor && matchesModel && matchesPrice && matchesAllDynamic && vSize) {
+          addBucketItem(sizesMap, vSize.trim(), vSize.trim().toLowerCase(), productIdStr);
         }
       });
 
       TRACKED_ATTRS.forEach(attrName => {
-        let isEligible = false;
-        if (attrName === 'motorcycle_model') {
-          isEligible = matchesBrand && matchesColor && matchesSize;
-        } else {
-          isEligible = matchesBrand && matchesColor && matchesSize && matchesModel;
-        }
+        const isEligible = attrName === 'motorcycle_model'
+          ? matchesBrand && matchesColor && matchesSize && matchesPrice && matchesAllDynamic
+          : matchesBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesOtherDynamic(attrName);
 
         if (isEligible) {
           const cleanVals: string[] = [];
 
           if (attrName === 'motorcycle_model') {
             if (p.attributes && typeof p.attributes === 'object') {
-              const topMod = getDynamicAttrLocal(p.attributes, MODEL_KEYWORDS);
+              const topMod = extractVariantAttrValue(p.attributes, MODEL_KEYWORDS);
               if (topMod) {
                 topMod.split(',').map((s: string) => s.trim()).filter(Boolean).forEach((s: string) => cleanVals.push(s));
               }
             }
             if (p.variants && p.variants.length > 0) {
               p.variants.forEach((v: any) => {
-                if (v.stock > 0 || p.allowBackorders) {
-                  const vMod = getDynamicAttrLocal(v.attributes, MODEL_KEYWORDS);
+                if (isVariantInStock(p, v)) {
+                  const vMod = extractVariantAttrValue(v.attributes, MODEL_KEYWORDS);
                   if (vMod) {
                     vMod.split(',').map((s: string) => s.trim()).filter(Boolean).forEach((s: string) => cleanVals.push(s));
                   }
@@ -1436,8 +1482,7 @@ export class ProductService {
             } else if (p.configurableVariations) {
               const vars = p.configurableVariations.split("|");
               for (const variant of vars) {
-                const attrs = variant.split(",");
-                for (const attr of attrs) {
+                for (const attr of variant.split(",")) {
                   const [k, v] = attr.split("=");
                   if (k && v) {
                     const kl = k.trim().toLowerCase();
@@ -1459,7 +1504,7 @@ export class ProductService {
             }
 
             if (attrValue) {
-              attrValue.split(',').map(v => v.trim()).filter(Boolean).forEach(v => cleanVals.push(v));
+              String(attrValue).split(',').map(v => v.trim()).filter(Boolean).forEach(v => cleanVals.push(v));
             }
           }
 
@@ -1469,34 +1514,27 @@ export class ProductService {
             const uniqueVals = Array.from(new Set(cleanVals));
             uniqueVals.forEach(cleanVal => {
               if (!valMap.has(cleanVal)) valMap.set(cleanVal, new Set());
-              valMap.get(cleanVal)!.add(p._id.toString());
+              valMap.get(cleanVal)!.add(productIdStr);
             });
           }
         }
       });
 
-      if (matchesBrand && matchesColor && matchesSize && matchesModel) {
-        let pBase = p.basePrice || 0;
-        let pSpecial = p.specialPrice;
-
-        if (!pBase && p.variants && p.variants.length > 0) {
-          const vPrices = p.variants.map((v: any) => v.price).filter((pr: number) => pr > 0);
-          if (vPrices.length > 0) pBase = Math.min(...vPrices);
-          if (!pSpecial) {
-            const vSpecials = p.variants.map((v: any) => v.specialPrice).filter((pr: number) => pr > 0);
-            if (vSpecials.length > 0) pSpecial = Math.min(...vSpecials);
+      if (matchesBrand && matchesColor && matchesSize && matchesModel && matchesAllDynamic) {
+        const priceCandidates = getProductInStockPriceCandidates(p);
+        for (const price of priceCandidates) {
+          if (price < overallMinPrice) overallMinPrice = price;
+          if (price > overallMaxPrice) overallMaxPrice = price;
+        }
+        for (const range of CATALOG_PRICE_RANGES) {
+          const inBucket = priceCandidates.some((price) => {
+            if (range.min !== undefined && price < range.min) return false;
+            if (range.max !== undefined && price > range.max) return false;
+            return true;
+          });
+          if (inBucket) {
+            priceCounts[range.id] = (priceCounts[range.id] || 0) + 1;
           }
-        }
-        
-        if (!pBase && pSpecial && pSpecial > 0) {
-          pBase = pSpecial;
-          pSpecial = undefined;
-        }
-
-        const finalPrice = (pSpecial && pSpecial > 0 && pBase > 0 && pSpecial < pBase) ? pSpecial : pBase;
-        if (finalPrice > 0) {
-          if (finalPrice < overallMinPrice) overallMinPrice = finalPrice;
-          if (finalPrice > overallMaxPrice) overallMaxPrice = finalPrice;
         }
       }
     });
@@ -1595,9 +1633,9 @@ export class ProductService {
     const result: any = {
       brands: Array.from(brandsMap.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
       categories: Array.from(categoriesMap.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-      colors: Array.from(colorsMap.entries()).map(([name, set]) => ({ name, count: set.size })).sort((a, b) => b.count - a.count),
+      colors: Array.from(colorsMap.values()).map((entry) => ({ name: entry.name, count: entry.ids.size })).sort((a, b) => b.count - a.count),
       sizes: sortSizeEntities(
-        Array.from(sizesMap.entries()).map(([name, set]) => ({ name, count: set.size })),
+        Array.from(sizesMap.values()).map((entry) => ({ name: entry.name, count: entry.ids.size })),
         (s) => s.name
       ),
       dynamicAttributes: dynamicAttributesResponse,
@@ -1605,6 +1643,7 @@ export class ProductService {
         min: overallMinPrice === Infinity ? 0 : overallMinPrice, 
         max: overallMaxPrice 
       },
+      priceCounts,
       filterConfig: undefined,
     };
 
