@@ -127,7 +127,23 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
   };
 
   const brandName = product?.brand || "Store4Riders Genuine";
-  const stockQty = typeof product?.qty === "number" ? product.qty : (product?.stockStatus !== 0 ? 10 : 0);
+  const matchedVariant = Array.isArray(product?.variants)
+    ? product.variants.find(
+        (v: any) =>
+          (item.variantId && (v.id === item.variantId || v.sku === item.variantId)) ||
+          (item.sku && v.sku === item.sku)
+      )
+    : undefined;
+  const stockQty =
+    matchedVariant && typeof matchedVariant.stock === "number"
+      ? matchedVariant.stock
+      : Array.isArray(product?.variants) && product.variants.length > 0
+      ? product.variants.reduce((sum: number, v: any) => sum + (Number(v?.stock) || 0), 0)
+      : typeof product?.qty === "number"
+      ? product.qty
+      : product?.stockStatus !== 0
+      ? 10
+      : 0;
   const isOutOfStock = product?.stockStatus === 0 || stockQty <= 0;
   const isLowStock = !isOutOfStock && stockQty <= 3;
   const productSlug = product?.slug || item.slug;
