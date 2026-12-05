@@ -149,6 +149,13 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const [activeExchangeModal, setActiveExchangeModal] = useState<ActiveExchangeActionModal>(null);
   const [isStatusDropdownOpen, setIsStatusDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const {
+    confirmState,
+    isConfirmLoading,
+    askConfirm,
+    closeConfirm,
+    handleConfirm,
+  } = useConfirmDialog();
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -374,14 +381,6 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       adminNote: returnNote,
     });
   };
-
-  const {
-    confirmState,
-    isConfirmLoading,
-    askConfirm,
-    closeConfirm,
-    handleConfirm,
-  } = useConfirmDialog();
 
   const handleDeleteOrder = () => {
     askConfirm({

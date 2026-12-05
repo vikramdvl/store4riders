@@ -13,10 +13,22 @@ export default function GlobalErrorPage({
 }) {
   const router = useRouter();
   useEffect(() => {
-    // Log unexpected runtime error without breaking client
-    if (process.env.NODE_ENV === "development") {
-      console.error("[Runtime Error Caught in App Error Boundary]:", error);
+    const msg = error?.message || "";
+    const isChunkError =
+      error?.name === "ChunkLoadError" ||
+      msg.includes("Loading chunk") ||
+      msg.includes("Failed to fetch dynamically imported module");
+
+    if (isChunkError && typeof window !== "undefined") {
+      const reloadKey = `chunk_reload_${window.location.pathname}`;
+      if (!sessionStorage.getItem(reloadKey)) {
+        sessionStorage.setItem(reloadKey, "1");
+        window.location.reload();
+        return;
+      }
     }
+
+    console.error("[App Error Boundary]:", error?.message || error, error?.digest || "");
   }, [error]);
 
   const debugDetails =
