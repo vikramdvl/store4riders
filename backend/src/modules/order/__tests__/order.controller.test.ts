@@ -231,6 +231,30 @@ describe("OrderController.webhook PayU redirect reconciliation", () => {
     );
   });
 
+  it("redirects cancelled CCAvenue exchange-fee POST callback to /account/orders/<orderId>?exchangeFeePaid=false", async () => {
+    vi.mocked(OrderService.handleWebhook).mockResolvedValue({
+      success: false,
+      isPending: false,
+      isCancelled: true,
+      isExchangeFee: true,
+      orderNumber: "OD-S4R-EX1",
+      orderId: "ord_ex_db_1",
+      eventName: "payment.failed",
+      message: "Cancelled",
+    } as any);
+
+    const req = makeWebhookReq(
+      "https://api.store4riders.com/api/v1/orders/webhook/ccavenue/cancel",
+      "encResp=dummy&orderNo=OD-S4R-EX1-EXF-1234"
+    );
+    const res = await OrderController.webhook(req, ["webhook", "ccavenue", "cancel"]);
+
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe(
+      "https://www.store4riders.com/account/orders/OD-S4R-EX1?exchangeFeePaid=false"
+    );
+  });
+
   it("redirects Snapmint failure callback to checkout?success=true if S2S confirms authorization", async () => {
     vi.mocked(OrderService.handleWebhook).mockResolvedValue({
       success: false,

@@ -998,7 +998,11 @@ export class OrderService {
     await withTransactionSafe(async (session) => {
       stockFailed = false;
       postCommitEmails = [];
-      const paymentByGateway = await PaymentRepository.findByGatewayOrderId(gatewayOrderId, session);
+      const paymentByGateway =
+        (await PaymentRepository.findByGatewayOrderId(gatewayOrderId, session)) ||
+        (typeof PaymentRepository.findByGatewayPaymentId === "function"
+          ? await PaymentRepository.findByGatewayPaymentId(gatewayOrderId, session)
+          : null);
       const order =
         (await OrderRepository.findByGatewayOrderId(gatewayOrderId, session)) ||
         (paymentByGateway?.orderId ? await OrderRepository.findById(paymentByGateway.orderId, session) : null);
@@ -1219,7 +1223,11 @@ export class OrderService {
       stockFailed = false;
       postCommitEmails = [];
       postCommitDisputeAlert = null;
-      const paymentByGateway = await PaymentRepository.findByGatewayOrderId(gatewayOrderId, session);
+      const paymentByGateway =
+        (await PaymentRepository.findByGatewayOrderId(gatewayOrderId, session)) ||
+        (typeof PaymentRepository.findByGatewayPaymentId === "function"
+          ? await PaymentRepository.findByGatewayPaymentId(gatewayOrderId, session)
+          : null);
       const order =
         (await OrderRepository.findByGatewayOrderId(gatewayOrderId, session)) ||
         (paymentByGateway?.orderId ? await OrderRepository.findById(paymentByGateway.orderId, session) : null);
@@ -1527,6 +1535,24 @@ export class OrderService {
             adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
           } catch {}
         }
+        else if (eventName === "refund.failed") {
+          const failedRefId = String(paymentEntity?.refundId || paymentEntity?.id || eventId || "N/A");
+          const failedAmt = paymentEntity?.amount ? Number(paymentEntity.amount) : (Number(payment.amount) || 0);
+          const failMsg = String(paymentEntity?.error_Message || paymentEntity?.statusMessage || "Refund failed at payment gateway");
+          const noteText = `[REFUND FAILED ALERT] ${gatewayType.toUpperCase()} Refund Ref: ${failedRefId} | Amount: INR ${failedAmt} | Reason: ${failMsg}`;
+          if (typeof OrderRepository.addNote === "function") {
+            await OrderRepository.addNote(
+              orderIdStr,
+              { text: noteText, author: "system", timestamp: new Date() },
+              session
+            );
+          }
+          logger.error(`Webhook reported failed refund for order ${orderIdStr}: ${noteText}`);
+          try {
+            const { adminEventHub } = await import("../../core/events/adminEventHub");
+            adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+          } catch {}
+        }
         else if (eventName === "payment.disputed") {
           const cbId = String(paymentEntity?.disputeId || paymentEntity?.id || eventId || "N/A");
           const cbStatus = String(paymentEntity?.disputeStatus || paymentEntity?.status || "Open");
@@ -1668,8 +1694,13 @@ export class OrderService {
         liveStatus?.Order_Status_Result && typeof liveStatus.Order_Status_Result === "object"
           ? liveStatus.Order_Status_Result
           : liveStatus;
-      const ccStatus = String(ccPayload?.order_status || ccPayload?.status || "").trim().toLowerCase();
-      const ccErrMsg = String(ccPayload?.status_message || ccPayload?.order_bank_response || "").trim();
+      const ccRawOrderStatus = String(ccPayload?.order_status || "").trim().toLowerCase();
+      const ccApiInternalStatus = String(ccPayload?.status ?? "").trim();
+      const ccErrCode = String(ccPayload?.error_code || liveStatus?.error_code || "").trim();
+      const ccStatus = ccRawOrderStatus || (ccApiInternalStatus === "1" ? "unknown" : ccApiInternalStatus.toLowerCase());
+      const ccErrMsg = String(
+        ccPayload?.status_message || ccPayload?.order_bank_response || ccPayload?.error_desc || liveStatus?.status_message || ""
+      ).trim();
       const ccErrLower = ccErrMsg.toLowerCase();
 
       isSuccess =
@@ -1681,7 +1712,9 @@ export class OrderService {
         !isSuccess &&
         (ccStatus === "not_initiated" ||
           (ccStatus === "unknown" &&
-            (ccErrLower.includes("not found") ||
+            (ccErrCode === "51313" ||
+              ccErrCode === "51308" ||
+              ccErrLower.includes("not found") ||
               ccErrLower.includes("invalid order") ||
               ccErrLower.includes("no record") ||
               ccErrLower.includes("does not exist"))));
@@ -1853,6 +1886,7 @@ export class OrderService {
       if (order.exchangeDetails?.shippingFeeStatus === "paid_online") {
         return {
           status: order.status,
+          orderId: orderIdStr,
           orderNumber: order.orderNumber,
           isConfirmed: true,
           isPending: false,
@@ -1883,6 +1917,7 @@ export class OrderService {
           });
           return {
             status: order.status,
+            orderId: orderIdStr,
             orderNumber: order.orderNumber,
             isConfirmed: true,
             isPending: false,
@@ -1896,6 +1931,7 @@ export class OrderService {
 
         return {
           status: order.status,
+          orderId: orderIdStr,
           orderNumber: order.orderNumber,
           isConfirmed: false,
           isPending: evaluated.isPending,
@@ -1919,6 +1955,7 @@ export class OrderService {
         if (isConfigOrClientError) {
           return {
             status: order.status,
+            orderId: orderIdStr,
             orderNumber: order.orderNumber,
             isConfirmed: false,
             isPending: false,
@@ -1934,6 +1971,7 @@ export class OrderService {
 
       return {
         status: order.status,
+        orderId: orderIdStr,
         orderNumber: order.orderNumber,
         isConfirmed: false,
         isPending: true,
@@ -4107,16 +4145,12 @@ export class OrderService {
     const feeOrderNumber = `${order.orderNumber}-EXF-${Date.now().toString().slice(-4)}`;
 
     const gateway = PaymentGatewayFactory.create(paymentMethod);
-    const cleanFrontendUrl = (ENV.FRONTEND_URL || "").replace(/\/$/, "");
     const gatewayResult = await gateway.createOrder(
       {
         ...order,
         id: dbId,
         orderNumber: feeOrderNumber,
         userEmail,
-        ...(cleanFrontendUrl
-          ? { cancelUrl: `${cleanFrontendUrl}/account/orders/${encodeURIComponent(dbId)}?exchangeFeePaid=false` }
-          : {}),
       } as any,
       feeAmount
     );

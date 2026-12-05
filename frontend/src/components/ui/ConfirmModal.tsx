@@ -82,7 +82,7 @@ export function ConfirmModal({
       onClose={onClose}
       title={state?.title || "Confirm Action"}
       maxWidth="max-w-md"
-      zIndex="z-[80]"
+      zIndex="z-[150]"
     >
       <div className="space-y-5">
         <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
@@ -181,7 +181,7 @@ export function PromptModal({
       onClose={onClose}
       title={state?.title || "Enter Value"}
       maxWidth="max-w-md"
-      zIndex="z-[80]"
+      zIndex="z-[150]"
     >
       <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {state?.label && (

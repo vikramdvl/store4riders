@@ -498,6 +498,39 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       expect(res.gatewayStatus).toBe("not_initiated");
     });
 
+    it("treats nested CCAvenue Order_Status_Result status=1 + error_code=51313 as not_initiated", async () => {
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "ord_cc_51313",
+        orderNumber: "OD-CC-51313",
+        status: "pending_payment",
+        paymentMethod: "ccavenue",
+        gatewayOrderId: "OD-CC-51313",
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_cc_51313",
+        gateway: "ccavenue",
+        gatewayOrderId: "OD-CC-51313",
+        amount: 2500,
+        status: "created",
+      } as any);
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        getPaymentStatus: vi.fn().mockResolvedValue({
+          Order_Status_Result: {
+            status: 1,
+            error_code: "51313",
+            error_desc: "No records found.",
+          },
+        }),
+      } as any);
+
+      const res = await OrderService.syncPaymentStatus("OD-CC-51313");
+      expect(res.isConfirmed).toBe(false);
+      expect(res.isPending).toBe(false);
+      expect(res.isCancelled).toBe(false);
+      expect(res.isNotInitiated).toBe(true);
+      expect(res.gatewayStatus).toBe("not_initiated");
+    });
+
     it("rolls back stock and triggers auto-refund if syncPaymentStatus captures an out-of-stock item", async () => {
       vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValue({
         _id: "ord_oos",
@@ -1294,6 +1327,49 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
       await OrderService.handleWebhook("{}", {}, "payu");
 
       expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
+    });
+
+    it("logs [REFUND FAILED ALERT] on refund.failed webhook without altering order status or adding refund ledger", async () => {
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValue({
+        handleWebhook: vi.fn().mockResolvedValue({
+          id: "wh_ref_fail_1",
+          event: "refund.failed",
+          gatewayOrderId: "TXN_REF_FAIL_1",
+          payload: {
+            id: "PAY_GW_FAIL_1",
+            refundId: "REQ_FAIL_1",
+            amount: 72,
+            error_Message: "Bank rejected instant refund",
+          },
+        }),
+      } as any);
+      vi.mocked(PaymentRepository.findByGatewayOrderId).mockResolvedValue({
+        _id: "pay_ref_fail_1",
+        orderId: "ord_ref_fail_1",
+        gateway: "payu",
+        gatewayOrderId: "TXN_REF_FAIL_1",
+        amount: 2000,
+        status: "captured",
+        refunds: [],
+      } as any);
+      vi.mocked(PaymentRepository.claimWebhookEvent).mockResolvedValue(true);
+      vi.mocked(OrderRepository.findByGatewayOrderId).mockResolvedValueOnce(null);
+      vi.mocked(OrderRepository.findById).mockResolvedValue({
+        _id: "ord_ref_fail_1",
+        orderNumber: "OD-REF-FAIL-1",
+        status: "cancelled",
+        items: [],
+      } as any);
+
+      await OrderService.handleWebhook("{}", {}, "payu");
+
+      expect(PaymentRepository.addRefund).not.toHaveBeenCalled();
+      expect(OrderRepository.updateStatus).not.toHaveBeenCalled();
+      expect(OrderRepository.addNote).toHaveBeenCalledWith(
+        "ord_ref_fail_1",
+        expect.objectContaining({ text: expect.stringContaining("[REFUND FAILED ALERT]") }),
+        expect.anything()
+      );
     });
   });
 });

@@ -600,7 +600,7 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
     expect(queryArg.$or).toBeUndefined();
   });
 
-  it("passes exchange cancelUrl to CCAvenue gateway for clean fee payment cancellation redirect", async () => {
+  it("does not override CCAvenue cancelUrl with frontend page route (so POST encResp hits backend webhook cancel handler)", async () => {
     vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
       _id: "ord_cc_1",
       orderNumber: "OD-S4R-CC1",
@@ -621,12 +621,10 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
 
     await OrderService.initiateExchangeFeePayment("ord_cc_1", "user_1", "ccavenue");
 
-    expect(createOrderMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        cancelUrl: "http://localhost:3000/account/orders/ord_cc_1?exchangeFeePaid=false",
-      }),
-      299
-    );
+    const passedOrderArg = createOrderMock.mock.calls[0]?.[0];
+    expect(passedOrderArg?.cancelUrl).toBeUndefined();
+    expect(passedOrderArg?.orderNumber).toMatch(/^OD-S4R-CC1-EXF-\d{4}$/);
+    expect(createOrderMock.mock.calls[0]?.[1]).toBe(299);
   });
 
   it("allows individual item-level exchanges on a multi-item order and passes only the selected item to reverse courier", async () => {

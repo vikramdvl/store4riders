@@ -28,7 +28,26 @@ function parseWebhookBody(rawBody: string): Record<string, string> {
   if (trimmed.startsWith("{")) {
     const parsed = JSON.parse(trimmed);
     const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed || {})) {
+    // Handle PayU Refund ARN Bulk Callback: { "<txnid>": [{ PayuID, RequestID, RefundToken, Amount, Status, bank_arn, ... }] }
+    const entries = Object.entries(parsed || {});
+    const arnEntry = entries.find(([, val]) => Array.isArray(val) && val.length > 0 && typeof val[0] === "object");
+    if (arnEntry) {
+      const [txnKey, arr] = arnEntry as [string, Array<Record<string, any>>];
+      const item = arr[0] || {};
+      if (item.PayuID || item.RequestID || item.bank_arn) {
+        out.txnid = txnKey;
+        out.action = "refund";
+        if (item.PayuID) out.mihpayid = String(item.PayuID);
+        if (item.RequestID) out.request_id = String(item.RequestID);
+        if (item.RefundToken) out.token = String(item.RefundToken);
+        if (item.Amount !== undefined) out.amt = String(item.Amount);
+        if (item.Status) out.status = String(item.Status);
+        if (item.bank_arn) out.bank_arn = String(item.bank_arn);
+        if (item.bank_ref_no) out.bank_ref_num = String(item.bank_ref_no);
+        return out;
+      }
+    }
+    for (const [k, v] of entries) {
       if (v !== undefined && v !== null) {
         out[k] = String(v);
       }
@@ -54,16 +73,26 @@ export class PayUGateway implements PaymentGateway {
       throw new AppError("PayU credentials in backend/.env are missing or set to placeholder values ('your_payu_key'). Please update backend/.env with your real PayU Merchant Key and Salt.", 400);
     }
     
+    const mode = (ENV.PAYU_MODE || process.env.PAYU_MODE || "test").trim().toLowerCase();
+    const firstNameMaxLen = mode === "live" ? 60 : 20;
+
     // PayU txnid MUST be strictly <= 25 characters.
     // "T" (1) + Date.now() (13) + 4 random hex chars = 18 chars total.
     const txnid = `T${Date.now()}${crypto.randomBytes(2).toString("hex")}`;
-    const productInfo = "Store4Riders Order";
-    const firstName = (order.shippingAddress?.fullName?.split(" ")[0] || "Customer").replace(/\|/g, "").trim() || "Customer";
-    const email = ((order as any).userEmail || order.guestEmail || `${firstName.toLowerCase()}@store4riders.com`).replace(/\|/g, "").trim();
+    const productInfo = "Store4Riders Order".slice(0, 100);
+    const firstName =
+      ((order.shippingAddress?.fullName?.split(" ")[0] || "Customer").replace(/\|/g, "").trim() || "Customer").slice(
+        0,
+        firstNameMaxLen
+      );
+    const email = ((order as any).userEmail || order.guestEmail || `${firstName.toLowerCase()}@store4riders.com`)
+      .replace(/\|/g, "")
+      .trim()
+      .slice(0, 50);
     
     // PayU expects amount formatted with 2 decimal places (e.g. 5002.26)
     const formattedAmount = Number(amount).toFixed(2);
-    const phone = order.shippingAddress?.phone?.replace(/\D/g, "").slice(-10) || "";
+    const phone = (order.shippingAddress?.phone || (order as any).phone || "").replace(/\D/g, "").slice(-10);
 
     // PayU Hash formula: sha512(key|txnid|amount|productinfo|firstname|email|||||||||||salt)
     const hashString = `${key}|${txnid}|${formattedAmount}|${productInfo}|${firstName}|${email}|||||||||||${salt}`;
@@ -75,10 +104,16 @@ export class PayUGateway implements PaymentGateway {
     }
     const cleanApiBase = rawApiUrl.replace(/\/api\/v1\/?$/, "").replace(/\/$/, "");
 
-    const mode = (ENV.PAYU_MODE || process.env.PAYU_MODE || "test").trim().toLowerCase();
     const actionUrl = mode === "live"
       ? "https://secure.payu.in/_payment"
       : "https://test.payu.in/_payment";
+
+    const shipping = order.shippingAddress;
+    const address1 = String(shipping?.street || shipping?.addressLine1 || "").replace(/\|/g, " ").trim().slice(0, 100);
+    const city = String(shipping?.city || "").replace(/\|/g, " ").trim().slice(0, 50);
+    const state = String(shipping?.state || "").replace(/\|/g, " ").trim().slice(0, 50);
+    const country = String(shipping?.country || "").replace(/\|/g, " ").trim().slice(0, 50);
+    const zipcode = String(shipping?.pincode || "").replace(/\|/g, "").trim().slice(0, 20);
 
     const payuPayload: Record<string, string> = {
       key,
@@ -88,6 +123,11 @@ export class PayUGateway implements PaymentGateway {
       firstname: firstName,
       email,
       phone,
+      ...(address1 ? { address1 } : {}),
+      ...(city ? { city } : {}),
+      ...(state ? { state } : {}),
+      ...(country ? { country } : {}),
+      ...(zipcode ? { zipcode } : {}),
       hash,
       surl: `${cleanApiBase}/api/v1/orders/webhook/payu/success`,
       furl: `${cleanApiBase}/api/v1/orders/webhook/payu/failure`,
@@ -106,6 +146,77 @@ export class PayUGateway implements PaymentGateway {
     };
   }
 
+  private verifyReverseHash(params: Record<string, any>, key: string, salt: string): boolean {
+    const receivedHash = String(params.hash || "").trim();
+    if (!receivedHash) return false;
+
+    const statusCandidates = Array.from(
+      new Set([String(params.status || ""), String(params.unmappedstatus || "")].filter((v, i) => i === 0 || Boolean(v)))
+    );
+    const firstnameRaw = String(params.firstname || "");
+    const lastnameRaw = String(params.lastname || "");
+    const firstnameCandidates = lastnameRaw
+      ? Array.from(new Set([firstnameRaw, `${firstnameRaw} ${lastnameRaw}`.trim(), `${firstnameRaw}${lastnameRaw}`]))
+      : [firstnameRaw];
+    const amountRaw = String(params.amount || "");
+    const netAmountRaw = String(params.net_amount_debit || "");
+    const amountCandidates =
+      netAmountRaw && netAmountRaw !== amountRaw ? [amountRaw, netAmountRaw] : [amountRaw];
+    const additionalCharges = params.additionalCharges ?? params.additional_charges;
+    const splitInfo = params.splitInfo ? String(params.splitInfo) : "";
+
+    const udfTail = [
+      params.udf10 || "",
+      params.udf9 || "",
+      params.udf8 || "",
+      params.udf7 || "",
+      params.udf6 || "",
+      params.udf5 || "",
+      params.udf4 || "",
+      params.udf3 || "",
+      params.udf2 || "",
+      params.udf1 || "",
+    ];
+
+    for (const statusVal of statusCandidates) {
+      for (const fnameVal of firstnameCandidates) {
+        for (const amtVal of amountCandidates) {
+          const tail = [
+            ...udfTail,
+            String(params.email || ""),
+            fnameVal,
+            String(params.productinfo || ""),
+            amtVal,
+            String(params.txnid || params.txn_id || ""),
+            key || "",
+          ];
+          const baseElements = [salt, statusVal, ...tail];
+          const candidates: string[][] = [baseElements];
+
+          if (additionalCharges) {
+            candidates.push([String(additionalCharges), ...baseElements]);
+          }
+          if (splitInfo) {
+            candidates.push([salt, statusVal, splitInfo, ...tail]);
+          }
+          if (additionalCharges && splitInfo) {
+            candidates.push([String(additionalCharges), salt, statusVal, splitInfo, ...tail]);
+          }
+          // Web Checkout Pro occasional 7-empty-pipe variant
+          candidates.push([salt, statusVal, "", ...tail]);
+
+          for (const elements of candidates) {
+            const digest = crypto.createHash("sha512").update(elements.join("|")).digest("hex").toLowerCase();
+            if (timingSafeCompare(digest, receivedHash)) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   async verifyPayment(payment: IPayment, verificationData: any): Promise<VerifyPaymentResult> {
     const key = (verificationData.key || ENV.PAYU_MERCHANT_KEY || process.env.PAYU_MERCHANT_KEY || "").trim();
     const salt = (ENV.PAYU_SALT || process.env.PAYU_SALT || "").trim();
@@ -113,45 +224,16 @@ export class PayUGateway implements PaymentGateway {
     if (!key || !salt) {
       throw new AppError("PayU credentials are not configured", 500);
     }
-    
-    // PayU reverse hash verification
-    // Standard format: sha512(SALT|status|udf10|udf9|udf8|udf7|udf6|udf5|udf4|udf3|udf2|udf1|email|firstname|productinfo|amount|txnid|key)
-    const { status, txnid, amount, productinfo, firstname, email, hash, additionalCharges } = verificationData;
 
-    const baseElements = [
-      salt,
-      status || "",
-      verificationData.udf10 || "",
-      verificationData.udf9 || "",
-      verificationData.udf8 || "",
-      verificationData.udf7 || "",
-      verificationData.udf6 || "",
-      verificationData.udf5 || "",
-      verificationData.udf4 || "",
-      verificationData.udf3 || "",
-      verificationData.udf2 || "",
-      verificationData.udf1 || "",
-      email || "",
-      firstname || "",
-      productinfo || "",
-      amount || "",
-      txnid || "",
-      key || "",
-    ];
+    const { status, txnid, amount } = verificationData;
 
-    const hashString = baseElements.join("|");
-    const generatedHash = crypto.createHash("sha512").update(hashString).digest("hex").toLowerCase();
-    
-    let isValid = timingSafeCompare(generatedHash, hash);
-    
-    if (!isValid && additionalCharges) {
-      const hashWithCharges = [additionalCharges, ...baseElements].join("|");
-      const generatedWithCharges = crypto.createHash("sha512").update(hashWithCharges).digest("hex").toLowerCase();
-      isValid = timingSafeCompare(generatedWithCharges, hash);
+    if (payment.gatewayOrderId && String(txnid || "") !== payment.gatewayOrderId) {
+      logger.warn(`PayU txnid mismatch: expected ${payment.gatewayOrderId}, got ${txnid}`);
+      return { success: false, message: "Transaction ID mismatch detected" };
     }
 
-    if (!isValid) {
-      logger.warn(`PayU signature mismatch: generated ${generatedHash} vs received ${hash}`);
+    if (!this.verifyReverseHash(verificationData, key, salt)) {
+      logger.warn(`PayU signature mismatch for txnid ${txnid || "unknown"}`);
       return { success: false, message: "Invalid PayU signature" };
     }
 
@@ -181,8 +263,8 @@ export class PayUGateway implements PaymentGateway {
     const actionRaw = params.action || params.type || "";
     const unmappedStatusRaw = params.unmappedstatus || "";
     const errorMessage = params.error_Message || params.field9 || params.remark || "";
-    const txnid = (params.txnid || params.txn_id || "").trim();
-    const amount = params.amount || params.cb_amount || "";
+    const txnid = (params.txnid || params.txn_id || params.merchantTxnId || "").trim();
+    const amount = params.amount || params.amt || params.cb_amount || "";
     const productinfo = params.productinfo || "";
     const firstname = params.firstname || "";
     const email = params.email || "";
@@ -199,7 +281,14 @@ export class PayUGateway implements PaymentGateway {
       String(params.event || "").trim().toLowerCase() === "dispute" ||
       Boolean(params.cb_id);
 
-    if (!txnid || (!isDisputePayload && !hash)) {
+    // PayU Refund Status Callback sends action="refund", merchantTxnId, amt, mihpayid, request_id/token without hash
+    const isRefundCallbackWithoutHash =
+      String(actionRaw).trim().toLowerCase() === "refund" &&
+      !hash &&
+      Boolean(mihpayid) &&
+      Boolean(params.request_id || params.token);
+
+    if (!txnid || (!isDisputePayload && !isRefundCallbackWithoutHash && !hash)) {
       throw new AppError("Invalid PayU webhook payload", 400);
     }
 
@@ -256,42 +345,11 @@ export class PayUGateway implements PaymentGateway {
       }
     }
 
-    if (!isDisputePayload || hash) {
-      // PayU reverse hash verification
-      const baseElements = [
-        salt,
-        status,
-        params.udf10 || "",
-        params.udf9 || "",
-        params.udf8 || "",
-        params.udf7 || "",
-        params.udf6 || "",
-        params.udf5 || "",
-        params.udf4 || "",
-        params.udf3 || "",
-        params.udf2 || "",
-        params.udf1 || "",
-        email,
-        firstname,
-        productinfo,
-        amount,
-        txnid,
-        key,
-      ];
-
-      const hashString = baseElements.join("|");
-      const generatedHash = crypto.createHash("sha512").update(hashString).digest("hex").toLowerCase();
-
-      let isValid = timingSafeCompare(generatedHash, hash);
-
-      if (!isValid && additionalCharges) {
-        const hashWithCharges = [additionalCharges, ...baseElements].join("|");
-        const generatedWithCharges = crypto.createHash("sha512").update(hashWithCharges).digest("hex").toLowerCase();
-        isValid = timingSafeCompare(generatedWithCharges, hash);
-      }
+    if ((!isDisputePayload && !isRefundCallbackWithoutHash) || hash) {
+      const isValid = this.verifyReverseHash(params, key, salt);
 
       if (!isValid) {
-        logger.warn(`PayU webhook signature mismatch: generated ${generatedHash} vs received ${hash}`);
+        logger.warn(`PayU webhook signature mismatch for txnid ${txnid}`);
         // In live mode, strictly reject invalid signatures. In test mode, log and allow.
         if (mode === "live") {
           throw new AppError("Invalid PayU webhook signature", 400);
@@ -335,6 +393,7 @@ export class PayUGateway implements PaymentGateway {
       normalizedStatus === "refunded" ||
       normalizedUnmapped === "refund" ||
       normalizedUnmapped === "refunded";
+    const isRefundFailure = isRefund && (normalizedStatus === "failure" || normalizedStatus === "failed");
 
     const errLower = errorMessage.toLowerCase();
     const isCancelled =
@@ -362,7 +421,9 @@ export class PayUGateway implements PaymentGateway {
 
     // Preserve distinct deduplication IDs for pending/failed vs captured so a pending callback never blocks a later capture webhook
     const eventName = isRefund
-      ? "refund.processed"
+      ? isRefundFailure
+        ? "refund.failed"
+        : "refund.processed"
       : normalizedStatus === "success"
       ? "payment.captured"
       : isPending
@@ -411,7 +472,8 @@ export class PayUGateway implements PaymentGateway {
       
       const command = "cancel_refund_transaction";
       const var1 = payment.gatewayPaymentId; // PayU's mihpayid
-      const refundToken = `ref_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      // PayU var2 token length MUST be <= 23 chars ("ref_" + 13ms + "_" + 4 hex = 22 chars)
+      const refundToken = `ref_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
       
       if (!var1) {
          throw new AppError("Gateway Payment ID missing for refund", 400);
@@ -421,13 +483,19 @@ export class PayUGateway implements PaymentGateway {
       const hashString = `${key}|${command}|${var1}|${salt}`;
       const hash = crypto.createHash("sha512").update(hashString).digest("hex");
 
+      const rawApiUrl = (ENV.API_URL || ENV.NEXT_PUBLIC_API_URL || ENV.FRONTEND_URL || "").trim();
+      const cleanApiBase = rawApiUrl ? rawApiUrl.replace(/\/api\/v1\/?$/, "").replace(/\/$/, "") : "";
+
       const params = new URLSearchParams();
       params.append("key", key);
       params.append("command", command);
       params.append("hash", hash);
       params.append("var1", var1);
-      params.append("var2", refundToken); // Unique merchant refund token ID (PayU cancel_refund_transaction spec)
-      params.append("var3", Number(refundAmount).toFixed(2)); // Refund amount (PayU cancel_refund_transaction spec)
+      params.append("var2", refundToken); // Unique merchant refund token ID (<= 23 chars)
+      params.append("var3", Number(refundAmount).toFixed(2)); // Refund amount
+      if (cleanApiBase) {
+        params.append("var5", `${cleanApiBase}/api/v1/orders/webhook/payu/s2s`);
+      }
 
       const mode = (ENV.PAYU_MODE || process.env.PAYU_MODE || "test").trim().toLowerCase();
       const payuUrl = mode === "live"
@@ -442,18 +510,21 @@ export class PayUGateway implements PaymentGateway {
       });
 
       const result = await response.json();
+      const errCode = result?.error_code !== undefined && result?.error_code !== null ? String(result.error_code) : "";
+      const isOkCode = !errCode || errCode === "102";
 
-      if (result.status === 1 || result.status === "1") {
+      if ((result.status === 1 || result.status === "1") && isOkCode) {
          return {
            success: true,
-           refundId: result.request_id || refundToken,
+           refundId: result.request_id || result.txn_update_id || refundToken,
            message: result.msg || "Refund successful",
          };
       }
 
+      const baseMsg = result.msg || "Refund failed at gateway";
       return {
         success: false,
-        message: result.msg || "Refund failed at gateway",
+        message: errCode && !isOkCode ? `${baseMsg} (${errCode})` : baseMsg,
       };
     } catch (error: any) {
       logger.error("PayU Refund Error", { error: error.message });

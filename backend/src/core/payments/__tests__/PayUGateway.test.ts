@@ -224,6 +224,66 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       expect(res.id).toContain('refund:');
     });
 
+    it('handles PayU Refund Status Callback JSON (merchantTxnId + amt + no hash) for both success and failure', async () => {
+      const successBody = JSON.stringify({
+        key: 'test_key',
+        action: 'refund',
+        status: 'success',
+        amt: '149.00',
+        token: 'ref_1700000000000_ab12',
+        mihpayid: '17025521702',
+        request_id: '11865427756',
+        merchantTxnId: 'T_ORD_REF_OK',
+        bank_arn: 308239782136,
+      });
+
+      const okRes = await gateway.handleWebhook({}, successBody);
+      expect(okRes.event).toBe('refund.processed');
+      expect(okRes.gatewayOrderId).toBe('T_ORD_REF_OK');
+      expect(okRes.payload.amount).toBe(149);
+      expect(okRes.payload.refundId).toBe('11865427756');
+
+      const failureBody = JSON.stringify({
+        key: 'test_key',
+        action: 'refund',
+        status: 'failure',
+        amt: '72.00',
+        token: 'ref_1700000000001_cd34',
+        mihpayid: '23907365951',
+        request_id: '17265314530',
+        merchantTxnId: 'T_ORD_REF_FAIL',
+      });
+
+      const failRes = await gateway.handleWebhook({}, failureBody);
+      expect(failRes.event).toBe('refund.failed');
+      expect(failRes.gatewayOrderId).toBe('T_ORD_REF_FAIL');
+      expect(failRes.payload.amount).toBe(72);
+    });
+
+    it('parses PayU Refund ARN bulk callback map cleanly', async () => {
+      const arnBody = JSON.stringify({
+        '4e5c7c09c5978c5b1b84': [
+          {
+            PayuID: '7043873219',
+            RequestID: '6582898821',
+            RefundToken: 'R003242NFE2AHF',
+            Amount: '1.02',
+            Status: 'success',
+            bank_ref_no: 'F003126447',
+            bank_arn: '0077525212',
+          },
+        ],
+      });
+
+      const res = await gateway.handleWebhook({}, arnBody);
+      expect(res.event).toBe('refund.processed');
+      expect(res.gatewayOrderId).toBe('4e5c7c09c5978c5b1b84');
+      expect(res.payload.id).toBe('7043873219');
+      expect(res.payload.refundId).toBe('6582898821');
+      expect(res.payload.bankArn).toBe('0077525212');
+      expect(res.payload.amount).toBe(1.02);
+    });
+
     it('should emit payment.disputed for PayU chargeback/dispute webhooks', async () => {
       const rawBody = JSON.stringify({
         event: 'dispute',
@@ -289,9 +349,41 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
         expect(sent.get('command')).toBe('cancel_refund_transaction');
         expect(sent.get('var1')).toBe('4039937155');
         expect(sent.get('var2')).toMatch(/^ref_/);
+        expect((sent.get('var2') || '').length).toBeLessThanOrEqual(23);
         expect(sent.get('var3')).toBe('500.00');
+        expect(sent.get('var5')).toBe('http://localhost:3000/api/v1/orders/webhook/payu/s2s');
       } finally {
         fetchSpy.mockRestore();
+      }
+    });
+
+    it('accepts error_code=102 and txn_update_id in cancel_refund_transaction, and rejects non-102 error codes', async () => {
+      const okSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
+        json: async () => ({ status: 1, error_code: 102, txn_update_id: 'TXN_UPD_102', msg: 'Cancel Request Queued' }),
+      } as any);
+      try {
+        const okRes = await gateway.initiateRefund(
+          { gatewayOrderId: 'TXN_ORDER_2', gatewayPaymentId: '4039937156', amount: 1500 } as any,
+          1500
+        );
+        expect(okRes.success).toBe(true);
+        expect(okRes.refundId).toBe('TXN_UPD_102');
+      } finally {
+        okSpy.mockRestore();
+      }
+
+      const failSpy = vi.spyOn(global, 'fetch').mockResolvedValue({
+        json: async () => ({ status: 0, error_code: 105, msg: 'Refund request failed' }),
+      } as any);
+      try {
+        const failRes = await gateway.initiateRefund(
+          { gatewayOrderId: 'TXN_ORDER_3', gatewayPaymentId: '4039937157', amount: 1500 } as any,
+          500
+        );
+        expect(failRes.success).toBe(false);
+        expect(failRes.message).toContain('105');
+      } finally {
+        failSpy.mockRestore();
       }
     });
 
@@ -320,6 +412,67 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       await expect(
         gateway.handleWebhook({ 'X-PayU-Dispute-Webhook-Signature-V1': 'bad_sig' }, rawBody)
       ).rejects.toThrow('Invalid PayU webhook signature');
+    });
+
+    it('supports snake_case additional_charges and splitInfo reverse-hash variants', async () => {
+      const salt = 'test_salt';
+      const key = 'test_key';
+      const addCharges = '25.00';
+      const addHash = crypto
+        .createHash('sha512')
+        .update(`${addCharges}|${salt}|success|||||||||||a@b.com|User|Helmet|1000.00|txn_sc|${key}`)
+        .digest('hex');
+
+      const addRes = await gateway.handleWebhook(
+        {},
+        `status=success&txnid=txn_sc&amount=1000.00&additional_charges=${addCharges}&productinfo=Helmet&firstname=User&email=a@b.com&hash=${addHash}&mihpayid=mih_sc&key=${key}`
+      );
+      expect(addRes.event).toBe('payment.captured');
+
+      const splitJson = JSON.stringify({ splitStatus: 'splitNotReceived', splitSegments: [] });
+      const splitHash = crypto
+        .createHash('sha512')
+        .update(`${salt}|success|${splitJson}|||||||||||a@b.com|User|Helmet|1000.00|txn_sp|${key}`)
+        .digest('hex');
+
+      const splitRes = await gateway.handleWebhook(
+        {},
+        `status=success&txnid=txn_sp&amount=1000.00&splitInfo=${encodeURIComponent(splitJson)}&productinfo=Helmet&firstname=User&email=a@b.com&hash=${splitHash}&mihpayid=mih_sp&key=${key}`
+      );
+      expect(splitRes.event).toBe('payment.captured');
+
+      const combinedHash = crypto
+        .createHash('sha512')
+        .update(`${addCharges}|${salt}|success|${splitJson}|||||||||||a@b.com|User|Helmet|1000.00|txn_comb|${key}`)
+        .digest('hex');
+      const combinedRes = await gateway.handleWebhook(
+        {},
+        `status=success&txnid=txn_comb&amount=1000.00&additional_charges=${addCharges}&splitInfo=${encodeURIComponent(splitJson)}&productinfo=Helmet&firstname=User&email=a@b.com&hash=${combinedHash}&mihpayid=mih_comb&key=${key}`
+      );
+      expect(combinedRes.event).toBe('payment.captured');
+    });
+
+    it('rejects verifyPayment when txnid does not match payment.gatewayOrderId', async () => {
+      const hash = crypto
+        .createHash('sha512')
+        .update('test_salt|success|||||||||||a@b.com|User|Helmet|1000.00|txn_other|test_key')
+        .digest('hex');
+
+      const res = await gateway.verifyPayment(
+        { amount: 1000, gatewayOrderId: 'txn_expected' } as any,
+        {
+          status: 'success',
+          txnid: 'txn_other',
+          amount: '1000.00',
+          productinfo: 'Helmet',
+          firstname: 'User',
+          email: 'a@b.com',
+          hash,
+          mihpayid: 'mih_other',
+        }
+      );
+      expect(res.success).toBe(false);
+      expect(res.message).toBe('Transaction ID mismatch detected');
     });
   });
 });

@@ -53,7 +53,7 @@ export class CCavenueGateway implements PaymentGateway {
     let redirectUrl = (ENV.CCAVENUE_REDIRECT_URL || process.env.CCAVENUE_REDIRECT_URL || "").trim();
     if (!redirectUrl) {
       if (isLive && cleanApiBase.includes("localhost")) {
-        redirectUrl = "https://store4riders.com/api/v1/orders/webhook/ccavenue";
+        redirectUrl = "https://www.store4riders.com/api/v1/orders/webhook/ccavenue";
       } else {
         redirectUrl = `${cleanApiBase}/api/v1/orders/webhook/ccavenue`;
       }
@@ -62,7 +62,7 @@ export class CCavenueGateway implements PaymentGateway {
     let cancelUrl = ((order as any)?.cancelUrl || ENV.CCAVENUE_CANCEL_URL || process.env.CCAVENUE_CANCEL_URL || "").trim();
     if (!cancelUrl) {
       if (isLive && cleanApiBase.includes("localhost")) {
-        cancelUrl = "https://store4riders.com/api/v1/orders/webhook/ccavenue/cancel";
+        cancelUrl = "https://www.store4riders.com/api/v1/orders/webhook/ccavenue/cancel";
       } else {
         cancelUrl = `${cleanApiBase}/api/v1/orders/webhook/ccavenue/cancel`;
       }
@@ -70,9 +70,9 @@ export class CCavenueGateway implements PaymentGateway {
     
     const formattedAmount = Number(amount).toFixed(2);
 
-    // Sanitizer for text fields to prevent parameter splitting corruption
+    // Sanitizer for text fields to prevent parameter splitting or query-decoding corruption
     const sanitizeText = (val: string, maxLen: number) =>
-      val.replace(/[&=#]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
+      val.replace(/[&=#+%]/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen);
 
     // Extract customer billing details from shippingAddress / order
     const shipping = order.shippingAddress;
@@ -84,7 +84,10 @@ export class CCavenueGateway implements PaymentGateway {
     const billingCountry = sanitizeText(shipping?.country || "India", 50);
     const rawPhone = (shipping?.phone || (order as any).phone || "").replace(/\D/g, "");
     const billingTel = rawPhone.slice(-10);
-    const billingEmail = sanitizeText((order as any).userEmail || order.guestEmail || "", 60);
+    const billingEmail = String((order as any).userEmail || order.guestEmail || "")
+      .replace(/[&=#\s]/g, "")
+      .trim()
+      .slice(0, 60);
 
     const payload: Record<string, string> = {
       tid: String(Date.now()),
@@ -150,12 +153,18 @@ export class CCavenueGateway implements PaymentGateway {
       
       const orderStatus = params.get("order_status");
       const trackingId = params.get("tracking_id");
-      const paidAmountStr = params.get("amount") || "0";
-      
-      if (!trackingId || !orderStatus) {
-        throw new AppError("Invalid CCavenue response data", 400);
+      const paidAmountStr = params.get("amount") || params.get("mer_amount") || "0";
+
+      if (!orderStatus) {
+        return { success: false, message: "Invalid CCavenue response data: missing order_status" };
       }
-      
+
+      const returnedOrderId = params.get("order_id");
+      if (payment.gatewayOrderId && returnedOrderId !== payment.gatewayOrderId) {
+        logger.error(`CCAvenue Order ID tampering detected! Expected ${payment.gatewayOrderId}, got ${returnedOrderId}`);
+        return { success: false, message: "Order ID mismatch detected" };
+      }
+
       const currency = params.get("currency") || "INR";
       if (currency.toUpperCase() !== "INR") {
         logger.error(`CCAvenue Currency tampering detected! Expected INR, got ${currency}`);
@@ -170,6 +179,9 @@ export class CCavenueGateway implements PaymentGateway {
 
       const normalizedStatus = String(orderStatus).trim().toLowerCase();
       if (normalizedStatus === "success" || normalizedStatus === "successful") {
+        if (!trackingId) {
+          return { success: false, message: "Invalid CCavenue response data: missing tracking_id" };
+        }
         return { success: true, gatewayPaymentId: trackingId };
       }
       return { success: false, message: `CCAvenue payment failed: ${orderStatus}` };
@@ -199,7 +211,8 @@ export class CCavenueGateway implements PaymentGateway {
       const riskStatus = (decParams.get("risk_status") || "").trim().toLowerCase();
       const orderId = decParams.get("order_id") || decParams.get("order_no");
       const trackingId = decParams.get("tracking_id") || "";
-      const amount = decParams.get("amount") || "0";
+      const amount = decParams.get("amount") || decParams.get("mer_amount") || "0";
+      const currency = (decParams.get("currency") || "INR").trim().toUpperCase();
       const statusMessage = decParams.get("status_message") || "";
       const bankRefNo = decParams.get("bank_ref_no") || "";
       const paymentMode = decParams.get("payment_mode") || "";
@@ -209,22 +222,30 @@ export class CCavenueGateway implements PaymentGateway {
       }
 
       const normalizedStatus = orderStatus.trim().toLowerCase();
+      const isCurrencyMismatch = currency !== "INR";
+      if (isCurrencyMismatch) {
+        logger.error(`CCAvenue webhook currency mismatch for order ${orderId}: expected INR, got ${currency}`);
+      }
       const isRefund =
-        normalizedStatus === "refunded" ||
-        normalizedStatus === "refund" ||
-        normalizedStatus.includes("refund");
+        !isCurrencyMismatch &&
+        (normalizedStatus === "refunded" ||
+          normalizedStatus === "refund" ||
+          normalizedStatus.includes("refund"));
       const isDisputed =
+        !isCurrencyMismatch &&
         !isRefund &&
         (normalizedStatus.includes("chargeback") ||
           normalizedStatus.includes("dispute") ||
           riskStatus === "high");
       const isSuccess =
+        !isCurrencyMismatch &&
         !isRefund &&
         !isDisputed &&
         (normalizedStatus === "success" ||
           normalizedStatus === "successful" ||
           normalizedStatus === "shipped");
       const isPending =
+        !isCurrencyMismatch &&
         !isRefund &&
         !isDisputed &&
         !isSuccess &&
@@ -234,6 +255,7 @@ export class CCavenueGateway implements PaymentGateway {
           normalizedStatus === "pending" ||
           normalizedStatus === "timeout");
       const isCancelled =
+        !isCurrencyMismatch &&
         !isRefund &&
         !isDisputed &&
         !isSuccess &&
@@ -248,7 +270,9 @@ export class CCavenueGateway implements PaymentGateway {
           statusMessage.toLowerCase().includes("cancel") ||
           statusMessage.toLowerCase().includes("abort"));
 
-      const eventName = isRefund
+      const eventName = isCurrencyMismatch
+        ? "payment.failed"
+        : isRefund
         ? "refund.processed"
         : isDisputed
         ? "payment.disputed"
@@ -284,7 +308,7 @@ export class CCavenueGateway implements PaymentGateway {
           disputeStatus: isDisputed ? orderStatus || `Risk: ${riskStatus}` : undefined,
           amount: parseFloat(amount),
           status: orderStatus,
-          statusMessage,
+          statusMessage: isCurrencyMismatch ? "Currency mismatch detected" : statusMessage,
           bankRefNo,
           paymentMode,
           isCancelled,
@@ -314,10 +338,11 @@ export class CCavenueGateway implements PaymentGateway {
         throw new AppError("CCAvenue Tracking ID (Gateway Payment ID) missing", 400);
       }
 
+      // CCAvenue Error 51086: refund_ref_no must contain ONLY letters and numbers (no underscores/hyphens)
       const refundData = {
         reference_no: refNo,
         refund_amount: Number(refundAmount).toFixed(2),
-        refund_ref_no: `ref_${Date.now()}`
+        refund_ref_no: `ref${Date.now()}${crypto.randomBytes(2).toString("hex")}`,
       };
 
       const encryptedData = this.encrypt(JSON.stringify(refundData), workingKey);
@@ -344,24 +369,35 @@ export class CCavenueGateway implements PaymentGateway {
       const responseText = await response.text();
       const paramsRes = new URLSearchParams(responseText);
       const encResponse = paramsRes.get("enc_response");
+      const encErrorCode = paramsRes.get("enc_error_code");
       const status = paramsRes.get("status");
       
       if (status === "0" && encResponse) {
         const decResp = this.decrypt(encResponse, workingKey);
         const result = JSON.parse(decResp);
-        
-        if (result.Refund_Order_Result?.refund_status === "0") {
+        const refundResult = result?.Refund_Order_Result;
+
+        if (String(refundResult?.refund_status) === "0") {
           return {
             success: true,
             refundId: refundData.refund_ref_no,
             message: "Refund successful"
           };
         } else {
+          const errCode = refundResult?.error_code ? ` (${refundResult.error_code})` : "";
+          const errMsg = refundResult?.reason || refundResult?.error_desc || "Refund failed at gateway";
           return {
             success: false,
-            message: result.Refund_Order_Result?.reason || "Refund failed at gateway"
+            message: `${errMsg}${errCode}`
           };
         }
+      }
+
+      if (status === "1" && encResponse) {
+        return {
+          success: false,
+          message: `CCAvenue API Error${encErrorCode ? ` (${encErrorCode})` : ""}: ${encResponse}`,
+        };
       }
 
       return {
@@ -412,22 +448,39 @@ export class CCavenueGateway implements PaymentGateway {
       const paramsRes = new URLSearchParams(responseText);
       const apiStatus = paramsRes.get("status");
       const encResponse = paramsRes.get("enc_response");
+      const encErrorCode = paramsRes.get("enc_error_code");
 
       // CCAvenue returns status=1 with plaintext enc_response when order lookup failed or transaction is not settled yet
       if (apiStatus === "1") {
         logger.warn("CCAvenue status API returned non-zero status", {
           gatewayOrderId,
+          encErrorCode,
           message: encResponse || responseText,
         });
         return {
           order_status: "unknown",
           status_message: encResponse || "CCAvenue status temporarily unavailable",
+          ...(encErrorCode ? { error_code: encErrorCode } : {}),
         };
       }
 
       if (encResponse) {
         const decResp = this.decrypt(encResponse, workingKey);
-        return JSON.parse(decResp);
+        const parsed = JSON.parse(decResp);
+        const osResult = parsed?.Order_Status_Result && typeof parsed.Order_Status_Result === "object"
+          ? parsed.Order_Status_Result
+          : parsed;
+
+        // Normalize internal Order_Status_Result failure (e.g. status: 1, error_code: "51313", error_desc: "No records found.")
+        if (osResult && (osResult.status === 1 || osResult.status === "1") && !osResult.order_status) {
+          return {
+            ...parsed,
+            order_status: "unknown",
+            status_message: osResult.error_desc || osResult.status_message || "No records found",
+            ...(osResult.error_code ? { error_code: osResult.error_code } : {}),
+          };
+        }
+        return parsed;
       }
       throw new AppError("Invalid response from CCAvenue status API", 500);
     } catch (error: any) {

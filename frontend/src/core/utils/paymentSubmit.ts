@@ -239,7 +239,6 @@ export function submitGatewayPaymentForm(
     const form = document.createElement("form");
     form.method = "POST";
     form.action = ccavAction;
-    form.setAttribute("referrerpolicy", "no-referrer");
 
     const encInput = document.createElement("input");
     encInput.type = "hidden";

@@ -68,8 +68,8 @@ describe("CCavenueGateway", () => {
     expect(decrypted).toContain("order_id=OD-S4R-2610100088");
     expect(decrypted).toContain("amount=1500.00");
     expect(decrypted).toContain("currency=INR");
-    expect(decrypted).toContain("redirect_url=https://store4riders.com/api/v1/orders/webhook/ccavenue");
-    expect(decrypted).toContain("cancel_url=https://store4riders.com/api/v1/orders/webhook/ccavenue/cancel");
+    expect(decrypted).toContain("redirect_url=https://www.store4riders.com/api/v1/orders/webhook/ccavenue");
+    expect(decrypted).toContain("cancel_url=https://www.store4riders.com/api/v1/orders/webhook/ccavenue/cancel");
     expect(decrypted).toContain("billing_name=Vikram Kumar");
     expect(decrypted).not.toContain("https%3A%2F%2F");
   });
@@ -232,6 +232,7 @@ describe("CCavenueGateway", () => {
         500
       );
       expect(res.success).toBe(true);
+      expect(res.refundId).toMatch(/^[A-Za-z0-9]+$/);
       const sentBody = new URLSearchParams(String((fetchSpy.mock.calls[0]?.[1] as any)?.body || ""));
       expect(sentBody.get("command")).toBe("refundOrder");
       expect(sentBody.get("enc_request")).toBeTruthy();
@@ -260,5 +261,68 @@ describe("CCavenueGateway", () => {
     const res = await gateway.handleWebhook({}, `encResp=${encResp}`);
     expect(res.event).toBe("payment.disputed");
     expect(res.payload.disputeId).toBe("312009876999");
+  });
+
+  it("should downgrade Success webhook to payment.failed when currency is non-INR", async () => {
+    const rawData = "order_id=OD-S4R-CUR1&tracking_id=312009876888&order_status=Success&amount=1500.00&currency=USD";
+    const encResp = encryptResponse(rawData, testWorkingKey);
+
+    const res = await gateway.handleWebhook({}, `encResp=${encResp}`);
+    expect(res.event).toBe("payment.failed");
+    expect(res.payload.statusMessage).toBe("Currency mismatch detected");
+  });
+
+  it("should reject verifyPayment if gatewayOrderId is known and order_id is missing", async () => {
+    const rawData = "tracking_id=312009876543&order_status=Success&amount=1500.00&currency=INR";
+    const encResp = encryptResponse(rawData, testWorkingKey);
+
+    const res = await gateway.verifyPayment(
+      { amount: 1500, gatewayOrderId: "OD-S4R-2610100088" } as any,
+      { encResp }
+    );
+    expect(res.success).toBe(false);
+    expect(res.message).toBe("Order ID mismatch detected");
+  });
+
+  it("should normalize internal Order_Status_Result status=1 error_code=51313 in getPaymentStatus", async () => {
+    const jsonPayload = JSON.stringify({
+      Order_Status_Result: { status: 1, error_code: "51313", error_desc: "No records found." },
+    });
+    const encResp = encryptResponse(jsonPayload, testWorkingKey);
+
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+      text: async () => `status=0&enc_response=${encResp}`,
+    } as any);
+
+    try {
+      const status = await gateway.getPaymentStatus("OD-S4R-UNSTARTED");
+      expect(status.order_status).toBe("unknown");
+      expect(status.error_code).toBe("51313");
+      expect(status.status_message).toContain("No records found");
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("should handle numeric refund_status 0 in initiateRefund", async () => {
+    const decPayload = JSON.stringify({
+      Refund_Order_Result: { refund_status: 0, reason: "" },
+    });
+    const encResp = encryptResponse(decPayload, testWorkingKey);
+
+    const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+      text: async () => `status=0&enc_response=${encResp}`,
+    } as any);
+
+    try {
+      const res = await gateway.initiateRefund(
+        { gatewayOrderId: "OD-REF-NUM", gatewayPaymentId: "312009876599", amount: 1500 } as any,
+        500
+      );
+      expect(res.success).toBe(true);
+      expect(res.refundId).toMatch(/^[A-Za-z0-9]+$/);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
