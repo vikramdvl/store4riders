@@ -4,6 +4,7 @@ import {
   createProductSchema,
   updateProductSchema,
 } from "@store4riders/shared-validation";
+import { getGenderQueryTerms } from "@store4riders/shared-utils";
 import { ValidationError } from "../../core/errors/AppError";
 import {
   resolveFuzzySearchTerms,
@@ -614,23 +615,28 @@ export class ProductValidator {
       const paramValue = searchParams.get(paramName);
       if (paramValue) {
         const values = paramValue.split(',').map(v => v.trim()).filter(Boolean);
-        if (values.length === 1) {
-          andConditions.push({
-            $or: [
-              { [`attributes.${paramName}`]: new RegExp(`\\b${ProductValidator.escapeRegExp(values[0])}\\b`, 'i') },
-              // Also check top-level field for gender (legacy)
-              ...(paramName === 'gender' ? [{ gender: new RegExp(`\\b${ProductValidator.escapeRegExp(values[0])}\\b`, 'i') }] : []),
-            ]
-          });
-        } else if (values.length > 1) {
-          const orConditions = values.map(v => ({
-            $or: [
-              { [`attributes.${paramName}`]: new RegExp(`\\b${ProductValidator.escapeRegExp(v)}\\b`, 'i') },
-              ...(paramName === 'gender' ? [{ gender: new RegExp(`\\b${ProductValidator.escapeRegExp(v)}\\b`, 'i') }] : []),
-            ]
-          }));
-          andConditions.push({ $or: orConditions.map(c => c.$or).flat() });
-        }
+        if (values.length === 0) continue;
+
+        const buildAttrConditions = (v: string): Record<string, RegExp>[] => {
+          if (paramName === 'gender') {
+            const terms = getGenderQueryTerms(v);
+            const pattern = terms.length > 0
+              ? `\\b(?:${terms.map((t) => ProductValidator.escapeRegExp(t)).join("|")})\\b`
+              : `\\b${ProductValidator.escapeRegExp(v)}\\b`;
+            const genderRegex = new RegExp(pattern, 'i');
+            return [
+              { "attributes.gender": genderRegex },
+              { "attributes.Gender": genderRegex },
+              { gender: genderRegex },
+            ];
+          }
+          const attrRegex = new RegExp(`\\b${ProductValidator.escapeRegExp(v)}\\b`, 'i');
+          return [{ [`attributes.${paramName}`]: attrRegex }];
+        };
+
+        andConditions.push({
+          $or: values.flatMap(buildAttrConditions),
+        });
       }
     }
 

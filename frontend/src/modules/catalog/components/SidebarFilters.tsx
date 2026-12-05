@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useParams, useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useProductAggregations } from "@/core/hooks/useProducts";
-import { slugify, sortSizeEntities } from "@store4riders/shared-utils";
+import { extractNormalizedGenders, slugify, sortSizeEntities } from "@store4riders/shared-utils";
 import { ActiveFilterBar } from "./ActiveFilterBar";
 import {
   PRICE_RANGES,
@@ -289,7 +289,27 @@ export function SidebarFilters({
       if (code === 'helmet_type') label = 'HELMET TYPE';
       if (code === 'riding_style') label = 'RIDING STYLE';
       if (code === 'motorcycle_model') label = 'MOTORCYCLE MODEL';
-      return { code, label, values };
+
+      const safeValues = Array.isArray(values) ? values : [];
+      if (code === 'gender') {
+        const merged = new Map<string, { name: string; count: number }>();
+        for (const item of safeValues) {
+          const normalizedList = extractNormalizedGenders(item?.name);
+          for (const cleanGender of normalizedList) {
+            const key = cleanGender.toLowerCase();
+            const existing = merged.get(key);
+            const itemCount = Number(item?.count) || 0;
+            if (!existing) {
+              merged.set(key, { name: cleanGender, count: itemCount });
+            } else {
+              existing.count = Math.max(existing.count, itemCount);
+            }
+          }
+        }
+        return { code, label, values: Array.from(merged.values()) };
+      }
+
+      return { code, label, values: safeValues };
     });
   }, [aggregations?.dynamicAttributes]);
 
@@ -316,9 +336,18 @@ export function SidebarFilters({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams, currentBrandParam, dynamicFilterCodesKey]);
 
+  const matchesParamValue = (paramName: string, item: string, value: string): boolean => {
+    if (paramName === "gender") {
+      const itemGenders = extractNormalizedGenders(item).map((g) => g.toLowerCase());
+      const valueGenders = extractNormalizedGenders(value).map((g) => g.toLowerCase());
+      return valueGenders.some((vg) => itemGenders.includes(vg));
+    }
+    return item.trim().toLowerCase() === value.trim().toLowerCase();
+  };
+
   const isParamActive = (paramName: string, value: string, fallback: string[]): boolean => {
-    const list = optimisticParams[paramName];
-    return list !== undefined ? list.includes(value) : fallback.includes(value);
+    const list = optimisticParams[paramName] !== undefined ? optimisticParams[paramName] : fallback;
+    return list.some((item) => matchesParamValue(paramName, item, value));
   };
   const currentMinPrice = searchParams.get("minPrice") ? Number(searchParams.get("minPrice")) : undefined;
   const currentMaxPrice = searchParams.get("maxPrice") ? Number(searchParams.get("maxPrice")) : undefined;
@@ -404,8 +433,9 @@ export function SidebarFilters({
         paramName === 'colour' ? activeColours :
         parseCsvParam(searchParams.get(paramName))
       );
-      const updated = current.includes(value)
-        ? current.filter(item => item !== value)
+      const isAlreadyActive = current.some(item => matchesParamValue(paramName, item, value));
+      const updated = isAlreadyActive
+        ? current.filter(item => !matchesParamValue(paramName, item, value))
         : [...current, value];
       return { ...prev, [paramName]: updated };
     });
@@ -419,8 +449,8 @@ export function SidebarFilters({
       params.delete("color");
     }
 
-    if (current.includes(value)) {
-      const updated = current.filter(item => item !== value);
+    if (current.some(item => matchesParamValue(paramName, item, value))) {
+      const updated = current.filter(item => !matchesParamValue(paramName, item, value));
       if (updated.length > 0) params.set(paramName, updated.join(","));
       else params.delete(paramName);
     } else {

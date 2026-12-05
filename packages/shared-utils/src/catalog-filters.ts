@@ -25,6 +25,115 @@ export function isJunkVariantValue(val?: unknown): boolean {
 }
 
 /**
+ * Splits Magento/CSV multi-select attribute strings (e.g. `Male"|"Unisex`, `"Touring"|"City"`, `A, B`)
+ * into clean, deduplicated tokens without quotes or junk placeholders.
+ */
+export function splitMultiValueAttribute(raw: unknown): string[] {
+  if (raw === null || raw === undefined) return [];
+  const rawList = Array.isArray(raw) ? raw : [raw];
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const entry of rawList) {
+    if (entry === null || entry === undefined) continue;
+    const normalized = String(entry)
+      .replace(/&quot;/gi, '"')
+      .replace(/\\?"\s*\|\s*\\?"/g, "|")
+      .replace(/[|;]/g, ",");
+
+    for (const part of normalized.split(",")) {
+      const cleaned = part
+        .replace(/^[\s"']+|[\s"']+$/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!cleaned || isJunkVariantValue(cleaned)) continue;
+      const key = cleaned.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        result.push(cleaned);
+      }
+    }
+  }
+
+  return result;
+}
+
+const GENDER_CANONICAL_MAP: Record<string, string> = {
+  male: "Men",
+  man: "Men",
+  men: "Men",
+  mens: "Men",
+  "men's": "Men",
+  gent: "Men",
+  gents: "Men",
+  female: "Women",
+  woman: "Women",
+  women: "Women",
+  womens: "Women",
+  "women's": "Women",
+  lady: "Women",
+  ladies: "Women",
+  unisex: "Unisex",
+  "uni-sex": "Unisex",
+  "uni sex": "Unisex",
+  kids: "Kids",
+  kid: "Kids",
+  child: "Kids",
+  children: "Kids",
+  youth: "Kids",
+  junior: "Kids",
+};
+
+const GENDER_QUERY_SYNONYMS: Record<string, readonly string[]> = {
+  Men: ["men", "men's", "mens", "male", "man", "gents"],
+  Women: ["women", "women's", "womens", "woman", "female", "lady", "ladies"],
+  Unisex: ["unisex", "uni-sex", "uni sex"],
+  Kids: ["kids", "kid", "child", "children", "youth", "junior"],
+};
+
+/**
+ * Canonicalizes a single gender token (e.g. "Male" -> "Men", "Female" -> "Women").
+ */
+export function canonicalizeGenderToken(token: string): string {
+  const cleaned = token.replace(/^[\s"']+|[\s"']+$/g, "").trim();
+  if (!cleaned) return "";
+  return GENDER_CANONICAL_MAP[cleaned.toLowerCase()] || cleaned;
+}
+
+/**
+ * Extracts clean, canonical, deduplicated gender values from raw DB/CSV values
+ * (e.g. `Male"|"Unisex` -> `["Men", "Unisex"]`).
+ */
+export function extractNormalizedGenders(raw: unknown): string[] {
+  const tokens = splitMultiValueAttribute(raw).flatMap((t) => t.split("/"));
+  const seen = new Set<string>();
+  const result: string[] = [];
+
+  for (const token of tokens) {
+    const canonical = canonicalizeGenderToken(token);
+    if (!canonical || isJunkVariantValue(canonical)) continue;
+    const key = canonical.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      result.push(canonical);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Returns all synonymous terms that should match a requested gender filter value in DB queries.
+ */
+export function getGenderQueryTerms(value: string): string[] {
+  const canonical = canonicalizeGenderToken(value);
+  if (!canonical) return [];
+  const synonyms = GENDER_QUERY_SYNONYMS[canonical];
+  if (synonyms) return [...synonyms];
+  return [canonical];
+}
+
+/**
  * Normalizes a color string for case-insensitive and separator-tolerant matching.
  */
 export function normalizeColorCompareKey(color?: unknown): string {

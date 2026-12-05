@@ -219,4 +219,39 @@ describe('ProductValidator', () => {
     expect(findAllSpy).toHaveBeenCalledTimes(2);
     expect(countSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('should expand gender=Men to match Male, Men, and Male"|"Unisex without matching Female or Women', () => {
+    const req = createMockReq('http://localhost/api/products?gender=Men');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+    const genderCond = andConditions.find(
+      (cond) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub?.gender instanceof RegExp)
+    );
+    expect(genderCond).toBeDefined();
+    const rx: RegExp = genderCond.$or.find((sub: any) => sub.gender).gender;
+
+    expect(rx.test('Male')).toBe(true);
+    expect(rx.test('Men')).toBe(true);
+    expect(rx.test('Male"|"Unisex')).toBe(true);
+    expect(rx.test('Female')).toBe(false);
+    expect(rx.test('Women')).toBe(false);
+    expect(rx.test('Unisex')).toBe(false);
+  });
+
+  it('should expand gender=Women to match Female, Women, and Ladies without matching Male or Men', () => {
+    const req = createMockReq('http://localhost/api/products?gender=Women');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+    const genderCond = andConditions.find(
+      (cond) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub?.gender instanceof RegExp)
+    );
+    expect(genderCond).toBeDefined();
+    const rx: RegExp = genderCond.$or.find((sub: any) => sub.gender).gender;
+
+    expect(rx.test('Female')).toBe(true);
+    expect(rx.test('Women')).toBe(true);
+    expect(rx.test('Female"|"Unisex')).toBe(true);
+    expect(rx.test('Male')).toBe(false);
+    expect(rx.test('Men')).toBe(false);
+  });
 });

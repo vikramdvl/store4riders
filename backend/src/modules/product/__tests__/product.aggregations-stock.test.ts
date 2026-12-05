@@ -23,6 +23,12 @@ vi.mock("../../category/category.model", () => ({
   },
 }));
 
+vi.mock("../../brand/brand.service", () => ({
+  BrandService: {
+    getAllBrands: vi.fn().mockResolvedValue([]),
+  },
+}));
+
 vi.mock("../../../core/cache/redis", () => ({
   getCache: vi.fn().mockResolvedValue(null),
   setCache: vi.fn().mockResolvedValue(undefined),
@@ -214,5 +220,63 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     const result = await ProductService.getAggregations({}, "riding-gloves");
     expect(result.colors.map((c: any) => c.name)).toEqual(["Red"]);
     expect(result.sizes.map((s: any) => s.name)).toEqual(["L"]);
+  });
+
+  it('splits Male"|"Unisex, deduplicates Male/male/Men, and accurately cross-filters gender=Men', async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "j-1",
+        name: "Men Jacket 1",
+        brand: "Rynox",
+        gender: 'Male"|"Unisex',
+        stockStatus: 1,
+        basePrice: 6500,
+        variants: [{ attributes: { size: "L", color: "Black" }, stock: 2 }],
+      },
+      {
+        _id: "j-2",
+        name: "Men Jacket 2",
+        brand: "Viaterra",
+        gender: "male",
+        stockStatus: 1,
+        basePrice: 7000,
+        variants: [{ attributes: { size: "M", color: "Blue" }, stock: 3 }],
+      },
+      {
+        _id: "j-3",
+        name: "Men Jacket 3",
+        brand: "Axor",
+        attributes: { gender: "Men" },
+        stockStatus: 1,
+        basePrice: 5500,
+        variants: [{ attributes: { size: "XL", color: "Grey" }, stock: 1 }],
+      },
+      {
+        _id: "j-4",
+        name: "Women Jacket 1",
+        brand: "DSG",
+        gender: "Female",
+        stockStatus: 1,
+        basePrice: 6000,
+        variants: [{ attributes: { size: "S", color: "Red" }, stock: 4 }],
+      },
+    ]);
+
+    const allAggs = await ProductService.getAggregations({}, "riding-jackets", {
+      category: "riding-jackets",
+    });
+    expect(allAggs.dynamicAttributes.gender).toEqual([
+      { name: "Men", count: 3 },
+      { name: "Unisex", count: 1 },
+      { name: "Women", count: 1 },
+    ]);
+
+    const menFilteredAggs = await ProductService.getAggregations({}, "riding-jackets", {
+      category: "riding-jackets",
+      gender: ["Men"],
+    });
+    expect(menFilteredAggs.brands.map((b: any) => b.name).sort()).toEqual(["Axor", "Rynox", "Viaterra"]);
+    expect(menFilteredAggs.brands.map((b: any) => b.name)).not.toContain("DSG");
+    expect(menFilteredAggs.colors.map((c: any) => c.name)).not.toContain("Red");
   });
 });

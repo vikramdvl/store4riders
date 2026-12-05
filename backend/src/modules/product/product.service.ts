@@ -13,6 +13,8 @@ import {
   doesProductMatchPriceRange,
   getProductInStockPriceCandidates,
   extractVariantAttrValue,
+  extractNormalizedGenders,
+  splitMultiValueAttribute,
   isVariantInStock,
   isJunkVariantValue,
   normalizeColorCompareKey,
@@ -1050,7 +1052,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v35_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v36_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1171,7 +1173,7 @@ export class ProductService {
       priceCounts[range.id] = 0;
     }
     
-    const dynamicAttrsMap = new Map<string, Map<string, Set<string>>>();
+    const dynamicAttrsMap = new Map<string, Map<string, { name: string; ids: Set<string> }>>();
     const TRACKED_ATTRS = ['material', 'riding_style', 'gender', 'motorcycle_model'];
     const FILTERABLE_DYNAMIC_ATTRS = ['helmet_type', 'material', 'riding_style', 'gender'] as const;
     const MODEL_KEYWORDS = ['motorcycle_model', 'bike_compatibility', 'compatible_models', 'bike_model'];
@@ -1236,16 +1238,26 @@ export class ProductService {
           dynamicMatchStatus[attr] = true;
           continue;
         }
-        let rawAttrVal = "";
-        if (attr === "gender" && p.gender) {
-          rawAttrVal = String(p.gender);
-        } else if (p.attributes && typeof p.attributes === "object") {
-          rawAttrVal = extractVariantAttrValue(p.attributes, [attr]) || "";
+        if (attr === "gender") {
+          const rawGenderSources = [
+            p.gender ? String(p.gender) : "",
+            p.attributes && typeof p.attributes === "object"
+              ? extractVariantAttrValue(p.attributes, ["gender"]) || ""
+              : "",
+          ].filter(Boolean);
+          const productGenders = extractNormalizedGenders(rawGenderSources).map((g) => g.toLowerCase());
+          const wantedGenders = extractNormalizedGenders(wanted).map((g) => g.toLowerCase());
+          dynamicMatchStatus[attr] = wantedGenders.some((w) => productGenders.includes(w));
+        } else {
+          const rawAttrVal =
+            p.attributes && typeof p.attributes === "object"
+              ? extractVariantAttrValue(p.attributes, [attr]) || ""
+              : "";
+          const productVals = splitMultiValueAttribute(rawAttrVal).map((s) => s.toLowerCase());
+          dynamicMatchStatus[attr] = wanted.some((w) =>
+            productVals.some((pv) => pv === w)
+          );
         }
-        const productVals = rawAttrVal.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-        dynamicMatchStatus[attr] = wanted.some((w) =>
-          productVals.some((pv) => pv === w || pv.includes(w))
-        );
       }
       const matchesAllDynamic = Object.values(dynamicMatchStatus).every(Boolean);
       const matchesOtherDynamic = (excludeAttr: string) =>
@@ -1467,7 +1479,7 @@ export class ProductService {
             if (p.attributes && typeof p.attributes === 'object') {
               const topMod = extractVariantAttrValue(p.attributes, MODEL_KEYWORDS);
               if (topMod) {
-                topMod.split(',').map((s: string) => s.trim()).filter(Boolean).forEach((s: string) => cleanVals.push(s));
+                splitMultiValueAttribute(topMod).forEach((s) => cleanVals.push(s));
               }
             }
             if (p.variants && p.variants.length > 0) {
@@ -1475,7 +1487,7 @@ export class ProductService {
                 if (isVariantInStock(p, v)) {
                   const vMod = extractVariantAttrValue(v.attributes, MODEL_KEYWORDS);
                   if (vMod) {
-                    vMod.split(',').map((s: string) => s.trim()).filter(Boolean).forEach((s: string) => cleanVals.push(s));
+                    splitMultiValueAttribute(vMod).forEach((s) => cleanVals.push(s));
                   }
                 }
               });
@@ -1487,34 +1499,35 @@ export class ProductService {
                   if (k && v) {
                     const kl = k.trim().toLowerCase();
                     if (kl === 'motorcycle_model' || kl === 'bike_compatibility' || kl === 'compatible_models' || kl === 'bike_model') {
-                      v.trim().split(',').map((s: string) => s.trim()).filter(Boolean).forEach((s: string) => cleanVals.push(s));
+                      splitMultiValueAttribute(v).forEach((s) => cleanVals.push(s));
                     }
                   }
                 }
               }
             }
+          } else if (attrName === 'gender') {
+            const rawGenderSources = [
+              p.gender ? String(p.gender) : '',
+              p.attributes && typeof p.attributes === 'object'
+                ? extractVariantAttrValue(p.attributes, ['gender']) || ''
+                : '',
+            ].filter(Boolean);
+            extractNormalizedGenders(rawGenderSources).forEach((g) => cleanVals.push(g));
           } else {
-            let attrValue = '';
-            if (attrName === 'gender' && p.gender) {
-              attrValue = p.gender;
-            } else if (p.attributes && typeof p.attributes === 'object') {
-              const capName = attrName.charAt(0).toUpperCase() + attrName.slice(1);
-              const upperName = attrName.toUpperCase();
-              attrValue = p.attributes[attrName] || p.attributes[capName] || p.attributes[upperName];
-            }
-
+            const attrValue =
+              p.attributes && typeof p.attributes === 'object'
+                ? extractVariantAttrValue(p.attributes, [attrName]) || ''
+                : '';
             if (attrValue) {
-              String(attrValue).split(',').map(v => v.trim()).filter(Boolean).forEach(v => cleanVals.push(v));
+              splitMultiValueAttribute(attrValue).forEach((v) => cleanVals.push(v));
             }
           }
 
           if (cleanVals.length > 0) {
             if (!dynamicAttrsMap.has(attrName)) dynamicAttrsMap.set(attrName, new Map());
             const valMap = dynamicAttrsMap.get(attrName)!;
-            const uniqueVals = Array.from(new Set(cleanVals));
-            uniqueVals.forEach(cleanVal => {
-              if (!valMap.has(cleanVal)) valMap.set(cleanVal, new Set());
-              valMap.get(cleanVal)!.add(productIdStr);
+            cleanVals.forEach((cleanVal) => {
+              addBucketItem(valMap, cleanVal, cleanVal.toLowerCase(), productIdStr);
             });
           }
         }
@@ -1594,8 +1607,8 @@ export class ProductService {
       // Allow motorcycle_model for exhausts, motorcycle accessories & spares categories and their subcategories
       if (attrName === 'motorcycle_model') {
         if (hasCategoryContext && !isBikeModelEligible) continue;
-        dynamicAttributesResponse[attrName] = Array.from(valMap.entries())
-          .map(([name, set]) => ({ name, count: set.size }))
+        dynamicAttributesResponse[attrName] = Array.from(valMap.values())
+          .map((entry) => ({ name: entry.name, count: entry.ids.size }))
           .sort((a, b) => b.count - a.count);
         continue;
       }
@@ -1625,8 +1638,8 @@ export class ProductService {
         if (hasCategoryContext && !allowRidingStyle) continue;
       }
       
-      dynamicAttributesResponse[attrName] = Array.from(valMap.entries())
-        .map(([name, set]) => ({ name, count: set.size }))
+      dynamicAttributesResponse[attrName] = Array.from(valMap.values())
+        .map((entry) => ({ name: entry.name, count: entry.ids.size }))
         .sort((a, b) => b.count - a.count);
     }
 

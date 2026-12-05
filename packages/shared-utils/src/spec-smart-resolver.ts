@@ -11,6 +11,7 @@
  */
 
 import type { ProductSpecificationItem, SpecFieldDefinition } from "./spec-templates";
+import { extractNormalizedGenders } from "./catalog-filters";
 
 export type SpecConcept =
   | "capacity"
@@ -322,22 +323,7 @@ function formatWeightCleanly(weight: number, unit?: string): string {
 }
 
 function formatGenderValue(raw: string): string {
-  const parts = raw
-    .replace(/"\|"/g, "|")
-    .replace(/"/g, "")
-    .split(/[|,]/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
-  if (parts.length === 0) return "";
-  const normalized = parts.map((p) => {
-    const low = p.toLowerCase();
-    if (low === "male") return "Men";
-    if (low === "female") return "Women";
-    if (low === "unisex") return "Unisex";
-    return p;
-  });
-  return Array.from(new Set(normalized)).join(", ");
+  return extractNormalizedGenders(raw).join(", ");
 }
 
 function cleanMagentoAttributeString(val: string): string {

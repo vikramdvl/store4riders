@@ -2,9 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   buildProductVariantHref,
   doesProductMatchPriceRange,
+  extractNormalizedGenders,
+  getGenderQueryTerms,
   getInStockProductColors,
   resolveMatchingColorOption,
   resolveProductPricingSummary,
+  splitMultiValueAttribute,
 } from "../catalog-filters";
 
 describe("catalog-filters shared utilities", () => {
@@ -54,5 +57,23 @@ describe("catalog-filters shared utilities", () => {
     expect(
       buildProductVariantHref("/axor-apex-helmet", { color: "Matte Black", size: "M" })
     ).toBe("/axor-apex-helmet?color=Matte+Black&size=M");
+  });
+
+  it("splits Magento multi-value attributes and normalizes gender tokens without duplicates", () => {
+    expect(splitMultiValueAttribute('Male"|"Unisex')).toEqual(["Male", "Unisex"]);
+    expect(splitMultiValueAttribute('"Touring"|"City"|touring')).toEqual(["Touring", "City"]);
+    expect(splitMultiValueAttribute("N/A, -")).toEqual([]);
+
+    expect(extractNormalizedGenders('Male"|"Unisex')).toEqual(["Men", "Unisex"]);
+    expect(extractNormalizedGenders("male|unisex|")).toEqual(["Men", "Unisex"]);
+    expect(extractNormalizedGenders("MALE|Unisex|Female ")).toEqual(["Men", "Unisex", "Women"]);
+    expect(extractNormalizedGenders("Male/Unisex")).toEqual(["Men", "Unisex"]);
+    expect(extractNormalizedGenders("Male, Men, male, MENS")).toEqual(["Men"]);
+    expect(extractNormalizedGenders('Female"|"Women"|"Ladies')).toEqual(["Women"]);
+
+    expect(getGenderQueryTerms("Men")).toContain("male");
+    expect(getGenderQueryTerms("Men")).toContain("men");
+    expect(getGenderQueryTerms("Women")).toContain("female");
+    expect(getGenderQueryTerms("Women")).toContain("women");
   });
 });
