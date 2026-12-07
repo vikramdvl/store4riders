@@ -41,9 +41,21 @@ export class BlogController {
     const comment = await BlogService.addPostComment(slug, data);
     return ApiResponse.success(
       comment,
-      "Comment submitted! It will appear after moderation.",
+      "Comment posted!",
       201
     );
+  }
+
+  static async likePostComment(req: NextRequest, id: string) {
+    let action: "like" | "unlike" = "like";
+    try {
+      const body = await req.json();
+      if (body?.action === "unlike") action = "unlike";
+    } catch {
+      // default "like" if body omitted
+    }
+    const updated = await BlogService.toggleCommentLike(id, action);
+    return ApiResponse.success(updated, "Comment like updated");
   }
 
   static async getPublicCategories(req: NextRequest) {

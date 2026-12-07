@@ -173,6 +173,16 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
         metaDescription: post.metaDescription || "",
         metaKeywords: post.metaKeywords || "",
       });
+      const initialLinks = post.author?.sameAs || [];
+      setSocialDrafts({
+        instagram: initialLinks.find((l) => l.toLowerCase().includes("instagram.com")) || "",
+        youtube: initialLinks.find((l) => l.toLowerCase().includes("youtube.com") || l.toLowerCase().includes("youtu.be")) || "",
+        facebook: initialLinks.find((l) => l.toLowerCase().includes("facebook.com") || l.toLowerCase().includes("linkedin.com")) || "",
+        website: initialLinks.find((l) => {
+          const low = l.toLowerCase();
+          return !low.includes("instagram.com") && !low.includes("youtube.com") && !low.includes("youtu.be") && !low.includes("facebook.com") && !low.includes("linkedin.com");
+        }) || "",
+      });
     }
   }, [post, isEditing, reset]);
 
@@ -200,11 +210,14 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
 
     try {
       setIsUploadingImage(true);
-      toast.info("Compressing cover image to WebP...");
-      const compressed = await compressImageToWebP(file, 1600, 0.85);
+      toast.info("Compressing cover image to HD WebP (≤ 80KB)...");
+      const compressed = await compressImageToWebP(file, 1200, 0.85, {
+        targetMaxBytes: 80 * 1024,
+        passthroughMaxBytes: 80 * 1024,
+      });
       const s3Url = await uploadImageToS3(compressed.file);
       setValue("featuredImage", s3Url, { shouldDirty: true, shouldValidate: true });
-      toast.success("Cover image uploaded!");
+      toast.success(`Cover image uploaded (${Math.round(compressed.compressedSize / 1024)} KB WebP)!`);
     } catch (err: any) {
       toast.error(err.message || "Failed to upload image");
     } finally {
@@ -233,24 +246,43 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
     }
   };
 
-  // Helper to update author social link by platform
-  const updateSocialLink = (platform: "instagram" | "youtube" | "facebook" | "linkedin" | "website", url: string) => {
-    const currentLinks: string[] = (watch("author.sameAs") as string[]) || [];
-    const trimmed = url.trim();
+  const [socialDrafts, setSocialDrafts] = useState({
+    instagram: "",
+    youtube: "",
+    facebook: "",
+    website: "",
+  });
 
-    // Filter out previous link matching this platform
-    const otherLinks = currentLinks.filter((l) => {
-      if (platform === "instagram") return !l.toLowerCase().includes("instagram.com");
-      if (platform === "youtube") return !l.toLowerCase().includes("youtube.com") && !l.toLowerCase().includes("youtu.be");
-      if (platform === "facebook") return !l.toLowerCase().includes("facebook.com");
-      if (platform === "linkedin") return !l.toLowerCase().includes("linkedin.com");
+  // Helper to update author social link by platform without splitting partial URLs across fields
+  const updateSocialLink = (platform: "instagram" | "youtube" | "facebook" | "website", url: string) => {
+    const prevDraftValues = new Set(
+      Object.values(socialDrafts)
+        .map((v) => v.trim())
+        .filter(Boolean)
+    );
+    const nextDrafts = { ...socialDrafts, [platform]: url };
+    setSocialDrafts(nextDrafts);
+
+    const currentLinks: string[] = (watch("author.sameAs") as string[]) || [];
+    const customLinks = currentLinks.filter((l) => {
+      const trimmedLink = l.trim();
+      if (!trimmedLink || prevDraftValues.has(trimmedLink)) return false;
+      const low = trimmedLink.toLowerCase();
+      if (low.includes("instagram.com") || low.includes("youtube.com") || low.includes("youtu.be") || low.includes("facebook.com") || low.includes("linkedin.com")) {
+        return false;
+      }
       return true;
     });
 
-    if (trimmed) {
-      otherLinks.push(trimmed);
-    }
-    setValue("author.sameAs", otherLinks, { shouldDirty: true });
+    const merged = [
+      nextDrafts.instagram.trim(),
+      nextDrafts.youtube.trim(),
+      nextDrafts.facebook.trim(),
+      nextDrafts.website.trim(),
+      ...customLinks,
+    ].filter(Boolean);
+
+    setValue("author.sameAs", Array.from(new Set(merged)), { shouldDirty: true });
   };
 
   const videoEmbed = getVideoEmbedInfo(videoUrlValue);
@@ -874,7 +906,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     {isUploadingImage ? "Compressing & Uploading to S3..." : "Click to upload 16:9 featured cover image"}
                   </p>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    JPG, PNG, or WebP. Automatically converted to ultra-fast modern WebP &lt; 200KB.
+                    JPG, PNG, or WebP. Automatically converted to crisp HD WebP &le; 80KB.
                   </p>
                 </div>
               </div>
@@ -1376,7 +1408,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     <Instagram size={14} className="text-pink-600" /> Instagram Profile URL
                   </label>
                   <Input
-                    value={authorSocials.find((s) => s.includes("instagram.com")) || ""}
+                    value={socialDrafts.instagram}
                     onChange={(e) => updateSocialLink("instagram", e.target.value)}
                     placeholder="https://instagram.com/vishwas_mokashi"
                     className="text-xs"
@@ -1389,7 +1421,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     <Youtube size={14} className="text-red-600" /> YouTube Channel / Video URL
                   </label>
                   <Input
-                    value={authorSocials.find((s) => s.includes("youtube.com") || s.includes("youtu.be")) || ""}
+                    value={socialDrafts.youtube}
                     onChange={(e) => updateSocialLink("youtube", e.target.value)}
                     placeholder="https://youtube.com/@store4riders"
                     className="text-xs"
@@ -1402,7 +1434,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     <Facebook size={14} className="text-blue-600" /> Facebook / LinkedIn Profile URL
                   </label>
                   <Input
-                    value={authorSocials.find((s) => s.includes("facebook.com") || s.includes("linkedin.com")) || ""}
+                    value={socialDrafts.facebook}
                     onChange={(e) => updateSocialLink("facebook", e.target.value)}
                     placeholder="https://facebook.com/store4riders"
                     className="text-xs"
@@ -1415,7 +1447,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     <Globe size={14} className="text-slate-600" /> Personal Website / Portfolio URL
                   </label>
                   <Input
-                    value={authorSocials.find((s) => !s.includes("instagram.com") && !s.includes("youtube.com") && !s.includes("youtu.be") && !s.includes("facebook.com") && !s.includes("linkedin.com")) || ""}
+                    value={socialDrafts.website}
                     onChange={(e) => updateSocialLink("website", e.target.value)}
                     placeholder="https://store4riders.com"
                     className="text-xs"
@@ -1469,6 +1501,13 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                         <button
                           type="button"
                           onClick={() => {
+                            const removed = link.trim();
+                            setSocialDrafts((prev) => ({
+                              instagram: prev.instagram.trim() === removed ? "" : prev.instagram,
+                              youtube: prev.youtube.trim() === removed ? "" : prev.youtube,
+                              facebook: prev.facebook.trim() === removed ? "" : prev.facebook,
+                              website: prev.website.trim() === removed ? "" : prev.website,
+                            }));
                             setValue(
                               "author.sameAs",
                               authorSocials.filter((_, i) => i !== idx),

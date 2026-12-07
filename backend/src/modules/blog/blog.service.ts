@@ -204,6 +204,7 @@ export class BlogService {
       readingTimeMinutes,
       status: data.status || "published",
       publishedAt: data.status === "published" ? data.publishedAt || new Date() : undefined,
+      guideAlertSentAt: data.status === "published" || !data.status ? new Date() : undefined,
     };
 
     const created = await BlogRepository.createPost(postData);
@@ -212,6 +213,12 @@ export class BlogService {
     if (categorySlug) {
       const count = await BlogRepository.countPostsByCategory(categorySlug);
       await BlogRepository.updateCategoryArticleCount(categorySlug, count);
+    }
+
+    if ((created.status || "published") === "published") {
+      void import("../newsletter/newsletter.service")
+        .then(({ NewsletterService }) => NewsletterService.sendNewGuideAlert(created))
+        .catch(() => {});
     }
 
     await clearBlogCaches();
@@ -263,6 +270,9 @@ export class BlogService {
       publishedAt = new Date();
     }
 
+    const shouldSendGuideAlert =
+      data.status === "published" && !existing.guideAlertSentAt;
+
     const updatePayload: Partial<IBlogPost> = {
       ...data,
       slug,
@@ -271,11 +281,18 @@ export class BlogService {
       wordCount,
       readingTimeMinutes,
       publishedAt,
+      ...(shouldSendGuideAlert ? { guideAlertSentAt: new Date() } : {}),
     };
 
     const updated = await BlogRepository.updatePost(existing._id?.toString() || id, updatePayload);
     if (!updated) {
       throw new NotFoundError("Failed to update blog post");
+    }
+
+    if (shouldSendGuideAlert) {
+      void import("../newsletter/newsletter.service")
+        .then(({ NewsletterService }) => NewsletterService.sendNewGuideAlert(updated))
+        .catch(() => {});
     }
 
     // Recalculate category counts if category or publish status changed
@@ -507,9 +524,39 @@ export class BlogService {
 
   static async addPostComment(
     slug: string,
-    data: { authorName: string; authorEmail?: string; comment: string }
+    data: {
+      authorName: string;
+      authorEmail: string;
+      comment: string;
+      website?: string;
+      formLoadedAt?: number;
+    }
   ): Promise<IBlogComment> {
     if (!slug) throw new ValidationError("Blog slug is required");
+    if (data.website && data.website.trim().length > 0) {
+      throw new ValidationError("Suspicious activity detected. Please try again.");
+    }
+    if (typeof data.formLoadedAt === "number" && data.formLoadedAt > 0 && Date.now() - data.formLoadedAt < 1500) {
+      throw new ValidationError("Please wait a moment before submitting your comment.");
+    }
+
+    const cleanName = data.authorName.replace(/<[^>]*>/g, "").trim();
+    const cleanComment = data.comment.replace(/<[^>]*>/g, "").trim();
+    if (cleanName.length < 2) {
+      throw new ValidationError("Name must be at least 2 characters");
+    }
+    if (cleanComment.length < 5) {
+      throw new ValidationError("Comment must have at least 5 characters");
+    }
+    if (/(?:https?:\/\/|www\.)\S+/i.test(cleanComment)) {
+      throw new ValidationError("Links are not allowed in comments.");
+    }
+
+    const cleanEmail = (data.authorEmail || "").trim().toLowerCase();
+    if (!cleanEmail) {
+      throw new ValidationError("Email is required");
+    }
+
     const post = await BlogRepository.findPostBySlug(slug, "_id slug status");
     if (!post || post.status !== "published") {
       throw new NotFoundError("Blog post not found");
@@ -518,14 +565,30 @@ export class BlogService {
     const created = await BlogRepository.createComment({
       postId: String(post._id),
       postSlug: post.slug.toLowerCase(),
-      authorName: data.authorName.trim(),
-      authorEmail: data.authorEmail?.trim() || "",
-      comment: data.comment.trim(),
-      status: "pending",
+      authorName: cleanName,
+      authorEmail: cleanEmail,
+      comment: cleanComment,
+      likes: 0,
+      status: "approved",
     });
 
     await clearBlogCaches();
     return created;
+  }
+
+  static async toggleCommentLike(id: string, action: "like" | "unlike" = "like"): Promise<IBlogComment> {
+    const existing = await BlogRepository.findCommentById(id);
+    if (!existing || existing.status !== "approved") {
+      throw new NotFoundError("Blog comment not found");
+    }
+    if (action === "unlike" && (existing.likes || 0) <= 0) {
+      return existing;
+    }
+    const updated = await BlogRepository.updateCommentLikes(id, action === "unlike" ? -1 : 1);
+    if (!updated) throw new NotFoundError("Blog comment not found");
+
+    await clearBlogCaches();
+    return updated;
   }
 
   static async listAdminComments(query: {

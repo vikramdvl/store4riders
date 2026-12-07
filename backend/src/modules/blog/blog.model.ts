@@ -43,6 +43,7 @@ const blogPostSchema = new Schema<IBlogPost>(
       index: true,
     },
     publishedAt: { type: Date, default: Date.now, index: true },
+    guideAlertSentAt: { type: Date },
     readingTimeMinutes: { type: Number, default: 1 },
     wordCount: { type: Number, default: 0 },
     views: { type: Number, default: 0 },
@@ -69,6 +70,7 @@ const blogCommentSchema = new Schema<IBlogComment>(
     authorName: { type: String, required: true, trim: true },
     authorEmail: { type: String, trim: true, default: "" },
     comment: { type: String, required: true, trim: true },
+    likes: { type: Number, default: 0, min: 0 },
     status: {
       type: String,
       enum: ["pending", "approved", "rejected"],

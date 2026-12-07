@@ -49,6 +49,7 @@ export interface IBlogPost {
   author?: IBlogAuthor;
   status: "draft" | "published";
   publishedAt?: Date | string;
+  guideAlertSentAt?: Date | string;
   readingTimeMinutes?: number;
   wordCount?: number;
   views?: number;
@@ -72,6 +73,7 @@ export interface IBlogComment {
   authorName: string;
   authorEmail?: string;
   comment: string;
+  likes?: number;
   status: BlogCommentStatus;
   adminReply?: string;
   repliedAt?: Date | string;

@@ -359,7 +359,13 @@ export function useBlogComments(slug: string) {
 export function useSubmitBlogComment(slug: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { authorName: string; authorEmail?: string; comment: string }) => {
+    mutationFn: async (data: {
+      authorName: string;
+      authorEmail: string;
+      comment: string;
+      website?: string;
+      formLoadedAt?: number;
+    }) => {
       const response = await apiClient.post(
         `/blog/posts/${encodeURIComponent(slug)}/comments`,
         data
@@ -368,10 +374,28 @@ export function useSubmitBlogComment(slug: string) {
     },
     onSuccess: (res) => {
       queryClient.invalidateQueries({ queryKey: ["blog-comments", slug] });
-      toast.success(res?.message || "Comment submitted! It will appear after moderation.");
+      toast.success(res?.message || "Comment posted!");
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.error || error?.response?.data?.message || "Failed to submit comment");
+    },
+  });
+}
+
+export function useToggleBlogCommentLike(slug: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ commentId, action }: { commentId: string; action: "like" | "unlike" }) => {
+      const response = await apiClient.post(`/blog/comments/${encodeURIComponent(commentId)}/like`, {
+        action,
+      });
+      return response.data.data as IBlogComment;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["blog-comments", slug] });
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Could not update like");
     },
   });
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { notFound, useRouter } from "next/navigation";
@@ -14,6 +14,7 @@ import {
   useRelatedBlogProducts,
   useBlogComments,
   useSubmitBlogComment,
+  useToggleBlogCommentLike,
 } from "@/core/hooks/useBlog";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { getVideoEmbedInfo } from "../utils/video";
@@ -29,7 +30,11 @@ import {
   Tag,
   MessageSquare,
   ShoppingBag,
+  Heart,
+  ShieldCheck,
 } from "lucide-react";
+
+const EMAIL_VALIDATION_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
 interface GuideDetailModuleProps {
   slug: string;
@@ -48,27 +53,48 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const [currentUrl, setCurrentUrl] = useState("");
   const [guideEmail, setGuideEmail] = useState("");
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const [guideSubscribeError, setGuideSubscribeError] = useState("");
+  const [guideSubscribeDone, setGuideSubscribeDone] = useState(false);
   const [commentAuthor, setCommentAuthor] = useState("");
   const [commentEmail, setCommentEmail] = useState("");
   const [commentText, setCommentText] = useState("");
+  const [commentHoneypot, setCommentHoneypot] = useState("");
+  const commentFormLoadedAtRef = useRef<number>(Date.now());
+  const [likedCommentIds, setLikedCommentIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("s4r_liked_blog_comments");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setLikedCommentIds(parsed);
+      }
+    } catch {}
+  }, []);
 
   const handleGuideSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = guideEmail.trim();
-    if (!trimmed) {
-      toast.error("Please enter your email address");
+    if (!trimmed || !EMAIL_VALIDATION_REGEX.test(trimmed)) {
+      const msg = "Please enter a valid email address";
+      setGuideSubscribeError(msg);
+      toast.error(msg);
       return;
     }
+    setGuideSubscribeError("");
     setIsSubscribing(true);
     try {
       const res = await apiClient.post("/newsletter/subscribe", {
         email: trimmed,
         source: "guides",
       });
-      toast.success(res.data?.message || "Subscribed to Store4Riders updates!");
+      toast.success(res.data?.message || "Subscribed to new guide alerts!");
       setGuideEmail("");
+      setGuideSubscribeDone(true);
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Could not subscribe. Please try again.");
+      const msg = err?.response?.data?.error || "Could not subscribe. Please try again.";
+      setGuideSubscribeError(msg);
+      toast.error(msg);
     } finally {
       setIsSubscribing(false);
     }
@@ -80,11 +106,33 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const { data: relatedProducts = [] } = useRelatedBlogProducts(post?.slug || slug);
   const { data: comments = [] } = useBlogComments(post?.slug || slug);
   const submitCommentMutation = useSubmitBlogComment(post?.slug || slug);
+  const toggleCommentLikeMutation = useToggleBlogCommentLike(post?.slug || slug);
+
+  const handleToggleLike = (commentId: string) => {
+    if (!commentId || toggleCommentLikeMutation.isPending) return;
+    const isLiked = likedCommentIds.includes(commentId);
+    const nextLiked = isLiked
+      ? likedCommentIds.filter((id) => id !== commentId)
+      : [...likedCommentIds, commentId];
+    setLikedCommentIds(nextLiked);
+    try {
+      localStorage.setItem("s4r_liked_blog_comments", JSON.stringify(nextLiked));
+    } catch {}
+    toggleCommentLikeMutation.mutate({
+      commentId,
+      action: isLiked ? "unlike" : "like",
+    });
+  };
 
   const handleCommentSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (commentAuthor.trim().length < 2) {
       toast.error("Please enter your name (at least 2 characters)");
+      return;
+    }
+    const cleanEmail = commentEmail.trim();
+    if (!cleanEmail || !EMAIL_VALIDATION_REGEX.test(cleanEmail)) {
+      toast.error("Please enter a valid email address");
       return;
     }
     if (commentText.trim().length < 5) {
@@ -94,14 +142,18 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
     submitCommentMutation.mutate(
       {
         authorName: commentAuthor.trim(),
-        authorEmail: commentEmail.trim() || undefined,
+        authorEmail: cleanEmail,
         comment: commentText.trim(),
+        website: commentHoneypot,
+        formLoadedAt: commentFormLoadedAtRef.current,
       },
       {
         onSuccess: () => {
           setCommentAuthor("");
           setCommentEmail("");
           setCommentText("");
+          setCommentHoneypot("");
+          commentFormLoadedAtRef.current = Date.now();
         },
       }
     );
@@ -281,8 +333,22 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
 
       {/* Main Content Area */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 mt-6 sm:mt-8">
-        {/* Featured Video Embed (if provided) or Featured Cover Image */}
-        {videoEmbed ? (
+        {/* Featured Cover Image (Hero) */}
+        {heroImage && (
+          <div className="relative aspect-[16/9] max-h-[420px] w-full rounded-xl overflow-hidden shadow-sm border border-neutral-200/80 mb-7 bg-neutral-100">
+            <Image
+              src={heroImage}
+              alt={post.title}
+              fill
+              priority
+              sizes="(max-width: 896px) 100vw, 832px"
+              className="object-cover"
+            />
+          </div>
+        )}
+
+        {/* Featured Video Embed (if provided) */}
+        {videoEmbed && (
           <div className="mb-7">
             <div className="relative aspect-video w-full rounded-xl overflow-hidden shadow-md border border-neutral-200/90 bg-neutral-950">
               {videoEmbed.type === "youtube" || videoEmbed.type === "vimeo" || videoEmbed.type === "iframe" ? (
@@ -309,18 +375,7 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
               <span className="text-neutral-500">Official Store4Riders Channel</span>
             </div>
           </div>
-        ) : heroImage ? (
-          <div className="relative aspect-[16/9] max-h-[420px] w-full rounded-xl overflow-hidden shadow-sm border border-neutral-200/80 mb-7 bg-neutral-100">
-            <Image
-              src={heroImage}
-              alt={post.title}
-              fill
-              priority
-              sizes="(max-width: 896px) 100vw, 832px"
-              className="object-cover"
-            />
-          </div>
-        ) : null}
+        )}
 
         {/* Article Body - CSS Selector matched in speakable spec */}
         <div className="bg-white rounded-xl p-5 sm:p-7 lg:p-9 border border-neutral-200/80 shadow-xs mb-10 min-w-0">
@@ -418,39 +473,69 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
         </div>
 
         {/* Store4Riders Guides Newsletter Subscribe Card */}
-        <section className="mb-14 bg-neutral-950 text-white rounded-2xl p-6 sm:p-8 border border-neutral-800 shadow-sm">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
+        <section className="mb-14 bg-gradient-to-br from-neutral-950 via-neutral-900 to-neutral-950 text-white rounded-2xl p-6 sm:p-8 border border-neutral-800 shadow-md">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
             <div className="max-w-lg">
-              <span className="inline-block text-[10px] font-bold uppercase tracking-widest text-amber-400 mb-1.5">
-                Rider Updates &amp; Gear Drops
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 mb-2.5">
+                <BookOpen className="w-3 h-3" />
+                New Guide Alerts
               </span>
               <h3 className="text-lg sm:text-xl font-bold text-white leading-snug">
-                Get New Rider Guides &amp; Exclusive Gear Deals
+                Get Notified When a New Riding Guide Drops
               </h3>
-              <p className="text-xs sm:text-sm text-neutral-400 mt-1">
-                Join fellow Indian riders for helmet reviews, touring checklists, and early access to offers.
+              <p className="text-xs sm:text-sm text-neutral-400 mt-1.5 leading-relaxed">
+                Subscribe to receive instant email alerts whenever we publish a new helmet review, gear guide, or touring checklist.
               </p>
             </div>
-            <form
-              onSubmit={handleGuideSubscribe}
-              className="flex flex-col sm:flex-row gap-2.5 w-full md:w-auto md:min-w-[340px]"
-            >
-              <input
-                type="email"
-                required
-                value={guideEmail}
-                onChange={(e) => setGuideEmail(e.target.value)}
-                placeholder="Enter your email address"
-                className="flex-1 px-4 py-2.5 rounded-lg bg-neutral-900 border border-neutral-700 text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:ring-2 focus:ring-brand"
-              />
-              <button
-                type="submit"
-                disabled={isSubscribing}
-                className="px-5 py-2.5 rounded-lg bg-brand hover:opacity-90 text-white text-sm font-bold transition-opacity disabled:opacity-60 shrink-0 cursor-pointer"
-              >
-                {isSubscribing ? "Subscribing..." : "Subscribe"}
-              </button>
-            </form>
+            <div className="w-full md:w-auto md:min-w-[360px]">
+              {guideSubscribeDone ? (
+                <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs sm:text-sm font-semibold">
+                  <span className="inline-flex items-center gap-2">
+                    <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                    Subscribed! You&apos;ll get new guide alerts.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setGuideSubscribeDone(false)}
+                    className="text-[11px] text-neutral-300 hover:text-white underline shrink-0 cursor-pointer"
+                  >
+                    Add another
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleGuideSubscribe} noValidate className="space-y-1.5">
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="email"
+                      required
+                      value={guideEmail}
+                      onChange={(e) => {
+                        setGuideEmail(e.target.value);
+                        if (guideSubscribeError) setGuideSubscribeError("");
+                      }}
+                      placeholder="Enter your email address"
+                      className={`flex-1 px-4 py-2.5 rounded-xl bg-neutral-900 border text-sm text-white placeholder:text-neutral-500 focus:outline-none focus:ring-2 ${
+                        guideSubscribeError
+                          ? "border-rose-500 focus:ring-rose-500"
+                          : "border-neutral-700 focus:ring-brand"
+                      }`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubscribing}
+                      className="px-5 py-2.5 rounded-xl bg-brand hover:opacity-90 text-white text-sm font-bold transition-opacity disabled:opacity-60 shrink-0 cursor-pointer"
+                    >
+                      {isSubscribing ? "Subscribing..." : "Subscribe"}
+                    </button>
+                  </div>
+                  {guideSubscribeError && (
+                    <p className="text-[11px] font-medium text-rose-400 px-1">
+                      {guideSubscribeError}
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
           </div>
         </section>
 
@@ -575,10 +660,23 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
           </div>
 
           <form onSubmit={handleCommentSubmit} className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+            {/* Hidden honeypot field for bot trap */}
+            <input
+              type="text"
+              name="website"
+              tabIndex={-1}
+              autoComplete="off"
+              value={commentHoneypot}
+              onChange={(e) => setCommentHoneypot(e.target.value)}
+              className="hidden"
+              aria-hidden="true"
+            />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 type="text"
                 required
+                minLength={2}
+                maxLength={80}
                 value={commentAuthor}
                 onChange={(e) => setCommentAuthor(e.target.value)}
                 placeholder="Your Name *"
@@ -586,56 +684,137 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
               />
               <input
                 type="email"
+                required
+                maxLength={120}
                 value={commentEmail}
                 onChange={(e) => setCommentEmail(e.target.value)}
-                placeholder="Email (optional, kept private)"
+                placeholder="Your Email * (kept private)"
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
               />
             </div>
             <textarea
               rows={3}
               required
+              minLength={5}
+              maxLength={2000}
               value={commentText}
               onChange={(e) => setCommentText(e.target.value)}
               placeholder="Share your thoughts or ask our gear specialists..."
               className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
             />
-            <div className="flex justify-end">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] text-neutral-400">
+                Email is required &amp; kept private.
+              </span>
               <button
                 type="submit"
                 disabled={submitCommentMutation.isPending}
                 className="px-5 py-2 rounded-lg bg-brand text-white text-xs font-bold uppercase tracking-wider hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer"
               >
-                {submitCommentMutation.isPending ? "Submitting..." : "Post Comment"}
+                {submitCommentMutation.isPending ? "Posting..." : "Post Comment"}
               </button>
             </div>
           </form>
 
           {comments.length > 0 ? (
             <div className="divide-y divide-neutral-100">
-              {comments.map((c) => (
-                <div key={String(c._id || c.id)} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-bold text-sm text-neutral-900">{c.authorName}</span>
-                    <span className="text-[11px] text-neutral-400">
-                      {c.createdAt
-                        ? new Date(c.createdAt).toLocaleDateString("en-IN", {
-                            day: "numeric",
-                            month: "short",
-                            year: "numeric",
-                          })
-                        : ""}
-                    </span>
-                  </div>
-                  <p className="text-sm text-neutral-700 whitespace-pre-line">{c.comment}</p>
-                  {c.adminReply && (
-                    <div className="mt-2 pl-3 border-l-2 border-brand bg-slate-50 p-2.5 rounded-r text-xs text-slate-700">
-                      <span className="font-bold text-brand">Store4Riders: </span>
-                      {c.adminReply}
+              {comments.map((c) => {
+                const cid = String(c._id || c.id);
+                const isLiked = likedCommentIds.includes(cid);
+                const likeCount = Number(c.likes || 0);
+                const initials =
+                  (c.authorName || "R")
+                    .trim()
+                    .split(/\s+/)
+                    .map((p) => p[0]?.toUpperCase())
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .join("") || "R";
+                const formattedTimestamp = c.createdAt
+                  ? new Date(c.createdAt).toLocaleString("en-IN", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true,
+                    })
+                  : "";
+                const formattedReplyTime = c.repliedAt
+                  ? new Date(c.repliedAt).toLocaleString("en-IN", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                      hour: "numeric",
+                      minute: "2-digit",
+                      hour12: true,
+                    })
+                  : "";
+
+                return (
+                  <div key={cid} className="py-4 first:pt-0 last:pb-0">
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-full bg-slate-900 text-white flex items-center justify-center font-bold text-xs shrink-0 shadow-2xs">
+                        {initials}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-neutral-900">{c.authorName}</span>
+                            {formattedTimestamp && (
+                              <span className="text-[11px] text-neutral-400" suppressHydrationWarning>
+                                • {formattedTimestamp}
+                              </span>
+                            )}
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleLike(cid)}
+                            disabled={toggleCommentLikeMutation.isPending}
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                              isLiked
+                                ? "bg-rose-50 text-rose-600 border border-rose-200"
+                                : "bg-neutral-50 text-neutral-500 hover:text-rose-600 hover:bg-rose-50/70 border border-neutral-200/80"
+                            }`}
+                            aria-label={isLiked ? "Unlike comment" : "Like comment"}
+                          >
+                            <Heart className={`w-3.5 h-3.5 ${isLiked ? "fill-rose-500 text-rose-500" : ""}`} />
+                            {likeCount > 0 && <span>{likeCount}</span>}
+                          </button>
+                        </div>
+
+                        <p className="text-sm text-neutral-700 whitespace-pre-line mt-1 leading-relaxed">
+                          {c.comment}
+                        </p>
+
+                        {c.adminReply && (
+                          <div className="mt-3 ml-1 pl-3.5 border-l-2 border-brand bg-slate-50/90 p-3 rounded-r-xl space-y-1">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                              <span className="inline-flex items-center gap-1 font-bold text-brand">
+                                <ShieldCheck className="w-3.5 h-3.5" />
+                                Store4Riders
+                              </span>
+                              <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-brand/10 text-brand">
+                                Author
+                              </span>
+                              {formattedReplyTime && (
+                                <span className="text-[11px] text-neutral-400" suppressHydrationWarning>
+                                  • {formattedReplyTime}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-line">
+                              {c.adminReply}
+                            </p>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              ))}
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="text-xs text-neutral-500">No comments yet. Be the first rider to comment!</p>

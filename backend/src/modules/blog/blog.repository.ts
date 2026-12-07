@@ -388,4 +388,19 @@ export class BlogRepository {
     if (!mongoose.Types.ObjectId.isValid(id)) return null;
     return BlogCommentModel.findByIdAndDelete(id).lean().exec() as unknown as Promise<IBlogComment | null>;
   }
+
+  static async updateCommentLikes(id: string, delta: 1 | -1): Promise<IBlogComment | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    const filter: any = { _id: id, status: "approved" };
+    if (delta === -1) {
+      filter.likes = { $gt: 0 };
+    }
+    return BlogCommentModel.findOneAndUpdate(
+      filter,
+      { $inc: { likes: delta } },
+      { new: true }
+    )
+      .lean()
+      .exec() as unknown as Promise<IBlogComment | null>;
+  }
 }

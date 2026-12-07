@@ -74,10 +74,14 @@ export class NewsletterRepository {
     return { subscribers, total, page, limit };
   }
 
-  static async getAllActiveSubscribers(): Promise<
+  static async getAllActiveSubscribers(source?: string): Promise<
     Array<{ _id: any; email: string; unsubscribeToken?: string }>
   > {
-    const docs = await SubscriberModel.find({ isActive: true })
+    const filter: Record<string, any> = { isActive: true };
+    if (source) {
+      filter.source = source;
+    }
+    const docs = await SubscriberModel.find(filter)
       .select("email unsubscribeToken")
       .lean()
       .exec();

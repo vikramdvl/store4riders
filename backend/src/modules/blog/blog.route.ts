@@ -4,6 +4,8 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { checkPermission } from "../../core/middlewares/permission";
 import { PermissionAction } from "../../core/config/permissions";
 import { UserService } from "../user/user.service";
+import { consumeRateLimit, resolveRateLimitKey } from "../../core/middlewares/rateLimiter";
+import { RATE_LIMIT_CONFIG } from "../../core/config/rateLimit.config";
 
 /**
  * @swagger
@@ -45,9 +47,16 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     return await BlogController.getPostComments(req, routePath[1]);
   }
 
-  // POST /api/v1/blog/posts/:slug/comments -> submit blog comment (pending moderation)
+  // POST /api/v1/blog/posts/:slug/comments -> submit blog comment (rate-limited + anti-bot)
   if (method === "POST" && pathLen === 3 && routePath[0] === "posts" && routePath[2] === "comments") {
+    await consumeRateLimit(RATE_LIMIT_CONFIG.REVIEW, resolveRateLimitKey(req, "blog-comment"));
     return await BlogController.addPostComment(req, routePath[1]);
+  }
+
+  // POST /api/v1/blog/comments/:id/like -> toggle like on approved blog comment
+  if (method === "POST" && pathLen === 3 && routePath[0] === "comments" && routePath[2] === "like") {
+    await consumeRateLimit(RATE_LIMIT_CONFIG.GENERAL_API_WRITE, resolveRateLimitKey(req, "blog-comment-like"));
+    return await BlogController.likePostComment(req, routePath[1]);
   }
 
   // GET /api/v1/blog/posts/:slug -> single post

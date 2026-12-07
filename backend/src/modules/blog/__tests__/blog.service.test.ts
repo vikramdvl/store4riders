@@ -280,18 +280,56 @@ describe("BlogService", () => {
         postId: "post_1",
         postSlug: "helmet-guide",
         authorName: "Rohan",
+        authorEmail: "rohan@example.com",
         comment: "Great helmet guide!",
-        status: "pending",
+        likes: 0,
+        status: "approved",
       } as any);
 
       const created = await BlogService.addPostComment("helmet-guide", {
         authorName: "Rohan",
+        authorEmail: "rohan@example.com",
         comment: "Great helmet guide!",
       });
-      expect(created.status).toBe("pending");
+      expect(created.status).toBe("approved");
       expect(createCommentSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ status: "pending", postSlug: "helmet-guide" })
+        expect.objectContaining({
+          status: "approved",
+          postSlug: "helmet-guide",
+          authorEmail: "rohan@example.com",
+          likes: 0,
+        })
       );
+
+      await expect(
+        BlogService.addPostComment("helmet-guide", {
+          authorName: "Bot",
+          authorEmail: "bot@example.com",
+          comment: "Buy cheap stuff now!",
+          website: "https://spam.example.com",
+        })
+      ).rejects.toThrow(/Suspicious activity/i);
+
+      await expect(
+        BlogService.addPostComment("helmet-guide", {
+          authorName: "Rohan",
+          authorEmail: "rohan@example.com",
+          comment: "Check out https://spam.example.com",
+        })
+      ).rejects.toThrow(/Links are not allowed/i);
+
+      vi.spyOn(BlogRepository, "findCommentById").mockResolvedValue({
+        _id: "c_1",
+        status: "approved",
+        likes: 1,
+      } as any);
+      const likeSpy = vi.spyOn(BlogRepository, "updateCommentLikes").mockResolvedValue({
+        _id: "c_1",
+        likes: 2,
+      } as any);
+      const liked = await BlogService.toggleCommentLike("c_1", "like");
+      expect(liked.likes).toBe(2);
+      expect(likeSpy).toHaveBeenCalledWith("c_1", 1);
 
       vi.spyOn(BlogRepository, "findCommentById").mockResolvedValue({ _id: "c_1" } as any);
       const modSpy = vi.spyOn(BlogRepository, "updateCommentModeration").mockResolvedValue({

@@ -21,7 +21,7 @@ export async function compressImageToWebP(
   file: File,
   maxDimension = 1440,
   quality = 0.82,
-  options?: { passthroughMaxBytes?: number }
+  options?: { passthroughMaxBytes?: number; targetMaxBytes?: number }
 ): Promise<CompressionResult> {
   return new Promise((resolve, reject) => {
     // If not an image, reject
@@ -29,7 +29,9 @@ export async function compressImageToWebP(
       return reject(new Error("Selected file is not an image"));
     }
 
-    const passthroughMaxBytes = options?.passthroughMaxBytes ?? 250 * 1024;
+    const passthroughMaxBytes =
+      options?.passthroughMaxBytes ?? options?.targetMaxBytes ?? 250 * 1024;
+    const targetMaxBytes = options?.targetMaxBytes;
 
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Failed to read image file"));
@@ -67,42 +69,69 @@ export async function compressImageToWebP(
           }
         }
 
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
+        const encodeCanvasToWebP = (w: number, h: number, q: number): Promise<Blob | null> =>
+          new Promise((resBlob) => {
+            const c = document.createElement("canvas");
+            c.width = w;
+            c.height = h;
+            const cCtx = c.getContext("2d");
+            if (!cCtx) return resBlob(null);
+            cCtx.imageSmoothingEnabled = true;
+            cCtx.imageSmoothingQuality = "high";
+            cCtx.drawImage(img, 0, 0, w, h);
+            c.toBlob((b) => resBlob(b), "image/webp", q);
+          });
 
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          return reject(new Error("Could not get canvas 2D context"));
-        }
-
-        // High quality smoothing
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(img, 0, 0, width, height);
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
+        (async () => {
+          try {
+            let bestBlob = await encodeCanvasToWebP(width, height, quality);
+            if (!bestBlob) {
               return reject(new Error("Canvas conversion to WebP failed"));
             }
 
+            if (targetMaxBytes && bestBlob.size > targetMaxBytes) {
+              const qualitySteps = [0.8, 0.74, 0.68, 0.64].filter((q) => q < quality);
+              for (const q of qualitySteps) {
+                const candidate = await encodeCanvasToWebP(width, height, q);
+                if (candidate && candidate.size < bestBlob.size) {
+                  bestBlob = candidate;
+                }
+                if (bestBlob.size <= targetMaxBytes) break;
+              }
+
+              // If still above targetMaxBytes, gently step down dimensions while preserving HD clarity
+              if (bestBlob.size > targetMaxBytes) {
+                for (const scale of [0.85, 0.75]) {
+                  const sw = Math.max(800, Math.round(width * scale));
+                  const sh = Math.max(450, Math.round(height * scale));
+                  for (const q of [0.76, 0.68, 0.62]) {
+                    const candidate = await encodeCanvasToWebP(sw, sh, q);
+                    if (candidate && candidate.size < bestBlob.size) {
+                      bestBlob = candidate;
+                    }
+                    if (bestBlob.size <= targetMaxBytes) break;
+                  }
+                  if (bestBlob.size <= targetMaxBytes) break;
+                }
+              }
+            }
+
             const cleanName = file.name.replace(/\.[^/.]+$/, "") + ".webp";
-            const compressedFile = new File([blob], cleanName, {
+            const compressedFile = new File([bestBlob], cleanName, {
               type: "image/webp",
               lastModified: Date.now(),
             });
 
             resolve({
               file: compressedFile,
-              previewUrl: URL.createObjectURL(blob),
+              previewUrl: URL.createObjectURL(bestBlob),
               originalSize: file.size,
-              compressedSize: blob.size,
+              compressedSize: bestBlob.size,
             });
-          },
-          "image/webp",
-          quality
-        );
+          } catch (err) {
+            reject(err);
+          }
+        })();
       };
       img.src = e.target?.result as string;
     };

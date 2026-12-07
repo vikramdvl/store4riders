@@ -61,8 +61,15 @@ export const blogQuerySchema = z.object({
 
 export const createBlogCommentSchema = z.object({
   authorName: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
-  authorEmail: z.string().trim().email("Please enter a valid email").max(120).optional().or(z.literal("")),
+  authorEmail: z
+    .string()
+    .trim()
+    .min(1, "Email is required")
+    .email("Please enter a valid email")
+    .max(120),
   comment: z.string().trim().min(5, "Comment must be at least 5 characters").max(2000),
+  website: z.string().max(200).optional(),
+  formLoadedAt: z.number().optional(),
 });
 
 export const moderateBlogCommentSchema = z.object({

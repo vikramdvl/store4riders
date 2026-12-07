@@ -463,4 +463,55 @@ export class NewsletterService {
 
     return { processed };
   }
+
+  /**
+   * Automatically notifies active subscribers who signed up via `/guides` (`source: "guides"`)
+   * when a new Guide article is first published.
+   */
+  static async sendNewGuideAlert(post: {
+    title: string;
+    slug: string;
+    excerpt?: string;
+    featuredImage?: string;
+    categoryName?: string;
+  }): Promise<number> {
+    const subscribers = await NewsletterRepository.getAllActiveSubscribers("guides");
+    if (subscribers.length === 0) return 0;
+
+    const safeTitle = post.title.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const safeExcerpt = (post.excerpt || "A new motorcycle riding guide is now live on Store4Riders.")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    const subject = EmailSubjects.newsletterCampaign(`New Rider Guide: ${post.title}`);
+    const bodyHtml = `
+      <p>Hey Rider,</p>
+      <p>We just published a new guide${post.categoryName ? ` in <strong>${post.categoryName.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</strong>` : ""}:</p>
+      <p style="font-size:15px;font-weight:700;color:#0f172a;margin:8px 0;">${safeTitle}</p>
+      <p>${safeExcerpt}</p>
+    `.trim();
+
+    let queued = 0;
+    for (const sub of subscribers) {
+      try {
+        const html = renderNewsletterCampaignEmail({
+          email: sub.email,
+          unsubscribeToken: sub.unsubscribeToken,
+          category: "general",
+          headline: post.title,
+          bodyHtml,
+          ctaText: "Read Full Guide",
+          ctaUrl: `/guides/post/${post.slug}`,
+          badgeText: post.categoryName || "NEW RIDER GUIDE",
+          heroImageUrl: post.featuredImage || undefined,
+        });
+        await addEmailJob(sub.email, subject, html);
+        queued++;
+      } catch (err: any) {
+        logger.warn(`[NewsletterService] Failed to queue guide alert for ${sub.email}: ${err?.message || err}`);
+      }
+    }
+
+    logger.info(`[NewsletterService] Queued new guide alert ("${post.slug}") for ${queued} guides subscribers.`);
+    return queued;
+  }
 }
