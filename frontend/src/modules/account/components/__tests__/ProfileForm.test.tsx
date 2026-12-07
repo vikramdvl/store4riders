@@ -36,6 +36,8 @@ const mockOrders = [
   },
 ];
 
+let currentMockOrders = mockOrders;
+
 const mockWishlistIds = ["prod-1", "prod-2"];
 const mockSearchParams = new URLSearchParams("");
 
@@ -106,13 +108,14 @@ vi.mock("@/core/hooks/useAccount", () => ({
     isPending: false,
   }),
   useMyOrders: () => ({
-    data: mockOrders,
+    data: currentMockOrders,
   }),
 }));
 
 describe("ProfileForm — Flipkart-style Account Hub", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    currentMockOrders = mockOrders;
   });
 
   it("renders rider profile details, quick-action grid, latest order, and default address", () => {
@@ -184,5 +187,30 @@ describe("ProfileForm — Flipkart-style Account Hub", () => {
 
     expect(await screen.findByText(/must contain at least 1 uppercase letter/i)).toBeInTheDocument();
     expect(mockPasswordMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("excludes pending_payment and failed attempts from order count and latest order snapshot", () => {
+    currentMockOrders = [
+      {
+        _id: "order-pending",
+        orderNumber: "S4R-2002",
+        status: "pending_payment",
+        pricing: { total: 2999 },
+        items: [{ name: "Abandoned Checkout Item", image: "/abandoned.jpg" }],
+      },
+      {
+        _id: "order-cancelled",
+        orderNumber: "S4R-2001",
+        status: "cancelled",
+        pricing: { total: 1999 },
+        items: [{ name: "Rynox Gloves", image: "/gloves.jpg" }],
+      },
+    ];
+
+    render(<ProfileForm />);
+
+    expect(screen.getByText("1 Order")).toBeInTheDocument();
+    expect(screen.getByText(/S4R-2001/i)).toBeInTheDocument();
+    expect(screen.queryByText(/S4R-2002/i)).not.toBeInTheDocument();
   });
 });

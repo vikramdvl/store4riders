@@ -73,6 +73,7 @@ const navItems: NavItem[] = [
       { name: "All Placed Orders", href: "/admin/orders", icon: ShoppingCart },
       { name: "Failed Transactions", href: "/admin/orders/failed", icon: AlertTriangle },
       { name: "Exchange Requests", href: "/admin/orders/exchanges", icon: RefreshCw },
+      { name: "Returns & Refunds", href: "/admin/returns", icon: Receipt },
     ],
   },
   // 3. Shipping & Logistics
@@ -152,6 +153,7 @@ const navItems: NavItem[] = [
       { name: "All Articles", href: "/admin/blog", icon: FileText },
       { name: "New Article", href: "/admin/blog/new", icon: Plus },
       { name: "Categories", href: "/admin/blog/categories", icon: FolderTree },
+      { name: "Comments", href: "/admin/blog/comments", icon: MessageSquare },
     ],
   },
   // 8. Users & Access Control
@@ -176,6 +178,12 @@ const navItems: NavItem[] = [
     name: "Contact Inquiries", 
     href: "/admin?tab=inquiries", 
     icon: MessageSquare, 
+    allowedRoles: ["customer_care", "customer_support", "super_admin", "admin"] 
+  },
+  { 
+    name: "Product Reviews", 
+    href: "/admin/reviews", 
+    icon: Star, 
     allowedRoles: ["customer_care", "customer_support", "super_admin", "admin"] 
   },
   { 
@@ -206,6 +214,7 @@ const navItems: NavItem[] = [
       { name: "Tax & GST", href: "/admin/settings?tab=gst", icon: Receipt },
       { name: "Search & Discovery", href: "/admin/settings?tab=search", icon: Search },
       { name: "Google Reviews", href: "/admin/settings?tab=google-reviews", icon: Star },
+      { name: "Integrations & Feeds", href: "/admin/settings?tab=integrations", icon: Globe },
     ]
   },
 ];

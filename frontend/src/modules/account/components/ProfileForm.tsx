@@ -224,6 +224,7 @@ function ProfileHubInner() {
     initial,
     defaultAddress,
     addressCount,
+    orderCount,
     activeOrderCount,
     exchangeCount,
     latestOrder,
@@ -234,12 +235,15 @@ function ProfileHubInner() {
       : legacyName || user?.email || "Rider";
     const addresses = Array.isArray(user?.addresses) ? user.addresses : [];
     const defAddr = addresses.find((a: any) => a.isDefault) || addresses[0] || null;
-    const activeOrders = orders.filter((o: any) =>
-      ["pending_payment", "confirmed", "processing", "packed", "shipped"].includes(
+    const visibleOrders = orders.filter(
+      (o: any) => !["pending_payment", "failed"].includes(String(o.status || "").toLowerCase())
+    );
+    const activeOrders = visibleOrders.filter((o: any) =>
+      ["confirmed", "processing", "packed", "shipped"].includes(
         String(o.status || "").toLowerCase()
       )
     ).length;
-    const exchanges = orders.filter(
+    const exchanges = visibleOrders.filter(
       (o: any) =>
         ["return_requested", "return_approved", "return_picked", "returned"].includes(
           String(o.status || "").toLowerCase()
@@ -253,9 +257,10 @@ function ProfileHubInner() {
       initial: name.charAt(0).toUpperCase(),
       defaultAddress: defAddr,
       addressCount: addresses.length,
+      orderCount: visibleOrders.length,
       activeOrderCount: activeOrders,
       exchangeCount: exchanges,
-      latestOrder: orders[0] || null,
+      latestOrder: visibleOrders[0] || null,
     };
   }, [user, orders]);
 
@@ -325,9 +330,9 @@ function ProfileHubInner() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-1">
                 <span className="text-sm font-bold text-slate-900 truncate">Orders</span>
-                {orders.length > 0 && (
+                {orderCount > 0 && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                    {orders.length}
+                    {orderCount}
                   </span>
                 )}
               </div>
@@ -421,7 +426,7 @@ function ProfileHubInner() {
               My Orders
             </p>
             <p className="text-lg font-bold text-slate-900 leading-tight mt-0.5">
-              {orders.length} {orders.length === 1 ? "Order" : "Orders"}
+              {orderCount} {orderCount === 1 ? "Order" : "Orders"}
             </p>
             <p className="text-[11px] text-slate-500 truncate">
               {activeOrderCount > 0

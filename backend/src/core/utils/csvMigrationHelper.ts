@@ -12,6 +12,8 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "name",
   "description",
   "short_description",
+  "custom_specs",
+  "custom_specifications",
   "url_key",
   "slug",
   "sku",
@@ -121,6 +123,10 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "categories",
   "base_image",
   "base_image_label",
+  "small_image_label",
+  "thumbnail_image",
+  "thumbnail_image_label",
+  "thumbnail_label",
   "additional_images",
   "additional_image_labels",
   "swatch_image",
@@ -135,6 +141,12 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "qty",
   "stock",
   "quantity",
+  "min_cart_qty",
+  "mincartqty",
+  "min_sale_qty",
+  "max_cart_qty",
+  "maxcartqty",
+  "max_sale_qty",
   "status",
   "product_online",
   "visibility",
@@ -148,6 +160,8 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "meta_description",
   "size_chart",
   "sizechart",
+  "size_chart_01",
+  "size_chart_02",
   "gender",
   "gender_1",
   "country_of_manufacture",
@@ -156,9 +170,12 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "attribute_set",
   "configurable_variation_labels",
   "backorders",
+  "allow_backorders",
   "free_shipping",
   "special_from_date",
   "special_to_date",
+  "special_price_from_date",
+  "special_price_to_date",
   "parent_sku",
   "parentsku",
   "old_sku",
@@ -181,6 +198,53 @@ export const IGNORED_IMPORT_ATTRIBUTE_KEYS = new Set([
   "thumbnail",
   "frameborder",
   "allowfullscreen",
+  "store_view_code",
+  "product_websites",
+  "website_id",
+  "created_at",
+  "updated_at",
+  "new_from_date",
+  "new_to_date",
+  "display_product_options_in",
+  "product_options_container",
+  "map_price",
+  "msrp_price",
+  "map_enabled",
+  "msrp_display_actual_price_type",
+  "custom_design",
+  "custom_design_from",
+  "custom_design_to",
+  "custom_layout_update",
+  "page_layout",
+  "hide_from_product_page",
+  "out_of_stock_qty",
+  "use_config_min_qty",
+  "is_qty_decimal",
+  "use_config_backorders",
+  "use_config_min_sale_qty",
+  "use_config_max_sale_qty",
+  "notify_on_stock_below",
+  "use_config_notify_stock_qty",
+  "manage_stock",
+  "use_config_manage_stock",
+  "use_config_qty_increments",
+  "qty_increments",
+  "use_config_enable_qty_inc",
+  "enable_qty_increments",
+  "is_decimal_divided",
+  "related_position",
+  "crosssell_position",
+  "upsell_position",
+  "custom_options",
+  "bundle_price_type",
+  "bundle_sku_type",
+  "bundle_price_view",
+  "bundle_weight_type",
+  "bundle_values",
+  "bundle_shipment_type",
+  "associated_skus",
+  "downloadable_links",
+  "downloadable_samples",
 ]);
 
 export interface ICsvFieldPresence {
@@ -218,6 +282,7 @@ export interface ICsvFieldPresence {
   hasColorSwatches: boolean;
   hasConfigurableVariations: boolean;
   hasConfigurableVariationLabels: boolean;
+  hasCustomSpecs: boolean;
 }
 
 /**
@@ -355,6 +420,7 @@ export function parseConfigurableVariationsString(
         hasColorSwatches: false,
         hasConfigurableVariations: false,
         hasConfigurableVariationLabels: false,
+        hasCustomSpecs: false,
       } satisfies ICsvFieldPresence,
     };
 
@@ -460,6 +526,60 @@ export function parseCsvStockStatus(val: unknown): 0 | 1 | undefined {
 }
 
 /**
+ * Splits a single `key<sep>value` token using human-friendly separators (`::`, ` - `, `:`, `=`, `-`)
+ * while preserving colons/hyphens inside the value (splits on first match in priority order).
+ */
+function splitHumanKeyValue(part: string): [string, string] | null {
+  for (const sep of ["::", " - ", ":", "=", "-"]) {
+    const idx = part.indexOf(sep);
+    if (idx > 0) {
+      const left = part.slice(0, idx).trim();
+      const right = part.slice(idx + sep.length).trim();
+      if (left && right) {
+        return [left, right];
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses custom technical specifications from either a JSON array (`[{"label":"...","value":"..."}]`)
+ * or a pipe-delimited string (`Warranty: 2 Years | Battery Backup - 12 Hours`).
+ * Returns undefined for blank/invalid cells so omitted or empty cells never wipe existing DB customSpecs.
+ */
+export function parseCsvCustomSpecs(raw: unknown): Array<{ label: string; value: string }> | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const s = String(raw).trim();
+  if (!s || s.toLowerCase() === "#n/a" || s.toLowerCase() === "null") return undefined;
+
+  if (s.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (!Array.isArray(parsed)) return undefined;
+      const valid = parsed
+        .map((item: any) => ({
+          label: typeof item?.label === "string" ? item.label.trim() : "",
+          value: typeof item?.value === "string" ? item.value.trim() : "",
+        }))
+        .filter((item) => item.label.length > 0 && item.value.length > 0);
+      return valid.length > 0 ? valid : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const valid: Array<{ label: string; value: string }> = [];
+  for (const part of s.split("|")) {
+    const pair = splitHumanKeyValue(part);
+    if (pair) {
+      valid.push({ label: pair[0], value: pair[1] });
+    }
+  }
+  return valid.length > 0 ? valid : undefined;
+}
+
+/**
  * Case-insensitive, BOM-safe column value extractor across different CSV header dialects.
  */
 export function getCsvColumnValue(row: Record<string, any>, aliases: string[]): string | undefined {
@@ -528,14 +648,25 @@ export function mapCsvRowToProductData(
 
   const rawName = getCsvColumnValue(row, ["name"]);
   const hasValidName = Boolean(rawName && rawName !== "#N/A" && rawName.toLowerCase() !== "#n/a");
-  const baseImageLabel = getCsvColumnValue(row, ["base_image_label"]);
+  const baseImageLabel = getCsvColumnValue(row, [
+    "base_image_label",
+    "small_image_label",
+    "thumbnail_image_label",
+    "thumbnail_label",
+  ]);
   const rawAdditionalLabels = getCsvColumnValue(row, ["additional_image_labels"]);
   const additionalLabels = rawAdditionalLabels
     ? rawAdditionalLabels.split(",").map((l) => l.trim())
     : [];
 
   const images: any[] = [];
-  const baseImage = getCsvColumnValue(row, ["base_image"]);
+  const baseImage = getCsvColumnValue(row, [
+    "base_image",
+    "small_image",
+    "thumbnail_image",
+    "thumbnail",
+    "swatch_image",
+  ]);
   if (baseImage) {
     const formatted = formatImageUrl(baseImage);
     if (formatted) {
@@ -581,13 +712,18 @@ export function mapCsvRowToProductData(
       ? 1
       : 0;
 
-  const sizeChart = getCsvColumnValue(row, ["size_chart", "sizechart"]) || "";
+  const sizeChart =
+    getCsvColumnValue(row, ["size_chart", "sizechart", "size_chart_01", "size_chart_02"]) ||
+    attributes["size_chart"] ||
+    attributes["size_chart_01"] ||
+    attributes["size_chart_02"] ||
+    "";
   const gender = getCsvColumnValue(row, ["gender", "gender_1"]) || "";
   const countryOfManufacture = getCsvColumnValue(row, ["country_of_manufacture", "country_of_origin"]) || "";
   const attributeSetCode = getCsvColumnValue(row, ["attribute_set_code", "attribute_set"]) || "";
   const configurableVariationLabels = getCsvColumnValue(row, ["configurable_variation_labels"]) || "";
   const configurableVariations = getCsvColumnValue(row, ["configurable_variations"]) || "";
-  const rawBackorders = getCsvColumnValue(row, ["backorders"]);
+  const rawBackorders = getCsvColumnValue(row, ["backorders", "allow_backorders", "allowBackorders"]);
   const allowBackorders = rawBackorders === "1" || rawBackorders?.toLowerCase() === "true";
   const rawFreeShipping = getCsvColumnValue(row, ["free_shipping"]);
   const isFreeShipping = rawFreeShipping === "1" || rawFreeShipping?.toLowerCase() === "true";
@@ -613,9 +749,21 @@ export function mapCsvRowToProductData(
   const colorSwatches = parseColorSwatchesString(getCsvColumnValue(row, ["color_swatches", "colorSwatches"]));
 
   const rawStatus = getCsvColumnValue(row, ["status", "product_online"]);
+  const normalizedStatus = rawStatus?.trim().toLowerCase() || "";
+  const isExplicitUnpublish =
+    normalizedStatus === "draft" ||
+    normalizedStatus === "unpublished" ||
+    normalizedStatus === "disabled" ||
+    normalizedStatus === "archived";
+  // When status/product_online is omitted (e.g. legacy csv_nov.csv format), default new products/variants
+  // to "published" so imports go live cleanly; existing products still preserve DB status via _present.hasStatus=false.
   const status =
-    rawStatus === "1" || rawStatus?.toLowerCase() === "enabled" || rawStatus?.toLowerCase() === "published"
+    rawStatus === undefined
       ? "published"
+      : rawStatus === "1" || normalizedStatus === "enabled" || normalizedStatus === "published"
+      ? "published"
+      : normalizedStatus === "archived"
+      ? "archived"
       : "draft";
 
   const visibility = getCsvColumnValue(row, ["visibility"]) || "";
@@ -647,14 +795,19 @@ export function mapCsvRowToProductData(
 
   const description = getCsvColumnValue(row, ["description"]) || "";
   const shortDescription = getCsvColumnValue(row, ["short_description"]) || "";
+  const customSpecs = parseCsvCustomSpecs(getCsvColumnValue(row, ["custom_specs", "custom_specifications"]));
   const brand = getCsvColumnValue(row, ["brand"]) || attributes["brand"] || undefined;
   const taxClassName = getCsvColumnValue(row, ["tax_class_name"]);
   const hsnCode = getCsvColumnValue(row, ["hsn_code", "hsncode"]);
   const metaTitle = getCsvColumnValue(row, ["meta_title"]) || "";
   const metaKeywords = getCsvColumnValue(row, ["meta_keywords", "meta_keyword"]) || "";
   const metaDescription = getCsvColumnValue(row, ["meta_description"]) || "";
-  const specialPriceFromDate = parseCsvDate(getCsvColumnValue(row, ["special_from_date"]));
-  const specialPriceToDate = parseCsvDate(getCsvColumnValue(row, ["special_to_date"]));
+  const specialPriceFromDate = parseCsvDate(
+    getCsvColumnValue(row, ["special_from_date", "special_price_from_date", "specialPriceFromDate"])
+  );
+  const specialPriceToDate = parseCsvDate(
+    getCsvColumnValue(row, ["special_to_date", "special_price_to_date", "specialPriceToDate"])
+  );
 
   const _present: ICsvFieldPresence = {
     hasName: hasValidName,
@@ -695,12 +848,14 @@ export function mapCsvRowToProductData(
     hasColorSwatches: Boolean(colorSwatches && Object.keys(colorSwatches).length > 0),
     hasConfigurableVariations: configurableVariations !== "",
     hasConfigurableVariationLabels: configurableVariationLabels !== "",
+    hasCustomSpecs: Boolean(customSpecs && customSpecs.length > 0),
   };
 
   return {
     name,
     description,
     shortDescription,
+    customSpecs,
     slug,
     sku,
     basePrice,
@@ -745,6 +900,7 @@ export function mapCsvRowToProductData(
     images,
     attributes,
     variants: [] as any[],
+    _explicitUnpublish: isExplicitUnpublish,
     _present,
   };
 }
@@ -774,6 +930,7 @@ export function buildExistingProductUpdateDoc(
   if (present.hasName) updateDoc.name = p.name;
   if (present.hasDescription) updateDoc.description = p.description;
   if (present.hasShortDescription) updateDoc.shortDescription = p.shortDescription;
+  if (present.hasCustomSpecs && p.customSpecs && p.customSpecs.length > 0) updateDoc.customSpecs = p.customSpecs;
   if (present.hasSlug) updateDoc.slug = p.slug;
   if (present.hasBasePrice && p.basePrice > 0) updateDoc.basePrice = p.basePrice;
   if (present.hasSpecialPrice && p.specialPrice !== undefined) updateDoc.specialPrice = p.specialPrice;
@@ -959,9 +1116,12 @@ export function buildExistingProductUpdateDoc(
     }
   }
 
-  // Status protection: only update when explicitly provided, and never downgrade published to draft
+  // Status protection: preserve published status against legacy numeric "0",
+  // while allowing explicit "draft" / "unpublished" / "disabled" / "archived" keywords.
   if (present.hasStatus) {
-    if (existing.status === "published" && p.status === "draft") {
+    if ((p as any)._explicitUnpublish) {
+      updateDoc.status = p.status;
+    } else if (existing.status === "published" && p.status === "draft") {
       updateDoc.status = "published";
     } else {
       updateDoc.status = p.status;
@@ -1055,7 +1215,7 @@ export function buildDirectVariantUpdateSet(
     updateVariantFields["variants.$.hsnCode"] = hsnCode;
   }
 
-  const baseImg = getCsvColumnValue(row, ["base_image"]);
+  const baseImg = getCsvColumnValue(row, ["base_image", "small_image", "thumbnail_image", "thumbnail"]);
   if (baseImg) {
     const fUrl = formatImageUrl(baseImg);
     if (fUrl) updateVariantFields["variants.$.imageUrl"] = fUrl;
@@ -1153,6 +1313,9 @@ export function formatCsvUpdateDiffs(
   }
   if (updateDoc.status !== undefined && updateDoc.status !== existing.status) {
     diffs.push(`status: ${fmt(existing.status)} → ${updateDoc.status}`);
+  }
+  if (updateDoc.customSpecs) {
+    diffs.push(`customSpecs: ${(existing.customSpecs || []).length} → ${updateDoc.customSpecs.length}`);
   }
 
   // Catch any remaining scalar updates cleanly

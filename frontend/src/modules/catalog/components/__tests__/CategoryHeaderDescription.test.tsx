@@ -81,10 +81,42 @@ describe("Category Page — Mobile Tiles Banner, Title & Description", () => {
       _id: "cat_2",
       name: "Riding Gloves",
       slug: "riding-gloves",
-      description: "<p>   </p><br/>",
+      description: "<p>   </p><br/><p>&nbsp;</p>",
     };
 
     render(<CatalogModule products={[]} totalCount={0} categoryNode={categoryNode} />);
     expect(screen.queryByRole("button", { name: /Category Description/i })).toBeNull();
+  });
+
+  it("preserves Category Description and FAQ answers containing FAQ or Question keywords instead of silently truncating", () => {
+    const categoryNode = {
+      _id: "cat_3",
+      name: "Full Face Helmets",
+      slug: "full-face-helmets",
+      description:
+        "<p>Choose certified helmets.</p><p><strong>Question:</strong> Why choose ECE 22.06?</p><p>Better rotational impact protection.</p>",
+      faqs: [
+        {
+          question: "How should a new helmet fit?",
+          answer: "<p>Question: Should cheek pads feel snug?</p><p>Yes, they break in after 10 hours of riding.</p>",
+        },
+        {
+          question: "Can I view the FAQ sizing chart?",
+          answer: "<p>FAQ: Measure circumference 1 inch above eyebrows.</p>",
+        },
+      ],
+    };
+
+    render(<CatalogModule products={[]} totalCount={0} categoryNode={categoryNode} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Category Description/i }));
+    expect(screen.getByText(/Why choose ECE 22.06\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/Better rotational impact protection\./i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /How should a new helmet fit\?/i }));
+    expect(screen.getByText(/break in after 10 hours of riding\./i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Can I view the FAQ sizing chart\?/i }));
+    expect(screen.getByText(/Measure circumference 1 inch above eyebrows\./i)).toBeInTheDocument();
   });
 });

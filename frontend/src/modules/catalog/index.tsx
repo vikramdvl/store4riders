@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
@@ -11,6 +11,7 @@ import { CATALOG_SORT_OPTIONS } from "./constants/sortOptions";
 import { SubcategoryTiles } from "./components/SubcategoryTiles";
 import { CategorySEOAccordion } from "./components/CategorySEOAccordion";
 import { CategoryDescriptionBlock } from "./components/CategoryDescriptionBlock";
+import { hasMeaningfulRichHtml } from "@/core/utils/cleanRichContent";
 const FloatingCatalogBar = dynamic(
   () => import("./components/FloatingCatalogBar")
 );
@@ -45,6 +46,11 @@ import { useUIStore } from "@/stores/useUIStore";
 import { useSearchParams, useParams, usePathname } from "next/navigation";
 import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
 import { DESKTOP_MEDIA_QUERY } from "@/core/utils/viewport";
+import {
+  CATALOG_RESULTS_TOP_ID,
+  scrollToCatalogResultsTop,
+  serializeCatalogFilterSignature,
+} from "./utils/filterHelpers";
 
 const SizeChartModal = dynamic(
   () => import("@/modules/product-detail/components/SizeChartModal").then((mod) => mod.SizeChartModal),
@@ -75,6 +81,49 @@ const CatalogContent: React.FC<{
   const pathname = usePathname();
   const [showSizeChart, setShowSizeChart] = useState(false);
   const [isDesktop, setIsDesktop] = useState(false);
+
+  const filterSignature = serializeCatalogFilterSignature(searchParams);
+  const currentPageParam = searchParams.get("page") || "1";
+  const activeContextKey = `${pathname || ""}|${categoryNode?.slug || ""}|${filterSignature}`;
+  const prevContextKeyRef = useRef(activeContextKey);
+  const prevPageParamRef = useRef(currentPageParam);
+  const pendingFilterScrollRef = useRef(false);
+
+  // Ensure that if a filter change shrinks the grid asynchronously (which can cancel/clamp
+  // an in-progress smooth scroll at the footer), we re-align to the top of results once loaded.
+  useEffect(() => {
+    if (prevPageParamRef.current !== currentPageParam) {
+      prevPageParamRef.current = currentPageParam;
+      // Pagination manages its own scroll (CatalogGrid.handlePageChange) unless filters also changed
+      if (prevContextKeyRef.current === activeContextKey) {
+        pendingFilterScrollRef.current = false;
+      }
+    }
+    if (prevContextKeyRef.current !== activeContextKey) {
+      prevContextKeyRef.current = activeContextKey;
+      pendingFilterScrollRef.current = true;
+    }
+    if (
+      !pendingFilterScrollRef.current ||
+      isFetching ||
+      isLoading ||
+      (typeof document !== "undefined" && document.body?.style?.overflow === "hidden")
+    ) {
+      return;
+    }
+    pendingFilterScrollRef.current = false;
+    let rafId = 0;
+    if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+      rafId = window.requestAnimationFrame(() => scrollToCatalogResultsTop("smooth"));
+    } else {
+      scrollToCatalogResultsTop("smooth");
+    }
+    return () => {
+      if (rafId && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [activeContextKey, currentPageParam, isFetching, isLoading, products.length]);
 
   useEffect(() => {
     if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
@@ -213,12 +262,17 @@ const CatalogContent: React.FC<{
     const qs = current.toString();
     const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
     updateQueryUrlShallow(newUrl, { replace: true });
+    scrollToCatalogResultsTop();
   };
 
-  const hasCategoryDescription = Boolean(
-    typeof categoryNode?.description === "string" &&
-      categoryNode.description.replace(/<[^>]*>/g, "").trim().length > 0
-  );
+  const hasCategoryDescription = hasMeaningfulRichHtml(categoryNode?.description);
+
+  const visibleFaqs = React.useMemo(() => {
+    if (!Array.isArray(categoryNode?.faqs)) return [];
+    return categoryNode.faqs.filter(
+      (f: any) => f && hasMeaningfulRichHtml(f.question) && hasMeaningfulRichHtml(f.answer)
+    );
+  }, [categoryNode?.faqs]);
 
   return (
     <>
@@ -350,7 +404,7 @@ const CatalogContent: React.FC<{
           </aside>
 
           {/* Right Product Grid (2 columns on mobile with dark gradient name & price overlay) */}
-          <section className="flex-1 w-full min-w-0">
+          <section id={CATALOG_RESULTS_TOP_ID} className="flex-1 w-full min-w-0">
             {/* Sort & Count Header (Responsive: Visible on both Mobile & Desktop; Desktop also utilizes middle space for active filter pills) */}
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 sm:pb-4 border-b border-neutral-100 mb-4 sm:mb-6">
               <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
@@ -397,7 +451,7 @@ const CatalogContent: React.FC<{
 
         
         {/* --- CLIENT LAYOUT REQUIREMENT: FAQ AT BOTTOM WITH SCHEMA --- */}
-        {categoryNode?.faqs && categoryNode.faqs.length > 0 && (
+        {visibleFaqs.length > 0 && (
           <div className="cv-auto mt-12 pt-8 border-t border-neutral-200 flex flex-col items-center">
             <div className="w-full max-w-4xl">
               <h2 className="font-bold text-lg min-[375px]:text-xl sm:text-2xl uppercase tracking-wide text-neutral-900 leading-tight mb-6 text-center">
@@ -406,7 +460,7 @@ const CatalogContent: React.FC<{
               <CategorySEOAccordion 
                 categoryName={pageTitle} 
                 enableFaqSchema={true}
-                items={categoryNode.faqs.map((f: any, i: number) => ({ id: 'faq-'+i, title: f.question, content: f.answer }))}
+                items={visibleFaqs.map((f: any, i: number) => ({ id: 'faq-'+i, title: f.question, content: f.answer }))}
               />
         </div>
         </div>

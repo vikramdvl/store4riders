@@ -58,4 +58,30 @@ describe("CategoryRepository — Exact Slug & Alias Safety Regression Suite", ()
     expect(selectArg).not.toContain("-isDeleted");
     expect(res[0].includeInMenu).toBe(false);
   });
+
+  it("uses findExactBySlug for non-ObjectId updates even when slug changes so alias docs are never hijacked", async () => {
+    const findExactSpy = vi.spyOn(CategoryRepository, "findExactBySlug").mockResolvedValueOnce(null);
+    const findByIdSpy = vi.spyOn(CategoryRepository, "findById");
+    const saveSpy = vi.spyOn(CategoryModel.prototype, "save").mockImplementation(function (this: any) {
+      return Promise.resolve({
+        toObject: () => ({
+          _id: "new_custom_doc",
+          name: "Sports Riding Shoes",
+          slug: "sports-boots",
+          description: "<p>Custom desc</p>",
+        }),
+      });
+    });
+
+    const result = await CategoryRepository.update("sports-riding-shoes", {
+      name: "Sports Riding Shoes",
+      slug: "sports-boots",
+      description: "<p>Custom desc</p>",
+    });
+
+    expect(findExactSpy).toHaveBeenCalledWith("sports-riding-shoes");
+    expect(findByIdSpy).not.toHaveBeenCalled();
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(result?.slug).toBe("sports-boots");
+  });
 });

@@ -9,7 +9,10 @@ export class ReviewRepository {
   }
 
   static async findByProductId(productId: string): Promise<IReview[]> {
-    return ReviewModel.find({ productId })
+    return ReviewModel.find({
+      productId,
+      status: { $nin: ["pending", "rejected"] },
+    })
       .sort({ createdAt: -1 })
       .select("-userEmail")
       .lean()
@@ -20,8 +23,138 @@ export class ReviewRepository {
     return ReviewModel.findOne({ userId, productId }).lean().exec() as unknown as IReview | null;
   }
 
-  static async calculateRatingStats(productId: string): Promise<{ avgRating: number; reviewCount: number }> {
-    const reviews = await ReviewModel.find({ productId }).select("rating").lean().exec();
+  static async findById(id: string): Promise<IReview | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+    return ReviewModel.findById(id).lean().exec() as unknown as IReview | null;
+  }
+
+  static async findAllAdmin(params: {
+    page: number;
+    limit: number;
+    status?: "all" | "pending" | "approved" | "rejected";
+    search?: string;
+    rating?: number;
+  }): Promise<{
+    items: IReview[];
+    totalCount: number;
+    page: number;
+    limit: number;
+    counts: { all: number; approved: number; pending: number; rejected: number };
+  }> {
+    const { page, limit, status = "all", search = "", rating } = params;
+    const filter: Record<string, any> = {};
+
+    if (status === "approved") {
+      filter.status = { $nin: ["pending", "rejected"] };
+    } else if (status === "pending" || status === "rejected") {
+      filter.status = status;
+    }
+
+    if (rating && rating >= 1 && rating <= 5) {
+      filter.rating = rating;
+    }
+
+    if (search.trim()) {
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
+      filter.$or = [
+        { userName: regex },
+        { city: regex },
+        { title: regex },
+        { comment: regex },
+      ];
+    }
+
+    const skip = (page - 1) * limit;
+    const [rawItems, totalCount, allCount, pendingCount, rejectedCount] = await Promise.all([
+      ReviewModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean()
+        .exec() as unknown as Promise<IReview[]>,
+      ReviewModel.countDocuments(filter),
+      ReviewModel.countDocuments({}),
+      ReviewModel.countDocuments({ status: "pending" }),
+      ReviewModel.countDocuments({ status: "rejected" }),
+    ]);
+
+    const productIds = Array.from(
+      new Set(
+        rawItems
+          .map((r) => String(r.productId || ""))
+          .filter((id) => Types.ObjectId.isValid(id))
+      )
+    );
+
+    const productMap = new Map<string, { name: string; slug: string }>();
+    if (productIds.length > 0) {
+      const { ProductModel } = await import("../product/product.model");
+      const products = await ProductModel.find({ _id: { $in: productIds } })
+        .select("name slug")
+        .lean()
+        .exec();
+      for (const p of products as any[]) {
+        productMap.set(String(p._id), { name: p.name || "", slug: p.slug || "" });
+      }
+    }
+
+    const items = rawItems.map((r) => {
+      const prod = productMap.get(String(r.productId || ""));
+      return {
+        ...r,
+        status: r.status || "approved",
+        productName: prod?.name,
+        productSlug: prod?.slug,
+      };
+    });
+
+    const approvedCount = Math.max(0, allCount - pendingCount - rejectedCount);
+
+    return {
+      items,
+      totalCount,
+      page,
+      limit,
+      counts: {
+        all: allCount,
+        approved: approvedCount,
+        pending: pendingCount,
+        rejected: rejectedCount,
+      },
+    };
+  }
+
+  static async updateModeration(
+    id: string,
+    updates: {
+      status?: "pending" | "approved" | "rejected";
+      isVerified?: boolean;
+      adminReply?: string;
+      repliedAt?: Date;
+    }
+  ): Promise<IReview | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+    return ReviewModel.findByIdAndUpdate(id, { $set: updates }, { new: true })
+      .lean()
+      .exec() as unknown as IReview | null;
+  }
+
+  static async deleteById(id: string): Promise<IReview | null> {
+    if (!Types.ObjectId.isValid(id)) return null;
+    return ReviewModel.findByIdAndDelete(id).lean().exec() as unknown as IReview | null;
+  }
+
+  static async calculateRatingStats(
+    productId: string
+  ): Promise<{ avgRating: number; reviewCount: number }> {
+    const reviews = await ReviewModel.find({
+      productId,
+      status: { $nin: ["pending", "rejected"] },
+    })
+      .select("rating")
+      .lean()
+      .exec();
     if (!reviews || reviews.length === 0) {
       return { avgRating: 0, reviewCount: 0 };
     }

@@ -22,7 +22,7 @@ const VOCAB_CACHE_KEY = "catalog_search_vocab_v1";
 const VOCAB_CACHE_TTL = 3600; // 1 hour
 let lastVocabWarmAt = 0;
 const PRODUCT_SUGGEST_SELECT =
-  "name slug brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory";
+  "name slug sku brand images image colorImages thumbnail basePrice specialPrice variants stockStatus salesCount productType qty allowBackorders categorySlugs categoryId categoryHierarchy displayCategory";
 
 function sanitizeSearchQuery(rawQuery: string): string {
   return (rawQuery || "")
@@ -223,7 +223,7 @@ export class SearchService {
         isCorrected: false,
       };
     }
-    const cacheKey = `search_suggest_v2_${cleanQuery.toLowerCase()}`;
+    const cacheKey = `search_suggest_v3_${cleanQuery.toLowerCase()}`;
     if (!process.env.VITEST && cleanQuery.length >= 2) {
       try {
         const cached = await getCache(cacheKey);
@@ -288,11 +288,25 @@ export class SearchService {
       }
 
       const hasStock = isProductInStock(p);
+      const lowerQuery = cleanQuery.toLowerCase().trim();
+      const matchedVariant = Array.isArray(p.variants)
+        ? p.variants.find(
+            (v: any) =>
+              typeof v?.sku === "string" && v.sku.trim().toLowerCase().includes(lowerQuery)
+          )
+        : undefined;
+      const matchedSku =
+        matchedVariant?.sku?.trim() ||
+        (typeof p.sku === "string" && p.sku.trim().toLowerCase().includes(lowerQuery)
+          ? p.sku.trim()
+          : undefined);
 
       return {
         id: (p._id || p.id).toString(),
         name: p.name,
         slug: p.slug,
+        sku: p.sku || "",
+        ...(matchedSku ? { matchedSku } : {}),
         brand: p.brand || "",
         thumbnail: imgUrl,
         basePrice: p.basePrice || effectivePrice,
@@ -306,7 +320,12 @@ export class SearchService {
       let score = 10;
       const pName = (p.name || "").toLowerCase();
       const pBrand = (p.brand || "").toLowerCase();
-      const pSku = (p.sku || "").toLowerCase();
+      const pSku = (p.sku || "").trim().toLowerCase();
+      const variantSkus: string[] = Array.isArray(p.variants)
+        ? p.variants
+            .map((v: any) => (typeof v?.sku === "string" ? v.sku.trim().toLowerCase() : ""))
+            .filter(Boolean)
+        : [];
       const lowerQuery = cleanQuery.toLowerCase().trim();
       const queryTokens = terms.map((t) => t.toLowerCase());
 
@@ -323,7 +342,14 @@ export class SearchService {
         score += 40;
       }
 
-      if (pSku.includes(lowerQuery)) {
+      if (pSku && pSku === lowerQuery) {
+        score += 160;
+      } else if (variantSkus.includes(lowerQuery)) {
+        score += 150;
+      } else if (
+        (pSku && pSku.includes(lowerQuery)) ||
+        variantSkus.some((s) => s.includes(lowerQuery))
+      ) {
         score += 80;
       }
 
@@ -346,6 +372,11 @@ export class SearchService {
           tokenMatched = true;
         } else if (prefixTokenRegex.test(pName)) {
           score += 15;
+          tokenMatched = true;
+        }
+        // Check parent or variant SKU match
+        if ((pSku && pSku.includes(token)) || variantSkus.some((s) => s.includes(token))) {
+          score += 25;
           tokenMatched = true;
         }
         if (tokenMatched) matchedTokenCount++;
@@ -498,28 +529,46 @@ export class SearchService {
       try {
         const { ProductModel } = await import("../product/product.model");
 
-        if (terms.length > 0) {
-          const existingIds = new Set(productHits.map((h) => h.id));
+        const existingIds = new Set(productHits.map((h) => h.id));
+        const escapedFullQuery = cleanQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const fullQueryRegex = new RegExp(escapedFullQuery, "i");
+        const directSkuCondition = {
+          $or: [
+            { sku: fullQueryRegex },
+            { "variants.sku": fullQueryRegex },
+          ],
+        };
 
-          const mongoProducts = await ProductModel.find({
-            $and: [
-              ...termConditions,
-              ...exclusionConditions,
-              inStockCondition,
-              { visibility: { $nin: ["1", "Not Visible Individually"] } },
-              { status: { $nin: ["draft", "archived"] } },
-            ],
-          })
-            .select(PRODUCT_SUGGEST_SELECT)
-            .sort({ inStock: -1, salesCount: -1, isFeatured: -1, createdAt: -1 })
-            .limit(50)
-            .lean()
-            .exec();
+        const mongoMatchCondition =
+          terms.length > 0
+            ? {
+                $and: [
+                  { $or: [directSkuCondition, { $and: termConditions }] },
+                  ...exclusionConditions,
+                  inStockCondition,
+                  { visibility: { $nin: ["1", "Not Visible Individually"] } },
+                  { status: { $nin: ["draft", "archived"] } },
+                ],
+              }
+            : {
+                $and: [
+                  directSkuCondition,
+                  inStockCondition,
+                  { visibility: { $nin: ["1", "Not Visible Individually"] } },
+                  { status: { $nin: ["draft", "archived"] } },
+                ],
+              };
 
-          const scoredMongo = rankAndMapProducts(mongoProducts, existingIds);
+        const mongoProducts = await ProductModel.find(mongoMatchCondition)
+          .select(PRODUCT_SUGGEST_SELECT)
+          .sort({ inStock: -1, salesCount: -1, isFeatured: -1, createdAt: -1 })
+          .limit(50)
+          .lean()
+          .exec();
 
-          productHits = [...productHits, ...scoredMongo].slice(0, 8);
-        }
+        const scoredMongo = rankAndMapProducts(mongoProducts, existingIds);
+
+        productHits = [...productHits, ...scoredMongo].slice(0, 8);
       } catch (err) {
         logger.error("MongoDB suggest error", { error: (err as Error)?.message });
       }

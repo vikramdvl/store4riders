@@ -1,5 +1,10 @@
 import { NextRequest } from "next/server";
-import { createReviewSchema, storeReviewsQuerySchema } from "@store4riders/shared-validation";
+import {
+  createReviewSchema,
+  storeReviewsQuerySchema,
+  moderateReviewSchema,
+  adminReviewsQuerySchema,
+} from "@store4riders/shared-validation";
 import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { ValidationError } from "../../core/errors/AppError";
 import { randomUUID } from "crypto";
@@ -28,6 +33,32 @@ export class ReviewValidator {
       throw new ValidationError(parsed.error.errors[0]?.message || "Invalid store reviews query");
     }
 
+    return parsed.data;
+  }
+
+  static validateAdminQuery(req: NextRequest) {
+    const searchParams = req.nextUrl.searchParams;
+    const parsed = adminReviewsQuerySchema.safeParse({
+      page: searchParams.get("page") || undefined,
+      limit: searchParams.get("limit") || undefined,
+      status: searchParams.get("status") || undefined,
+      search: searchParams.get("search") || undefined,
+      rating: searchParams.get("rating") || undefined,
+    });
+
+    if (!parsed.success) {
+      throw new ValidationError(parsed.error.errors[0]?.message || "Invalid review filter query");
+    }
+
+    return parsed.data;
+  }
+
+  static async validateModeration(req: NextRequest) {
+    const body = await req.json();
+    const parsed = moderateReviewSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ValidationError(parsed.error.errors[0]?.message || "Invalid moderation payload");
+    }
     return parsed.data;
   }
 

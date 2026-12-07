@@ -1,6 +1,7 @@
 import { ISpecFieldDefinition } from "./category.types";
 
 export interface IFaq { question: string; answer: string; }
+export interface ICustomSpec { label: string; value: string; }
 export interface IProductImage { id: string; url: string; altText?: string; }
 export interface IProductSpecification {
   key: string;
@@ -14,6 +15,7 @@ export interface IProduct {
   name: string;
   description: string;
   faqs?: IFaq[];
+  customSpecs?: ICustomSpec[];
   slug: string;
   sku: string;
   categoryId?: string; // made optional for migration
@@ -47,6 +49,7 @@ export interface IProduct {
   metaTitle?: string | null;
   metaKeywords?: string | null;
   metaDescription?: string | null;
+  googleProductCategory?: string | null;
   relatedSkus?: string[];
   upsellSkus?: string[];
   crosssellSkus?: string[];

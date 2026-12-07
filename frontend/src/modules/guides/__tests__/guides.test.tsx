@@ -78,11 +78,17 @@ const mockCategories: IBlogCategory[] = [
 const usePublicBlogPostsMock = vi.fn();
 const usePublicBlogCategoriesMock = vi.fn();
 const useRelatedBlogPostsMock = vi.fn();
+const useRelatedBlogProductsMock = vi.fn((..._args: any[]) => ({ data: [] }));
+const useBlogCommentsMock = vi.fn((..._args: any[]) => ({ data: [] }));
+const useSubmitBlogCommentMock = vi.fn((..._args: any[]) => ({ mutate: vi.fn(), isPending: false }));
 
 vi.mock("@/core/hooks/useBlog", () => ({
   usePublicBlogPosts: (...args: any[]) => usePublicBlogPostsMock(...args),
   usePublicBlogCategories: (...args: any[]) => usePublicBlogCategoriesMock(...args),
   useRelatedBlogPosts: (...args: any[]) => useRelatedBlogPostsMock(...args),
+  useRelatedBlogProducts: (...args: any[]) => useRelatedBlogProductsMock(...args),
+  useBlogComments: (...args: any[]) => useBlogCommentsMock(...args),
+  useSubmitBlogComment: (...args: any[]) => useSubmitBlogCommentMock(...args),
 }));
 
 import { GuideCard } from "../components/GuideCard";

@@ -46,6 +46,34 @@ import { getClientIp } from "../../core/utils/clientIp";
  *     responses:
  *       200:
  *         description: Reviews fetched and saved successfully
+ *
+ * /api/v1/reviews/admin:
+ *   get:
+ *     summary: List product reviews for admin moderation (Admin only)
+ *     tags: [Reviews]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Paginated reviews with moderation status counts
+ *
+ * /api/v1/reviews/admin/{id}:
+ *   patch:
+ *     summary: Approve, reject, verify, or reply to a product review (Admin only)
+ *     tags: [Reviews]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Review updated
+ *   delete:
+ *     summary: Permanently delete a product review and recalculate product rating (Admin only)
+ *     tags: [Reviews]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Review deleted
  */
 export async function reviewRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
@@ -79,6 +107,20 @@ export async function reviewRouter(req: NextRequest, routePath: string[]): Promi
     const userId = extractAdminFromAuth(req);
     await checkAdmin(userId, UserService.getRole);
     return await ReviewController.syncGoogleReviews(req);
+  }
+
+  if (method === "GET" && pathLen === 1 && routePath[0] === "admin") {
+    const userId = extractAdminFromAuth(req);
+    await checkAdmin(userId, UserService.getRole);
+    return await ReviewController.listAdminReviews(req);
+  }
+
+  if (pathLen === 2 && routePath[0] === "admin" && routePath[1]) {
+    const userId = extractAdminFromAuth(req);
+    await checkAdmin(userId, UserService.getRole);
+    const reviewId = routePath[1];
+    if (method === "PATCH") return await ReviewController.moderateReview(req, reviewId);
+    if (method === "DELETE") return await ReviewController.deleteReview(reviewId);
   }
 
   return null;

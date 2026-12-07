@@ -302,4 +302,29 @@ describe("Category Specifications & Attributes Template Utilities", () => {
       },
     ]);
   });
+
+  it("renders admin customSpecs first and deduplicates overlapping template/description specs like Warranty", () => {
+    const specs = buildSpecificationsFromTemplate(
+      CATEGORY_SPEC_DEFINITIONS.Default.fields,
+      { country_of_origin: "India" },
+      {
+        name: "Rynox Expedition Dry Bag 2",
+        description: "<p>100% waterproof bag. Comes with 1 year manufacturer warranty.</p>",
+        countryOfManufacture: "India",
+        customSpecs: [
+          { label: "Warranty", value: "2 Years Official Brand Warranty" },
+          { label: "Battery Backup", value: "12 Hours" },
+        ],
+      }
+    );
+
+    // Admin customSpecs appear first
+    expect(specs[0]).toMatchObject({ label: "Warranty", value: "2 Years Official Brand Warranty" });
+    expect(specs[1]).toMatchObject({ label: "Battery Backup", value: "12 Hours" });
+
+    // Warranty must NOT appear twice (description's "1 Year Manufacturer Warranty" is deduplicated)
+    const warrantyRows = specs.filter((s) => s.label.toLowerCase().includes("warranty"));
+    expect(warrantyRows).toHaveLength(1);
+    expect(specs.find((s) => s.label === "Country of Origin")?.value).toBe("India");
+  });
 });

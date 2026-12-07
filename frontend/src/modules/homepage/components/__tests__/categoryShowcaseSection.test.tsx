@@ -62,6 +62,33 @@ describe("CategoryShowcaseSection Component", () => {
     );
   });
 
+  it("strips staging, sslip.io, localhost, and production Store4Riders origins while keeping external links intact", () => {
+    expect(
+      normalizeHomepageLinkUrl(
+        "https://s4r.65.254.81.79.sslip.io/riding-gear/off-road-motocross-riding-gear"
+      )
+    ).toBe("/riding-gear/off-road-motocross-riding-gear");
+    expect(
+      normalizeHomepageLinkUrl("https://s4r.65.254.81.79.sslip.io/riding-gear/touring-gear")
+    ).toBe("/riding-gear/touring-gear");
+    expect(
+      normalizeHomepageLinkUrl("https://staging.store4riders.com/riding-gear/touring-gear?sort=newest")
+    ).toBe("/riding-gear/touring-gear?sort=newest");
+    expect(
+      normalizeHomepageLinkUrl("https://www.store4riders.com/riding-gear/riding-boots.html")
+    ).toBe("/riding-gear/motorcycle-riding-boots");
+    expect(
+      normalizeHomepageLinkUrl("http://localhost:3000/riding-gear/off-road-motocross-riding-gear")
+    ).toBe("/riding-gear/off-road-motocross-riding-gear");
+    expect(normalizeHomepageLinkUrl("https://s4r.65.254.81.79.sslip.io")).toBe("/");
+    expect(normalizeHomepageLinkUrl("https://www.instagram.com/store4riders/")).toBe(
+      "https://www.instagram.com/store4riders/"
+    );
+    expect(normalizeHomepageLinkUrl("https://store4riders.com.evil.com/phish")).toBe(
+      "https://store4riders.com.evil.com/phish"
+    );
+  });
+
   it("renders placeholder text when imageUrl is not provided", () => {
     render(
       <CategoryShowcaseSection

@@ -43,9 +43,13 @@ export const transformProductForSearch = (product: any) => {
   // Extract unique sizes and colors from variants for easy filtering
   const sizes = new Set<string>();
   const colors = new Set<string>();
+  const variantSkus = new Set<string>();
   
   if (product.variants && Array.isArray(product.variants)) {
     product.variants.forEach((v: any) => {
+      if (typeof v?.sku === "string" && v.sku.trim()) {
+        variantSkus.add(v.sku.trim());
+      }
       if (v.attributes) {
         // Handle Map or plain object
         const attrs = v.attributes instanceof Map 
@@ -65,6 +69,7 @@ export const transformProductForSearch = (product: any) => {
     description: product.description,
     slug: product.slug,
     sku: product.sku,
+    variantSkus: Array.from(variantSkus),
     categoryId: product.categoryId,
     categorySlugs: Array.isArray(product.categorySlugs) ? product.categorySlugs : [],
     magentoCategories: product.magentoCategories || "",
@@ -108,6 +113,7 @@ export const initializeMeilisearch = async () => {
         "name",
         "brand",
         "sku",
+        "variantSkus",
         "tags",
         "categorySlugs",
 
@@ -140,7 +146,7 @@ export const initializeMeilisearch = async () => {
           oneTypo: 4,
           twoTypos: 8,
         },
-        disableOnAttributes: ["sku"],
+        disableOnAttributes: ["sku", "variantSkus"],
       },
       synonyms: {
         armour: ["armor"],

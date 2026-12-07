@@ -11,6 +11,12 @@ const productSchema = new Schema<IProduct>(
         answer: { type: String, required: true },
       },
     ],
+    customSpecs: [
+      {
+        label: { type: String, required: true },
+        value: { type: String, required: true },
+      },
+    ],
     slug: { type: String, required: true, unique: true, index: true },
     sku: { type: String, required: true, unique: true, index: true },
     categoryId: { type: String, index: true },
@@ -42,6 +48,7 @@ const productSchema = new Schema<IProduct>(
     metaTitle: { type: String },
     metaKeywords: { type: String },
     metaDescription: { type: String },
+    googleProductCategory: { type: String, default: "" },
     relatedSkus: [{ type: String }],
     upsellSkus: [{ type: String }],
     crosssellSkus: [{ type: String }],
@@ -146,5 +153,11 @@ productSchema.index({ brand: 1, status: 1, stockStatus: 1 });
 productSchema.index({ "variants.attributes.color": 1, "variants.stock": 1 });
 productSchema.index({ "variants.attributes.size": 1, "variants.stock": 1 });
 
-// Prevent Mongoose from re-compiling the model during Next.js hot reloads
+// Prevent Mongoose from re-compiling the model during Next.js hot reloads (unless schema gained new paths)
+if (
+  mongoose.models.Product &&
+  !mongoose.models.Product.schema.path("googleProductCategory")
+) {
+  delete (mongoose.models as any).Product;
+}
 export const ProductModel = mongoose.models.Product || mongoose.model<IProduct>("Product", productSchema);

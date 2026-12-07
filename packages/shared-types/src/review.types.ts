@@ -1,3 +1,5 @@
+export type ReviewStatus = "pending" | "approved" | "rejected";
+
 export interface IReview {
   id?: string;
   _id?: string;
@@ -6,12 +8,17 @@ export interface IReview {
   userEmail?: string;
   city?: string;
   productId: string;
+  productName?: string;
+  productSlug?: string;
   rating: number;
   title?: string;
   comment: string;
   isVerified?: boolean;
-  createdAt?: Date;
-  updatedAt?: Date;
+  status?: ReviewStatus;
+  adminReply?: string;
+  repliedAt?: Date | string;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
 }
 
 export interface IStoreReview {

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { normalizeHomepageLinkUrl } from "@store4riders/shared-utils";
 import { ProductCategoryPicker, SelectedItemData } from "./ProductCategoryPicker";
 import { Search, Link as LinkIcon, X, Check } from "lucide-react";
 
@@ -62,8 +63,9 @@ export function LinkSelectorInput({
       : "Click 'Browse Catalog' to select any store category or product, or enter a URL manually.";
 
   const handleSelect = (item: SelectedItemData) => {
-    setSelectedMeta(item);
-    onChange(item.linkUrl);
+    const normalizedLink = normalizeHomepageLinkUrl(item.linkUrl, item.linkUrl);
+    setSelectedMeta({ ...item, linkUrl: normalizedLink });
+    onChange(normalizedLink);
 
     if (onAutoFill) {
       onAutoFill({
@@ -72,6 +74,14 @@ export function LinkSelectorInput({
         imageUrl: item.imageUrl,
         categoryName: item.categoryName,
       });
+    }
+  };
+
+  const handleBlur = () => {
+    if (!value) return;
+    const normalized = normalizeHomepageLinkUrl(value, value);
+    if (normalized !== value) {
+      onChange(normalized);
     }
   };
 
@@ -93,6 +103,7 @@ export function LinkSelectorInput({
             type="text"
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onBlur={handleBlur}
             placeholder={effectivePlaceholder}
             className="w-full bg-white border border-slate-300 text-slate-800 text-xs pl-8 pr-8 py-2 rounded-md focus:outline-none focus:border-brand font-mono shadow-2xs placeholder:text-slate-400 placeholder:font-sans"
           />

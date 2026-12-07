@@ -213,7 +213,7 @@ export const CatalogGrid: React.FC<CatalogGridProps> = ({
       {!isLoading && !isFetching && products.length === 0 && (
         <div className="w-full py-20 flex flex-col items-center justify-center text-neutral-400">
           <p className="text-lg mb-2">No products found matching your criteria.</p>
-          <button onClick={() => router.push('/products', { scroll: false })} className="text-banner hover:underline text-sm font-bold tracking-wider cursor-pointer">
+          <button onClick={() => router.push('/products')} className="text-banner hover:underline text-sm font-bold tracking-wider cursor-pointer">
             CLEAR FILTERS
           </button>
         </div>

@@ -1,5 +1,9 @@
 import { useAuthStore } from "@/stores/useAuthStore";
-import { CANONICAL_CATEGORY_PATHS } from "./navCategories";
+import {
+  CANONICAL_CATEGORY_PATHS,
+  areCategorySlugsEquivalent,
+  collectTreePathsForCategory,
+} from "./navCategories";
 
 const MAX_REVALIDATE_PATHS = 30;
 
@@ -22,7 +26,11 @@ function resolveCategoryPathsBySlugs(slugs: Array<string | undefined | null>): s
 
   for (const canonicalPath of CANONICAL_CATEGORY_PATHS) {
     const lastSeg = canonicalPath.split("/").pop() || "";
-    if (slugSet.has(canonicalPath) || slugSet.has(lastSeg)) {
+    if (
+      slugSet.has(canonicalPath) ||
+      slugSet.has(lastSeg) ||
+      cleanSlugs.some((slug) => areCategorySlugsEquivalent(slug, lastSeg))
+    ) {
       paths.push(`/${canonicalPath}`);
     }
   }
@@ -70,14 +78,26 @@ export function collectProductStorefrontPaths(product?: {
 }
 
 /**
- * Collects exact storefront paths impacted by creating/updating a category.
+ * Collects exact storefront paths impacted by creating/updating/deleting a category,
+ * including nested parent/child routes, aliases, and any previous slug before rename.
  */
-export function collectCategoryStorefrontPaths(category?: { slug?: string } | null): string[] {
+export function collectCategoryStorefrontPaths(
+  category?: { _id?: any; id?: any; slug?: string } | null,
+  options?: { tree?: any[]; previousSlug?: string | null }
+): string[] {
   const paths: string[] = ["/", "/products"];
-  if (category?.slug) {
-    paths.push(...resolveCategoryPathsBySlugs([category.slug]));
+  if (!category && !options?.previousSlug) return paths;
+
+  paths.push(...resolveCategoryPathsBySlugs([category?.slug, options?.previousSlug]));
+  if (Array.isArray(options?.tree) && options.tree.length > 0 && category) {
+    paths.push(
+      ...collectTreePathsForCategory(options.tree, {
+        ...category,
+        previousSlug: options?.previousSlug,
+      })
+    );
   }
-  return paths;
+  return Array.from(new Set(paths));
 }
 
 /**
@@ -102,6 +122,7 @@ export function revalidateStorefrontPaths(paths: Array<string | undefined | null
   const { token } = useAuthStore.getState();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
+    "x-auth-scope": "admin",
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;

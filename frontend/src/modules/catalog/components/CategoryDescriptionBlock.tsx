@@ -16,7 +16,7 @@ export function CategoryDescriptionBlock({
   const router = useRouter();
 
   const cleanedDescription = useMemo(() => {
-    return cleanRichContent(description || "");
+    return cleanRichContent(description || "", { preserveFaqs: true });
   }, [description]);
 
   if (!cleanedDescription) {

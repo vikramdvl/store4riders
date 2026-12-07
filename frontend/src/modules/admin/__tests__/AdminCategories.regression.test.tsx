@@ -90,6 +90,8 @@ vi.mock("@/core/hooks/useCategories", () => ({
 }));
 
 import { AdminCategories } from "../components/AdminCategories";
+import { findCategoryNodeInTree } from "@/core/utils/navCategories";
+import { collectCategoryStorefrontPaths } from "@/core/utils/revalidateStorefront";
 
 describe("AdminCategories — CRUD, Mapping & Template Deletion Regression Suite", () => {
   const fullFaceId = "6ac9de6835b1b42fa90ac6d3";
@@ -430,5 +432,115 @@ describe("AdminCategories — CRUD, Mapping & Template Deletion Regression Suite
     await waitFor(() => {
       expect(deleteMutateMock).toHaveBeenCalledWith("unmapped_under_5000", expect.any(Object));
     });
+  });
+
+  it("saves cleared description as empty string, keeps remaining FAQs intact when deleting an earlier FAQ, and toggles Visual mode off cleanly", async () => {
+    mockTreeData = [
+      {
+        _id: fullFaceId,
+        name: "Full Face Helmets",
+        slug: "full-face-helmets",
+        description: "<p>Old description</p>",
+        faqs: [
+          { question: "First FAQ?", answer: "<p>First answer</p>" },
+          { question: "Second FAQ?", answer: "<p>Second answer</p>" },
+        ],
+        includeInMenu: true,
+        children: [],
+      },
+    ];
+
+    render(<AdminCategories />);
+
+    const slugEl = screen.getByText("/full-face-helmets");
+    const row = slugEl.closest(".grid")!;
+    fireEvent.click(within(row as HTMLElement).getByTitle("Edit Category"));
+
+    const dialog = screen.getByRole("dialog", { name: /Edit Category: Full Face Helmets/i });
+
+    // Simulate clearing RichTextEditor leaving empty HTML tags
+    const descField = within(dialog).getByPlaceholderText(/Write rich category introduction/i);
+    fireEvent.change(descField, { target: { value: "<p><br></p>" } });
+
+    // Second FAQ starts in Visual mode due to <p> tag; toggle it off and verify switch sticks
+    const visualToggles = within(dialog).getAllByRole("button", { name: /Visual Mode Active/i });
+    expect(visualToggles).toHaveLength(2);
+    fireEvent.click(visualToggles[1]);
+    expect(within(dialog).getAllByRole("button", { name: /Visual Mode Active/i })).toHaveLength(1);
+    expect(within(dialog).getByPlaceholderText(/Answer with rider recommendations/i)).toHaveValue("<p>Second answer</p>");
+
+    // Open Preview on Second FAQ and delete First FAQ -> Second FAQ preview stays attached to Second FAQ
+    const previewBtns = within(dialog).getAllByRole("button", { name: /^Preview$/i });
+    fireEvent.click(previewBtns[1]);
+    expect(within(dialog).getByText("Storefront Live Preview")).toBeInTheDocument();
+
+    const deleteFaqBtns = within(dialog).getAllByTitle("Delete FAQ");
+    fireEvent.click(deleteFaqBtns[0]);
+    expect(within(dialog).getByText("Storefront Live Preview")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Save Changes/i }));
+
+    await waitFor(() => {
+      expect(updateMutateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: fullFaceId,
+          data: expect.objectContaining({
+            description: "",
+            faqs: [{ question: "Second FAQ?", answer: "<p>Second answer</p>" }],
+          }),
+        }),
+        expect.any(Object)
+      );
+    });
+  });
+
+  it("prioritizes exact slug match over alias siblings in findCategoryNodeInTree and collects nested paths for revalidation", () => {
+    const sampleTree = [
+      {
+        _id: "root_helmets",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        children: [
+          {
+            _id: "alias_apex",
+            name: "Axor Apex",
+            slug: "axor-apex-helmet-sport-touring-performance",
+            description: "",
+            faqs: [],
+            children: [],
+          },
+          {
+            _id: "real_ff",
+            name: "Full Face Helmets",
+            slug: "full-face-helmets",
+            description: "<p>Full Face Guide</p>",
+            faqs: [{ question: "Certified?", answer: "Yes, ECE 22.06." }],
+            children: [
+              {
+                _id: "sub_custom",
+                name: "Carbon Series",
+                slug: "carbon-series-ff",
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const resolved = findCategoryNodeInTree(sampleTree, "full-face-helmets", {
+      includeNavbarFallback: true,
+    });
+    expect(resolved?._id).toBe("real_ff");
+    expect(resolved?.description).toContain("Full Face Guide");
+    expect(resolved?.faqs).toHaveLength(1);
+
+    const paths = collectCategoryStorefrontPaths(
+      { _id: "sub_custom", slug: "carbon-series-ff" },
+      { tree: sampleTree, previousSlug: "old-carbon-series" }
+    );
+    expect(paths).toContain("/carbon-series-ff");
+    expect(paths).toContain("/old-carbon-series");
+    expect(paths).toContain("/motorcycle-helmets/full-face-helmets/carbon-series-ff");
   });
 });

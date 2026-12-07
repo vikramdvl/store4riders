@@ -65,6 +65,10 @@ export interface ISetting extends Document {
   upiMcc?: string;
   googlePayMerchantId?: string;
   googlePayEnvironment?: "TEST" | "PRODUCTION";
+  gaMeasurementId?: string;
+  gtmId?: string;
+  fbPixelId?: string;
+  googleSiteVerification?: string;
 }
 
 const policyPageMongooseSchema = new Schema(
@@ -237,7 +241,11 @@ const settingSchema = new Schema<ISetting>(
     },
     googleRating: { type: Number, default: 0 },
     googleReviewCount: { type: String, default: "" },
-    googleLastSyncedAt: { type: Date }
+    googleLastSyncedAt: { type: Date },
+    gaMeasurementId: { type: String, default: "" },
+    gtmId: { type: String, default: "" },
+    fbPixelId: { type: String, default: "" },
+    googleSiteVerification: { type: String, default: "" },
   },
   { timestamps: true }
 );
@@ -247,6 +255,14 @@ const cachedSettingModel = (mongoose.models as Record<string, mongoose.Model<ISe
 if ((cachedSettingModel as any)?.schema && typeof (cachedSettingModel as any).schema.path === "function") {
   if (!(cachedSettingModel as any).schema.path("exchangeShippingFee")) {
     (cachedSettingModel as any).schema.add({ exchangeShippingFee: { type: Number, required: true, default: 299 } });
+  }
+  if (!(cachedSettingModel as any).schema.path("gaMeasurementId")) {
+    (cachedSettingModel as any).schema.add({
+      gaMeasurementId: { type: String, default: "" },
+      gtmId: { type: String, default: "" },
+      fbPixelId: { type: String, default: "" },
+      googleSiteVerification: { type: String, default: "" },
+    });
   }
 }
 

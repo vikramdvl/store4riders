@@ -22,6 +22,8 @@ const KNOWN_DASHBOARD_ROUTES = [
   "/admin/orders",
   "/admin/products",
   "/admin/redirects",
+  "/admin/returns",
+  "/admin/reviews",
   "/admin/search-terms",
   "/admin/settings",
   "/admin/shipping",

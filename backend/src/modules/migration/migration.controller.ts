@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { ApiResponse } from "../../core/response/ApiResponse";
 import { MigrationService } from "./migration.service";
 import { AppError } from "../../core/errors/AppError";
@@ -11,6 +11,12 @@ const previewS3Schema = z.object({
   s3Key: z.string().trim().min(1, "s3Key is required").max(500),
   fileName: z.string().trim().max(260).optional(),
 });
+
+const startExportSchema = z.object({
+  brand: z.string().trim().max(120).optional(),
+});
+
+const jobIdSchema = z.string().trim().min(1, "Job ID is required").max(100);
 
 export class MigrationController {
   /**
@@ -114,10 +120,41 @@ export class MigrationController {
   }
 
   static async getStatus(req: NextRequest, jobId: string) {
-    if (!jobId) {
-      throw new AppError("Job ID is required", 400);
-    }
-    const result = await MigrationService.getJobStatus(jobId);
+    const validJobId = jobIdSchema.parse(jobId);
+    const result = await MigrationService.getJobStatus(validJobId);
     return ApiResponse.success(result, "Job status fetched");
+  }
+
+  static async startExport(req: NextRequest) {
+    const rawBody = await req.json().catch(() => ({}));
+    const { brand } = startExportSchema.parse(rawBody);
+
+    const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
+    const adminId = extractAdminFromAuth(req);
+    const result = await MigrationService.startCsvExport({ brand, adminId });
+
+    return ApiResponse.success(result, "CSV export started in background", 202);
+  }
+
+  static async getExportStatus(req: NextRequest, jobId: string) {
+    const validJobId = jobIdSchema.parse(jobId);
+    const result = await MigrationService.getExportJobStatus(validJobId);
+    return ApiResponse.success(result, "Export job status fetched");
+  }
+
+  static async downloadExport(req: NextRequest, jobId: string) {
+    const validJobId = jobIdSchema.parse(jobId);
+    const { filePath, filename } = await MigrationService.getExportFileForDownload(validJobId);
+    const buffer = fs.readFileSync(filePath);
+    const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+
+    return new NextResponse(buffer, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${safeFilename}"`,
+        "Cache-Control": "no-store",
+      },
+    });
   }
 }

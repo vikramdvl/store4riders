@@ -254,4 +254,74 @@ describe('CategoryService — Comprehensive Unit Tests', () => {
       expect(resolved).toBeNull();
     });
   });
+
+  describe('7. Alias Safety & Clearing Description / FAQs on Save', () => {
+    it('does NOT throw false ConflictError when findBySlug matches only an unrelated alias doc', async () => {
+      vi.mocked(CategoryRepository.findBySlug).mockResolvedValueOnce({
+        _id: 'other_alias_doc',
+        name: 'Short Biking Boots',
+        slug: 'short-biking-boots',
+      } as any);
+      vi.mocked(CategoryRepository.findExactBySlug).mockResolvedValueOnce(null);
+      vi.mocked(CategoryRepository.update).mockResolvedValueOnce({
+        _id: 'new_shoes_doc',
+        name: 'Sports Riding Shoes',
+        slug: 'sports-riding-shoes',
+        description: '<p>Sports riding shoes guide</p>',
+        faqs: [{ question: 'Are they CE certified?', answer: 'Yes.' }],
+      } as any);
+
+      const updated = await CategoryService.updateCategory('sports-riding-shoes', {
+        name: 'Sports Riding Shoes',
+        slug: 'sports-riding-shoes',
+        description: '<p>Sports riding shoes guide</p>',
+        faqs: [{ question: 'Are they CE certified?', answer: 'Yes.' }],
+      });
+
+      expect(updated.slug).toBe('sports-riding-shoes');
+      expect(CategoryRepository.update).toHaveBeenCalledWith(
+        'sports-riding-shoes',
+        expect.objectContaining({
+          slug: 'sports-riding-shoes',
+          description: '<p>Sports riding shoes guide</p>',
+          faqs: [{ question: 'Are they CE certified?', answer: 'Yes.' }],
+        })
+      );
+    });
+
+    it('preserves clearing description="" and faqs=[] while protecting existing image from empty strings', async () => {
+      vi.mocked(CategoryRepository.findBySlug).mockResolvedValueOnce({
+        _id: 'cat_edit_1',
+        name: 'Riding Jackets',
+        slug: 'riding-jackets',
+      } as any);
+      vi.mocked(CategoryRepository.findById).mockResolvedValueOnce({
+        _id: 'cat_edit_1',
+        name: 'Riding Jackets',
+        slug: 'riding-jackets',
+      } as any);
+      vi.mocked(CategoryRepository.update).mockResolvedValueOnce({
+        _id: 'cat_edit_1',
+        name: 'Riding Jackets',
+        slug: 'riding-jackets',
+        description: '',
+        faqs: [],
+      } as any);
+
+      await CategoryService.updateCategory('cat_edit_1', {
+        name: 'Riding Jackets',
+        slug: 'riding-jackets',
+        description: '',
+        faqs: [],
+        image: '',
+        bannerImage: '',
+      });
+
+      const passedUpdate = vi.mocked(CategoryRepository.update).mock.calls[0]?.[1] as any;
+      expect(passedUpdate.description).toBe('');
+      expect(passedUpdate.faqs).toEqual([]);
+      expect('image' in passedUpdate).toBe(false);
+      expect('bannerImage' in passedUpdate).toBe(false);
+    });
+  });
 });

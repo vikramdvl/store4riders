@@ -48,7 +48,10 @@ function SidebarNavContent() {
   const activeUser = profileUser || user;
 
   const counts = useMemo(() => {
-    const exchanges = orders.filter(
+    const visibleOrders = orders.filter(
+      (o: any) => !["pending_payment", "failed"].includes(String(o.status || "").toLowerCase())
+    );
+    const exchanges = visibleOrders.filter(
       (o: any) =>
         ["return_requested", "return_approved", "return_picked", "returned"].includes(
           String(o.status || "").toLowerCase()
@@ -58,7 +61,7 @@ function SidebarNavContent() {
     ).length;
 
     return {
-      orders: orders.length,
+      orders: visibleOrders.length,
       exchanges,
       addresses: activeUser?.addresses?.length || 0,
       wishlist: wishlistIds.length,

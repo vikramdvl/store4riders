@@ -9,7 +9,7 @@ import { CatalogModule } from "@/modules/catalog";
 import { CatalogProduct } from "@/modules/catalog/types/catalog.types";
 import { inferRichColorFromUrl, isValidCssSwatch, parseColorToBackground } from "@/core/utils/colorSwatchHelper";
 import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/mediaUrlHelper";
-import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
+import { findCategoryNodeInTree } from "@/core/utils/navCategories";
 import {
   buildProductVariantHref,
   getInStockProductColors,
@@ -81,27 +81,9 @@ export const ProductsPageModule = ({
   const { data: brandData } = useBrand(brand && !category ? brand : "");
   let categoryNode = initialCategoryNode;
   if (!categoryNode && category && catTreeData) {
-    const cleanCat = category.toLowerCase().trim();
-    const catAliases = CATEGORY_SLUG_ALIASES[cleanCat] || [];
-    const findNode = (nodes: any[]): any => {
-      for (const n of nodes) {
-        if (n?.isDeleted) continue;
-        const nSlug = (n.slug || "").toLowerCase().trim();
-        if (
-          nSlug === cleanCat ||
-          nSlug.replace(/s$/, '') === cleanCat.replace(/s$/, '') ||
-          catAliases.includes(nSlug)
-        ) {
-          return n;
-        }
-        if (n.children) {
-          const f = findNode(n.children);
-          if (f) return f;
-        }
-      }
-      return null;
-    };
-    categoryNode = findNode(catTreeData);
+    categoryNode = findCategoryNodeInTree(catTreeData, category, {
+      includeNavbarFallback: true,
+    });
   } else if (!categoryNode && brand && brandData) {
     categoryNode = brandData;
   }

@@ -12,9 +12,19 @@ const reviewSchema = new Schema<IReview>(
     title: { type: String },
     comment: { type: String, required: true },
     isVerified: { type: Boolean, default: false },
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      default: "approved",
+      index: true,
+    },
+    adminReply: { type: String },
+    repliedAt: { type: Date },
   },
   { timestamps: true }
 );
+
+reviewSchema.index({ productId: 1, status: 1, createdAt: -1 });
 
 reviewSchema.index({ productId: 1, createdAt: -1 });
 reviewSchema.index({ userId: 1, productId: 1 });

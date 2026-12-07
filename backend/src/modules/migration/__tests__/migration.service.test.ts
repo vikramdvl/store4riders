@@ -8,6 +8,14 @@ vi.mock("../../product/product.repository", () => ({
   },
 }));
 
+const mockAddExportCsvJob = vi.fn();
+const mockGetMigrationJob = vi.fn();
+vi.mock("../../../core/queue/migration.queue", () => ({
+  addMigrationJob: vi.fn(),
+  addExportCsvJob: (...args: any[]) => mockAddExportCsvJob(...args),
+  getMigrationJob: (...args: any[]) => mockGetMigrationJob(...args),
+}));
+
 describe("MigrationService.previewCsvMigration", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -57,5 +65,68 @@ describe("MigrationService.previewCsvMigration", () => {
     await expect(MigrationService.previewCsvMigration({})).rejects.toThrow(
       "Either CSV file or s3Key must be provided"
     );
+  });
+});
+
+describe("MigrationService async CSV export", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("normalizes 'all' brand to undefined and enqueues exportCSV job", async () => {
+    mockAddExportCsvJob.mockResolvedValue({ id: "export-job-1" });
+
+    const res = await MigrationService.startCsvExport({ brand: "all", adminId: "admin_1" });
+
+    expect(mockAddExportCsvJob).toHaveBeenCalledWith({
+      brand: undefined,
+      adminId: "admin_1",
+    });
+    expect(res.jobId).toBe("export-job-1");
+  });
+
+  it("rejects getExportJobStatus when job does not exist or is not an exportCSV job", async () => {
+    mockGetMigrationJob.mockResolvedValue({ id: "mig-1", name: "migrateCSV" });
+
+    await expect(MigrationService.getExportJobStatus("mig-1")).rejects.toThrow("Export job not found");
+  });
+
+  it("returns export job status and downloadUrl when completed", async () => {
+    mockGetMigrationJob.mockResolvedValue({
+      id: "export-job-2",
+      name: "exportCSV",
+      progress: 100,
+      returnvalue: {
+        success: true,
+        downloadUrl: "https://example.s3.amazonaws.com/exports/test.csv",
+        filename: "store4riders_rynox_products.csv",
+      },
+      failedReason: null,
+      getState: vi.fn().mockResolvedValue("completed"),
+    });
+
+    const status = await MigrationService.getExportJobStatus("export-job-2");
+    expect(status.state).toBe("completed");
+    expect(status.result.downloadUrl).toBe("https://example.s3.amazonaws.com/exports/test.csv");
+  });
+
+  it("synthesizes authenticated /migration/export/download/:jobId URL when localFilePath fallback is used", async () => {
+    mockGetMigrationJob.mockResolvedValue({
+      id: "export-job-3",
+      name: "exportCSV",
+      progress: 100,
+      returnvalue: {
+        success: true,
+        downloadUrl: "",
+        localFilePath: "/tmp/store4riders-exports/123-products.csv",
+        filename: "store4riders_products.csv",
+      },
+      failedReason: null,
+      getState: vi.fn().mockResolvedValue("completed"),
+    });
+
+    const status = await MigrationService.getExportJobStatus("export-job-3");
+    expect(status.state).toBe("completed");
+    expect(status.result.downloadUrl).toBe("/migration/export/download/export-job-3");
   });
 });

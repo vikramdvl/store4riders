@@ -15,6 +15,7 @@ export interface SearchSuggestProduct {
   name: string;
   slug: string;
   sku: string;
+  matchedSku?: string;
   brand?: string;
   image?: string;
   thumbnail?: string;

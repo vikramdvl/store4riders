@@ -1,5 +1,5 @@
 import { BlogRepository } from "./blog.repository";
-import { IBlogPost, IBlogCategory, IBlogPostQuery } from "@store4riders/shared-types";
+import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
 import { NotFoundError, ConflictError, ValidationError } from "../../core/errors/AppError";
 import { slugify } from "@store4riders/shared-utils";
 import { FilterQuery } from "mongoose";
@@ -137,8 +137,8 @@ export class BlogService {
 
     const postCacheKey = `blog_post_v1_${slug.toLowerCase()}`;
     const post =
-      ((await getCache(postCacheKey)) as Pick<IBlogPost, "slug" | "categorySlug" | "tags"> | null) ||
-      (await BlogRepository.findPostBySlug(slug, "slug categorySlug tags"));
+      ((await getCache(postCacheKey)) as Pick<IBlogPost, "slug" | "categorySlug" | "tags" | "relatedPostIds"> | null) ||
+      (await BlogRepository.findPostBySlug(slug, "slug categorySlug tags relatedPostIds"));
     if (!post) {
       return [];
     }
@@ -147,10 +147,29 @@ export class BlogService {
       post.slug,
       post.categorySlug,
       post.tags,
-      limit
+      limit,
+      post.relatedPostIds
     );
     void setCache(cacheKey, related, BLOG_LIST_TTL).catch(() => {});
     return related;
+  }
+
+  static async getRelatedProducts(slug: string): Promise<any[]> {
+    if (!slug) return [];
+    const cacheKey = `blog_related_products_v1_${slug.toLowerCase()}`;
+    const cached = await getCache(cacheKey);
+    if (cached) return cached;
+
+    const postCacheKey = `blog_post_v1_${slug.toLowerCase()}`;
+    const post =
+      ((await getCache(postCacheKey)) as Pick<IBlogPost, "relatedProductSkus"> | null) ||
+      (await BlogRepository.findPostBySlug(slug, "relatedProductSkus"));
+    const skus = Array.isArray(post?.relatedProductSkus) ? post.relatedProductSkus : [];
+    if (skus.length === 0) return [];
+
+    const products = await BlogRepository.findRelatedProductsBySkus(skus);
+    void setCache(cacheKey, products, BLOG_LIST_TTL).catch(() => {});
+    return products;
   }
 
   static async createPost(data: Partial<IBlogPost>): Promise<IBlogPost> {
@@ -471,5 +490,87 @@ export class BlogService {
     }
 
     return { categoriesSeeded, postsSeeded };
+  }
+
+  // ===================== COMMENTS =====================
+
+  static async getPostComments(slug: string): Promise<IBlogComment[]> {
+    if (!slug) throw new ValidationError("Blog slug is required");
+    const cacheKey = `blog_comments_v1_${slug.toLowerCase()}`;
+    const cached = await getCache(cacheKey);
+    if (cached) return cached;
+
+    const comments = await BlogRepository.findApprovedCommentsByPostSlug(slug);
+    void setCache(cacheKey, comments, BLOG_LIST_TTL).catch(() => {});
+    return comments;
+  }
+
+  static async addPostComment(
+    slug: string,
+    data: { authorName: string; authorEmail?: string; comment: string }
+  ): Promise<IBlogComment> {
+    if (!slug) throw new ValidationError("Blog slug is required");
+    const post = await BlogRepository.findPostBySlug(slug, "_id slug status");
+    if (!post || post.status !== "published") {
+      throw new NotFoundError("Blog post not found");
+    }
+
+    const created = await BlogRepository.createComment({
+      postId: String(post._id),
+      postSlug: post.slug.toLowerCase(),
+      authorName: data.authorName.trim(),
+      authorEmail: data.authorEmail?.trim() || "",
+      comment: data.comment.trim(),
+      status: "pending",
+    });
+
+    await clearBlogCaches();
+    return created;
+  }
+
+  static async listAdminComments(query: {
+    page: number;
+    limit: number;
+    status?: string;
+    search?: string;
+  }) {
+    const { items, totalCount, counts } = await BlogRepository.findAllCommentsAdmin(query);
+    return {
+      items,
+      totalCount,
+      page: query.page,
+      limit: query.limit,
+      totalPages: Math.ceil(totalCount / query.limit) || 1,
+      counts,
+    };
+  }
+
+  static async moderateComment(
+    id: string,
+    data: { status?: "pending" | "approved" | "rejected"; adminReply?: string }
+  ): Promise<IBlogComment> {
+    const existing = await BlogRepository.findCommentById(id);
+    if (!existing) throw new NotFoundError("Blog comment not found");
+
+    const updateData: Partial<IBlogComment> = {};
+    if (data.status !== undefined) updateData.status = data.status;
+    if (data.adminReply !== undefined) {
+      updateData.adminReply = data.adminReply.trim();
+      updateData.repliedAt = data.adminReply.trim() ? new Date() : undefined;
+    }
+
+    const updated = await BlogRepository.updateCommentModeration(id, updateData);
+    if (!updated) throw new NotFoundError("Blog comment not found");
+
+    await clearBlogCaches();
+    return updated;
+  }
+
+  static async deleteComment(id: string): Promise<void> {
+    const existing = await BlogRepository.findCommentById(id);
+    if (!existing) throw new NotFoundError("Blog comment not found");
+
+    await BlogRepository.deleteCommentById(id);
+    await clearBlogCaches();
   }
 }

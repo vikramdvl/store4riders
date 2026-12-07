@@ -12,7 +12,9 @@ import {
   buildBreadcrumbSchema,
   buildCollectionSchema,
   buildFAQSchema,
+  buildSocialMetadata,
   cleanText,
+  DEFAULT_OG_IMAGE,
   getRobotsMetadata,
 } from "@/core/utils/seo-schema";
 import {
@@ -20,11 +22,12 @@ import {
   resolveProductBreadcrumbs,
   isCanonicalCategoryPath,
   isKnownCategorySlug,
-  getStoreNavbarCategoryTree,
+  findCategoryNodeInTree,
 } from "@/core/utils/navCategories";
 import { resolveProductSpecificationsFromTree } from "@store4riders/shared-utils";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
 import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
+import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
 import {
   slimCategoryNodeForClient,
   slimCatalogProductsPayload,
@@ -56,79 +59,80 @@ const getProduct = cache(async (slug: string) => {
   }
 });
 
+function slimRecommendationProduct(p: any) {
+  if (!p || typeof p !== "object") return p;
+  let effectiveBase = Number(p.basePrice) || 0;
+  if (effectiveBase === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
+    const vp = p.variants.map((v: any) => Number(v?.price) || 0).filter((pr: number) => pr > 0);
+    if (vp.length > 0) effectiveBase = Math.min(...vp);
+  }
+  const resolvedThumb = getProductThumbnailUrl(p);
+  const validThumb = resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "";
+  return {
+    _id: p._id,
+    name: p.name,
+    slug: p.slug,
+    basePrice: effectiveBase,
+    specialPrice: p.specialPrice,
+    magentoCategories: p.magentoCategories,
+    thumbnail: validThumb || p.thumbnail,
+    images: validThumb ? [{ url: validThumb }] : [],
+  };
+}
+
+const getProductKit = cache(async (slug: string) => {
+  try {
+    const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/kit`, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return undefined;
+    const json = await res.json();
+    return Array.isArray(json?.data) ? json.data.map(slimRecommendationProduct) : undefined;
+  } catch {
+    return undefined;
+  }
+});
+
+const getProductUpsell = cache(async (slug: string) => {
+  try {
+    const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/upsell`, {
+      next: { revalidate: 3600 },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return undefined;
+    const json = await res.json();
+    return Array.isArray(json?.data) ? json.data.map(slimRecommendationProduct) : undefined;
+  } catch {
+    return undefined;
+  }
+});
+
 const getCategoryTree = cache(async (): Promise<any[]> => {
   return getCachedServerCategoryTree(API_BASE);
 });
 
 const getCategoryNode = cache(async (categorySlug: string) => {
   try {
-    const cleanTarget = categorySlug.toLowerCase().trim();
-    const targetAliases = CATEGORY_SLUG_ALIASES[cleanTarget] || [];
-    const matchesTarget = (slugValue?: string) => {
-      const nSlug = (slugValue || "").toLowerCase().trim();
-      if (!nSlug) return false;
-      return (
-        nSlug === cleanTarget ||
-        nSlug.replace(/s$/, "") === cleanTarget.replace(/s$/, "") ||
-        targetAliases.includes(nSlug)
-      );
-    };
+    const cleanTarget = categorySlug.replace(/\.html$/i, "").toLowerCase().trim();
+    if (!cleanTarget) return null;
 
     const tree = await getCategoryTree();
-    let explicitlySoftDeleted = false;
     if (tree.length > 0) {
-      const findCategory = (nodes: any[]): any => {
-        for (const n of nodes) {
-          if (n?.isDeleted) {
-            if ((n.slug || "").toLowerCase().trim() === cleanTarget) {
-              explicitlySoftDeleted = true;
-            }
-            continue;
-          }
-          if (matchesTarget(n.slug)) {
-            return n;
-          }
-          if (n.children) {
-            const found = findCategory(n.children);
-            if (found) return found;
-          }
-        }
-        return null;
-      };
-      const node = findCategory(tree);
+      const node = findCategoryNodeInTree(tree, cleanTarget, {
+        includeNavbarFallback: true,
+      });
       if (node) return node;
     }
 
-    if (explicitlySoftDeleted) {
-      return null;
-    }
-
     const singleRes = await fetch(`${API_BASE}/categories/${encodeURIComponent(categorySlug)}`, {
-      next: { revalidate: 1800 },
+      next: { revalidate: 300 },
       signal: AbortSignal.timeout(5000),
     });
     if (singleRes.ok) {
       const singleData = await singleRes.json();
       if (singleData?.data) return singleData.data;
     }
-
-    // Fallback to the canonical storefront navbar tree when a curated parent group
-    // (such as riding-pants or motorcycle-bags-bike-luggage) lacks a raw DB row.
-    const navbarTree = getStoreNavbarCategoryTree(tree);
-    const findCanonicalNode = (nodes: any[]): any => {
-      for (const n of nodes) {
-        if (matchesTarget(n.slug)) {
-          return n;
-        }
-        if (n.children) {
-          const found = findCanonicalNode(n.children);
-          if (found) return found;
-        }
-      }
-      return null;
-    };
-    const canonicalNode = findCanonicalNode(navbarTree);
-    if (canonicalNode) return canonicalNode;
 
     return null;
   } catch {
@@ -234,20 +238,13 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
       canonical: canonicalPath,
     },
     robots: getRobotsMetadata(),
-    openGraph: {
+    ...buildSocialMetadata({
       title,
       description: cleanDescription,
       url: canonicalPath,
-      type: "website",
-      siteName: "Store4Riders",
-      images: imageUrl ? [{ url: imageUrl, alt: product.name }] : [],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title,
-      description: cleanDescription,
-      images: imageUrl ? [imageUrl] : [],
-    },
+      imageUrl: imageUrl || DEFAULT_OG_IMAGE,
+      imageAlt: product.name,
+    }),
   };
 }
 
@@ -257,6 +254,7 @@ function buildCategoryMetadata(categoryNode: any, slugArray: string[]): Metadata
     categoryNode.metaDescription ||
     `Explore the best collection of ${categoryNode.name} at Store4Riders. Certified gear, best prices & express delivery across India.`;
   const canonicalPath = `/${slugArray.map((s) => s.toLowerCase().trim()).join("/")}`;
+  const categoryImage = categoryNode.image || categoryNode.imageUrl || DEFAULT_OG_IMAGE;
 
   return {
     title: {
@@ -269,18 +267,13 @@ function buildCategoryMetadata(categoryNode: any, slugArray: string[]): Metadata
     alternates: {
       canonical: canonicalPath,
     },
-    openGraph: {
+    ...buildSocialMetadata({
       title,
       description,
       url: canonicalPath,
-      type: "website",
-      siteName: "Store4Riders",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title,
-      description,
-    },
+      imageUrl: categoryImage,
+      imageAlt: categoryNode.name || title,
+    }),
     robots: getRobotsMetadata(),
   };
 }
@@ -299,18 +292,13 @@ function buildPolicyMetadata(policyPage: any, candidateSlug: string): Metadata {
       canonical: canonicalPath,
     },
     robots: getRobotsMetadata(),
-    openGraph: {
+    ...buildSocialMetadata({
       title,
       description,
       url: canonicalPath,
-      type: "website",
-      siteName: "Store4Riders",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title,
-      description,
-    },
+      imageUrl: DEFAULT_OG_IMAGE,
+      imageAlt: title,
+    }),
   };
 }
 
@@ -344,8 +332,20 @@ async function renderProductPage(
       (needsTreeResolution ||
         (hasBackendTemplate && (!hasBackendSpecs || product.specifications.length <= 1)))
   );
+  const hasRelatedSkus = Boolean(
+    Array.isArray(product?.relatedSkus) && product.relatedSkus.some((s: string) => Boolean(s?.trim()))
+  );
+  const hasUpsellSkus = Boolean(
+    Array.isArray(product?.upsellSkus) && product.upsellSkus.some((s: string) => Boolean(s?.trim()))
+  );
+
+  const [tree, initialKitProducts, initialUpsellProducts] = await Promise.all([
+    needsTreeResolution ? getCategoryTree() : Promise.resolve([] as any[]),
+    hasRelatedSkus ? getProductKit(candidateSlug) : Promise.resolve(undefined),
+    hasUpsellSkus ? getProductUpsell(candidateSlug) : Promise.resolve(undefined),
+  ]);
+
   if (needsSpecEnrichment) {
-    const tree = needsTreeResolution ? await getCategoryTree() : [];
     if (!needsTreeResolution || tree.length > 0) {
       const resolved = resolveProductSpecificationsFromTree(tree, product, CATEGORY_SLUG_ALIASES);
       product = {
@@ -387,7 +387,12 @@ async function renderProductPage(
         />
       )}
       <Suspense fallback={<ProductDetailLoading />}>
-        <ProductDetailPageModule initialProduct={product} slug={candidateSlug} />
+        <ProductDetailPageModule
+          initialProduct={product}
+          initialKitProducts={initialKitProducts}
+          initialUpsellProducts={initialUpsellProducts}
+          slug={candidateSlug}
+        />
       </Suspense>
     </>
   );

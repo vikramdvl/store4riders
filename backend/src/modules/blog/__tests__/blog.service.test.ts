@@ -210,13 +210,20 @@ describe("BlogService", () => {
         slug: "helmet-guide",
         categorySlug: "choosing-correct-riding-gear",
         tags: ["helmets"],
+        relatedPostIds: ["post-2"],
       } as any);
       const relatedSpy = vi.spyOn(BlogRepository, "findRelatedPosts").mockResolvedValue([]);
 
       await BlogService.getRelatedPosts("helmet-guide", 3);
 
-      expect(slugSpy).toHaveBeenCalledWith("helmet-guide", "slug categorySlug tags");
-      expect(relatedSpy).toHaveBeenCalledWith("helmet-guide", "choosing-correct-riding-gear", ["helmets"], 3);
+      expect(slugSpy).toHaveBeenCalledWith("helmet-guide", "slug categorySlug tags relatedPostIds");
+      expect(relatedSpy).toHaveBeenCalledWith(
+        "helmet-guide",
+        "choosing-correct-riding-gear",
+        ["helmets"],
+        3,
+        ["post-2"]
+      );
     });
 
     it("should sync denormalized category fields on posts when updating or deleting a category", async () => {
@@ -247,6 +254,65 @@ describe("BlogService", () => {
 
       await BlogService.deleteCategory("cat_1");
       expect(clearSpy).toHaveBeenCalledWith("cat_1", "helmet-maintenance");
+    });
+
+    it("should resolve manual related products by SKU", async () => {
+      vi.spyOn(BlogRepository, "findPostBySlug").mockResolvedValue({
+        relatedProductSkus: ["AX-APEX", "RYN-TORNADO"],
+      } as any);
+      const prodSpy = vi
+        .spyOn(BlogRepository, "findRelatedProductsBySkus")
+        .mockResolvedValue([{ sku: "AX-APEX", name: "Axor Apex" }] as any);
+
+      const res = await BlogService.getRelatedProducts("helmet-guide");
+      expect(prodSpy).toHaveBeenCalledWith(["AX-APEX", "RYN-TORNADO"]);
+      expect(res).toHaveLength(1);
+    });
+
+    it("should submit comments as pending and allow admin moderation & deletion", async () => {
+      vi.spyOn(BlogRepository, "findPostBySlug").mockResolvedValue({
+        _id: "post_1",
+        slug: "helmet-guide",
+        status: "published",
+      } as any);
+      const createCommentSpy = vi.spyOn(BlogRepository, "createComment").mockResolvedValue({
+        _id: "c_1",
+        postId: "post_1",
+        postSlug: "helmet-guide",
+        authorName: "Rohan",
+        comment: "Great helmet guide!",
+        status: "pending",
+      } as any);
+
+      const created = await BlogService.addPostComment("helmet-guide", {
+        authorName: "Rohan",
+        comment: "Great helmet guide!",
+      });
+      expect(created.status).toBe("pending");
+      expect(createCommentSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "pending", postSlug: "helmet-guide" })
+      );
+
+      vi.spyOn(BlogRepository, "findCommentById").mockResolvedValue({ _id: "c_1" } as any);
+      const modSpy = vi.spyOn(BlogRepository, "updateCommentModeration").mockResolvedValue({
+        _id: "c_1",
+        status: "approved",
+        adminReply: "Thanks Rohan!",
+      } as any);
+
+      const moderated = await BlogService.moderateComment("c_1", {
+        status: "approved",
+        adminReply: "Thanks Rohan!",
+      });
+      expect(moderated.status).toBe("approved");
+      expect(modSpy).toHaveBeenCalledWith(
+        "c_1",
+        expect.objectContaining({ status: "approved", adminReply: "Thanks Rohan!" })
+      );
+
+      const delSpy = vi.spyOn(BlogRepository, "deleteCommentById").mockResolvedValue({ _id: "c_1" } as any);
+      await BlogService.deleteComment("c_1");
+      expect(delSpy).toHaveBeenCalledWith("c_1");
     });
   });
 });

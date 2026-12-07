@@ -55,8 +55,9 @@ export function useCreateCategory() {
     },
     onSuccess: (created) => {
       toast.success("Category created successfully");
+      const cachedTree = queryClient.getQueryData<ICategoryTree[]>(["categoryTree"]);
       queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
-      revalidateStorefrontPaths(collectCategoryStorefrontPaths(created));
+      revalidateStorefrontPaths(collectCategoryStorefrontPaths(created, { tree: cachedTree }));
     },
     onError: (error: any) => {
       toast.error(formatApiError(error, "Failed to create category"));
@@ -71,10 +72,28 @@ export function useUpdateCategory() {
       const response = await apiClient.put<{ success: boolean; data: ICategory }>(`/admin/categories/${id}`, data);
       return response.data.data;
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, variables) => {
       toast.success("Category updated successfully");
+      const cachedTree = queryClient.getQueryData<ICategoryTree[]>(["categoryTree"]);
+      const findPrevSlug = (nodes?: ICategoryTree[]): string | undefined => {
+        if (!Array.isArray(nodes)) return undefined;
+        for (const node of nodes) {
+          if (
+            String(node._id || "") === String(variables.id) ||
+            String(node.slug || "").toLowerCase() === String(variables.id).toLowerCase()
+          ) {
+            return node.slug;
+          }
+          const nested = findPrevSlug(node.children);
+          if (nested) return nested;
+        }
+        return undefined;
+      };
+      const previousSlug = findPrevSlug(cachedTree);
       queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
-      revalidateStorefrontPaths(collectCategoryStorefrontPaths(updated));
+      revalidateStorefrontPaths(
+        collectCategoryStorefrontPaths(updated, { tree: cachedTree, previousSlug })
+      );
     },
     onError: (error: any) => {
       toast.error(formatApiError(error, "Failed to update category"));
@@ -113,9 +132,16 @@ export function useDeleteCategory() {
     },
     onSuccess: (_data, variables) => {
       toast.success("Category deleted successfully");
-      queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
+      const cachedTree = queryClient.getQueryData<ICategoryTree[]>(["categoryTree"]);
+      const idOrSlug = typeof variables === "string" ? variables : variables.id;
       const slug = typeof variables === "string" ? undefined : variables.slug;
-      revalidateStorefrontPaths(collectCategoryStorefrontPaths(slug ? { slug } : null));
+      queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
+      revalidateStorefrontPaths(
+        collectCategoryStorefrontPaths(
+          { _id: idOrSlug, slug: slug || (typeof variables === "string" ? idOrSlug : undefined) },
+          { tree: cachedTree }
+        )
+      );
     },
     onError: (error: any) => {
       toast.error(formatApiError(error, "Failed to delete category"));

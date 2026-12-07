@@ -10,6 +10,7 @@ vi.mock("@/core/cache/redis", () => ({
 vi.mock("../homepage.repository", () => ({
   HomepageRepository: {
     getConfig: vi.fn(),
+    updateSections: vi.fn(),
   },
 }));
 
@@ -262,5 +263,44 @@ describe("HomepageService link normalization and broken-link healing", () => {
 
     expect(deleteCache).toHaveBeenCalledWith("cache:homepage:config:v2");
     expect(deleteCache).toHaveBeenCalledWith("cache:homepage:config");
+  });
+
+  it("strips sslip.io and staging.store4riders.com origins from social banner links on read and save", async () => {
+    const config = buildBaseConfig();
+    config.sections.socialMedia!.bannerTop!.linkUrl =
+      "https://s4r.65.254.81.79.sslip.io/riding-gear/off-road-motocross-riding-gear";
+    config.sections.socialMedia!.bannerBottom!.linkUrl =
+      "https://staging.store4riders.com/riding-gear/touring-gear";
+
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(config);
+    vi.mocked(HomepageRepository.updateSections).mockImplementation(async (sections) => ({
+      ...config,
+      sections,
+    }));
+
+    const publicConfig = await HomepageService.getPublicConfig();
+    expect(publicConfig.sections.socialMedia?.bannerTop?.linkUrl).toBe(
+      "/riding-gear/off-road-motocross-riding-gear"
+    );
+    expect(publicConfig.sections.socialMedia?.bannerBottom?.linkUrl).toBe(
+      "/riding-gear/touring-gear"
+    );
+
+    const updated = await HomepageService.updateSections(config.sections);
+    expect(HomepageRepository.updateSections).toHaveBeenCalledWith(
+      expect.objectContaining({
+        socialMedia: expect.objectContaining({
+          bannerTop: expect.objectContaining({
+            linkUrl: "/riding-gear/off-road-motocross-riding-gear",
+          }),
+          bannerBottom: expect.objectContaining({
+            linkUrl: "/riding-gear/touring-gear",
+          }),
+        }),
+      })
+    );
+    expect(updated.sections.socialMedia?.bannerTop?.linkUrl).toBe(
+      "/riding-gear/off-road-motocross-riding-gear"
+    );
   });
 });

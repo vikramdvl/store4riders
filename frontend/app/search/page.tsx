@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import ProductsLoading from "../products/loading";
 import { getApiBaseUrl } from "@/core/utils/urlRedirects";
+import { buildSocialMetadata, getRobotsMetadata } from "@/core/utils/seo-schema";
 
 interface SearchPageProps {
   searchParams: Promise<{
@@ -22,15 +23,23 @@ export async function generateMetadata({ searchParams }: SearchPageProps): Promi
   const query = (search || q || "").trim();
 
   if (query) {
+    const title = `Search: "${query}" | Store4Riders`;
+    const description = `Explore search results for "${query}" across motorcycle helmets, riding jackets, boots, gloves and safety gear at Store4Riders.`;
     return {
-      title: `Search: "${query}" | Store4Riders`,
-      description: `Explore search results for "${query}" across motorcycle helmets, riding jackets, boots, gloves and safety gear at Store4Riders.`,
+      title,
+      description,
+      ...buildSocialMetadata({ title, description, url: `/search?q=${encodeURIComponent(query)}` }),
+      robots: getRobotsMetadata(false),
     };
   }
 
+  const title = "Search Riding Gear | Store4Riders";
+  const description = "Search our catalog of premium motorcycle helmets, riding jackets, pants, boots, and riding gear.";
   return {
-    title: "Search Riding Gear | Store4Riders",
-    description: "Search our catalog of premium motorcycle helmets, riding jackets, pants, boots, and riding gear.",
+    title,
+    description,
+    ...buildSocialMetadata({ title, description, url: "/search" }),
+    robots: getRobotsMetadata(false),
   };
 }
 

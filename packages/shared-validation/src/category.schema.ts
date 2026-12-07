@@ -20,6 +20,7 @@ export const createCategorySchema = z.object({
   metaTitle: z.string().max(200).optional().or(z.literal("")),
   metaDescription: z.string().max(1000).optional().or(z.literal("")),
   metaKeywords: z.string().max(1000).optional().or(z.literal("")),
+  googleProductCategory: z.string().max(300).optional().or(z.literal("")),
   videoUrl: z.string().optional().or(z.literal("")),
   includeInMenu: z.boolean().optional().default(true),
   isDeleted: z.boolean().optional(),

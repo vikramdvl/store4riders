@@ -14,6 +14,52 @@ export function parseCsvParam(raw: string | null): string[] {
   return raw ? raw.split(",").map((v) => v.trim()).filter(Boolean) : [];
 }
 
+export const CATALOG_RESULTS_TOP_ID = "catalog-products-top";
+const CATALOG_STICKY_HEADER_OFFSET = 96;
+const CATALOG_FALLBACK_SCROLL_TOP = 120;
+
+/**
+ * Produces a deterministic query string for active filter/sort parameters,
+ * intentionally excluding pagination (`page`) so post-filter scroll effects
+ * do not interfere with page navigation.
+ */
+export function serializeCatalogFilterSignature(searchParams: URLSearchParams): string {
+  const entries = Array.from(searchParams.entries())
+    .filter(([key]) => key !== "page")
+    .sort(([aKey, aVal], [bKey, bVal]) =>
+      aKey === bKey ? aVal.localeCompare(bVal) : aKey.localeCompare(bKey)
+    );
+  return new URLSearchParams(entries).toString();
+}
+
+/**
+ * Scrolls the viewport back up to the top of the catalog product listing
+ * when the user is scrolled past it, so shrinking filter results stay visible
+ * instead of stranding the user at the page footer.
+ */
+export function scrollToCatalogResultsTop(behavior: ScrollBehavior = "smooth"): void {
+  if (
+    typeof window === "undefined" ||
+    typeof document === "undefined" ||
+    typeof window.scrollTo !== "function"
+  ) {
+    return;
+  }
+
+  // Defer scrolling while a modal/drawer locks body scroll; FloatingCatalogBar triggers
+  // the scroll cleanly after unlocking on close.
+  if (document.body?.style?.overflow === "hidden") return;
+
+  const anchor = document.getElementById(CATALOG_RESULTS_TOP_ID);
+  const targetTop = anchor
+    ? Math.max(0, anchor.getBoundingClientRect().top + window.scrollY - CATALOG_STICKY_HEADER_OFFSET)
+    : CATALOG_FALLBACK_SCROLL_TOP;
+
+  if (window.scrollY > targetTop) {
+    window.scrollTo({ top: targetTop, behavior });
+  }
+}
+
 export function applyCatalogQueryParams(params: URLSearchParams, pathname?: string | null): void {
   params.delete("page");
   const currentPath =
@@ -21,6 +67,7 @@ export function applyCatalogQueryParams(params: URLSearchParams, pathname?: stri
   const qs = params.toString();
   const newUrl = qs ? `${currentPath}?${qs}` : currentPath;
   updateQueryUrlShallow(newUrl, { replace: true });
+  scrollToCatalogResultsTop();
 }
 
 export function clearCatalogFilters(

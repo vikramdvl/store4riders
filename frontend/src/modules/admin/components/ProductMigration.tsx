@@ -355,7 +355,7 @@ export function ProductMigration() {
               📘 CSV Column Reference & Formatting Guide (For Admin)
             </span>
             <span className="text-[11px] font-semibold text-slate-500 bg-white border border-slate-200 px-2 py-0.5 rounded">
-              45 Base Columns + Attributes
+              46 Base Columns + Attributes
             </span>
           </div>
 
@@ -383,7 +383,7 @@ export function ProductMigration() {
               <div><strong className="text-brand">special_price</strong>: Offer Price (₹)</div>
               <div><strong className="text-brand">qty</strong>: Stock Quantity Count</div>
               <div><strong className="text-brand">is_in_stock</strong>: 1 (In) / 0 (Out)</div>
-              <div><strong className="text-brand">status</strong>: 1 (Enabled) / 0 (Disabled)</div>
+              <div><strong className="text-brand">status</strong>: 1 (Published) / draft / archived</div>
             </div>
 
             <div className="bg-white p-3 rounded-lg border border-slate-200 space-y-1">
@@ -404,6 +404,15 @@ export function ProductMigration() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
             <span>
               💡 <strong>Safe Partial Bulk Update:</strong> You can upload a focused CSV with only <code className="font-bold">sku</code> and <code className="font-bold">weight, length, breadth, height</code> (or <code className="font-bold">qty, price</code>) — omitted titles, slugs, photos, stock, and specifications are preserved automatically!
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1.5 p-2.5 bg-blue-50/70 border border-blue-200 rounded-lg text-[11px] text-blue-950">
+            <span>
+              📋 <strong>Custom Technical Specs Format (<code className="font-bold">custom_specs</code>):</strong> Use <code className="font-bold">-</code> or <code className="font-bold">:</code> between label &amp; value, and <code className="font-bold">|</code> to separate multiple specs (blank/unformatted cells are safely ignored; FAQs stay inside <code className="font-bold">description</code> HTML):
+            </span>
+            <span className="font-mono text-[10.5px] text-blue-900 pl-5">
+              <code>Warranty - 2 Years | Battery Backup - 12 Hours</code>
             </span>
           </div>
         </div>

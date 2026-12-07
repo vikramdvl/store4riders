@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { FloatingCatalogBar } from "../FloatingCatalogBar";
 
-const mockSearchParams = new URLSearchParams();
+let mockSearchParams = new URLSearchParams();
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/riding-gears/helmets",
@@ -26,6 +26,7 @@ vi.mock("../SidebarFilters", () => ({
 
 describe("FloatingCatalogBar — Mobile Filter Drawer & Background Scroll Lock", () => {
   beforeEach(() => {
+    mockSearchParams = new URLSearchParams();
     document.body.style.overflow = "";
     Object.defineProperty(window, "innerWidth", {
       writable: true,
@@ -112,5 +113,40 @@ describe("FloatingCatalogBar — Mobile Filter Drawer & Background Scroll Lock",
     const menuContainer = option.closest("div.fixed");
     expect(menuContainer).not.toBeNull();
     expect(menuContainer?.parentElement).toBe(document.body);
+  });
+
+  it("scrolls up to catalog results top on drawer close when filters changed, and skips scroll when unchanged", () => {
+    const scrollToSpy = vi.fn();
+    const origScrollTo = window.scrollTo;
+    const origScrollY = window.scrollY;
+    const origRaf = window.requestAnimationFrame;
+    window.scrollTo = scrollToSpy as unknown as typeof window.scrollTo;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    }) as typeof window.requestAnimationFrame;
+    Object.defineProperty(window, "scrollY", { value: 700, configurable: true, writable: true });
+
+    try {
+      const { rerender } = render(<FloatingCatalogBar totalCount={24} />);
+
+      // 1. Open and close without filter changes -> preserves user scroll position
+      fireEvent.click(screen.getByRole("button", { name: /FILTER & SORT/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Apply Filters/i }));
+      expect(scrollToSpy).not.toHaveBeenCalled();
+
+      // 2. Open, mutate active filter query inside drawer, then Apply Filters -> scrolls up after unlocking
+      fireEvent.click(screen.getByRole("button", { name: /FILTER & SORT/i }));
+      mockSearchParams = new URLSearchParams("colour=Red");
+      rerender(<FloatingCatalogBar totalCount={3} />);
+      fireEvent.click(screen.getByRole("button", { name: /Apply Filters/i }));
+
+      expect(document.body.style.overflow).toBe("");
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 120, behavior: "smooth" });
+    } finally {
+      window.scrollTo = origScrollTo;
+      window.requestAnimationFrame = origRaf;
+      Object.defineProperty(window, "scrollY", { value: origScrollY, configurable: true, writable: true });
+    }
   });
 });

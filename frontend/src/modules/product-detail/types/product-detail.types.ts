@@ -1,4 +1,4 @@
-import { ISpecFieldDefinition, IProductSpecification } from "@store4riders/shared-types";
+import { ISpecFieldDefinition, IProductSpecification, IFaq, ICustomSpec } from "@store4riders/shared-types";
 
 export interface ProductImage {
   url: string;
@@ -27,6 +27,8 @@ export interface ReviewData {
   title?: string;
   link?: string;
   isVerified?: boolean;
+  adminReply?: string;
+  repliedAt?: string;
 }
 
 export interface ColorOption {
@@ -94,6 +96,8 @@ export interface PDPData {
   attributes?: Record<string, string>;
   categorySpecTemplate?: ISpecFieldDefinition[];
   specifications?: IProductSpecification[];
+  faqs?: IFaq[];
+  customSpecs?: ICustomSpec[];
 }
 
 export interface ProductDetailProps {

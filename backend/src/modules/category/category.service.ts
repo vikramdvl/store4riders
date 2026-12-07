@@ -41,8 +41,12 @@ export class CategoryService {
 
     if (slug) {
       const existing = await CategoryRepository.findBySlug(slug);
-      if (existing) {
-        if ((existing as any).isDeleted === true && (!existing.slug || existing.slug === slug)) {
+      const existingSlug = String(existing?.slug || "")
+        .replace(/\.html$/i, "")
+        .toLowerCase()
+        .trim();
+      if (existing && (!existing.slug || existingSlug === slug)) {
+        if ((existing as any).isDeleted === true && (!existing.slug || existingSlug === slug)) {
           const revived = await CategoryRepository.update(String(existing._id), {
             ...data,
             slug,
@@ -89,14 +93,29 @@ export class CategoryService {
       }
     }
     if (data.name && !data.slug) {
-      data.slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      data.slug = data.name
+        .toLowerCase()
+        .trim()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
     }
     if (data.slug) {
-      const existing = await CategoryRepository.findBySlug(data.slug);
+      const normalizedSlug = String(data.slug)
+        .replace(/\.html$/i, "")
+        .toLowerCase()
+        .trim();
+      data.slug = normalizedSlug;
+      const existing = await CategoryRepository.findBySlug(normalizedSlug);
+      const existingSlug = String(existing?.slug || "")
+        .replace(/\.html$/i, "")
+        .toLowerCase()
+        .trim();
+      const normalizedIdSlug = String(id).replace(/\.html$/i, "").toLowerCase().trim();
       if (
         existing &&
+        (!existing.slug || existingSlug === normalizedSlug) &&
         String(existing._id) !== String(id) &&
-        String(existing.slug || "").toLowerCase() !== String(id).toLowerCase()
+        existingSlug !== normalizedIdSlug
       ) {
         throw new ConflictError(
           `Category with slug '${data.slug}' already exists ("${existing.name}"). Please choose a unique slug.`
@@ -110,8 +129,15 @@ export class CategoryService {
     if (data.bannerImage === "" || data.bannerImage === null) {
       delete data.bannerImage;
     }
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(String(id || "").trim());
     const previousCategory = data.slug
-      ? await Promise.resolve(CategoryRepository.findById(id)).catch(() => null)
+      ? await Promise.resolve(
+          isObjectId
+            ? CategoryRepository.findById(id)
+            : typeof CategoryRepository.findExactBySlug === "function"
+            ? CategoryRepository.findExactBySlug(id)
+            : CategoryRepository.findById(id)
+        ).catch(() => null)
       : null;
     const category = await CategoryRepository.update(id, data);
     if (!category) throw new NotFoundError("Category not found");

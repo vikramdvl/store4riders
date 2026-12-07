@@ -9,6 +9,14 @@ import { resolveMagentoMediaUrls } from "./mediaUrlHelper";
  * 4. Stripping legacy inline typography/colors to enforce Store4Riders brand design.
  */
 
+const INTERNAL_STOREFRONT_HOST_PATTERN =
+  /^(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io)$/i;
+
+function isInternalStorefrontHostname(hostname: string): boolean {
+  const cleanHost = (hostname || "").toLowerCase().trim();
+  return Boolean(cleanHost && INTERNAL_STOREFRONT_HOST_PATTERN.test(cleanHost));
+}
+
 export interface CleanRichContentOptions {
   preserveFaqs?: boolean;
 }
@@ -97,11 +105,14 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
   clean = clean.replace(/\s+(?:width|height|nowrap)=["'][^"']*["']/gi, "");
   clean = clean.replace(/\snowrap\b/gi, "");
 
-  // 4. Rewrite old store4riders absolute URLs and .html relative URLs to clean internal Next.js paths
-  clean = clean.replace(/href=["'](?:https?:)?\/\/(?:www\.)?store4riders\.com\/?([^"']*)["']/gi, (_match, path) => {
-    const cleanPath = path ? `/${path.replace(/\.html(\?.*)?$/i, "$1")}` : "/";
-    return `href="${cleanPath}"`;
-  });
+  // 4. Rewrite old store4riders & staging absolute URLs and .html relative URLs to clean internal Next.js paths
+  clean = clean.replace(
+    /href=["'](?:https?:)?\/\/(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io)(?::\d+)?(?:\/([^"']*))?["']/gi,
+    (_match, path) => {
+      const cleanPath = path ? `/${path.replace(/\.html(\?.*)?$/i, "$1")}` : "/";
+      return `href="${cleanPath}"`;
+    }
+  );
   clean = clean.replace(/href=["']\/([^"']+)\.html(\?[^"']*)?(#[^"']*)?["']/gi, 'href="/$1$2$3"');
   clean = clean.replace(/href=["']([^"'\/][^"']+)\.html(\?[^"']*)?(#[^"']*)?["']/gi, 'href="/$1$2$3"');
 
@@ -128,7 +139,7 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
 
   // External links (e.g. YouTube, third-party sites): ensure target="_blank" and rel="nofollow noopener noreferrer" to protect SEO
   clean = clean.replace(
-    /<a\s+(?:[^>]*?\s+)?href=["'](https?:\/\/(?!(?:www\.)?store4riders\.com)[^"']+)["']([^>]*)>/gi,
+    /<a\s+(?:[^>]*?\s+)?href=["'](https?:\/\/(?!(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io)(?::\d+)?(?:\/|"|'|\?|#))[^"']+)["']([^>]*)>/gi,
     (_match, url, rest) => {
       const cleanRest = rest.replace(/\s*(?:target|rel)=["'][^"']*["']/gi, "");
       return `<a href="${url}" target="_blank" rel="nofollow noopener noreferrer"${cleanRest}>`;
@@ -199,6 +210,28 @@ export function stripHtml(str: string): string {
     .trim();
 }
 
+const MEANINGFUL_RICH_MEDIA_RE = /<(?:img|table|svg|iframe|video)\b/i;
+
+/**
+ * Returns true if rich HTML contains visible non-whitespace text or embedded media tags.
+ */
+export function hasMeaningfulRichHtml(html?: string | null): boolean {
+  if (typeof html !== "string") return false;
+  const trimmed = html.trim();
+  if (!trimmed) return false;
+  if (MEANINGFUL_RICH_MEDIA_RE.test(trimmed)) return true;
+  const visible = stripHtml(trimmed).replace(/&#160;|\u00a0/gi, " ").trim();
+  return visible.length > 0;
+}
+
+/**
+ * Normalizes rich HTML prior to saving so cleared editors ("<p><br></p>", "<p>&nbsp;</p>") persist as "".
+ */
+export function normalizeRichHtmlForSave(html?: string | null): string {
+  if (!hasMeaningfulRichHtml(html)) return "";
+  return String(html).trim();
+}
+
 /**
  * Handles clicks inside rich HTML content.
  * Routes internal links via Next.js router, opens external links in a new tab.
@@ -249,12 +282,12 @@ export function handleRichTextClick(e: React.MouseEvent<HTMLElement>, router: { 
     return;
   }
 
-  // Check if it's an internal link or old store4riders link
+  // Check if it's an internal link or old store4riders/staging link
   const isInternal =
     hrefAttr.startsWith("/") ||
     !hrefAttr.includes("://") ||
     link.hostname === window.location.hostname ||
-    link.hostname.includes("store4riders.com");
+    isInternalStorefrontHostname(link.hostname);
 
   if (isInternal) {
     e.preventDefault();
@@ -263,13 +296,15 @@ export function handleRichTextClick(e: React.MouseEvent<HTMLElement>, router: { 
     let parsedPathname = "";
     try {
       const parsed = new URL(hrefAttr, window.location.href);
-      if (parsed.hostname.includes("store4riders.com") || parsed.hostname === window.location.hostname) {
+      if (isInternalStorefrontHostname(parsed.hostname) || parsed.hostname === window.location.hostname) {
         parsedPathname = parsed.pathname.replace(/\.html$/i, "");
         parsedHash = parsed.hash;
         targetPath = parsedPathname + parsed.search + parsed.hash;
       }
     } catch {
-      targetPath = hrefAttr.replace(/^https?:\/\/(?:www\.)?store4riders\.com/i, "").replace(/\.html$/i, "");
+      targetPath = hrefAttr
+        .replace(/^(?:https?:)?\/\/(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io)(?::\d+)?/i, "")
+        .replace(/\.html$/i, "");
     }
 
     if (parsedHash && parsedPathname === window.location.pathname) {

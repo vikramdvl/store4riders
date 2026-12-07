@@ -19,7 +19,7 @@ export function DeferredMedia({
   children,
   fallback = null,
   className,
-  rootMargin = "160px 0px",
+  rootMargin = "450px 0px",
   forceMount = false,
 }: DeferredMediaProps) {
   const containerRef = useRef<HTMLDivElement>(null);

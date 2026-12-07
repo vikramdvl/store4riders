@@ -33,6 +33,11 @@ export const faqSchema = z.object({
   answer: z.string().min(1),
 });
 
+export const customSpecSchema = z.object({
+  label: z.string().min(1),
+  value: z.string().min(1),
+});
+
 export const createProductSchema = z.object({
   name: z.string().min(1).max(255),
   sku: z.string().min(1).max(100),
@@ -82,6 +87,7 @@ export const createProductSchema = z.object({
   metaTitle: z.string().nullish(),
   metaKeywords: z.string().nullish(),
   metaDescription: z.string().nullish(),
+  googleProductCategory: z.string().max(300).nullish(),
   relatedSkus: z.array(z.string()).nullish().default([]),
   upsellSkus: z.array(z.string()).nullish().default([]),
   crosssellSkus: z.array(z.string()).nullish().default([]),
@@ -89,6 +95,7 @@ export const createProductSchema = z.object({
   videoUrl: z.string().nullish(),
   sizeChart: z.string().nullish(),
   faqs: z.array(faqSchema).nullish().default([]),
+  customSpecs: z.array(customSpecSchema).nullish().default([]),
   documents: z.array(z.object({ name: z.string(), url: z.string() })).nullish().default([]),
 });
 

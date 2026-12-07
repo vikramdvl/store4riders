@@ -22,6 +22,8 @@ export function ProductSeoTab() {
     setMetaDescription,
     metaKeywords,
     setMetaKeywords,
+    googleProductCategory,
+    setGoogleProductCategory,
     slug,
     name,
     categoryId,
@@ -147,6 +149,26 @@ export function ProductSeoTab() {
             value={metaKeywords}
             onChange={(e) => setMetaKeywords(e.target.value)}
             placeholder="e.g. chain lube, motul c2, 400ml, motorcycle maintenance"
+            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
+          />
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-sm font-medium text-slate-700">
+              Google Product Category (Merchant Feed Override)
+            </label>
+            <span className="text-xs text-slate-400">
+              {selectedCategory?.googleProductCategory
+                ? `Inherits: ${selectedCategory.googleProductCategory}`
+                : "Optional — inherits from Category or default mapping"}
+            </span>
+          </div>
+          <input
+            type="text"
+            value={googleProductCategory}
+            onChange={(e) => setGoogleProductCategory(e.target.value)}
+            placeholder="e.g. Vehicles & Parts > Vehicle Parts & Accessories > Motor Vehicle Parts > Protective Gear > Motorcycle Helmets"
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
           />
         </div>

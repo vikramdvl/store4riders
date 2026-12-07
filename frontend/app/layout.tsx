@@ -5,7 +5,7 @@ import { Providers } from "@/lib/providers";
 import { NavigationProgress } from "@/components/NavigationProgress";
 import { DeferredAnalytics } from "@/components/DeferredAnalytics";
 import { DeferredLayoutWidgets } from "@/components/DeferredLayoutWidgets";
-import { buildWebSiteSchema, buildOrganizationSchema, getRobotsMetadata } from "@/core/utils/seo-schema";
+import { buildWebSiteSchema, buildOrganizationSchema, DEFAULT_OG_IMAGE, getRobotsMetadata } from "@/core/utils/seo-schema";
 
 export const viewport: Viewport = {
   width: "device-width",
@@ -28,9 +28,10 @@ const inter = Inter({
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
-const gtmId = process.env.NEXT_PUBLIC_GTM_ID;
-const fbPixelId = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
-const gaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+const envGtmId = process.env.NEXT_PUBLIC_GTM_ID;
+const envFbPixelId = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
+const envGaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+const envGoogleSiteVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION;
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -58,11 +59,13 @@ export const metadata: Metadata = {
     siteName: "Store4Riders",
     title: "Store4Riders - Buy Riding Gear Online | Helmet online",
     description: "Buy top quality motorcycle accessories, motorcycle boots, Biking gear, riding suits and more. Best helmet brands in India available. Best Riding gear @ India's online riding gear shop.",
+    images: [{ url: DEFAULT_OG_IMAGE, alt: "Store4Riders" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Store4Riders - Buy Riding Gear Online | Helmet online",
     description: "Buy top quality motorcycle accessories, motorcycle boots, Biking gear, riding suits and more. Best helmet brands in India available. Best Riding gear @ India's online riding gear shop.",
+    images: [DEFAULT_OG_IMAGE],
   },
   icons: {
     icon: [
@@ -98,6 +101,11 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const storeSettings = await getLayoutPublicSettings();
+  const gtmId = (storeSettings?.gtmId || envGtmId || "").trim() || undefined;
+  const gaMeasurementId = (storeSettings?.gaMeasurementId || envGaMeasurementId || "").trim() || undefined;
+  const fbPixelId = (storeSettings?.fbPixelId || envFbPixelId || "").trim() || undefined;
+  const googleSiteVerification =
+    (storeSettings?.googleSiteVerification || envGoogleSiteVerification || "").trim() || undefined;
   const returnDays =
     typeof storeSettings?.returnWindowDays === "number" ? storeSettings.returnWindowDays : undefined;
   const initialShellSettings = storeSettings
@@ -130,6 +138,9 @@ export default async function RootLayout({
         {/* Preconnect & DNS-Prefetch to CloudFront Media Origin for Zero-Latency Image Delivery */}
         <link rel="preconnect" href="https://d2zuvpvc0pfkya.cloudfront.net" />
         <link rel="dns-prefetch" href="https://d2zuvpvc0pfkya.cloudfront.net" />
+        {googleSiteVerification && (
+          <meta name="google-site-verification" content={googleSiteVerification} />
+        )}
         <link rel="icon" href="/favicon.png" type="image/png" />
         <link rel="shortcut icon" href="/favicon.ico" />
         <link rel="apple-touch-icon" href="/favicon.png" />

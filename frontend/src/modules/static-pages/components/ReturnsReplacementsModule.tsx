@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { TopBanner } from "@/modules/homepage/components/TopBanner";
 import { Navbar } from "@/modules/homepage/components/Navbar";
 import { Footer } from "@/modules/homepage/components/Footer";
@@ -17,23 +18,19 @@ export const ReturnsReplacementsModule: React.FC = () => {
         </div>
       </header>
 
+      {/* Breadcrumb Navigation */}
+      <Breadcrumb
+        items={[
+          { label: "Home", href: "/" },
+          { label: "Store Policies", href: "/store4riders-store-policies" },
+          { label: "Exchange & Replacements Policy" },
+        ]}
+        containerClassName="max-w-6xl"
+      />
+
       {/* Main Content */}
       <main className="flex-1 w-full py-4 sm:py-6 px-4 sm:px-8 lg:px-12">
         <div className="max-w-6xl mx-auto space-y-4">
-          {/* Breadcrumb Header */}
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-1.5 text-xs text-neutral-500 py-1"
-          >
-            <Link href="/" className="hover:text-neutral-900 transition-colors">
-              Home
-            </Link>
-            <span className="text-neutral-400 font-normal">&gt;</span>
-            <span className="text-neutral-700 font-normal">
-              Exchange &amp; Replacements Policy - Store4Riders.com
-            </span>
-          </nav>
-
           {/* Page Title */}
           <h1 className="text-2xl sm:text-3xl font-normal text-neutral-900 pt-2 pb-1">
             Exchange &amp; Replacements Policy

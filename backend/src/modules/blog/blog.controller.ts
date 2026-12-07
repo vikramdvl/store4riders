@@ -26,6 +26,26 @@ export class BlogController {
     return ApiResponse.success(posts, "Related posts fetched successfully");
   }
 
+  static async getRelatedProducts(req: NextRequest, slug: string) {
+    const products = await BlogService.getRelatedProducts(slug);
+    return ApiResponse.success(products, "Related products fetched successfully");
+  }
+
+  static async getPostComments(req: NextRequest, slug: string) {
+    const comments = await BlogService.getPostComments(slug);
+    return ApiResponse.success(comments, "Blog comments fetched successfully");
+  }
+
+  static async addPostComment(req: NextRequest, slug: string) {
+    const data = await BlogValidator.validateCreateComment(req);
+    const comment = await BlogService.addPostComment(slug, data);
+    return ApiResponse.success(
+      comment,
+      "Comment submitted! It will appear after moderation.",
+      201
+    );
+  }
+
   static async getPublicCategories(req: NextRequest) {
     const categories = await BlogService.getAllCategories(false);
     return ApiResponse.success(categories, "Blog categories fetched successfully");
@@ -106,5 +126,24 @@ export class BlogController {
     const posts = body.posts || [];
     const result = await BlogService.seedFromGuides(categories, posts);
     return ApiResponse.success(result, "Blog content seeded successfully");
+  }
+
+  // ===================== ADMIN COMMENTS =====================
+
+  static async adminGetComments(req: NextRequest) {
+    const query = BlogValidator.validateAdminCommentsQuery(req);
+    const result = await BlogService.listAdminComments(query);
+    return ApiResponse.success(result, "Blog comments fetched successfully");
+  }
+
+  static async adminModerateComment(req: NextRequest, id: string) {
+    const data = await BlogValidator.validateModerateComment(req);
+    const updated = await BlogService.moderateComment(id, data);
+    return ApiResponse.success(updated, "Blog comment updated successfully");
+  }
+
+  static async adminDeleteComment(req: NextRequest, id: string) {
+    await BlogService.deleteComment(id);
+    return ApiResponse.success(null, "Blog comment deleted successfully");
   }
 }

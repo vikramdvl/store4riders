@@ -287,6 +287,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     if (mapped.brand) {
       const normalizedBrand = BRAND_MAP[mapped.brand.trim().toLowerCase()] || mapped.brand;
       const bSlug = slugify(normalizedBrand);
+      (mapped as any).brandSlug = bSlug;
       const bId = brandSlugToIdMap.get(bSlug);
       if (bId) {
         (mapped as any).brandId = bId;
@@ -442,20 +443,30 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     // Find children from simples map (case-insensitive) or fallback to inline configurable_variations entry
     for (const childSku of Array.from(childSkusForThisParent)) {
       const childRow = simples.get(childSku) || simplesLowerMap.get(childSku.toLowerCase());
+      const inlineVar = inlineVarBySku.get(childSku.toLowerCase());
       if (childRow) {
         const childData = mapRowToProduct(childRow);
-        // Fallback: If child price is 0, inherit parent's price
-        const childPrice = childData.basePrice > 0 ? childData.basePrice : parentProd.basePrice;
+        // Fallback: If child price is 0, inherit inline variant price or parent's price
+        const childPrice =
+          childData.basePrice > 0
+            ? childData.basePrice
+            : (inlineVar?.price && inlineVar.price > 0 ? inlineVar.price : parentProd.basePrice);
+        const mergedChildAttributes = {
+          ...(inlineVar?.attributes || {}),
+          ...(childData.attributes || {}),
+        };
+        const resolvedChildImage = childData.images[0]?.url || inlineVar?.imageUrl;
+        const resolvedChildAlt = childData.images[0]?.altText || inlineVar?.altText;
 
         parentProd.variants.push({
           id: randomUUID(),
           sku: childData.sku,
           price: childPrice,
-          specialPrice: childData.specialPrice,
-          stock: childData._present.hasQty ? childData.qty : childData.stockStatus,
-          attributes: childData.attributes,
-          imageUrl: childData.images[0]?.url,
-          altText: childData.images[0]?.altText,
+          specialPrice: childData.specialPrice ?? inlineVar?.specialPrice,
+          stock: childData._present.hasQty ? childData.qty : (inlineVar?._present?.hasQty ? inlineVar.stock : childData.stockStatus),
+          attributes: mergedChildAttributes,
+          imageUrl: resolvedChildImage,
+          altText: resolvedChildAlt,
           weight: childData.weight,
           weightUnit: childData.weightUnit,
           length: childData.length,
@@ -464,14 +475,32 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           dimensionUnit: childData.dimensionUnit,
           status: childData.status === "published" ? "enabled" : "disabled",
           visibility: childData.visibility || "Not Visible Individually",
-          images: childData.images || [],
+          images: childData.images?.length > 0 ? childData.images : (inlineVar?.images || []),
           _present: childData._present,
         });
-      } else {
-        const inlineVar = inlineVarBySku.get(childSku.toLowerCase());
-        if (inlineVar) {
-          parentProd.variants.push(inlineVar);
+      } else if (inlineVar) {
+        parentProd.variants.push(inlineVar);
+      }
+    }
+
+    // Auto-populate colorImages map from variant images when missing so color filters & swatches stay synced
+    if (parentProd.variants.length > 0) {
+      const derivedColorImages: Record<string, string> = {};
+      for (const v of parentProd.variants) {
+        const rawCol = v?.attributes?.color || v?.attributes?.colour;
+        const imgUrl = v?.imageUrl || v?.images?.[0]?.url;
+        if (rawCol && imgUrl) {
+          const safeCol = String(rawCol).replace(/\./g, " ").replace(/\s+/g, " ").trim();
+          if (safeCol && !derivedColorImages[safeCol]) {
+            derivedColorImages[safeCol] = imgUrl;
+          }
         }
+      }
+      if (Object.keys(derivedColorImages).length > 0) {
+        (parentProd as any).colorImages = {
+          ...((parentProd as any).colorImages || {}),
+          ...derivedColorImages,
+        };
       }
     }
 
@@ -558,7 +587,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       batch.flatMap((p) => [p.sku, (p as any)._oldSku].filter(Boolean))
     ));
 
-    const selectFields = "sku images variants status description shortDescription basePrice specialPrice brand brandId categoryId slug attributes weight weightUnit length breadth height dimensionUnit";
+    const selectFields = "sku images variants colorImages status description shortDescription customSpecs basePrice specialPrice brand brandId categoryId slug attributes weight weightUnit length breadth height dimensionUnit";
     const existingInDb = await ProductModel.find({ sku: { $in: batchSkus } })
       .select(selectFields)
       .lean()
@@ -611,6 +640,18 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           if (p._present.hasBrand && (p as any).brandId) {
             updateDoc.brandId = (p as any).brandId;
           }
+          if (p._present.hasBrand && (p as any).brandSlug) {
+            updateDoc.brandSlug = (p as any).brandSlug;
+          }
+          if ((p as any).colorImages && Object.keys((p as any).colorImages).length > 0) {
+            const existingColorImgs =
+              existing.colorImages instanceof Map
+                ? Object.fromEntries(existing.colorImages)
+                : existing.colorImages && typeof existing.colorImages === "object"
+                ? { ...existing.colorImages }
+                : {};
+            updateDoc.colorImages = { ...existingColorImgs, ...(p as any).colorImages };
+          }
           if (Object.keys(updateDoc).length === 0) {
             return null;
           }
@@ -623,7 +664,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           };
         } else {
           // Brand NEW Product Creation: Strip metadata and apply Mongoose schema safeguards
-          const { _present, _oldSku, ...newDoc } = p as any;
+          const { _present, _oldSku, _explicitUnpublish, ...newDoc } = p as any;
           newDoc.description = newDoc.description || newDoc.shortDescription || newDoc.name;
           newDoc.countryOfManufacture = newDoc.countryOfManufacture || "India";
 
@@ -635,6 +676,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           existingSlugsSet.add(finalSlug.toLowerCase());
 
           if (!newDoc.images || newDoc.images.length === 0) delete newDoc.images;
+          if (!newDoc.customSpecs || newDoc.customSpecs.length === 0) delete newDoc.customSpecs;
           if (!newDoc.variants || newDoc.variants.length === 0) {
             delete newDoc.variants;
           } else {
@@ -687,7 +729,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           .map((p) => p.sku);
 
         if (indexableSkus.length > 0) {
-          const syncedDocs = await ProductModel.find({ sku: { $in: indexableSkus }, status: "published" })
+          const syncedDocs = await ProductModel.find({ sku: { $in: indexableSkus } })
             .select("name slug sku description categoryId basePrice specialPrice categorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes")
             .lean()
             .exec();
@@ -773,7 +815,59 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   };
 }
 
-export const migrationWorker = new Worker("migrationQueue", processMigrationJob, { connection });
+export async function processExportCsvJob(job: Pick<Job, "id" | "data" | "updateProgress">) {
+  const { brand, adminId } = (job.data || {}) as { brand?: string; adminId?: string };
+  const cleanBrand = typeof brand === "string" && brand.trim() && brand.trim() !== "all" ? brand.trim() : undefined;
+
+  logger.info(`Processing CSV export job ${job.id} (brand: ${cleanBrand || "all"}, adminId: ${adminId || "admin"})`);
+
+  if (mongoose.connection.readyState === 0) {
+    await connectToDatabase();
+  }
+
+  let lastProgress = 10;
+  await job.updateProgress(lastProgress);
+
+  const { ProductService } = await import("../../modules/product/product.service");
+  const csvContent = await ProductService.exportCsv(cleanBrand, async (pct) => {
+    if (pct > lastProgress) {
+      lastProgress = pct;
+      await job.updateProgress(pct);
+    }
+  });
+
+  await job.updateProgress(90);
+
+  const safeBrand = cleanBrand
+    ? cleanBrand.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/(^_|_$)/g, "")
+    : "all";
+  const filename = cleanBrand ? `store4riders_${safeBrand}_products.csv` : "store4riders_products.csv";
+
+  const { uploadCsvExportAndGetDownloadUrl } = await import("../storage/s3");
+  const { downloadUrl, s3Key, localFilePath } = await uploadCsvExportAndGetDownloadUrl(csvContent, filename);
+
+  await job.updateProgress(100);
+  logger.info(`[Job ${job.id}] CSV export complete (${filename})`);
+
+  return {
+    success: true,
+    downloadUrl: downloadUrl || "",
+    filename,
+    s3Key: s3Key || null,
+    localFilePath: localFilePath || null,
+  };
+}
+
+export const migrationWorker = new Worker(
+  "migrationQueue",
+  async (job: Job) => {
+    if (job.name === "exportCSV") {
+      return await processExportCsvJob(job);
+    }
+    return await processMigrationJob(job);
+  },
+  { connection }
+);
 
 migrationWorker.on("completed", (job: Job) => {
   logger.info(`Migration job ${job.id} has completed successfully!`);

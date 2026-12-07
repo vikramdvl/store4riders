@@ -204,6 +204,21 @@ export class HomepageService {
       if (config.hero.slides.length > 0) {
         config.hero.bgImages = config.hero.slides.map((s) => s.imageUrl);
       }
+
+      if (Array.isArray(config.hero.featuredCards)) {
+        config.hero.featuredCards = config.hero.featuredCards.map((card) =>
+          card?.ctaUrl
+            ? { ...card, ctaUrl: normalizeHomepageLinkUrl(card.ctaUrl, "/products") }
+            : card
+        );
+      }
+    }
+
+    if (config.sections?.topBanner?.linkUrl) {
+      config.sections.topBanner = {
+        ...config.sections.topBanner,
+        linkUrl: normalizeHomepageLinkUrl(config.sections.topBanner.linkUrl, "/products"),
+      };
     }
 
     if (config.sections?.featuredCategories) {
@@ -220,11 +235,31 @@ export class HomepageService {
     }
 
     if (config.sections) {
+      if (Array.isArray(config.sections.browseCategories?.items)) {
+        config.sections.browseCategories = {
+          ...config.sections.browseCategories,
+          items: config.sections.browseCategories.items.map((item) =>
+            item?.productUrl
+              ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+              : item
+          ),
+        };
+      }
+
       if (!config.sections.ridersFavourites) {
         config.sections.ridersFavourites = {
           sectionTitle: "RIDERS' FAVOURITES",
           subtitle: "",
           items: [],
+        };
+      } else if (Array.isArray(config.sections.ridersFavourites.items)) {
+        config.sections.ridersFavourites = {
+          ...config.sections.ridersFavourites,
+          items: config.sections.ridersFavourites.items.map((item) =>
+            item?.productUrl
+              ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+              : item
+          ),
         };
       }
       if (!config.sections.categoryShowcase) {
@@ -257,13 +292,26 @@ export class HomepageService {
         }
       }
 
-      if (config.sections.touringGear?.seeMoreLink) {
+      if (config.sections.touringGear) {
         config.sections.touringGear = {
           ...config.sections.touringGear,
-          seeMoreLink: normalizeHomepageLinkUrl(
-            config.sections.touringGear.seeMoreLink,
-            "/products?q=touring"
-          ),
+          ...(config.sections.touringGear.seeMoreLink
+            ? {
+                seeMoreLink: normalizeHomepageLinkUrl(
+                  config.sections.touringGear.seeMoreLink,
+                  "/products?q=touring"
+                ),
+              }
+            : {}),
+          ...(Array.isArray(config.sections.touringGear.items)
+            ? {
+                items: config.sections.touringGear.items.map((item) =>
+                  item?.productUrl
+                    ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+                    : item
+                ),
+              }
+            : {}),
         };
       }
 
@@ -409,6 +457,8 @@ export class HomepageService {
   ): Promise<IHomepageConfig> {
     const isHeroOverlayEnabled = hero.showOverlay !== false;
     hero.showOverlay = isHeroOverlayEnabled;
+    const normalizedHeroCtaLink = normalizeHomepageLinkUrl(hero.ctaLink, "/products");
+    hero.ctaLink = normalizedHeroCtaLink;
 
     if (hero.slides && hero.slides.length > 0) {
       hero.bgImages = hero.slides.map((s) => s.imageUrl);
@@ -418,7 +468,7 @@ export class HomepageService {
         title: s.title || hero.title,
         subtitle: s.subtitle || hero.subtitle,
         ctaText: s.ctaText || hero.ctaText || "Shop Now",
-        ctaLink: s.ctaLink || hero.ctaLink || "/products",
+        ctaLink: normalizeHomepageLinkUrl(s.ctaLink, normalizedHeroCtaLink),
         showOverlay: isHeroOverlayEnabled ? (s.showOverlay !== false) : false,
       }));
     } else if (hero.bgImages && hero.bgImages.length > 0) {
@@ -428,9 +478,17 @@ export class HomepageService {
         title: hero.title,
         subtitle: hero.subtitle,
         ctaText: hero.ctaText,
-        ctaLink: hero.ctaLink,
+        ctaLink: normalizedHeroCtaLink,
         showOverlay: isHeroOverlayEnabled,
       }));
+    }
+
+    if (Array.isArray(hero.featuredCards)) {
+      hero.featuredCards = hero.featuredCards.map((card) =>
+        card?.ctaUrl
+          ? { ...card, ctaUrl: normalizeHomepageLinkUrl(card.ctaUrl, "/products") }
+          : card
+      );
     }
 
     const updated = await HomepageRepository.updateHeroAndSeo(hero, seo);
@@ -445,7 +503,10 @@ export class HomepageService {
   static async updateSections(
     sections: IHomepageSectionsConfig
   ): Promise<IHomepageConfig> {
-    const updated = await HomepageRepository.updateSections(sections);
+    const normalizedSections =
+      this.normalizeConfig({ sections: structuredClone(sections) } as IHomepageConfig).sections ||
+      sections;
+    const updated = await HomepageRepository.updateSections(normalizedSections);
     await this.invalidateCache();
     logger.info("Homepage Sections updated successfully");
     return updated;
@@ -457,7 +518,8 @@ export class HomepageService {
   static async updateConfig(
     data: Partial<IHomepageConfig>
   ): Promise<IHomepageConfig> {
-    const updated = await HomepageRepository.updateConfig(data);
+    const normalizedData = this.normalizeConfig(structuredClone(data) as IHomepageConfig);
+    const updated = await HomepageRepository.updateConfig(normalizedData);
     await this.invalidateCache();
     logger.info("Full Homepage config updated successfully");
     return updated;
@@ -1074,8 +1136,18 @@ export class HomepageService {
         finalReels.length > 0
           ? finalReels.map((r) => r.thumbnailUrl).slice(0, 6)
           : existingSocial.reelImages,
-      bannerTop: existingSocial.bannerTop || { imageUrl: "", linkUrl: "" },
-      bannerBottom: existingSocial.bannerBottom || { imageUrl: "", linkUrl: "" },
+      bannerTop: existingSocial.bannerTop
+        ? {
+            ...existingSocial.bannerTop,
+            linkUrl: normalizeHomepageLinkUrl(existingSocial.bannerTop.linkUrl, ""),
+          }
+        : { imageUrl: "", linkUrl: "" },
+      bannerBottom: existingSocial.bannerBottom
+        ? {
+            ...existingSocial.bannerBottom,
+            linkUrl: normalizeHomepageLinkUrl(existingSocial.bannerBottom.linkUrl, ""),
+          }
+        : { imageUrl: "", linkUrl: "" },
       lastSyncedAt: new Date().toISOString(),
     };
 

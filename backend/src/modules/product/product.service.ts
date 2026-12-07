@@ -17,6 +17,7 @@ import {
   splitMultiValueAttribute,
   isVariantInStock,
   isJunkVariantValue,
+  isJunkColorValue,
   normalizeColorCompareKey,
 } from "@store4riders/shared-utils";
 import {
@@ -841,6 +842,7 @@ export class ProductService {
       height: (product as any).height,
       dimensionUnit: (product as any).dimensionUnit,
       variants: product.variants as any[],
+      customSpecs: (product as any).customSpecs,
     });
 
     await setCache(cacheKey, product, PRODUCT_DETAIL_TTL);
@@ -1052,7 +1054,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v36_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v37_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1281,11 +1283,11 @@ export class ProductService {
           const vSiz = extractVariantAttrValue(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
           const vSizLower = vSiz ? vSiz.toLowerCase() : undefined;
 
-          if (vColLower && !isJunkVariantValue(vCol)) allVariantColors.add(vColLower);
+          if (vColLower && !isJunkColorValue(vCol)) allVariantColors.add(vColLower);
           if (vSizLower && !isJunkVariantValue(vSiz)) allVariantSizes.add(vSizLower);
 
           if (isVariantInStock(p, v)) {
-            if (vColLower && !isJunkVariantValue(vCol)) {
+            if (vColLower && !isJunkColorValue(vCol)) {
               availableColors.add(vColLower);
               inStockVariantColors.add(vColLower);
             }
@@ -1320,7 +1322,7 @@ export class ProductService {
             }
           }
           if (!p.allowBackorders && varStock !== null && varStock <= 0) continue;
-          if (varColor && !isJunkVariantValue(varColor)) availableColors.add(normalizeColorCompareKey(varColor));
+          if (varColor && !isJunkColorValue(varColor)) availableColors.add(normalizeColorCompareKey(varColor));
           if (varSize && !isJunkVariantValue(varSize)) availableSizes.add(varSize.toLowerCase());
           if (varModels) varModels.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
         }
@@ -1334,6 +1336,7 @@ export class ProductService {
 
       if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
         Object.keys(p.colorImages).forEach(c => {
+          if (isJunkColorValue(c)) return;
           const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
             availableColors.add(cLower);
@@ -1383,20 +1386,20 @@ export class ProductService {
 
       if (hasStructuredVariants) {
         const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
-        const topDefaultColor = rawTopColor && !isJunkVariantValue(rawTopColor) ? rawTopColor : undefined;
+        const topDefaultColor = rawTopColor && !isJunkColorValue(rawTopColor) ? rawTopColor : undefined;
         p.variants.forEach((v: any) => {
           if (isVariantInStock(p, v)) {
             const vCol = extractVariantAttrValue(v.attributes, ['color', 'colour']);
             const vSiz = extractVariantAttrValue(v.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
             extractedVariants.push({ 
-              color: (vCol && !isJunkVariantValue(vCol)) ? vCol : topDefaultColor, 
+              color: (vCol && !isJunkColorValue(vCol)) ? vCol : topDefaultColor, 
               size: (vSiz && !isJunkVariantValue(vSiz)) ? vSiz : undefined,
             });
           }
         });
       } else if (p.configurableVariations && isProductInStock) {
         const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
-        const topDefaultColor = rawTopColor && !isJunkVariantValue(rawTopColor) ? rawTopColor : undefined;
+        const topDefaultColor = rawTopColor && !isJunkColorValue(rawTopColor) ? rawTopColor : undefined;
         const vars = p.configurableVariations.split("|");
         for (const variant of vars) {
           const vObj: any = {};
@@ -1417,7 +1420,7 @@ export class ProductService {
           const vCol = extractVariantAttrValue(vObj, ['color', 'colour']);
           const vSiz = extractVariantAttrValue(vObj, ['size', 'eu_size', 'eu_size_for_boots']);
           extractedVariants.push({ 
-            color: (vCol && !isJunkVariantValue(vCol)) ? vCol : topDefaultColor, 
+            color: (vCol && !isJunkColorValue(vCol)) ? vCol : topDefaultColor, 
             size: (vSiz && !isJunkVariantValue(vSiz)) ? vSiz : undefined,
           });
         }
@@ -1425,6 +1428,7 @@ export class ProductService {
       
       if (p.colorImages && typeof p.colorImages === 'object' && isProductInStock) {
         Object.keys(p.colorImages).forEach(c => {
+          if (isJunkColorValue(c)) return;
           const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
             extractedVariants.push({ color: c, size: undefined });
@@ -1435,7 +1439,7 @@ export class ProductService {
       if (p.attributes && typeof p.attributes === 'object' && isProductInStock) {
         const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
         const rawTopSize = extractVariantAttrValue(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
-        const topColor = rawTopColor && !isJunkVariantValue(rawTopColor) && !isColorOutOfStockInVariants(normalizeColorCompareKey(rawTopColor)) ? rawTopColor : undefined;
+        const topColor = rawTopColor && !isJunkColorValue(rawTopColor) && !isColorOutOfStockInVariants(normalizeColorCompareKey(rawTopColor)) ? rawTopColor : undefined;
         const topSize = rawTopSize && !isJunkVariantValue(rawTopSize) && !isSizeOutOfStockInVariants(rawTopSize.toLowerCase()) ? rawTopSize : undefined;
         if (topColor || topSize) {
           extractedVariants.push({ color: topColor, size: topSize });
@@ -1452,7 +1456,7 @@ export class ProductService {
           else vMatchesSize = matchesSize;
         }
         
-        if (matchesBrand && vMatchesSize && matchesModel && matchesPrice && matchesAllDynamic && vColor) {
+        if (matchesBrand && vMatchesSize && matchesModel && matchesPrice && matchesAllDynamic && vColor && !isJunkColorValue(vColor)) {
           addBucketItem(colorsMap, vColor.trim(), normalizeColorCompareKey(vColor), productIdStr);
         }
 
@@ -2194,6 +2198,12 @@ export class ProductService {
                 updateData.shortDescription = rawShortDesc;
               }
 
+              const { parseCsvCustomSpecs } = await import("../../core/utils/csvMigrationHelper");
+              const parsedCustomSpecs = parseCsvCustomSpecs(getCol(["custom_specs", "custom_specifications"]));
+              if (parsedCustomSpecs && parsedCustomSpecs.length > 0) {
+                updateData.customSpecs = parsedCustomSpecs;
+              }
+
               const rawSlug = getCol(["url_key", "slug", "urlKey", "UrlKey"]);
               if (rawSlug) {
                 updateData.slug = slugify(rawSlug);
@@ -2366,7 +2376,14 @@ export class ProductService {
               // 8. Status & Visibility
               const rawStatus = getCol(["status", "product_online"]);
               if (rawStatus !== undefined) {
-                updateData.status = (rawStatus === "1" || rawStatus.toLowerCase() === "published" || rawStatus.toLowerCase() === "enabled") ? "published" : "draft";
+                const normStatus = rawStatus.trim().toLowerCase();
+                if (rawStatus === "1" || normStatus === "published" || normStatus === "enabled") {
+                  updateData.status = "published";
+                } else if (normStatus === "archived") {
+                  updateData.status = "archived";
+                } else {
+                  updateData.status = "draft";
+                }
               }
 
               // 9. Brand (auto-link brandId and brandSlug if matched)
@@ -2448,7 +2465,10 @@ export class ProductService {
     });
   }
 
-  static async exportCsv(brand?: string): Promise<string> {
+  static async exportCsv(
+    brand?: string,
+    onProgress?: (percent: number) => void | Promise<void>
+  ): Promise<string> {
     const { ProductModel } = await import("./product.model");
     
     const filter: any = {};
@@ -2483,12 +2503,13 @@ export class ProductService {
       ];
     }
 
-    // Fetch products
-    const products = await ProductModel.find(filter).lean().exec();
+    // Stream full product documents via MongoDB cursor for progressive export
+    const totalProducts = await ProductModel.countDocuments(filter);
+    await onProgress?.(15);
 
     // Map to Magento CSV Headers with image labels and swatches
     const baseHeaders = [
-      "sku", "name", "description", "short_description", "url_key", "price", "special_price",
+      "sku", "name", "description", "short_description", "custom_specs", "url_key", "price", "special_price",
       "special_from_date", "special_to_date", "weight", "weight_unit", "length", "breadth", "height", "dimension_unit", "is_in_stock", "qty", "product_type",
       "categories", "brand", "tax_class_name", "status", "visibility",
       "base_image", "base_image_label",
@@ -2500,6 +2521,7 @@ export class ProductService {
       "backorders", "meta_title", "meta_keyword", "meta_description"
     ];
 
+    const baseHeaderSet = new Set(baseHeaders);
     const ignoredExportAttrKeys = new Set([
       "codazon_custom_tab",
       "product name",
@@ -2526,22 +2548,6 @@ export class ProductService {
       return true;
     };
 
-    // Collect all unique clean dynamic attribute keys across all products
-    const dynamicAttrKeys = new Set<string>();
-    products.forEach((p: any) => {
-      if (p.attributes && typeof p.attributes === "object") {
-        const attrsObj = p.attributes instanceof Map ? Object.fromEntries(p.attributes) : p.attributes;
-        Object.keys(attrsObj).forEach((k) => {
-          if (!baseHeaders.includes(k) && k !== "size_chart" && isCleanExportAttrKey(k)) {
-            dynamicAttrKeys.add(k);
-          }
-        });
-      }
-    });
-
-    const dynamicHeaders = Array.from(dynamicAttrKeys);
-    const allHeaders = [...baseHeaders, ...dynamicHeaders];
-
     const escapeCsv = (str: any) => {
       if (str === null || str === undefined) return "";
       const s = String(str);
@@ -2551,9 +2557,31 @@ export class ProductService {
       return s;
     };
 
-    const rows: string[] = [];
+    const dynamicAttrKeys = new Set<string>();
+    const stagedRows: Array<{
+      baseRow: any[];
+      attrsObj: Record<string, any>;
+      isChild?: boolean;
+      vColor?: string;
+      vSize?: string;
+    }> = [];
 
-    products.forEach((p: any) => {
+    let processedCount = 0;
+    const cursor = ProductModel.find(filter)
+      .lean()
+      .cursor({ batchSize: 250 });
+
+    try {
+      for await (const p of cursor as AsyncIterable<any>) {
+        const parentAttrsObj =
+          p.attributes instanceof Map ? Object.fromEntries(p.attributes) : (p.attributes || {});
+        if (parentAttrsObj && typeof parentAttrsObj === "object") {
+          for (const k of Object.keys(parentAttrsObj)) {
+            if (!baseHeaderSet.has(k) && k !== "size_chart" && isCleanExportAttrKey(k)) {
+              dynamicAttrKeys.add(k);
+            }
+          }
+        }
       const baseImg = p.images?.[0]?.url || "";
       const baseImgAlt = p.images?.[0]?.altText || p.name || "";
       const additionalImgs = p.images?.slice(1).map((i: any) => i.url).join(",") || "";
@@ -2586,12 +2614,32 @@ export class ProductService {
         return `sku=${v.sku},price=${v.price},qty=${v.stock}${attrs ? ',' + attrs : ''}${imgPart}${altPart}`;
       }).join("|") || p.configurableVariations || "";
 
+      const cleanCustomSpecs = Array.isArray((p as any).customSpecs)
+        ? (p as any).customSpecs
+            .filter((s: any) => s?.label && s?.value)
+            .map((s: any) => ({
+              label: String(s.label).trim(),
+              value: String(s.value).trim(),
+            }))
+        : [];
+      const hasPipeOrDash = cleanCustomSpecs.some(
+        (s: { label: string; value: string }) =>
+          s.label.includes("|") || s.label.includes(" - ") || s.value.includes("|") || s.value.includes(" - ")
+      );
+      const customSpecsStr =
+        cleanCustomSpecs.length === 0
+          ? ""
+          : hasPipeOrDash
+          ? JSON.stringify(cleanCustomSpecs)
+          : cleanCustomSpecs.map((s: { label: string; value: string }) => `${s.label} - ${s.value}`).join(" | ");
+
       // 1. Parent product row
       const parentBaseRow = [
         p.sku,
         p.name,
         p.description,
         p.shortDescription,
+        customSpecsStr,
         p.slug,
         p.basePrice,
         p.specialPrice || "",
@@ -2635,9 +2683,7 @@ export class ProductService {
         p.metaDescription || "",
       ];
 
-      const parentAttrsObj = p.attributes instanceof Map ? Object.fromEntries(p.attributes) : (p.attributes || {});
-      const parentDynamicRow = dynamicHeaders.map((k) => parentAttrsObj[k] || "");
-      rows.push([...parentBaseRow, ...parentDynamicRow].map(escapeCsv).join(","));
+      stagedRows.push({ baseRow: parentBaseRow, attrsObj: parentAttrsObj });
 
       // 2. Export individual child variant rows for complete visibility & bulk editing
       if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
@@ -2657,6 +2703,7 @@ export class ProductService {
             vName,
             p.description,
             p.shortDescription,
+            "", // custom_specs (inherited on parent)
             `${p.slug}-${slugify(v.sku)}`,
             v.price ?? p.basePrice,
             v.specialPrice || "",
@@ -2700,17 +2747,43 @@ export class ProductService {
             p.metaDescription || "",
           ];
 
-          const childDynamicRow = dynamicHeaders.map((k) => {
-            if (k === "color") return vColor;
-            if (k === "size") return vSize;
-            return parentAttrsObj[k] || "";
+          stagedRows.push({
+            baseRow: childBaseRow,
+            attrsObj: parentAttrsObj,
+            isChild: true,
+            vColor,
+            vSize,
           });
-
-          rows.push([...childBaseRow, ...childDynamicRow].map(escapeCsv).join(","));
         });
       }
+
+      processedCount++;
+      if (onProgress && totalProducts > 0 && (processedCount % 150 === 0 || processedCount === totalProducts)) {
+        const pct = 15 + Math.round((processedCount / totalProducts) * 55);
+        await onProgress(Math.min(70, pct));
+      }
+      }
+    } finally {
+      await cursor.close().catch(() => {});
+    }
+
+    await onProgress?.(75);
+
+    const dynamicHeaders = Array.from(dynamicAttrKeys);
+    const allHeaders = [...baseHeaders, ...dynamicHeaders];
+
+    const rows = stagedRows.map((entry) => {
+      const dynamicRow = entry.isChild
+        ? dynamicHeaders.map((k) => {
+            if (k === "color") return entry.vColor || "";
+            if (k === "size") return entry.vSize || "";
+            return entry.attrsObj[k] || "";
+          })
+        : dynamicHeaders.map((k) => entry.attrsObj[k] || "");
+      return [...entry.baseRow, ...dynamicRow].map(escapeCsv).join(",");
     });
 
+    await onProgress?.(85);
     return [allHeaders.join(","), ...rows].join("\n");
   }
 }

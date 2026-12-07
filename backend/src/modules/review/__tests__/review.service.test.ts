@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server';
 import { ReviewService } from '../review.service';
 import { ReviewRepository } from '../review.repository';
 import { ReviewController } from '../review.controller';
-import { ConflictError, ValidationError } from '../../../core/errors/AppError';
+import { ConflictError, ValidationError, NotFoundError } from '../../../core/errors/AppError';
 import { clearReviewCaches } from '../../../core/cache/redis';
 
 describe('ReviewService', () => {
@@ -135,5 +135,54 @@ describe('ReviewService', () => {
 
     const invalidReq = new NextRequest('http://localhost:4000/api/v1/reviews/store?limit=500');
     await expect(ReviewController.getStoreReviews(invalidReq)).rejects.toThrow(ValidationError);
+  });
+
+  it('should moderate review status/reply and recalculate product rating stats', async () => {
+    vi.spyOn(ReviewRepository, 'findById').mockResolvedValue({
+      _id: 'rev-mod-1',
+      productId: 'prod-1',
+      rating: 2,
+      status: 'approved',
+    } as any);
+    vi.spyOn(ReviewRepository, 'updateModeration').mockResolvedValue({
+      _id: 'rev-mod-1',
+      productId: 'prod-1',
+      status: 'rejected',
+      adminReply: 'Issue resolved',
+    } as any);
+    vi.spyOn(ReviewRepository, 'calculateRatingStats').mockResolvedValue({
+      avgRating: 4.8,
+      reviewCount: 4,
+    });
+    const { ProductRepository } = await import('../../product/product.repository');
+    const updateStatsSpy = vi.spyOn(ProductRepository, 'updateRatingStats').mockResolvedValue(null as any);
+
+    const updated = await ReviewService.moderateReview('rev-mod-1', {
+      status: 'rejected',
+      adminReply: 'Issue resolved',
+    });
+
+    expect(updated.status).toBe('rejected');
+    expect(updateStatsSpy).toHaveBeenCalledWith('prod-1', 4.8, 4);
+  });
+
+  it('should delete review, recalculate product rating stats, and throw NotFoundError if missing', async () => {
+    vi.spyOn(ReviewRepository, 'deleteById').mockResolvedValueOnce(null);
+    await expect(ReviewService.deleteReview('missing')).rejects.toThrow(NotFoundError);
+
+    vi.spyOn(ReviewRepository, 'deleteById').mockResolvedValueOnce({
+      _id: 'rev-del-1',
+      productId: 'prod-2',
+    } as any);
+    vi.spyOn(ReviewRepository, 'calculateRatingStats').mockResolvedValue({
+      avgRating: 0,
+      reviewCount: 0,
+    });
+    const { ProductRepository } = await import('../../product/product.repository');
+    const updateStatsSpy = vi.spyOn(ProductRepository, 'updateRatingStats').mockResolvedValue(null as any);
+
+    const res = await ReviewService.deleteReview('rev-del-1');
+    expect(res).toEqual({ deleted: true, id: 'rev-del-1' });
+    expect(updateStatsSpy).toHaveBeenCalledWith('prod-2', 0, 0);
   });
 });

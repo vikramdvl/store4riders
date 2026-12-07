@@ -163,15 +163,13 @@ export class CategoryRepository {
   static async update(id: string, data: Partial<ICategory>): Promise<ICategory | null> {
     if (!id) return null;
 
-    // 1. Find existing document; when updating by a non-ObjectId template slug matching data.slug,
+    // 1. Find existing document; when updating by a non-ObjectId template slug,
     //    match exact slug only so we never hijack an unrelated legacy alias document.
     const cleanId = String(id).trim();
     const isObjectId = mongoose.Types.ObjectId.isValid(cleanId);
-    const targetSlug = data.slug ? String(data.slug).replace(/\.html$/i, "").toLowerCase().trim() : "";
-    const existing =
-      !isObjectId && targetSlug && targetSlug === cleanId.toLowerCase()
-        ? await this.findExactBySlug(cleanId)
-        : await this.findById(id);
+    const existing = !isObjectId
+      ? await this.findExactBySlug(cleanId)
+      : await this.findById(id);
 
     if (existing) {
       const updateData: Record<string, any> = { ...data };

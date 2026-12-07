@@ -126,4 +126,26 @@ describe("SearchAutocomplete", () => {
     fireEvent.click(screen.getByRole("button", { name: /Brand:\s*Axor/i }));
     expect(mockPush).toHaveBeenCalledWith("/search?q=axor&brand=Axor");
   });
+
+  it("displays matched SKU badge when backend returns matchedSku", () => {
+    mockSuggestData = {
+      ...mockSuggestData,
+      products: [
+        {
+          ...mockSuggestData.products[0],
+          matchedSku: "AX-1-BLK-L",
+        },
+      ],
+    };
+
+    render(<SearchAutocomplete isLight />);
+    const input = screen.getByPlaceholderText("Search catalog...");
+    fireEvent.change(input, { target: { value: "AX-1-BLK-L" } });
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+    expect(screen.getByText("SKU: AX-1-BLK-L")).toBeTruthy();
+  });
 });

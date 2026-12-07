@@ -681,6 +681,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
             attributes={product.attributes}
             specTemplate={product.categorySpecTemplate}
             specifications={product.specifications}
+            customSpecs={product.customSpecs}
           />
         </div>
         

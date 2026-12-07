@@ -186,6 +186,8 @@ export interface ProductFormContextType {
   setMetaDescription: (v: string) => void;
   metaKeywords: string;
   setMetaKeywords: (v: string) => void;
+  googleProductCategory: string;
+  setGoogleProductCategory: (v: string) => void;
   faqs: ProductFaq[];
   setFaqs: Dispatch<SetStateAction<ProductFaq[]>>;
 

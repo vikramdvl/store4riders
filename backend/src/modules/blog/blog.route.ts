@@ -35,6 +35,21 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     return await BlogController.getRelatedPosts(req, routePath[1]);
   }
 
+  // GET /api/v1/blog/posts/:slug/related-products -> manual related products
+  if (method === "GET" && pathLen === 3 && routePath[0] === "posts" && routePath[2] === "related-products") {
+    return await BlogController.getRelatedProducts(req, routePath[1]);
+  }
+
+  // GET /api/v1/blog/posts/:slug/comments -> approved blog comments
+  if (method === "GET" && pathLen === 3 && routePath[0] === "posts" && routePath[2] === "comments") {
+    return await BlogController.getPostComments(req, routePath[1]);
+  }
+
+  // POST /api/v1/blog/posts/:slug/comments -> submit blog comment (pending moderation)
+  if (method === "POST" && pathLen === 3 && routePath[0] === "posts" && routePath[2] === "comments") {
+    return await BlogController.addPostComment(req, routePath[1]);
+  }
+
   // GET /api/v1/blog/posts/:slug -> single post
   if (method === "GET" && pathLen === 2 && routePath[0] === "posts") {
     return await BlogController.getPostBySlug(req, routePath[1]);
@@ -112,6 +127,21 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     // DELETE /api/v1/blog/admin/categories/:id
     if (method === "DELETE" && pathLen === 3 && routePath[1] === "categories") {
       return await BlogController.deleteCategory(req, routePath[2]);
+    }
+
+    // GET /api/v1/blog/admin/comments
+    if (method === "GET" && pathLen === 2 && routePath[1] === "comments") {
+      return await BlogController.adminGetComments(req);
+    }
+
+    // PATCH /api/v1/blog/admin/comments/:id
+    if (method === "PATCH" && pathLen === 3 && routePath[1] === "comments") {
+      return await BlogController.adminModerateComment(req, routePath[2]);
+    }
+
+    // DELETE /api/v1/blog/admin/comments/:id
+    if (method === "DELETE" && pathLen === 3 && routePath[1] === "comments") {
+      return await BlogController.adminDeleteComment(req, routePath[2]);
     }
   }
 

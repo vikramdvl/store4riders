@@ -19,6 +19,7 @@ export interface ICategory {
   metaTitle?: string;
   metaDescription?: string;
   metaKeywords?: string;
+  googleProductCategory?: string;
   videoUrl?: string;
   filterConfig?: ICategoryFilterConfig[];
   includeInMenu?: boolean;

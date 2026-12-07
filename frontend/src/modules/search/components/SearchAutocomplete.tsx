@@ -220,14 +220,27 @@ const SuggestionProductCard: React.FC<{
       </div>
 
       <div className="flex-1 min-w-0 pr-1">
-        {product.brand && (
-          <p
-            className={`${
-              isMobile ? "text-[10px]" : "text-[9px]"
-            } font-bold text-slate-500 uppercase tracking-wider leading-none mb-0.5`}
-          >
-            {product.brand}
-          </p>
+        {(product.brand || product.matchedSku) && (
+          <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
+            {product.brand && (
+              <p
+                className={`${
+                  isMobile ? "text-[10px]" : "text-[9px]"
+                } font-bold text-slate-500 uppercase tracking-wider leading-none`}
+              >
+                {product.brand}
+              </p>
+            )}
+            {product.matchedSku && (
+              <span
+                className={`${
+                  isMobile ? "text-[10px]" : "text-[9px]"
+                } font-mono font-semibold text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded leading-none`}
+              >
+                SKU: {product.matchedSku}
+              </span>
+            )}
+          </div>
         )}
         <h4
           className={`${

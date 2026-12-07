@@ -59,7 +59,7 @@ export const CategorySEOAccordion: React.FC<CategorySEOAccordionProps> = ({
         isStringContent: typeof item.content === "string",
         cleanedHtml:
           typeof item.content === "string"
-            ? cleanRichContent(item.content as string)
+            ? cleanRichContent(item.content as string, { preserveFaqs: true })
             : null,
       })),
     [items]

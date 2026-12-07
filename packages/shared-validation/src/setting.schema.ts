@@ -107,6 +107,10 @@ export const updateSettingSchema = z.object({
   autoBestsellerEnabled: z.boolean().optional(),
   autoBestsellerMinOrders: z.number().int().min(1).max(10000).optional(),
   autoBestsellerTopN: z.number().int().min(1).max(20).optional(),
+  gaMeasurementId: z.string().trim().max(64).optional().or(z.literal("")),
+  gtmId: z.string().trim().max(64).optional().or(z.literal("")),
+  fbPixelId: z.string().trim().max(64).optional().or(z.literal("")),
+  googleSiteVerification: z.string().trim().max(128).optional().or(z.literal("")),
 });
 
 export type UpdateSettingInput = z.infer<typeof updateSettingSchema>;

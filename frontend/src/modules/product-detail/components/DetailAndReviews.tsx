@@ -4,7 +4,7 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
-import { ISpecFieldDefinition, IProductSpecification } from "@store4riders/shared-types";
+import { ISpecFieldDefinition, IProductSpecification, ICustomSpec } from "@store4riders/shared-types";
 import { buildSpecificationsFromTemplate, isJunkSpecValue } from "@store4riders/shared-utils";
 import { ReviewData } from "../types/product-detail.types";
 import { WriteReviewModal } from "./WriteReviewModal";
@@ -17,7 +17,7 @@ const LayersIcon = () => (
 
 const cleanHtml = (html: string): string => {
   if (!html) return "";
-  return cleanRichContent(html);
+  return cleanRichContent(html, { preserveFaqs: true });
 };
 
 /**
@@ -38,6 +38,7 @@ export const DetailAndReviews: React.FC<{
   attributes?: Record<string, string>;
   specTemplate?: ISpecFieldDefinition[];
   specifications?: IProductSpecification[];
+  customSpecs?: ICustomSpec[];
 }> = ({
   fullDescription,
   reviews,
@@ -49,12 +50,13 @@ export const DetailAndReviews: React.FC<{
   attributes,
   specTemplate,
   specifications,
+  customSpecs,
 }) => {
   const router = useRouter();
   const parsedDescription = React.useMemo(() => cleanHtml(fullDescription), [fullDescription]);
   const [isMobileDescExpanded, setIsMobileDescExpanded] = React.useState(false);
 
-  // Strictly driven by the Category Specifications & Attributes Template
+  // Strictly driven by the Category Specifications & Attributes Template (with customSpecs first)
   const displayableSpecs = React.useMemo(() => {
     if (Array.isArray(specifications) && specifications.length > 0) {
       return specifications
@@ -67,8 +69,9 @@ export const DetailAndReviews: React.FC<{
         }));
     }
 
-    if (Array.isArray(specTemplate) && specTemplate.length > 0 && attributes) {
-      return buildSpecificationsFromTemplate(specTemplate, attributes).map((spec) => ({
+    const hasCustomSpecs = Array.isArray(customSpecs) && customSpecs.length > 0;
+    if ((Array.isArray(specTemplate) && specTemplate.length > 0 && attributes) || hasCustomSpecs) {
+      return buildSpecificationsFromTemplate(specTemplate, attributes, { customSpecs }).map((spec) => ({
         rawKey: spec.key,
         label: spec.label,
         value: spec.value,
@@ -77,7 +80,7 @@ export const DetailAndReviews: React.FC<{
     }
 
     return [];
-  }, [specifications, specTemplate, attributes]);
+  }, [specifications, specTemplate, attributes, customSpecs]);
 
   React.useEffect(() => {
     const handleExpand = () => setIsMobileDescExpanded(true);
@@ -426,6 +429,12 @@ export const CustomerReviews: React.FC<{
                 >
                   {isExpanded ? "Show less" : "Read more"}
                 </button>
+              )}
+              {review.adminReply && (
+                <div className="mt-2 ml-9.5 bg-neutral-50 border-l-2 border-brand rounded-r-md px-2.5 py-1.5 text-[11px] text-neutral-700">
+                  <span className="font-bold text-neutral-900">Store4Riders: </span>
+                  {review.adminReply}
+                </div>
               )}
             </div>
             );

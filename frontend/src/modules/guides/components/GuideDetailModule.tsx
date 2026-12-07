@@ -9,7 +9,12 @@ import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichCon
 import { apiClient } from "@/core/api/client";
 import { toast } from "sonner";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
-import { useRelatedBlogPosts } from "@/core/hooks/useBlog";
+import {
+  useRelatedBlogPosts,
+  useRelatedBlogProducts,
+  useBlogComments,
+  useSubmitBlogComment,
+} from "@/core/hooks/useBlog";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { getVideoEmbedInfo } from "../utils/video";
 import { GuideAuthorCard } from "./GuideAuthorCard";
@@ -22,6 +27,8 @@ import {
   ArrowLeft,
   BookOpen,
   Tag,
+  MessageSquare,
+  ShoppingBag,
 } from "lucide-react";
 
 interface GuideDetailModuleProps {
@@ -41,6 +48,9 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const [currentUrl, setCurrentUrl] = useState("");
   const [guideEmail, setGuideEmail] = useState("");
   const [isSubscribing, setIsSubscribing] = useState(false);
+  const [commentAuthor, setCommentAuthor] = useState("");
+  const [commentEmail, setCommentEmail] = useState("");
+  const [commentText, setCommentText] = useState("");
 
   const handleGuideSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,6 +77,35 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
   const { data: relatedPosts = [] } = useRelatedBlogPosts(post?.slug || slug, 3, {
     initialData: initialRelatedPosts,
   });
+  const { data: relatedProducts = [] } = useRelatedBlogProducts(post?.slug || slug);
+  const { data: comments = [] } = useBlogComments(post?.slug || slug);
+  const submitCommentMutation = useSubmitBlogComment(post?.slug || slug);
+
+  const handleCommentSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (commentAuthor.trim().length < 2) {
+      toast.error("Please enter your name (at least 2 characters)");
+      return;
+    }
+    if (commentText.trim().length < 5) {
+      toast.error("Please write a comment (at least 5 characters)");
+      return;
+    }
+    submitCommentMutation.mutate(
+      {
+        authorName: commentAuthor.trim(),
+        authorEmail: commentEmail.trim() || undefined,
+        comment: commentText.trim(),
+      },
+      {
+        onSuccess: () => {
+          setCommentAuthor("");
+          setCommentEmail("");
+          setCommentText("");
+        },
+      }
+    );
+  };
 
   const postContent = post?.content || "";
   const cleanedHtml = useMemo(
@@ -415,6 +454,86 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
           </div>
         </section>
 
+        {/* Recommended Riding Gear (Manual Related Products) */}
+        {relatedProducts.length > 0 && (
+          <section className="mt-12">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+              <div>
+                <h3 className="text-xl sm:text-2xl font-bold text-neutral-900 tracking-tight flex items-center gap-2">
+                  <ShoppingBag className="w-5 h-5 text-brand" />
+                  Recommended Riding Gear
+                </h3>
+                <p className="text-xs text-neutral-500 mt-1">
+                  Gear featured and recommended in this guide.
+                </p>
+              </div>
+              <Link
+                href="/products"
+                className="text-xs font-bold text-banner hover:text-brand transition-colors"
+              >
+                Browse All Gear &rarr;
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+              {relatedProducts.map((prod: any) => {
+                const imgUrl = normalizeExternalImageUrl(
+                  prod.images?.[0]?.url || prod.images?.[0] || ""
+                );
+                const base = Number(prod.basePrice) || 0;
+                const special =
+                  prod.specialPrice && Number(prod.specialPrice) > 0 && Number(prod.specialPrice) < base
+                    ? Number(prod.specialPrice)
+                    : base;
+                return (
+                  <Link
+                    key={prod._id || prod.sku}
+                    href={`/${prod.slug}`}
+                    className="group bg-white rounded-xl border border-neutral-200/80 overflow-hidden hover:border-brand/40 hover:shadow-md transition-all flex flex-col"
+                  >
+                    <div className="relative aspect-square bg-slate-50 p-3">
+                      {imgUrl ? (
+                        <Image
+                          src={imgUrl}
+                          alt={prod.name}
+                          fill
+                          sizes="(max-width: 640px) 50vw, 25vw"
+                          className="object-contain p-2 group-hover:scale-105 transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-slate-300">
+                          <ShoppingBag className="w-8 h-8" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3 flex-1 flex flex-col justify-between gap-1.5">
+                      <div>
+                        {prod.brand && (
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            {prod.brand}
+                          </p>
+                        )}
+                        <h4 className="text-xs sm:text-sm font-semibold text-slate-900 line-clamp-2 group-hover:text-brand transition-colors">
+                          {prod.name}
+                        </h4>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-sm font-bold text-slate-900">
+                          ₹{special.toLocaleString("en-IN")}
+                        </span>
+                        {special < base && (
+                          <span className="text-[11px] text-slate-400 line-through">
+                            ₹{base.toLocaleString("en-IN")}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Related Guides Section */}
         {relatedPosts.length > 0 && (
           <section className="mt-14">
@@ -442,6 +561,86 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
             </div>
           </section>
         )}
+
+        {/* Reader Comments & Discussion */}
+        <section id="comments" className="mt-14 bg-white rounded-2xl border border-neutral-200/80 p-6 sm:p-8 shadow-xs space-y-6">
+          <div className="border-b border-neutral-100 pb-4">
+            <h3 className="text-xl font-bold text-neutral-900 flex items-center gap-2">
+              <MessageSquare className="w-5 h-5 text-brand" />
+              Rider Comments ({comments.length})
+            </h3>
+            <p className="text-xs text-neutral-500 mt-1">
+              Have a question about this guide or riding gear? Leave a comment below.
+            </p>
+          </div>
+
+          <form onSubmit={handleCommentSubmit} className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <input
+                type="text"
+                required
+                value={commentAuthor}
+                onChange={(e) => setCommentAuthor(e.target.value)}
+                placeholder="Your Name *"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
+              />
+              <input
+                type="email"
+                value={commentEmail}
+                onChange={(e) => setCommentEmail(e.target.value)}
+                placeholder="Email (optional, kept private)"
+                className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
+              />
+            </div>
+            <textarea
+              rows={3}
+              required
+              value={commentText}
+              onChange={(e) => setCommentText(e.target.value)}
+              placeholder="Share your thoughts or ask our gear specialists..."
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg text-sm focus:outline-none focus:border-brand"
+            />
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={submitCommentMutation.isPending}
+                className="px-5 py-2 rounded-lg bg-brand text-white text-xs font-bold uppercase tracking-wider hover:opacity-90 transition-opacity disabled:opacity-50 cursor-pointer"
+              >
+                {submitCommentMutation.isPending ? "Submitting..." : "Post Comment"}
+              </button>
+            </div>
+          </form>
+
+          {comments.length > 0 ? (
+            <div className="divide-y divide-neutral-100">
+              {comments.map((c) => (
+                <div key={String(c._id || c.id)} className="py-4 first:pt-0 last:pb-0 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-sm text-neutral-900">{c.authorName}</span>
+                    <span className="text-[11px] text-neutral-400">
+                      {c.createdAt
+                        ? new Date(c.createdAt).toLocaleDateString("en-IN", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })
+                        : ""}
+                    </span>
+                  </div>
+                  <p className="text-sm text-neutral-700 whitespace-pre-line">{c.comment}</p>
+                  {c.adminReply && (
+                    <div className="mt-2 pl-3 border-l-2 border-brand bg-slate-50 p-2.5 rounded-r text-xs text-slate-700">
+                      <span className="font-bold text-brand">Store4Riders: </span>
+                      {c.adminReply}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-neutral-500">No comments yet. Be the first rider to comment!</p>
+          )}
+        </section>
       </div>
     </article>
   );

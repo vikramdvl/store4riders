@@ -477,12 +477,17 @@ describe("Search Relevance & Typo-Tolerance Suite", () => {
         basePrice: 4999,
         stockStatus: 1,
         qty: 2,
-        variants: [{ stock: 2, attributes: { size: "L", color: "Black" } }],
+        variants: [
+          { sku: "AX-101-L-BLK", stock: 2, attributes: { size: "L", color: "Black" } },
+          { sku: "AX-101-L-BLK", stock: 1, attributes: { size: "L", color: "Black" } },
+          { sku: "  ", stock: 0, attributes: { size: "M", color: "Black" } },
+        ],
         images: [{ url: "https://cdn.example.com/apex.jpg" }],
       });
 
       expect(doc.inStock).toBe(true);
-      expect(doc.availableSizes).toEqual(["L"]);
+      expect(doc.variantSkus).toEqual(["AX-101-L-BLK"]);
+      expect(doc.availableSizes).toEqual(["L", "M"]);
       expect(doc.availableColors).toEqual(["Black"]);
       expect(doc.thumbnail).toBe("https://cdn.example.com/apex.jpg");
     });
@@ -510,9 +515,10 @@ describe("Search Relevance & Typo-Tolerance Suite", () => {
         expect(indexSpy).toHaveBeenCalledWith("products");
         expect(updateSettings).toHaveBeenCalledWith(
           expect.objectContaining({
+            searchableAttributes: expect.arrayContaining(["sku", "variantSkus"]),
             typoTolerance: expect.objectContaining({
               enabled: true,
-              disableOnAttributes: ["sku"],
+              disableOnAttributes: ["sku", "variantSkus"],
             }),
             synonyms: expect.objectContaining({
               armour: ["armor"],
@@ -674,6 +680,57 @@ describe("Search Relevance & Typo-Tolerance Suite", () => {
       expect(res.redirect?.url).toBe("/spares/exhausts");
       expect(res.products.length).toBe(1);
       expect(res.products[0].name).toBe("Akrapovic Slip-On Exhaust");
+    });
+
+    it("should prioritize exact variant SKU matches and return sku + matchedSku in suggest", async () => {
+      vi.spyOn(SearchRedirectModel, "findOne").mockReturnValue({
+        lean: () => ({ exec: vi.fn().mockResolvedValue(null) }),
+      } as any);
+
+      vi.spyOn(ProductModel, "find").mockImplementation(() => {
+        const q: any = {};
+        q.select = vi.fn().mockReturnValue(q);
+        q.sort = vi.fn().mockReturnValue(q);
+        q.limit = vi.fn().mockReturnValue(q);
+        q.lean = vi.fn().mockReturnValue(q);
+        q.exec = vi.fn().mockResolvedValue([
+          {
+            _id: "507f1f77bcf86cd799439001",
+            name: "Generic Jacket",
+            slug: "generic-jacket",
+            sku: "GEN-01",
+            brand: "Generic",
+            basePrice: 3000,
+            stockStatus: 1,
+            qty: 5,
+            salesCount: 20,
+            variants: [],
+          },
+          {
+            _id: "507f1f77bcf86cd799439002",
+            name: "Rynox Tornado Pro Jacket",
+            slug: "rynox-tornado-pro-jacket",
+            sku: "RYN-TORNADO",
+            brand: "Rynox",
+            basePrice: 8950,
+            stockStatus: 1,
+            qty: 4,
+            salesCount: 2,
+            variants: [
+              { sku: "RYN-TORNADO-BLK-L", stock: 4, price: 8950 },
+            ],
+          },
+        ]);
+        return q;
+      });
+
+      const { SearchService } = await import("../search.service");
+      const res = await SearchService.suggest("RYN-TORNADO-BLK-L");
+
+      expect(res.products.length).toBe(2);
+      expect(res.products[0].id).toBe("507f1f77bcf86cd799439002");
+      expect(res.products[0].sku).toBe("RYN-TORNADO");
+      expect(res.products[0].matchedSku).toBe("RYN-TORNADO-BLK-L");
     });
   });
 });

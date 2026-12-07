@@ -229,4 +229,32 @@ describe("DetailAndReviews Component — Category Specifications & Attributes Te
     fireEvent.click(showLessBtn);
     expect(screen.getByRole("button", { name: /read more/i })).toBeInTheDocument();
   });
+
+  it("preserves FAQs embedded inside description HTML and renders customSpecs first without duplicating", () => {
+    render(
+      <DetailAndReviews
+        fullDescription="<p>Waterproof riding bag with 1 year manufacturer warranty.</p><h3>Frequently Asked Questions</h3><p><strong>Q1. Is it waterproof?</strong><br/>Yes, 100% stormproof seams.</p>"
+        reviews={[]}
+        productName="Rynox Dry Bag"
+        attributes={{ country_of_origin: "India", warranty: "1 Year Brand Warranty" }}
+        specTemplate={CATEGORY_SPEC_DEFINITIONS.Default.fields}
+        customSpecs={[
+          { label: "Warranty", value: "2 Years Official Warranty" },
+          { label: "Capacity", value: "15 Liters" },
+        ]}
+      />
+    );
+
+    // Custom specs appear inside Technical Specifications & Standards with no duplicate Warranty (row[0] is thead)
+    const specTable = screen.getByRole("table", { name: /Technical Specifications & Standards/i });
+    const specRows = screen.getAllByRole("row");
+    expect(specRows[1]).toHaveTextContent("Warranty");
+    expect(specRows[1]).toHaveTextContent("2 Years Official Warranty");
+    expect(specRows[2]).toHaveTextContent("Capacity");
+    expect(specTable).not.toHaveTextContent("1 Year Brand Warranty");
+
+    // FAQs embedded in product description HTML are preserved without any separate FAQ box
+    expect(screen.getByText(/Frequently Asked Questions/i)).toBeInTheDocument();
+    expect(screen.getByText(/Yes, 100% stormproof seams\./i)).toBeInTheDocument();
+  });
 });

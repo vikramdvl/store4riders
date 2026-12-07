@@ -103,6 +103,61 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       202:
  *         description: Migration started in background
+ *
+ * /api/v1/migration/export/start:
+ *   post:
+ *     summary: Start background CSV export job (full catalog or by brand)
+ *     tags: [Migration]
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               brand:
+ *                 type: string
+ *     responses:
+ *       202:
+ *         description: CSV export job started in background
+ *
+ * /api/v1/migration/export/status/{jobId}:
+ *   get:
+ *     summary: Get status and S3 download URL of a background CSV export job
+ *     tags: [Migration]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: jobId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: Export job status fetched
+ *       404:
+ *         description: Export job not found
+ *
+ * /api/v1/migration/export/download/{jobId}:
+ *   get:
+ *     summary: Download locally staged CSV export file (Admin authenticated fallback)
+ *     tags: [Migration]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: jobId
+ *         required: true
+ *         schema:
+ *           type: string
+ *     responses:
+ *       200:
+ *         description: CSV file download
+ *       404:
+ *         description: Export file not found
  */
 import { UserService } from "../user/user.service";
 
@@ -139,6 +194,24 @@ export async function migrationRouter(req: NextRequest, routePath: string[]) {
     const userId = extractUserFromAuth(req);
     await checkAdmin(userId, UserService.getRole);
     return MigrationController.getStatus(req, routePath[1]);
+  }
+
+  if (method === "POST" && path === "export/start") {
+    const userId = extractUserFromAuth(req);
+    await checkAdmin(userId, UserService.getRole);
+    return MigrationController.startExport(req);
+  }
+
+  if (method === "GET" && routePath[0] === "export" && routePath[1] === "status" && routePath[2]) {
+    const userId = extractUserFromAuth(req);
+    await checkAdmin(userId, UserService.getRole);
+    return MigrationController.getExportStatus(req, routePath[2]);
+  }
+
+  if (method === "GET" && routePath[0] === "export" && routePath[1] === "download" && routePath[2]) {
+    const userId = extractUserFromAuth(req);
+    await checkAdmin(userId, UserService.getRole);
+    return MigrationController.downloadExport(req, routePath[2]);
   }
 
   return null; // Route not found

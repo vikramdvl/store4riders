@@ -220,4 +220,60 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
       mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }
   });
+
+  it("hides pure numeric Magento option IDs like 5588 from the Color filter while keeping valid colors and numeric sizes", () => {
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        sizes: [
+          { name: "42", count: 5 },
+          { name: "M", count: 7 },
+        ],
+        colors: [
+          { name: "Black", count: 12 },
+          { name: "5588", count: 3 },
+          { name: "standard", count: 2 },
+          { name: "Hi-Viz 360", count: 4 },
+        ],
+      },
+    });
+
+    try {
+      render(<SidebarFilters />);
+      expect(screen.getByLabelText("Black")).toBeInTheDocument();
+      expect(screen.getByLabelText("Hi-Viz 360")).toBeInTheDocument();
+      expect(screen.queryByLabelText("5588")).not.toBeInTheDocument();
+      expect(screen.queryByLabelText("standard")).not.toBeInTheDocument();
+      expect(screen.getByLabelText("42")).toBeInTheDocument();
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
+  });
+
+  it("scrolls back up to catalog results top when scrolled down before selecting a filter", () => {
+    const scrollToSpy = vi.fn();
+    const origScrollTo = window.scrollTo;
+    const origScrollY = window.scrollY;
+    window.scrollTo = scrollToSpy as unknown as typeof window.scrollTo;
+    Object.defineProperty(window, "scrollY", { value: 650, configurable: true, writable: true });
+
+    const anchor = document.createElement("section");
+    anchor.id = "catalog-products-top";
+    anchor.getBoundingClientRect = () =>
+      ({ top: -400, bottom: 0, left: 0, right: 0, width: 800, height: 400, x: 0, y: -400, toJSON: () => ({}) } as DOMRect);
+    document.body.appendChild(anchor);
+
+    try {
+      render(<SidebarFilters />);
+      fireEvent.click(screen.getByLabelText("Black"));
+
+      // targetTop = Math.max(0, -400 + 650 - 96) = 154
+      expect(scrollToSpy).toHaveBeenCalledWith({ top: 154, behavior: "smooth" });
+    } finally {
+      anchor.remove();
+      window.scrollTo = origScrollTo;
+      Object.defineProperty(window, "scrollY", { value: origScrollY, configurable: true, writable: true });
+    }
+  });
 });

@@ -25,6 +25,17 @@ export function isJunkVariantValue(val?: unknown): boolean {
 }
 
 /**
+ * Returns true if a color attribute value is empty, a placeholder, or a pure
+ * numeric option ID (e.g. unmapped legacy Magento option IDs like "5588").
+ * Pure numbers remain valid for size attributes, so this check is color-specific.
+ */
+export function isJunkColorValue(val?: unknown): boolean {
+  if (isJunkVariantValue(val)) return true;
+  const cleaned = String(val).trim();
+  return /^\d+$/.test(cleaned);
+}
+
+/**
  * Splits Magento/CSV multi-select attribute strings (e.g. `Male"|"Unisex`, `"Touring"|"City"`, `A, B`)
  * into clean, deduplicated tokens without quotes or junk placeholders.
  */
@@ -359,7 +370,7 @@ export function getInStockProductColors(
   const hasStructuredVariants = variants.length > 0;
 
   const addDisplayColor = (rawColor?: string) => {
-    if (!rawColor || isJunkVariantValue(rawColor)) return;
+    if (!rawColor || isJunkColorValue(rawColor)) return;
     const clean = rawColor.trim();
     const key = normalizeColorCompareKey(clean);
     if (key && !result.has(key)) {
@@ -371,7 +382,7 @@ export function getInStockProductColors(
     for (const v of variants) {
       if (!v || typeof v !== "object") continue;
       const vCol = extractVariantAttrValue(v.attributes, ["color", "colour"]);
-      if (!vCol || isJunkVariantValue(vCol)) continue;
+      if (!vCol || isJunkColorValue(vCol)) continue;
       const normCol = normalizeColorCompareKey(vCol);
       allVariantColors.add(normCol);
       if (isVariantInStock(product, v)) {
@@ -400,7 +411,7 @@ export function getInStockProductColors(
           if (Number.isFinite(parsed)) varStock = parsed;
         }
       }
-      if (varColor && !isJunkVariantValue(varColor)) {
+      if (varColor && !isJunkColorValue(varColor)) {
         const normCol = normalizeColorCompareKey(varColor);
         allVariantColors.add(normCol);
         if (product.allowBackorders || varStock === null || varStock > 0) {

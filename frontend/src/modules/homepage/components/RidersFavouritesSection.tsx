@@ -92,7 +92,7 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
               {/* Image Container matching exact site card size */}
               <div className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg">
                 {product.imageUrl ? (
-                  <DeferredMedia rootMargin="150px 0px" className="w-full h-full relative">
+                  <DeferredMedia rootMargin="450px 0px" className="w-full h-full relative">
                     <CdnImage
                       src={product.imageUrl}
                       alt={product.name}

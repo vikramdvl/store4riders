@@ -14,6 +14,19 @@ const STORE_REVIEWS_POOL_LIMIT = 100;
  * @description Core business logic for Product & Store (Google) Reviews.
  */
 export class ReviewService {
+  private static async syncProductRatingStats(productId: string): Promise<void> {
+    try {
+      const stats = await ReviewRepository.calculateRatingStats(productId);
+      const { ProductRepository } = await import("../product/product.repository");
+      await ProductRepository.updateRatingStats(productId, stats.avgRating, stats.reviewCount);
+      await clearProductCaches(Boolean(productId)).catch(() => {});
+      logger.info(`Updated rating stats for product ${productId}`, stats);
+    } catch (err: any) {
+      logger.error("Failed to update product rating stats", { error: err.message, productId });
+    }
+    await deleteCache(`reviews_product_v1_${productId}`);
+  }
+
   static async addReview(userId: string, data: Partial<IReview>): Promise<IReview> {
     const existing = await ReviewRepository.findByUserAndProduct(userId, data.productId!);
     if (existing) {
@@ -21,20 +34,57 @@ export class ReviewService {
     }
 
     const review = await ReviewRepository.create({ ...data, userId });
+    await this.syncProductRatingStats(data.productId!);
+    return review;
+  }
 
-    // Recalculate average rating & review count for the product
-    try {
-      const stats = await ReviewRepository.calculateRatingStats(data.productId!);
-      const { ProductRepository } = await import("../product/product.repository");
-      await ProductRepository.updateRatingStats(data.productId!, stats.avgRating, stats.reviewCount);
-      await clearProductCaches(Boolean(data.productId)).catch(() => {});
-      logger.info(`Updated rating stats for product ${data.productId}`, stats);
-    } catch (err: any) {
-      logger.error("Failed to update product rating stats", { error: err.message, productId: data.productId });
+  static async listAdminReviews(params: {
+    page: number;
+    limit: number;
+    status?: "all" | "pending" | "approved" | "rejected";
+    search?: string;
+    rating?: number;
+  }) {
+    return ReviewRepository.findAllAdmin(params);
+  }
+
+  static async moderateReview(
+    id: string,
+    payload: { status?: "pending" | "approved" | "rejected"; isVerified?: boolean; adminReply?: string }
+  ): Promise<IReview> {
+    const existing = await ReviewRepository.findById(id);
+    if (!existing) {
+      throw new NotFoundError("Review");
     }
 
-    await deleteCache(`reviews_product_v1_${data.productId}`);
-    return review;
+    const updates: {
+      status?: "pending" | "approved" | "rejected";
+      isVerified?: boolean;
+      adminReply?: string;
+      repliedAt?: Date;
+    } = {};
+
+    if (payload.status !== undefined) updates.status = payload.status;
+    if (payload.isVerified !== undefined) updates.isVerified = payload.isVerified;
+    if (payload.adminReply !== undefined) {
+      updates.adminReply = payload.adminReply;
+      updates.repliedAt = payload.adminReply ? new Date() : undefined;
+    }
+
+    const updated = await ReviewRepository.updateModeration(id, updates);
+    if (!updated) throw new NotFoundError("Review");
+
+    await this.syncProductRatingStats(String(existing.productId));
+    return updated;
+  }
+
+  static async deleteReview(id: string): Promise<{ deleted: true; id: string }> {
+    const deleted = await ReviewRepository.deleteById(id);
+    if (!deleted) {
+      throw new NotFoundError("Review");
+    }
+    await this.syncProductRatingStats(String(deleted.productId));
+    return { deleted: true, id };
   }
 
   static async getProductReviews(productId: string): Promise<IReview[]> {

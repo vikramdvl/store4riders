@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { IBlogPost, IBlogCategory, IBlogPostQuery } from "@store4riders/shared-types";
+import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
 import { toast } from "sonner";
 import { revalidateStorefrontPaths } from "../utils/revalidateStorefront";
 
@@ -328,6 +328,122 @@ export function useSeedBlogContent() {
     },
     onError: (error: any) => {
       toast.error(error.response?.data?.error || "Failed to seed content");
+    },
+  });
+}
+
+// ===================== RELATED PRODUCTS & COMMENTS =====================
+
+export function useRelatedBlogProducts(slug: string) {
+  return useQuery({
+    queryKey: ["blog-related-products", slug],
+    queryFn: async () => {
+      const response = await apiClient.get(`/blog/posts/${encodeURIComponent(slug)}/related-products`);
+      return (response.data.data || []) as any[];
+    },
+    enabled: !!slug,
+  });
+}
+
+export function useBlogComments(slug: string) {
+  return useQuery({
+    queryKey: ["blog-comments", slug],
+    queryFn: async () => {
+      const response = await apiClient.get(`/blog/posts/${encodeURIComponent(slug)}/comments`);
+      return (response.data.data || []) as IBlogComment[];
+    },
+    enabled: !!slug,
+  });
+}
+
+export function useSubmitBlogComment(slug: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: { authorName: string; authorEmail?: string; comment: string }) => {
+      const response = await apiClient.post(
+        `/blog/posts/${encodeURIComponent(slug)}/comments`,
+        data
+      );
+      return response.data;
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["blog-comments", slug] });
+      toast.success(res?.message || "Comment submitted! It will appear after moderation.");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || error?.response?.data?.message || "Failed to submit comment");
+    },
+  });
+}
+
+export interface AdminBlogCommentsResponse {
+  items: IBlogComment[];
+  totalCount: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  counts: { all: number; pending: number; approved: number; rejected: number };
+}
+
+export function useAdminBlogComments(params: {
+  page?: number;
+  limit?: number;
+  status?: string;
+  search?: string;
+} = {}) {
+  return useQuery({
+    queryKey: ["admin-blog-comments", params],
+    queryFn: async () => {
+      const query = new URLSearchParams();
+      if (params.page) query.set("page", String(params.page));
+      if (params.limit) query.set("limit", String(params.limit));
+      if (params.status) query.set("status", params.status);
+      if (params.search) query.set("search", params.search);
+      const response = await apiClient.get(`/blog/admin/comments?${query.toString()}`);
+      return response.data.data as AdminBlogCommentsResponse;
+    },
+  });
+}
+
+export function useModerateBlogComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      status,
+      adminReply,
+    }: {
+      id: string;
+      status?: "pending" | "approved" | "rejected";
+      adminReply?: string;
+    }) => {
+      const response = await apiClient.patch(`/blog/admin/comments/${id}`, { status, adminReply });
+      return response.data.data as IBlogComment;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-comments"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-comments"] });
+      toast.success("Comment updated!");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to update comment");
+    },
+  });
+}
+
+export function useDeleteBlogComment() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiClient.delete(`/blog/admin/comments/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-comments"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-comments"] });
+      toast.success("Comment deleted!");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to delete comment");
     },
   });
 }

@@ -18,6 +18,7 @@ const categorySchema = new Schema<ICategory>(
     metaTitle: { type: String },
     metaDescription: { type: String },
     metaKeywords: { type: String, default: "" },
+    googleProductCategory: { type: String, default: "" },
     videoUrl: { type: String },
     includeInMenu: { type: Boolean, default: true },
     isDeleted: { type: Boolean, default: false },
@@ -54,7 +55,9 @@ const categorySchema = new Schema<ICategory>(
 
 if (
   mongoose.models.Category &&
-  (!mongoose.models.Category.schema.path("metaKeywords") || !mongoose.models.Category.schema.path("isDeleted"))
+  (!mongoose.models.Category.schema.path("metaKeywords") ||
+    !mongoose.models.Category.schema.path("isDeleted") ||
+    !mongoose.models.Category.schema.path("googleProductCategory"))
 ) {
   delete (mongoose.models as any).Category;
 }

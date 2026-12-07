@@ -66,6 +66,7 @@ export interface ProductSpecExtractionContext {
   variants?: Array<{
     attributes?: Record<string, string> | Map<string, string>;
   }>;
+  customSpecs?: Array<{ label: string; value: string }> | null;
 }
 
 const JUNK_SPEC_VALUES = new Set([
@@ -859,30 +860,69 @@ export function buildSpecificationsFromTemplate(
   attributes?: Record<string, string> | Map<string, string> | null,
   productContext?: ProductSpecExtractionContext | null
 ): ProductSpecificationItem[] {
-  if (!Array.isArray(templateFields) || templateFields.length === 0) {
+  const customSpecsList = Array.isArray(productContext?.customSpecs) ? productContext.customSpecs : [];
+  const hasTemplate = Array.isArray(templateFields) && templateFields.length > 0;
+  if (!hasTemplate && customSpecsList.length === 0) {
     return [];
   }
 
   const { exact: exactAttrLookup, normalized: normalizedAttrLookup } = buildAttributeLookup(attributes);
   const templateKeys = new Set(
-    templateFields.map((f) => normalizeLookupKey(f.key || "")).filter(Boolean)
+    (hasTemplate ? templateFields : []).map((f) => normalizeLookupKey(f.key || "")).filter(Boolean)
   );
   const preparedTexts = productContext ? prepareTexts(productContext) : null;
 
   const seenLabels = new Set<string>();
   const seenKeys = new Set<string>();
+  const seenConcepts = new Set<SpecConcept>();
   const result: ProductSpecificationItem[] = [];
 
-  for (const field of templateFields) {
+  // Priority 0: Explicit admin/CSV custom specifications always render first and win over duplicates
+  for (const custom of customSpecsList) {
+    const label = typeof custom?.label === "string" ? custom.label.trim() : "";
+    const value = typeof custom?.value === "string" ? custom.value.trim() : "";
+    if (!label || !value || isJunkSpecValue(value)) continue;
+
+    const normKey = normalizeLookupKey(label) || label.toLowerCase();
+    const lowerLabel = label.toLowerCase();
+    const concept = inferSpecConcept(normKey, label);
+
+    if (seenKeys.has(normKey) || seenLabels.has(lowerLabel) || (concept && seenConcepts.has(concept))) {
+      continue;
+    }
+
+    seenKeys.add(normKey);
+    seenLabels.add(lowerLabel);
+    if (concept) seenConcepts.add(concept);
+
+    result.push({
+      key: normKey,
+      label,
+      value,
+      isHighlight: isHighlightSpec(normKey, value),
+    });
+  }
+
+  if (!hasTemplate) {
+    return result;
+  }
+
+  for (const field of templateFields!) {
     const rawKey = (field.key || "").trim();
     const label = (field.label || "").trim();
     if (!rawKey || !label) continue;
 
     const lowerKey = rawKey.toLowerCase();
     const normKey = normalizeLookupKey(rawKey);
-    if (!normKey || seenKeys.has(normKey) || seenLabels.has(label.toLowerCase())) continue;
-
     const concept = inferSpecConcept(rawKey, label);
+    if (
+      !normKey ||
+      seenKeys.has(normKey) ||
+      seenLabels.has(label.toLowerCase()) ||
+      (concept && seenConcepts.has(concept))
+    ) {
+      continue;
+    }
 
     // Tier 1: Explicit product.attributes lookup (exact key -> synonyms for field key/concept)
     let resolvedValue = exactAttrLookup.get(lowerKey) ?? normalizedAttrLookup.get(normKey) ?? "";
@@ -913,6 +953,7 @@ export function buildSpecificationsFromTemplate(
 
     seenKeys.add(normKey);
     seenLabels.add(label.toLowerCase());
+    if (concept) seenConcepts.add(concept);
     result.push({
       key: rawKey,
       label,

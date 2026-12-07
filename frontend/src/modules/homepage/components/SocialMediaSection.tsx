@@ -12,7 +12,7 @@ import {
   ISocialMediaBannerTop,
   ISocialMediaBannerBottom,
 } from "@store4riders/shared-types";
-import { isDirectVideoUrl } from "@store4riders/shared-utils";
+import { isDirectVideoUrl, normalizeHomepageLinkUrl } from "@store4riders/shared-utils";
 import {
   PlayIcon,
   ArrowTopRightOnSquareIcon,
@@ -456,9 +456,12 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
               return (
                 <>
                   {/* Top Card: image 1 (Equal Size Promotional Banner Card) */}
-                  <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-900 group relative">
+                  <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-200 group relative">
                     <Link
-                      href={bannerTop?.linkUrl || "/riding-gear/motorcycle-riding-boots"}
+                      href={normalizeHomepageLinkUrl(
+                        bannerTop?.linkUrl,
+                        "/riding-gear/motorcycle-riding-boots"
+                      )}
                       prefetch={false}
                       className="absolute inset-0 block w-full h-full"
                     >
@@ -509,9 +512,12 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
                   </div>
 
                   {/* Bottom Card: image 2 (Equal Size Promotional Banner Card) */}
-                  <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-900 group relative">
+                  <div className="h-[210px] sm:h-[235px] md:h-[250px] lg:h-full lg:flex-1 rounded-2xl overflow-hidden shadow-[0_10px_25px_-5px_rgba(0,0,0,0.15),0_8px_10px_-6px_rgba(0,0,0,0.1)] ring-1 ring-black/[0.08] bg-neutral-200 group relative">
                     <Link
-                      href={bannerBottom?.linkUrl || "/motorcycle-bags-bike-luggage"}
+                      href={normalizeHomepageLinkUrl(
+                        bannerBottom?.linkUrl,
+                        "/motorcycle-bags-bike-luggage"
+                      )}
                       prefetch={false}
                       className="absolute inset-0 block w-full h-full"
                     >

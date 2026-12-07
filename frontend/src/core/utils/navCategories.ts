@@ -13,6 +13,7 @@ export interface IStoreCategoryNode {
   metaTitle?: string;
   metaDescription?: string;
   metaKeywords?: string;
+  googleProductCategory?: string;
   videoUrl?: string;
   groupName?: string;
   badge?: string;
@@ -1132,6 +1133,137 @@ export function isCanonicalCategoryPath(slugSegments: string[]): boolean {
     .filter(Boolean)
     .join("/");
   return CANONICAL_CATEGORY_PATHS.has(cleanFullPath);
+}
+
+export interface FindCategoryNodeOptions {
+  includeNavbarFallback?: boolean;
+}
+
+/**
+ * Priority-ordered lookup for a category node in a tree:
+ * 1. Respects exact soft-delete tombstones (`isDeleted: true`) by returning null
+ * 2. Exact slug match in the provided tree
+ * 3. Curated storefront navbar tree lookup (optional fallback for merged DB/template nodes)
+ * 4. Singular / plural slug variant match
+ * 5. Bidirectional alias match via `areCategorySlugsEquivalent`
+ */
+export function findCategoryNodeInTree(
+  nodes: any[],
+  targetSlug: string,
+  options: FindCategoryNodeOptions = {}
+): any | null {
+  if (!Array.isArray(nodes) || nodes.length === 0 || !targetSlug) return null;
+  const cleanTarget = targetSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanTarget) return null;
+
+  const activeNodes: any[] = [];
+  let explicitlySoftDeleted = false;
+
+  const traverse = (list: any[]) => {
+    for (const node of list) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      if (node.isDeleted) {
+        if (nSlug === cleanTarget) {
+          explicitlySoftDeleted = true;
+        }
+        continue;
+      }
+      activeNodes.push(node);
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        traverse(node.children);
+      }
+    }
+  };
+
+  traverse(nodes);
+
+  if (explicitlySoftDeleted) {
+    return null;
+  }
+
+  const exactMatch = activeNodes.find(
+    (n) => String(n.slug || "").replace(/\.html$/i, "").toLowerCase().trim() === cleanTarget
+  );
+  if (exactMatch) return exactMatch;
+
+  if (options.includeNavbarFallback) {
+    const navbarTree = getStoreNavbarCategoryTree(nodes);
+    const navMatch = findCategoryNodeInTree(navbarTree, cleanTarget, {
+      includeNavbarFallback: false,
+    });
+    if (navMatch) return navMatch;
+  }
+
+  const targetSingular = cleanTarget.replace(/s$/, "");
+  const singularPluralMatch = activeNodes.find((n) => {
+    const nSlug = String(n.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+    return Boolean(nSlug) && nSlug.replace(/s$/, "") === targetSingular;
+  });
+  if (singularPluralMatch) return singularPluralMatch;
+
+  return (
+    activeNodes.find((n) => {
+      const nSlug = String(n.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      return Boolean(nSlug) && areCategorySlugsEquivalent(nSlug, cleanTarget);
+    }) || null
+  );
+}
+
+/**
+ * Collects root, nested parent/child, and curated linkUrl paths for a category across a tree.
+ */
+export function collectTreePathsForCategory(
+  nodes: any[],
+  target: { _id?: any; id?: any; slug?: string | null; previousSlug?: string | null }
+): string[] {
+  if (!Array.isArray(nodes) || nodes.length === 0) return [];
+  const targetId = target._id ? String(target._id) : target.id ? String(target.id) : "";
+  const targetSlugs = [target.slug, target.previousSlug]
+    .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    .map((s) => s.replace(/\.html$/i, "").toLowerCase().trim());
+
+  const paths = new Set<string>();
+
+  const matchesNode = (node: any): boolean => {
+    const nodeId = node?._id ? String(node._id) : node?.id ? String(node.id) : "";
+    const nodeSlug = String(node?.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+    if (targetId && nodeId === targetId) return true;
+    return targetSlugs.some(
+      (tSlug) =>
+        Boolean(nodeSlug) &&
+        (nodeSlug === tSlug || areCategorySlugsEquivalent(nodeSlug, tSlug))
+    );
+  };
+
+  const walk = (list: any[], ancestorSlugs: string[]) => {
+    for (const node of list) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      const nextAncestors = nSlug ? [...ancestorSlugs, nSlug] : ancestorSlugs;
+
+      if (matchesNode(node)) {
+        if (nSlug) {
+          paths.add(`/${nSlug}`);
+        }
+        if (nextAncestors.length > 0) {
+          paths.add(`/${nextAncestors.join("/")}`);
+        }
+        if (typeof node.linkUrl === "string" && node.linkUrl.startsWith("/")) {
+          const cleanLink = node.linkUrl.split("?")[0].replace(/\/+$/, "");
+          if (cleanLink) paths.add(cleanLink);
+        }
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children, nextAncestors);
+      }
+    }
+  };
+
+  walk(nodes, []);
+  walk(getStoreNavbarCategoryTree(nodes), []);
+  return Array.from(paths);
 }
 
 

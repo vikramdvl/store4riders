@@ -3,6 +3,7 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { logger } from "../utils/logger";
 import { AppError } from "../errors/AppError";
 import fs from "fs";
+import os from "os";
 import path from "path";
 import { Readable } from "stream";
 
@@ -141,6 +142,54 @@ export const uploadBufferToS3 = async (
  * Returns true when AWS S3 client is initialized with valid credentials.
  */
 export const isS3Configured = (): boolean => Boolean(s3Client && BUCKET);
+
+export const getLocalCsvExportDir = (): string =>
+  path.join(os.tmpdir(), "store4riders-exports");
+
+/**
+ * Uploads a generated CSV export to S3 (or authenticated tmpdir fallback)
+ * and returns either a short-lived S3 pre-signed URL or localFilePath.
+ */
+export const uploadCsvExportAndGetDownloadUrl = async (
+  csvContent: string,
+  fileName: string
+): Promise<{ downloadUrl: string; s3Key?: string; localFilePath?: string }> => {
+  const cleanName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const uniqueKey = `${Date.now()}-${cleanName}`;
+  const buffer = Buffer.from(csvContent, "utf-8");
+
+  if (s3Client) {
+    const s3Key = `exports/${uniqueKey}`;
+    await s3Client.send(
+      new PutObjectCommand({
+        Bucket: BUCKET,
+        Key: s3Key,
+        Body: buffer,
+        ContentType: "text/csv; charset=utf-8",
+        ContentDisposition: `attachment; filename="${cleanName}"`,
+      })
+    );
+
+    const getCommand = new GetObjectCommand({
+      Bucket: BUCKET,
+      Key: s3Key,
+      ResponseContentDisposition: `attachment; filename="${cleanName}"`,
+      ResponseContentType: "text/csv; charset=utf-8",
+    });
+
+    const downloadUrl = await getSignedUrl(s3Client, getCommand, { expiresIn: 3600 });
+    return { downloadUrl, s3Key };
+  }
+
+  // Private tmpdir storage when S3 is not configured; served via Admin-authenticated download route
+  const exportDir = getLocalCsvExportDir();
+  if (!fs.existsSync(exportDir)) {
+    fs.mkdirSync(exportDir, { recursive: true });
+  }
+  const localFilePath = path.join(exportDir, uniqueKey);
+  fs.writeFileSync(localFilePath, buffer);
+  return { downloadUrl: "", localFilePath };
+};
 
 /**
  * Extracts the S3 object key from a hosted CloudFront or S3 URL.

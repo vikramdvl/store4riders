@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useId } from "react";
+import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
@@ -19,7 +19,6 @@ import {
   Sparkles,
   HelpCircle,
   ExternalLink,
-  ChevronRight,
   Clock,
   CheckCircle2,
   AlertTriangle,
@@ -31,7 +30,7 @@ import {
   Cookie
 } from "lucide-react";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
-import { buildBreadcrumbSchema } from "@/core/utils/seo-schema";
+import { Breadcrumb, type BreadcrumbItem } from "@/components/ui/Breadcrumb";
 import { TopBanner } from "@/modules/homepage/components/TopBanner";
 import { Navbar } from "@/modules/homepage/components/Navbar";
 import { Footer } from "@/modules/homepage/components/Footer";
@@ -174,7 +173,6 @@ export function PolicyPageLayout({
   const router = useRouter();
   const activePath = currentSlug || pathname;
   const { data: settings, isLoading: isSettingsLoading } = usePublicSettings();
-  const breadcrumbId = useId();
 
   // Check if admin has customized this page in database settings
   const cleanSlug = (currentSlug || pathname || "").replace(/^\/+/, "").replace(/\/+$/, "");
@@ -224,19 +222,30 @@ export function PolicyPageLayout({
     customPage?.contentHtml && customPage.contentHtml.trim().length > 0
   );
 
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    "https://www.store4riders.com";
+  const subPolicySlugs = new Set([
+    "returns-replacements-store4riders",
+    "returns",
+    "shipping-policies-store4riders",
+    "shipping",
+    "warranty",
+    "cash-on-delivery",
+    "store4riders-conditions-of-use-and-sale",
+    "terms",
+    "privacy-policy-cookie-restriction-mode",
+    "privacy",
+    "legal-stuff",
+    "legal",
+    "enable-cookies",
+  ]);
+  const isSubPolicyPage = subPolicySlugs.has(cleanSlug) || subPolicySlugs.has(targetSlug);
 
-  const breadcrumbSchema = buildBreadcrumbSchema(
-    [
-      { name: "Home", url: "/" },
-      { name: "Support & Policies", url: "/store4riders-store-policies" },
-      { name: displayTitle, url: activePath },
-    ],
-    siteUrl
-  );
+  const breadcrumbItems: BreadcrumbItem[] = [
+    { label: "Home", href: "/" },
+    ...(isSubPolicyPage
+      ? [{ label: "Store Policies", href: "/store4riders-store-policies" }]
+      : []),
+    { label: displayTitle },
+  ];
 
   const supportPhone = settings?.supportPhone || "+91 - 7263007788";
   const supportEmail = settings?.supportEmail || "contact@store4riders.com";
@@ -286,48 +295,21 @@ export function PolicyPageLayout({
   };
 
   return (
-    <>
-      <script
-        key={breadcrumbId}
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }}
-      />
+    <div className="w-full min-h-screen flex flex-col font-sans bg-slate-50 text-slate-900 selection:bg-brand selection:text-white">
+      {/* Top Announcement Bar */}
+      <header className="w-full">
+        <TopBanner />
+        <div className="w-full bg-[#161616] relative z-40 border-b border-[#2a2a2a] shadow-2xs sticky top-0">
+          <Navbar logoText="Store4Riders" theme="dark-solid" />
+        </div>
+      </header>
 
-      <div className="w-full min-h-screen flex flex-col font-sans bg-slate-50 text-slate-900 selection:bg-brand selection:text-white">
-        {/* Top Announcement Bar */}
-        <header className="w-full">
-          <TopBanner />
-          <div className="w-full bg-[#161616] relative z-40 border-b border-[#2a2a2a] shadow-2xs sticky top-0">
-            <Navbar logoText="Store4Riders" theme="dark-solid" />
-          </div>
-        </header>
+      {/* Breadcrumb Navigation */}
+      <Breadcrumb items={breadcrumbItems} containerClassName="max-w-7xl" />
 
-        {/* Main Content Body */}
-        <div className="flex-1 w-full py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
-          <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8">
-          {/* Breadcrumb Header Bar */}
-          <nav
-            aria-label="Breadcrumb"
-            className="flex items-center gap-2 text-xs sm:text-sm text-slate-500 overflow-x-auto whitespace-nowrap scrollbar-none py-1"
-          >
-            <Link
-              href="/"
-              className="hover:text-slate-900 transition-colors font-medium flex items-center gap-1"
-            >
-              Home
-            </Link>
-            <ChevronRight size={14} className="text-slate-400 shrink-0" />
-            <Link
-              href="/store4riders-store-policies"
-              className="hover:text-slate-900 transition-colors font-medium"
-            >
-              Support & Policies
-            </Link>
-            <ChevronRight size={14} className="text-slate-400 shrink-0" />
-            <span className="text-slate-900 font-semibold truncate">
-              {displayTitle}
-            </span>
-          </nav>
+      {/* Main Content Body */}
+      <div className="flex-1 w-full py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
+        <div className="max-w-7xl mx-auto space-y-6 sm:space-y-8">
 
           {/* Page Hero Banner Card */}
           <div className="bg-white rounded-2xl p-6 sm:p-10 shadow-xs border border-slate-200/80">
@@ -623,6 +605,5 @@ export function PolicyPageLayout({
         <Footer />
       </div>
     </div>
-  </>
-);
+  );
 }

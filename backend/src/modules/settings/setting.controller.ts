@@ -61,6 +61,10 @@ export class SettingController {
       upiMcc: settings.upiMcc || process.env.GOOGLE_PAY_MCC || "5941",
       googlePayMerchantId: settings.googlePayMerchantId || process.env.GOOGLE_PAY_MERCHANT_ID || undefined,
       googlePayEnvironment: settings.googlePayEnvironment || (process.env.GOOGLE_PAY_ENVIRONMENT as any) || "TEST",
+      gaMeasurementId: settings.gaMeasurementId || process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || "",
+      gtmId: settings.gtmId || process.env.NEXT_PUBLIC_GTM_ID || "",
+      fbPixelId: settings.fbPixelId || process.env.NEXT_PUBLIC_FB_PIXEL_ID || "",
+      googleSiteVerification: settings.googleSiteVerification || process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || "",
     };
     return ApiResponse.success(publicData, "Public settings retrieved successfully");
   }

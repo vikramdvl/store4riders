@@ -12,7 +12,7 @@ import { Plus, Edit2, Trash2, Search, Folder, FolderOpen, FolderPlus, FolderTree
 import Link from "next/link";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { SearchableSelect, Option } from "@/components/ui/SearchableSelect";
-import { cleanRichContent } from "@/core/utils/cleanRichContent";
+import { cleanRichContent, normalizeRichHtmlForSave } from "@/core/utils/cleanRichContent";
 import Image from "next/image";
 import { toast } from "sonner";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
@@ -39,6 +39,7 @@ const categoryFormSchema = z.object({
   metaTitle: z.string().max(200).optional().or(z.literal("")),
   metaDescription: z.string().max(1000).optional().or(z.literal("")),
   metaKeywords: z.string().max(1000).optional().or(z.literal("")),
+  googleProductCategory: z.string().max(300).optional().or(z.literal("")),
   videoUrl: z.string().optional().or(z.literal("")),
   includeInMenu: z.boolean().default(true),
   menuGroup: z.string().optional().or(z.literal("")),
@@ -53,6 +54,18 @@ const categoryFormSchema = z.object({
   sizeChart: z.string().optional().or(z.literal("")),
 });
 
+type AdminFaqFormItem = {
+  _uid: string;
+  question: string;
+  answer: string;
+};
+
+let faqUidSeq = 0;
+const createFaqUid = (): string => {
+  faqUidSeq += 1;
+  return `faq-row-${faqUidSeq}`;
+};
+
 type CategoryFormValues = z.infer<typeof categoryFormSchema>;
 
 export const AdminCategories = () => {
@@ -65,9 +78,9 @@ export const AdminCategories = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState<(IStoreCategoryNode | ICategoryTree) | null>(null);
   const [parentForNewSubcategory, setParentForNewSubcategory] = useState<(IStoreCategoryNode | ICategoryTree) | null>(null);
-  const [faqs, setFaqs] = useState<Array<{ question: string; answer: string }>>([]);
-  const [faqRichModes, setFaqRichModes] = useState<Record<number, boolean>>({});
-  const [faqPreviews, setFaqPreviews] = useState<Record<number, boolean>>({});
+  const [faqs, setFaqs] = useState<AdminFaqFormItem[]>([]);
+  const [faqRichModes, setFaqRichModes] = useState<Record<string, boolean>>({});
+  const [faqPreviews, setFaqPreviews] = useState<Record<string, boolean>>({});
   const [selectedHeroCategoryIds, setSelectedHeroCategoryIds] = useState<string[]>([]);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [categorySearch, setCategorySearch] = useState("");
@@ -553,7 +566,15 @@ export const AdminCategories = () => {
         const blueprint = CATEGORY_SPEC_DEFINITIONS[code] || CATEGORY_SPEC_DEFINITIONS.Default;
         setSpecDefinitions(blueprint.fields.map((f) => ({ ...f, presets: [...(f.presets || [])] })));
       }
-      setFaqs(category.faqs || []);
+      setFaqs(
+        Array.isArray(category.faqs)
+          ? category.faqs.map((item: { question?: string; answer?: string }) => ({
+              _uid: createFaqUid(),
+              question: item?.question || "",
+              answer: item?.answer || "",
+            }))
+          : []
+      );
       setSelectedHeroCategoryIds(category.heroCategoryIds || []);
       setFaqRichModes({});
       setFaqPreviews({});
@@ -581,6 +602,7 @@ export const AdminCategories = () => {
         metaTitle: category.metaTitle || "",
         metaDescription: category.metaDescription || "",
         metaKeywords: category.metaKeywords || "",
+        googleProductCategory: category.googleProductCategory || "",
         videoUrl: category.videoUrl || "",
         includeInMenu:
           category.includeInMenu === true ||
@@ -626,6 +648,7 @@ export const AdminCategories = () => {
         metaTitle: "",
         metaDescription: "",
         metaKeywords: "",
+        googleProductCategory: "",
         videoUrl: "",
         includeInMenu: true,
         menuGroup: parentCategory.menuGroup || "",
@@ -661,6 +684,7 @@ export const AdminCategories = () => {
         metaTitle: "",
         metaDescription: "",
         metaKeywords: "",
+        googleProductCategory: "",
         videoUrl: "",
         includeInMenu: true,
         menuGroup: "",
@@ -708,11 +732,25 @@ export const AdminCategories = () => {
       return;
     }
 
+    const normalizedDescription = normalizeRichHtmlForSave(data.description);
+    const sanitizedFaqs: Array<{ question: string; answer: string }> = [];
+    for (const f of faqs) {
+      const q = (f.question || "").trim();
+      const a = normalizeRichHtmlForSave(f.answer);
+      if (!q && !a) continue;
+      if (!q || !a) {
+        toast.error("Each FAQ must have both a question and an answer. Please complete or delete incomplete FAQs.");
+        return;
+      }
+      sanitizedFaqs.push({ question: q, answer: a });
+    }
+
     const payload = {
       ...data,
+      description: normalizedDescription,
       includeInMenu: data.includeInMenu !== false,
       heroCategoryIds: selectedHeroCategoryIds,
-      faqs: faqs.filter((f) => f.question.trim() && f.answer.trim()),
+      faqs: sanitizedFaqs,
       specDefinitions: specDefinitions.filter((s) => s.label.trim() && s.key.trim()),
     };
     if (editingCategory) {
@@ -1960,6 +1998,7 @@ export const AdminCategories = () => {
             </div>
 
             <RichTextEditor
+              key={String(editingCategory?._id || editingCategory?.slug || "new-category")}
               value={watch("description") || ""}
               onChange={(val) => setValue("description", val, { shouldDirty: true })}
               placeholder="Write rich category introduction, buyer guide, sizing recommendations, and comparison tables..."
@@ -1994,6 +2033,16 @@ export const AdminCategories = () => {
                 <Input {...register("metaKeywords")} placeholder="motorcycle helmets, full face, safety, gear" />
                 {errors.metaKeywords && <p className="text-red-500 text-xs">{errors.metaKeywords.message}</p>}
               </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Google Product Category (Merchant Feed)</label>
+                <Input
+                  {...register("googleProductCategory")}
+                  placeholder="Vehicles & Parts > Vehicle Parts & Accessories > Motor Vehicle Parts > Protective Gear > Motorcycle Helmets"
+                />
+                {errors.googleProductCategory && (
+                  <p className="text-red-500 text-xs">{errors.googleProductCategory.message}</p>
+                )}
+              </div>
             </div>
           </div>
 
@@ -2012,7 +2061,7 @@ export const AdminCategories = () => {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setFaqs(prev => [...prev, { question: "", answer: "" }])}
+                onClick={() => setFaqs(prev => [...prev, { _uid: createFaqUid(), question: "", answer: "" }])}
                 className="text-[11px] py-1 px-2.5 flex items-center gap-1 cursor-pointer"
               >
                 <Plus size={12} /> Add FAQ
@@ -2024,23 +2073,28 @@ export const AdminCategories = () => {
             ) : (
               <div className="space-y-3">
                 {faqs.map((faq, idx) => {
-                  const isRich = !!faqRichModes[idx] || Boolean(faq.answer && (faq.answer.includes("<table") || faq.answer.includes("<ul") || faq.answer.includes("<p>") || faq.answer.includes("<strong")));
-                  const isPreview = !!faqPreviews[idx];
+                  const faqKey = faq._uid;
+                  const detectedRich = Boolean(
+                    faq.answer &&
+                      /<(?:table|ul|ol|p|strong|h[1-6]|div)\b/i.test(faq.answer)
+                  );
+                  const isRich = faqRichModes[faqKey] ?? detectedRich;
+                  const isPreview = !!faqPreviews[faqKey];
 
                   return (
-                    <div key={idx} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5 relative">
+                    <div key={faqKey} className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2.5 relative">
                       <button
                         type="button"
                         onClick={() => {
-                          setFaqs(prev => prev.filter((_, i) => i !== idx));
+                          setFaqs(prev => prev.filter((item) => item._uid !== faqKey));
                           setFaqRichModes(prev => {
                             const copy = { ...prev };
-                            delete copy[idx];
+                            delete copy[faqKey];
                             return copy;
                           });
                           setFaqPreviews(prev => {
                             const copy = { ...prev };
-                            delete copy[idx];
+                            delete copy[faqKey];
                             return copy;
                           });
                         }}
@@ -2057,7 +2111,7 @@ export const AdminCategories = () => {
                           value={faq.question}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setFaqs(prev => prev.map((item, i) => i === idx ? { ...item, question: val } : item));
+                            setFaqs(prev => prev.map((item) => item._uid === faqKey ? { ...item, question: val } : item));
                           }}
                           placeholder={`Question #${idx + 1} (e.g. Which helmet is safest for long distance highway touring?)`}
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold bg-white focus:outline-none focus:ring-1 focus:ring-brand"
@@ -2071,7 +2125,7 @@ export const AdminCategories = () => {
                           {/* Toggle Visual / Rich Editor */}
                           <button
                             type="button"
-                            onClick={() => setFaqRichModes(prev => ({ ...prev, [idx]: !isRich }))}
+                            onClick={() => setFaqRichModes(prev => ({ ...prev, [faqKey]: !isRich }))}
                             className={`px-2 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors ${
                               isRich
                                 ? "bg-brand text-white border-brand"
@@ -2104,8 +2158,8 @@ export const AdminCategories = () => {
     </tr>
   </tbody>
 </table><p><br></p>`;
-                              setFaqs(prev => prev.map((item, i) => i === idx ? { ...item, answer: item.answer ? `${item.answer}\n${sampleTable}` : sampleTable } : item));
-                              setFaqRichModes(prev => ({ ...prev, [idx]: true }));
+                              setFaqs(prev => prev.map((item) => item._uid === faqKey ? { ...item, answer: item.answer ? `${item.answer}\n${sampleTable}` : sampleTable } : item));
+                              setFaqRichModes(prev => ({ ...prev, [faqKey]: true }));
                               toast.success("Table template inserted into FAQ answer!");
                             }}
                             className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 rounded text-[10px] font-semibold border border-slate-300 flex items-center gap-1 cursor-pointer"
@@ -2124,8 +2178,8 @@ export const AdminCategories = () => {
   <li>Check cheek pad thickness and removable washable lining.</li>
   <li>Verify visor has anti-scratch coating and Pinlock pins.</li>
 </ul><p><br></p>`;
-                              setFaqs(prev => prev.map((item, i) => i === idx ? { ...item, answer: item.answer ? `${item.answer}\n${sampleBullets}` : sampleBullets } : item));
-                              setFaqRichModes(prev => ({ ...prev, [idx]: true }));
+                              setFaqs(prev => prev.map((item) => item._uid === faqKey ? { ...item, answer: item.answer ? `${item.answer}\n${sampleBullets}` : sampleBullets } : item));
+                              setFaqRichModes(prev => ({ ...prev, [faqKey]: true }));
                               toast.success("Bullet points inserted!");
                             }}
                             className="px-2 py-0.5 bg-white hover:bg-slate-100 text-slate-700 rounded text-[10px] font-semibold border border-slate-300 flex items-center gap-1 cursor-pointer"
@@ -2137,7 +2191,7 @@ export const AdminCategories = () => {
                           {/* Live Preview Toggle */}
                           <button
                             type="button"
-                            onClick={() => setFaqPreviews(prev => ({ ...prev, [idx]: !isPreview }))}
+                            onClick={() => setFaqPreviews(prev => ({ ...prev, [faqKey]: !isPreview }))}
                             className={`px-2 py-0.5 rounded text-[10px] font-semibold border flex items-center gap-1 cursor-pointer transition-colors ${
                               isPreview
                                 ? "bg-emerald-600 text-white border-emerald-600"
@@ -2155,7 +2209,7 @@ export const AdminCategories = () => {
                         <RichTextEditor
                           value={faq.answer}
                           onChange={(val) => {
-                            setFaqs(prev => prev.map((item, i) => i === idx ? { ...item, answer: val } : item));
+                            setFaqs(prev => prev.map((item) => item._uid === faqKey ? { ...item, answer: val } : item));
                           }}
                           placeholder="Write detailed FAQ answer with tables, bold text, links, or lists..."
                           minHeight="140px"
@@ -2166,7 +2220,7 @@ export const AdminCategories = () => {
                           value={faq.answer}
                           onChange={(e) => {
                             const val = e.target.value;
-                            setFaqs(prev => prev.map((item, i) => i === idx ? { ...item, answer: val } : item));
+                            setFaqs(prev => prev.map((item) => item._uid === faqKey ? { ...item, answer: val } : item));
                           }}
                           placeholder="Answer with rider recommendations, sizing tips, or HTML tables..."
                           className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-1 focus:ring-brand font-sans"
@@ -2181,7 +2235,7 @@ export const AdminCategories = () => {
                           </div>
                           <div
                             className="text-xs text-neutral-800 leading-relaxed prose prose-sm prose-neutral prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline prose-a:font-medium prose-table:w-full prose-table:table-fixed prose-table:border-collapse prose-th:border prose-th:border-slate-300 prose-th:bg-slate-100 prose-th:p-1.5 prose-td:border prose-td:border-slate-300 prose-td:p-1.5 max-w-none"
-                            dangerouslySetInnerHTML={{ __html: cleanRichContent(faq.answer || "<em>No content entered yet</em>") }}
+                            dangerouslySetInnerHTML={{ __html: cleanRichContent(faq.answer || "<em>No content entered yet</em>", { preserveFaqs: true }) }}
                           />
                         </div>
                       )}

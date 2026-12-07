@@ -52,9 +52,29 @@ export interface IBlogPost {
   readingTimeMinutes?: number;
   wordCount?: number;
   views?: number;
+  relatedPostIds?: string[];
+  relatedProductSkus?: string[];
   metaTitle?: string;
   metaDescription?: string;
   metaKeywords?: string;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
+}
+
+export type BlogCommentStatus = "pending" | "approved" | "rejected";
+
+export interface IBlogComment {
+  _id?: string;
+  id?: string;
+  postId: string;
+  postSlug: string;
+  postTitle?: string;
+  authorName: string;
+  authorEmail?: string;
+  comment: string;
+  status: BlogCommentStatus;
+  adminReply?: string;
+  repliedAt?: Date | string;
   createdAt?: Date | string;
   updatedAt?: Date | string;
 }

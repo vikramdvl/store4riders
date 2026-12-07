@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { getRobotsMetadata } from "@/core/utils/seo-schema";
+import { buildSocialMetadata, getRobotsMetadata } from "@/core/utils/seo-schema";
+
+const saleTitle = "Sale & Special Offers | Store4Riders";
+const saleDescription = "Exclusive deals and discounts on premium motorcycle helmets, jackets, boots, and riding gear.";
 
 export const metadata: Metadata = {
-  title: "Sale & Special Offers | Store4Riders",
-  description: "Exclusive deals and discounts on premium motorcycle helmets, jackets, boots, and riding gear.",
+  title: saleTitle,
+  description: saleDescription,
   alternates: {
     canonical: "/sale",
   },
+  ...buildSocialMetadata({ title: saleTitle, description: saleDescription, url: "/sale" }),
   robots: getRobotsMetadata(),
 };
 

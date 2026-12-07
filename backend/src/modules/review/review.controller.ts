@@ -59,4 +59,21 @@ export class ReviewController {
     return ApiResponse.success(status, "Account status fetched successfully");
   }
 
+  static async listAdminReviews(req: NextRequest) {
+    const query = ReviewValidator.validateAdminQuery(req);
+    const result = await ReviewService.listAdminReviews(query);
+    return ApiResponse.success(result, "Admin reviews fetched successfully");
+  }
+
+  static async moderateReview(req: NextRequest, id: string) {
+    const payload = await ReviewValidator.validateModeration(req);
+    const updated = await ReviewService.moderateReview(id, payload);
+    return ApiResponse.success(updated, "Review updated successfully");
+  }
+
+  static async deleteReview(id: string) {
+    const result = await ReviewService.deleteReview(id);
+    return ApiResponse.success(result, "Review deleted successfully");
+  }
+
 }

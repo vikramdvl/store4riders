@@ -1,6 +1,6 @@
 import mongoose, { ClientSession, FilterQuery } from "mongoose";
-import { BlogPostModel, BlogCategoryModel } from "./blog.model";
-import { IBlogPost, IBlogCategory, IBlogPostQuery } from "@store4riders/shared-types";
+import { BlogPostModel, BlogCategoryModel, BlogCommentModel } from "./blog.model";
+import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
 
 export class BlogRepository {
   // ===================== POSTS =====================
@@ -59,10 +59,61 @@ export class BlogRepository {
     currentSlug: string,
     categorySlug?: string,
     tags?: string[],
-    limit: number = 4
+    limit: number = 4,
+    manualPostIds?: string[]
   ): Promise<IBlogPost[]> {
+    const normalizedCurrentSlug = currentSlug.toLowerCase();
+    const picked: IBlogPost[] = [];
+    const pickedObjectIds: mongoose.Types.ObjectId[] = [];
+    const pickedSlugs = new Set<string>([normalizedCurrentSlug]);
+
+    if (Array.isArray(manualPostIds) && manualPostIds.length > 0) {
+      const objectIds = manualPostIds
+        .filter((id) => mongoose.Types.ObjectId.isValid(id))
+        .map((id) => new mongoose.Types.ObjectId(id));
+      const slugCandidates = manualPostIds
+        .map((id) => String(id).trim().toLowerCase())
+        .filter(Boolean);
+
+      const manualDocs = (await BlogPostModel.find({
+        status: "published",
+        slug: { $ne: normalizedCurrentSlug },
+        $or: [
+          ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
+          ...(slugCandidates.length > 0 ? [{ slug: { $in: slugCandidates } }] : []),
+        ],
+      })
+        .select("-content")
+        .lean()
+        .exec()) as unknown as IBlogPost[];
+
+      const byKey = new Map<string, IBlogPost>();
+      for (const doc of manualDocs) {
+        if (doc._id) byKey.set(String(doc._id), doc);
+        if (doc.slug) byKey.set(String(doc.slug).toLowerCase(), doc);
+      }
+
+      for (const ref of manualPostIds) {
+        if (picked.length >= limit) break;
+        const found = byKey.get(String(ref)) || byKey.get(String(ref).toLowerCase());
+        if (found && !pickedSlugs.has(String(found.slug).toLowerCase())) {
+          picked.push(found);
+          pickedSlugs.add(String(found.slug).toLowerCase());
+          if (found._id && mongoose.Types.ObjectId.isValid(String(found._id))) {
+            pickedObjectIds.push(new mongoose.Types.ObjectId(String(found._id)));
+          }
+        }
+      }
+    }
+
+    const remaining = limit - picked.length;
+    if (remaining <= 0) {
+      return picked;
+    }
+
     const filter: FilterQuery<IBlogPost> = {
-      slug: { $ne: currentSlug.toLowerCase() },
+      slug: { $nin: Array.from(pickedSlugs) },
+      ...(pickedObjectIds.length > 0 ? { _id: { $nin: pickedObjectIds } } : {}),
       status: "published",
     };
 
@@ -78,12 +129,38 @@ export class BlogRepository {
       filter.$or = orConditions;
     }
 
-    return BlogPostModel.find(filter)
+    const autoPosts = (await BlogPostModel.find(filter)
       .select("-content")
       .sort({ publishedAt: -1 })
-      .limit(limit)
+      .limit(remaining)
       .lean()
-      .exec() as unknown as Promise<IBlogPost[]>;
+      .exec()) as unknown as IBlogPost[];
+
+    return [...picked, ...autoPosts];
+  }
+
+  static async findRelatedProductsBySkus(skus: string[]): Promise<any[]> {
+    const cleaned = Array.from(new Set(skus.map((s) => String(s).trim()).filter(Boolean)));
+    if (cleaned.length === 0) return [];
+
+    const { ProductModel } = await import("../product/product.model");
+    const docs = await ProductModel.find({
+      sku: { $in: cleaned },
+      status: { $nin: ["draft", "archived"] },
+      visibility: { $nin: ["1", "Not Visible Individually"] },
+    })
+      .select("name slug sku brand basePrice specialPrice images stockStatus qty allowBackorders variants")
+      .lean()
+      .exec();
+
+    const bySku = new Map<string, any>();
+    for (const doc of docs as any[]) {
+      if (doc?.sku) bySku.set(String(doc.sku).toLowerCase(), doc);
+    }
+
+    return cleaned
+      .map((sku) => bySku.get(sku.toLowerCase()))
+      .filter(Boolean);
   }
 
   static async createPost(data: Partial<IBlogPost>, session?: ClientSession): Promise<IBlogPost> {
@@ -200,5 +277,115 @@ export class BlogRepository {
       ? { $or: [{ _id: slugOrId }, { slug: slugOrId.toLowerCase() }] }
       : { slug: slugOrId.toLowerCase() };
     await BlogCategoryModel.updateOne(filter, { articleCount: count }).exec();
+  }
+
+  // ===================== COMMENTS =====================
+
+  static async findApprovedCommentsByPostSlug(postSlug: string): Promise<IBlogComment[]> {
+    return BlogCommentModel.find({
+      postSlug: postSlug.toLowerCase(),
+      status: "approved",
+    })
+      .select("-authorEmail")
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .lean()
+      .exec() as unknown as Promise<IBlogComment[]>;
+  }
+
+  static async createComment(data: Partial<IBlogComment>): Promise<IBlogComment> {
+    const doc = new BlogCommentModel(data);
+    const saved = await doc.save();
+    return saved.toObject() as IBlogComment;
+  }
+
+  static async findCommentById(id: string): Promise<IBlogComment | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return BlogCommentModel.findById(id).lean().exec() as unknown as Promise<IBlogComment | null>;
+  }
+
+  static async findAllCommentsAdmin(params: {
+    page: number;
+    limit: number;
+    status?: string;
+    search?: string;
+  }): Promise<{
+    items: IBlogComment[];
+    totalCount: number;
+    counts: { all: number; pending: number; approved: number; rejected: number };
+  }> {
+    const skip = (params.page - 1) * params.limit;
+    const filter: FilterQuery<IBlogComment> = {};
+    if (params.status && params.status !== "all") {
+      filter.status = params.status;
+    }
+    if (params.search && params.search.trim()) {
+      const escaped = params.search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const rx = new RegExp(escaped, "i");
+      filter.$or = [
+        { authorName: rx },
+        { authorEmail: rx },
+        { comment: rx },
+        { postSlug: rx },
+      ];
+    }
+
+    const [items, totalCount, pendingCount, approvedCount, rejectedCount] = await Promise.all([
+      BlogCommentModel.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(params.limit)
+        .lean()
+        .exec() as unknown as Promise<IBlogComment[]>,
+      BlogCommentModel.countDocuments(filter).exec(),
+      BlogCommentModel.countDocuments({ status: "pending" }).exec(),
+      BlogCommentModel.countDocuments({ status: "approved" }).exec(),
+      BlogCommentModel.countDocuments({ status: "rejected" }).exec(),
+    ]);
+
+    const postIds = Array.from(
+      new Set(items.map((c) => c.postId).filter((id) => id && mongoose.Types.ObjectId.isValid(id)))
+    );
+    const postTitleById = new Map<string, string>();
+    if (postIds.length > 0) {
+      const posts = await BlogPostModel.find({ _id: { $in: postIds } })
+        .select("_id title")
+        .lean()
+        .exec();
+      for (const p of posts as any[]) {
+        postTitleById.set(String(p._id), p.title);
+      }
+    }
+
+    const enriched = items.map((item) => ({
+      ...item,
+      postTitle: postTitleById.get(String(item.postId)) || item.postSlug,
+    }));
+
+    return {
+      items: enriched,
+      totalCount,
+      counts: {
+        all: pendingCount + approvedCount + rejectedCount,
+        pending: pendingCount,
+        approved: approvedCount,
+        rejected: rejectedCount,
+      },
+    };
+  }
+
+  static async updateCommentModeration(
+    id: string,
+    updateData: Partial<IBlogComment>
+  ): Promise<IBlogComment | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return BlogCommentModel.findByIdAndUpdate(id, updateData, { new: true })
+      .lean()
+      .exec() as unknown as Promise<IBlogComment | null>;
+  }
+
+  static async deleteCommentById(id: string): Promise<IBlogComment | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return BlogCommentModel.findByIdAndDelete(id).lean().exec() as unknown as Promise<IBlogComment | null>;
   }
 }

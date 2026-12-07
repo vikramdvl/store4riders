@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
-import { cleanRichContent, stripHtml, handleRichTextClick } from '../cleanRichContent';
+import {
+  cleanRichContent,
+  stripHtml,
+  handleRichTextClick,
+  hasMeaningfulRichHtml,
+  normalizeRichHtmlForSave,
+} from '../cleanRichContent';
 
 describe('cleanRichContent Utility', () => {
   it('should wrap tables in responsive overflow-x-auto container with border-collapse', () => {
@@ -45,6 +51,18 @@ describe('cleanRichContent Utility', () => {
     expect(cleaned).toContain('href="/helmets/full-face-helmets"');
     expect(cleaned).not.toContain('.html');
     expect(cleaned).not.toContain('https://www.store4riders.com');
+  });
+
+  it('should rewrite staging and sslip.io Store4Riders URLs to internal Next.js routes', () => {
+    const html =
+      '<p><a href="https://s4r.65.254.81.79.sslip.io/riding-gear/off-road-motocross-riding-gear" target="_blank" rel="nofollow">Off Road</a> and <a href="https://staging.store4riders.com/riding-gear/touring-gear.html">Touring</a></p>';
+    const cleaned = cleanRichContent(html);
+
+    expect(cleaned).toContain('href="/riding-gear/off-road-motocross-riding-gear"');
+    expect(cleaned).toContain('href="/riding-gear/touring-gear"');
+    expect(cleaned).not.toContain('sslip.io');
+    expect(cleaned).not.toContain('staging.store4riders.com');
+    expect(cleaned).not.toContain('nofollow');
   });
 
   it('should keep internal links dofollow and add nofollow to external links', () => {
@@ -173,5 +191,21 @@ describe('handleRichTextClick Utility', () => {
 
     scrollToSpy.mockRestore();
     replaceStateSpy.mockRestore();
+  });
+});
+
+describe('Rich HTML emptiness helpers', () => {
+  it('treats cleared editor artifacts like <p><br></p> and <p>&nbsp;</p> as empty', () => {
+    expect(hasMeaningfulRichHtml('')).toBe(false);
+    expect(hasMeaningfulRichHtml('<p><br></p>')).toBe(false);
+    expect(hasMeaningfulRichHtml('<p>&nbsp;</p><br/>')).toBe(false);
+    expect(normalizeRichHtmlForSave('<p><br></p>')).toBe('');
+    expect(normalizeRichHtmlForSave('<p>&nbsp;</p>')).toBe('');
+  });
+
+  it('preserves real prose and embedded media tags cleanly', () => {
+    expect(hasMeaningfulRichHtml('<p>ECE 22.06 Helmet</p>')).toBe(true);
+    expect(hasMeaningfulRichHtml('<img src="https://cdn.example.com/chart.webp" alt="Chart" />')).toBe(true);
+    expect(normalizeRichHtmlForSave('  <p>Answer</p>  ')).toBe('<p>Answer</p>');
   });
 });

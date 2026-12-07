@@ -676,15 +676,24 @@ const mapProductToPDP = (
     attributes: product.attributes instanceof Map ? Object.fromEntries(product.attributes) : (product.attributes || {}),
     categorySpecTemplate: product.categorySpecTemplate,
     specifications: product.specifications,
+    faqs: Array.isArray(product.faqs) ? product.faqs : [],
+    customSpecs: Array.isArray((product as any).customSpecs) ? (product as any).customSpecs : [],
   };
 };
 
 interface ProductDetailPageModuleProps {
   slug?: string;
   initialProduct?: IBackendProduct | null;
+  initialKitProducts?: IBackendProduct[] | null;
+  initialUpsellProducts?: IBackendProduct[] | null;
 }
 
-export const ProductDetailPageModule = ({ slug: propSlug, initialProduct }: ProductDetailPageModuleProps = {}) => {
+export const ProductDetailPageModule = ({
+  slug: propSlug,
+  initialProduct,
+  initialKitProducts,
+  initialUpsellProducts,
+}: ProductDetailPageModuleProps = {}) => {
   const params = useParams();
   const rawCatSlug = params?.categorySlug;
   const lastCatSlug = Array.isArray(rawCatSlug)
@@ -729,8 +738,8 @@ export const ProductDetailPageModule = ({ slug: propSlug, initialProduct }: Prod
       (product as any).crosssellSkus.some((s: string) => Boolean(s?.trim()))
   );
 
-  const { data: kitProducts } = useProductKit(slug, hasRelatedSkus);
-  const { data: upsellProducts } = useProductUpsell(slug, hasUpsellSkus);
+  const { data: kitProducts } = useProductKit(slug, hasRelatedSkus, initialKitProducts || undefined);
+  const { data: upsellProducts } = useProductUpsell(slug, hasUpsellSkus, initialUpsellProducts || undefined);
   const { data: crossSellProducts } = useProductCrossSell(slug, hasCrossSellSkus);
   const { data: reviewsData } = useProductReviews(productId);
   const homepageReviewIds = useUIStore((state) => state.homepageReviewIds);
@@ -809,6 +818,8 @@ export const ProductDetailPageModule = ({ slug: propSlug, initialProduct }: Prod
       date: r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Recently",
       text: r.comment,
       isVerified: Boolean(r.isVerified === true),
+      adminReply: r.adminReply,
+      repliedAt: r.repliedAt,
     }));
   }, [reviewsData]);
 

@@ -11,8 +11,9 @@ import { AdminSearchSettings } from "@/modules/admin/components/AdminSearchSetti
 import { AdminFooterSettings } from "@/modules/admin/components/AdminFooterSettings";
 import { AdminPolicyPagesSettings } from "@/modules/admin/components/AdminPolicyPagesSettings";
 import { AdminBestsellerSettings } from "@/modules/admin/components/AdminBestsellerSettings";
+import { AdminIntegrationsSettings } from "@/modules/admin/components/AdminIntegrationsSettings";
 
-type SettingsTab = "contact" | "footer" | "policies" | "shipping" | "payments" | "gst" | "search" | "bestsellers" | "google-reviews";
+type SettingsTab = "contact" | "footer" | "policies" | "shipping" | "payments" | "gst" | "search" | "bestsellers" | "google-reviews" | "integrations";
 
 const VALID_TABS: SettingsTab[] = [
   "contact",
@@ -24,6 +25,7 @@ const VALID_TABS: SettingsTab[] = [
   "search",
   "bestsellers",
   "google-reviews",
+  "integrations",
 ];
 
 export default function AdminSettingsDashboard() {
@@ -182,6 +184,20 @@ export default function AdminSettingsDashboard() {
             SerpApi
           </span>
         </button>
+
+        <button
+          onClick={() => handleSelectTab("integrations")}
+          className={`px-6 py-3 font-bold text-sm uppercase tracking-wide transition-all border-b-2 flex items-center gap-2 whitespace-nowrap cursor-pointer ${
+            activeTab === "integrations"
+              ? "text-brand border-brand"
+              : "text-neutral-500 border-transparent hover:text-neutral-800"
+          }`}
+        >
+          <span>Integrations &amp; Feeds</span>
+          <span className="text-[10px] bg-sky-100 text-sky-800 font-bold px-1.5 py-0.5 rounded uppercase">
+            GA / Feed
+          </span>
+        </button>
       </div>
 
       {activeTab === "contact" && <AdminContactSettings />}
@@ -193,6 +209,7 @@ export default function AdminSettingsDashboard() {
       {activeTab === "search" && <AdminSearchSettings />}
       {activeTab === "bestsellers" && <AdminBestsellerSettings />}
       {activeTab === "google-reviews" && <AdminGoogleReviewsSettings />}
+      {activeTab === "integrations" && <AdminIntegrationsSettings />}
     </div>
   );
 }

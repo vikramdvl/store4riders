@@ -47,17 +47,28 @@ function hashPhone(phone?: string): string | undefined {
 }
 
 export class MetaConversionService {
-  private static pixelId = process.env.FB_PIXEL_ID || process.env.NEXT_PUBLIC_FB_PIXEL_ID;
-  private static accessToken = process.env.FB_ACCESS_TOKEN;
   private static apiVersion = "v19.0";
+
+  private static async resolvePixelId(): Promise<string | undefined> {
+    const envPixel = (process.env.FB_PIXEL_ID || process.env.NEXT_PUBLIC_FB_PIXEL_ID || "").trim();
+    if (envPixel) return envPixel;
+    try {
+      const { SettingRepository } = await import("../../modules/settings/setting.repository");
+      const settings = await SettingRepository.getSettings();
+      const dbPixel = (settings?.fbPixelId || "").trim();
+      return dbPixel || undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /**
    * Dispatches a server-side event to Meta Conversions API (CAPI).
    * Safe to call fire-and-forget: never throws or disrupts critical checkout flows.
    */
   static async sendEvent(payload: MetaEventPayload): Promise<boolean> {
-    const pixelId = this.pixelId;
-    const accessToken = this.accessToken;
+    const pixelId = await this.resolvePixelId();
+    const accessToken = (process.env.FB_ACCESS_TOKEN || "").trim();
 
     if (!pixelId || !accessToken) {
       logger.info(

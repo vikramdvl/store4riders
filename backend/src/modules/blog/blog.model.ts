@@ -1,5 +1,5 @@
 import mongoose, { Schema } from "mongoose";
-import { IBlogPost, IBlogCategory } from "@store4riders/shared-types";
+import { IBlogPost, IBlogCategory, IBlogComment } from "@store4riders/shared-types";
 
 const blogCategorySchema = new Schema<IBlogCategory>(
   {
@@ -46,6 +46,8 @@ const blogPostSchema = new Schema<IBlogPost>(
     readingTimeMinutes: { type: Number, default: 1 },
     wordCount: { type: Number, default: 0 },
     views: { type: Number, default: 0 },
+    relatedPostIds: { type: [String], default: [] },
+    relatedProductSkus: { type: [String], default: [] },
     metaTitle: { type: String, default: "" },
     metaDescription: { type: String, default: "" },
     metaKeywords: { type: String, default: "" },
@@ -60,8 +62,40 @@ blogPostSchema.index({ status: 1, categorySlug: 1, publishedAt: -1 });
 blogPostSchema.index({ status: 1, tags: 1, publishedAt: -1 });
 blogPostSchema.index({ title: "text", excerpt: "text", tags: "text" });
 
+const blogCommentSchema = new Schema<IBlogComment>(
+  {
+    postId: { type: String, required: true, index: true },
+    postSlug: { type: String, required: true, lowercase: true, trim: true, index: true },
+    authorName: { type: String, required: true, trim: true },
+    authorEmail: { type: String, trim: true, default: "" },
+    comment: { type: String, required: true, trim: true },
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+      default: "pending",
+      index: true,
+    },
+    adminReply: { type: String, trim: true, default: "" },
+    repliedAt: { type: Date },
+  },
+  { timestamps: true }
+);
+
+blogCommentSchema.index({ postSlug: 1, status: 1, createdAt: -1 });
+
 export const BlogCategoryModel =
   mongoose.models.BlogCategory || mongoose.model<IBlogCategory>("BlogCategory", blogCategorySchema);
 
+if (
+  mongoose.models.BlogPost &&
+  (!mongoose.models.BlogPost.schema.path("relatedPostIds") ||
+    !mongoose.models.BlogPost.schema.path("relatedProductSkus"))
+) {
+  delete (mongoose.models as any).BlogPost;
+}
+
 export const BlogPostModel =
   mongoose.models.BlogPost || mongoose.model<IBlogPost>("BlogPost", blogPostSchema);
+
+export const BlogCommentModel =
+  mongoose.models.BlogComment || mongoose.model<IBlogComment>("BlogComment", blogCommentSchema);

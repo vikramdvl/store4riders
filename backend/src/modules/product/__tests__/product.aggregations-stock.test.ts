@@ -279,4 +279,43 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(menFilteredAggs.brands.map((b: any) => b.name)).not.toContain("DSG");
     expect(menFilteredAggs.colors.map((c: any) => c.name)).not.toContain("Red");
   });
+
+  it("filters out pure numeric Magento option IDs like 5588 from colors while keeping numeric boot sizes like 42", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "p-num-1",
+        name: "SHAD Left Side Case Terra 36 Silver",
+        brand: "SHAD",
+        stockStatus: 1,
+        basePrice: 32999,
+        attributes: { color: "5588", size: "42" },
+        colorImages: { "5588": "https://cdn.example.com/5588.jpg" },
+        variants: [],
+      },
+      {
+        _id: "p-num-2",
+        name: "TCX Touring Boots",
+        brand: "TCX",
+        stockStatus: 1,
+        basePrice: 18999,
+        configurableVariations: "sku=TCX-42,size=42,color=5588,stock=3|sku=TCX-43,size=43,color=Black,stock=2",
+        variants: [
+          { stock: 3, attributes: { color: "5588", size: "42" } },
+          { stock: 2, attributes: { color: "Black", size: "43" } },
+          { stock: 1, attributes: { color: "Hi-Viz 360", size: "44" } },
+        ],
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "touring-gear", {});
+    const colorNames = aggs.colors.map((c: any) => c.name);
+    const sizeNames = aggs.sizes.map((s: any) => s.name);
+
+    expect(colorNames).not.toContain("5588");
+    expect(colorNames).toContain("Black");
+    expect(colorNames).toContain("Hi-Viz 360");
+    expect(sizeNames).toContain("42");
+    expect(sizeNames).toContain("43");
+    expect(sizeNames).toContain("44");
+  });
 });

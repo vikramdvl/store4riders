@@ -51,8 +51,22 @@ export function useProcessQC() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ returnId, action, qcNotes, deductionAmount }: { returnId: string, action: string, qcNotes?: string, deductionAmount?: number }) => {
-      const response = await apiClient.post(`/returns/admin/${returnId}/qc`, { action, qcNotes, deductionAmount });
+    mutationFn: async ({
+      returnId,
+      action,
+      qcNotes,
+      customRefundAmount,
+    }: {
+      returnId: string;
+      action: string;
+      qcNotes?: string;
+      customRefundAmount?: number;
+    }) => {
+      const response = await apiClient.post(`/returns/admin/${returnId}/qc`, {
+        action,
+        qcNotes,
+        customRefundAmount,
+      });
       return response.data.data;
     },
     onSuccess: () => {

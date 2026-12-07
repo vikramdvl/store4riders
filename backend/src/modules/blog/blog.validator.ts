@@ -5,6 +5,9 @@ import {
   createBlogCategorySchema,
   updateBlogCategorySchema,
   blogQuerySchema,
+  createBlogCommentSchema,
+  moderateBlogCommentSchema,
+  adminBlogCommentsQuerySchema,
 } from "@store4riders/shared-validation";
 
 export class BlogValidator {
@@ -60,5 +63,25 @@ export class BlogValidator {
     if (sortOrder) queryParams.sortOrder = sortOrder;
 
     return blogQuerySchema.parse(queryParams);
+  }
+
+  static async validateCreateComment(req: NextRequest) {
+    const body = await req.json();
+    return createBlogCommentSchema.parse(body);
+  }
+
+  static async validateModerateComment(req: NextRequest) {
+    const body = await req.json();
+    return moderateBlogCommentSchema.parse(body);
+  }
+
+  static validateAdminCommentsQuery(req: NextRequest) {
+    const url = new URL(req.url);
+    return adminBlogCommentsQuerySchema.parse({
+      page: url.searchParams.get("page") || undefined,
+      limit: url.searchParams.get("limit") || undefined,
+      status: url.searchParams.get("status") || undefined,
+      search: url.searchParams.get("search") || undefined,
+    });
   }
 }

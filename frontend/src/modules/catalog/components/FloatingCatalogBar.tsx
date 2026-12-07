@@ -10,7 +10,11 @@ import { updateQueryUrlShallow } from "@/core/utils/shallowUrl";
 import { isDesktopViewport } from "@/core/utils/viewport";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 import { usePrefetchProductAggregations } from "@/core/hooks/useProducts";
-import { resolveCatalogAggregationParams } from "../utils/filterHelpers";
+import {
+  resolveCatalogAggregationParams,
+  scrollToCatalogResultsTop,
+  serializeCatalogFilterSignature,
+} from "../utils/filterHelpers";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { CATALOG_SORT_OPTIONS } from "../constants/sortOptions";
 
@@ -91,6 +95,36 @@ export const FloatingCatalogBar: React.FC<FloatingCatalogBarProps> = ({
 
   // Lock background scroll only while mobile filter drawer is open, restoring prior overflow on close/unmount
   useBodyScrollLock(isFilterDrawerOpen);
+
+  // Scroll back to the top of the product listing once the mobile drawer closes after a filter/sort update.
+  const drawerOpenedFilterSigRef = React.useRef<string | null>(null);
+  const currentFilterSignature = serializeCatalogFilterSignature(searchParams);
+
+  useEffect(() => {
+    if (isFilterDrawerOpen) {
+      if (drawerOpenedFilterSigRef.current === null) {
+        drawerOpenedFilterSigRef.current = currentFilterSignature;
+      }
+      return;
+    }
+    if (drawerOpenedFilterSigRef.current !== null) {
+      const didFiltersChange = drawerOpenedFilterSigRef.current !== currentFilterSignature;
+      drawerOpenedFilterSigRef.current = null;
+      if (didFiltersChange) {
+        let rafId = 0;
+        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+          rafId = window.requestAnimationFrame(() => scrollToCatalogResultsTop("smooth"));
+        } else {
+          scrollToCatalogResultsTop("smooth");
+        }
+        return () => {
+          if (rafId && typeof window !== "undefined" && typeof window.cancelAnimationFrame === "function") {
+            window.cancelAnimationFrame(rafId);
+          }
+        };
+      }
+    }
+  }, [isFilterDrawerOpen, currentFilterSignature]);
 
   // Close drawer on Escape key or when viewport expands to desktop (>= 1024px where lg:hidden hides the drawer)
   useEffect(() => {

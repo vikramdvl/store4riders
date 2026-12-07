@@ -5,6 +5,8 @@ import {
   extractNormalizedGenders,
   getGenderQueryTerms,
   getInStockProductColors,
+  isJunkColorValue,
+  isJunkVariantValue,
   resolveMatchingColorOption,
   resolveProductPricingSummary,
   splitMultiValueAttribute,
@@ -75,5 +77,33 @@ describe("catalog-filters shared utilities", () => {
     expect(getGenderQueryTerms("Men")).toContain("men");
     expect(getGenderQueryTerms("Women")).toContain("female");
     expect(getGenderQueryTerms("Women")).toContain("women");
+  });
+
+  it("rejects pure numeric legacy Magento IDs and placeholders in colors while preserving numeric sizes", () => {
+    expect(isJunkColorValue("5588")).toBe(true);
+    expect(isJunkColorValue(" 5588 ")).toBe(true);
+    expect(isJunkColorValue("standard")).toBe(true);
+    expect(isJunkColorValue("Black")).toBe(false);
+    expect(isJunkColorValue("Black/Flu. Green")).toBe(false);
+    expect(isJunkColorValue("Hi-Viz 360")).toBe(false);
+
+    // Numeric sizes (EU boot sizes, waist sizes) must remain valid
+    expect(isJunkVariantValue("42")).toBe(false);
+    expect(isJunkVariantValue("32")).toBe(false);
+    expect(isJunkVariantValue("standard")).toBe(true);
+
+    const { colors } = getInStockProductColors({
+      stockStatus: 1,
+      attributes: { color: "5588" },
+      colorImages: {
+        "5588": "https://example.com/5588.jpg",
+        Black: "https://example.com/black.jpg",
+      },
+      variants: [
+        { stock: 2, attributes: { color: "5588", size: "42" } },
+        { stock: 3, attributes: { color: "Black", size: "42" } },
+      ],
+    });
+    expect(colors).toEqual(["Black"]);
   });
 });

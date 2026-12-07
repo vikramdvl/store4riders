@@ -8,7 +8,12 @@ import {
 } from "lucide-react";
 import { useParams, useRouter, useSearchParams, usePathname } from "next/navigation";
 import { useProductAggregations } from "@/core/hooks/useProducts";
-import { extractNormalizedGenders, slugify, sortSizeEntities } from "@store4riders/shared-utils";
+import {
+  extractNormalizedGenders,
+  isJunkColorValue,
+  slugify,
+  sortSizeEntities,
+} from "@store4riders/shared-utils";
 import { ActiveFilterBar } from "./ActiveFilterBar";
 import {
   PRICE_RANGES,
@@ -262,7 +267,9 @@ export function SidebarFilters({
   const COLOURS = useMemo(() => {
     if (!aggregations?.colors) return [];
     
-    return aggregations.colors.map((c: any) => {
+    return aggregations.colors
+      .filter((c: any) => !isJunkColorValue(c?.name))
+      .map((c: any) => {
       const nameLower = c.name.toLowerCase();
       let hex = "#cccccc";
       
@@ -373,7 +380,7 @@ export function SidebarFilters({
       }
       const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
       startTransition(() => {
-        router.push(`/brands/${encodeURIComponent(currentBrandParam)}${qs}`, { scroll: false });
+        router.push(`/brands/${encodeURIComponent(currentBrandParam)}${qs}`);
       });
       return;
     }
@@ -382,14 +389,14 @@ export function SidebarFilters({
     // If they uncheck the category, they go back to all products
     if (!slug) {
       startTransition(() => {
-        router.push(`/products?${queryParams.toString()}`, { scroll: false });
+        router.push(`/products?${queryParams.toString()}`);
       });
     } else {
       // Use the beautiful nested URL
       const path = fullSlug ? `/${fullSlug}` : `/${slug}`;
       const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
       startTransition(() => {
-        router.push(`${path}${qs}`, { scroll: false });
+        router.push(`${path}${qs}`);
       });
     }
   };

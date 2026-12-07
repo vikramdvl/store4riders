@@ -95,6 +95,10 @@ export interface ISetting {
   googlePayEnvironment?: "TEST" | "PRODUCTION";
   brandsHeroTitle?: string;
   brandsHeroDescription?: string;
+  gaMeasurementId?: string;
+  gtmId?: string;
+  fbPixelId?: string;
+  googleSiteVerification?: string;
 }
 
 export interface IBrandsPageConfig {
@@ -150,4 +154,8 @@ export interface IPublicSettings {
   googlePayEnvironment?: "TEST" | "PRODUCTION";
   brandsHeroTitle?: string;
   brandsHeroDescription?: string;
+  gaMeasurementId?: string;
+  gtmId?: string;
+  fbPixelId?: string;
+  googleSiteVerification?: string;
 }

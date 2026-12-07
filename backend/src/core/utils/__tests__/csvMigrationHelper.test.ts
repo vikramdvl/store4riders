@@ -3,6 +3,7 @@ import {
   buildCsvMigrationPreview,
   buildDirectVariantUpdateSet,
   buildExistingProductUpdateDoc,
+  classifyCsvHeaders,
   mapCsvRowToProductData,
   parseColorSwatchesString,
   parseConfigurableVariationsString,
@@ -153,6 +154,38 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
     expect(updateDoc.status).toBe("published");
     expect(updateDoc.qty).toBe(5);
     expect(updateDoc.stockStatus).toBe(1);
+  });
+
+  it("allows explicit unpublish to draft or archived via status='draft'/'unpublished'/'archived' keywords", () => {
+    const draftMapped = mapCsvRowToProductData(
+      { sku: "PUB-ITEM", status: "draft" },
+      noopFormatImg
+    );
+    const draftUpdate = buildExistingProductUpdateDoc(draftMapped, {
+      sku: "PUB-ITEM",
+      status: "published",
+    });
+    expect(draftUpdate.status).toBe("draft");
+
+    const unpubMapped = mapCsvRowToProductData(
+      { sku: "PUB-ITEM", status: "unpublished" },
+      noopFormatImg
+    );
+    const unpubUpdate = buildExistingProductUpdateDoc(unpubMapped, {
+      sku: "PUB-ITEM",
+      status: "published",
+    });
+    expect(unpubUpdate.status).toBe("draft");
+
+    const archMapped = mapCsvRowToProductData(
+      { sku: "PUB-ITEM", status: "archived" },
+      noopFormatImg
+    );
+    const archUpdate = buildExistingProductUpdateDoc(archMapped, {
+      sku: "PUB-ITEM",
+      status: "published",
+    });
+    expect(archUpdate.status).toBe("archived");
   });
 
   it("never wipes existing variant color, size, stock, price, status, or images when partial configurable CSV updates only weight/LBH", () => {
@@ -772,5 +805,128 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
       noopFormatImg
     );
     expect(mxJersey.categorySlugs).toContain("riding-gear");
+  });
+
+  it("parses custom_specs from dash, colon, equals, pipe, or JSON formats and protects blank cells", () => {
+    const dashAndColonMapped = mapCsvRowToProductData(
+      {
+        sku: "SPEC-PIPE-1",
+        custom_specs: "Warranty - 2 Years | Battery Backup: 12 Hours | Weight=1.4 kg",
+      },
+      noopFormatImg
+    );
+    expect(dashAndColonMapped._present.hasCustomSpecs).toBe(true);
+    expect(dashAndColonMapped.customSpecs).toEqual([
+      { label: "Warranty", value: "2 Years" },
+      { label: "Battery Backup", value: "12 Hours" },
+      { label: "Weight", value: "1.4 kg" },
+    ]);
+
+    const blankMapped = mapCsvRowToProductData({ sku: "SPEC-BLANK-1", custom_specs: "  ", price: "1499" }, noopFormatImg);
+    expect(blankMapped._present.hasCustomSpecs).toBe(false);
+    const updateDoc = buildExistingProductUpdateDoc(blankMapped, {
+      sku: "SPEC-BLANK-1",
+      customSpecs: [{ label: "Warranty", value: "1 Year" }],
+      status: "published",
+    });
+    expect(updateDoc.customSpecs).toBeUndefined();
+    expect(updateDoc.basePrice).toBe(1499);
+  });
+
+  it("falls back to small_image / thumbnail_image when base_image is blank without duplicating", () => {
+    const thumbOnly = mapCsvRowToProductData(
+      {
+        sku: "THUMB-ONLY-1",
+        thumbnail_image: "https://cdn.example.com/thumb.webp",
+        thumbnail_image_label: "Thumb Front",
+      },
+      noopFormatImg
+    );
+    expect(thumbOnly.images).toEqual([
+      { url: "https://cdn.example.com/thumb.webp", altText: "Thumb Front" },
+    ]);
+
+    const both = mapCsvRowToProductData(
+      {
+        sku: "THUMB-BOTH-1",
+        base_image: "https://cdn.example.com/main.webp",
+        thumbnail_image: "https://cdn.example.com/thumb.webp",
+      },
+      noopFormatImg
+    );
+    expect(both.images).toHaveLength(1);
+    expect(both.images[0].url).toBe("https://cdn.example.com/main.webp");
+  });
+
+  it("classifies all 88 csv_nov.csv headers cleanly and blocks Magento config flags from polluting attributes", () => {
+    const csvNovHeaders = [
+      "sku","store_view_code","attribute_set_code","product_type","categories","product_websites",
+      "name","description","short_description","weight","tax_class_name","visibility","price",
+      "special_price","special_price_from_date","special_price_to_date","url_key","meta_title",
+      "meta_keywords","meta_description","base_image","base_image_label","small_image",
+      "small_image_label","thumbnail_image","thumbnail_image_label","swatch_image","swatch_image_label",
+      "created_at","updated_at","new_from_date","new_to_date","display_product_options_in",
+      "map_price","msrp_price","map_enabled","gift_message_available","custom_design",
+      "custom_design_from","custom_design_to","custom_layout_update","page_layout",
+      "product_options_container","msrp_display_actual_price_type","country_of_manufacture",
+      "additional_attributes","qty","out_of_stock_qty","use_config_min_qty","is_qty_decimal",
+      "allow_backorders","use_config_backorders","min_cart_qty","use_config_min_sale_qty",
+      "max_cart_qty","use_config_max_sale_qty","is_in_stock","notify_on_stock_below",
+      "use_config_notify_stock_qty","manage_stock","use_config_manage_stock",
+      "use_config_qty_increments","qty_increments","use_config_enable_qty_inc",
+      "enable_qty_increments","is_decimal_divided","website_id","related_skus",
+      "related_position","crosssell_skus","crosssell_position","upsell_skus","upsell_position",
+      "additional_images","additional_image_labels","hide_from_product_page","custom_options",
+      "bundle_price_type","bundle_sku_type","bundle_price_view","bundle_weight_type",
+      "bundle_values","bundle_shipment_type","associated_skus","downloadable_links",
+      "downloadable_samples","configurable_variations","configurable_variation_labels",
+    ];
+
+    const classified = classifyCsvHeaders(csvNovHeaders);
+    expect(classified.attributeColumns).toEqual([]);
+    expect(classified.standardFields).toContain("thumbnail_image");
+    expect(classified.standardFields).toContain("min_cart_qty");
+    expect(classified.standardFields).toContain("max_cart_qty");
+    expect(classified.ignoredColumns).toContain("use_config_min_qty");
+    expect(classified.ignoredColumns).toContain("manage_stock");
+    expect(classified.ignoredColumns).toContain("product_websites");
+
+    const mapped = mapCsvRowToProductData(
+      {
+        sku: "NOV-ROW-1",
+        name: "Test Nov Product",
+        price: "4999",
+        thumbnail_image: "https://cdn.example.com/thumb.webp",
+        thumbnail_image_label: "Thumb View",
+        min_cart_qty: "1",
+        max_cart_qty: "5",
+        use_config_min_qty: "1",
+        manage_stock: "1",
+        product_websites: "base",
+        website_id: "1",
+        additional_attributes: 'color="Black",brand="Rynox",ship_cost="0"',
+      },
+      noopFormatImg
+    );
+
+    expect(mapped.images).toEqual([
+      { url: "https://cdn.example.com/thumb.webp", altText: "Thumb View" },
+    ]);
+    expect(mapped.minCartQty).toBe(1);
+    expect(mapped.maxCartQty).toBe(5);
+    expect(mapped.attributes).toEqual({
+      color: "Black",
+      brand: "Rynox",
+      ship_cost: "0",
+    });
+    expect(mapped.status).toBe("published");
+    expect(mapped._present.hasStatus).toBe(false);
+
+    // Existing product stays draft if already draft when status column is omitted
+    const existingDraftPatch = buildExistingProductUpdateDoc(mapped, {
+      sku: "NOV-ROW-1",
+      status: "draft",
+    });
+    expect(existingDraftPatch.status).toBeUndefined();
   });
 });

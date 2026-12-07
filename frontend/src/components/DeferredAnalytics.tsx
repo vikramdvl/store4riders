@@ -32,8 +32,10 @@ export function DeferredAnalytics({
         win.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
       }
       if (gaMeasurementId) {
-        const gtag = function (...args: any[]) {
-          win.dataLayer.push(args);
+        const gtag = function (..._args: any[]) {
+          // gtag.js requires the standard Arguments object in dataLayer, not a plain Array
+          // eslint-disable-next-line prefer-rest-params
+          win.dataLayer.push(arguments);
         };
         win.gtag = win.gtag || gtag;
         win.gtag("js", new Date());

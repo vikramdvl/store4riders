@@ -171,11 +171,44 @@ export class OrderService {
    * Generates the official GST Tax Invoice PDF (best-effort) + embeds inline logo CID (zero white flash)
    * and dispatches the Order Confirmation email.
    */
+  private static async dispatchMetaPurchaseEvent(order: any, user?: any): Promise<void> {
+    try {
+      const { MetaConversionService } = await import("../../core/services/MetaConversionService");
+      const orderIdStr = String(order?.orderNumber || order?._id || order?.id || "");
+      const items = Array.isArray(order?.items) ? order.items : [];
+      await MetaConversionService.sendEvent({
+        eventName: "Purchase",
+        eventId: orderIdStr,
+        userData: {
+          email: this.resolveOrderEmailRecipient(order, user),
+          phone: order?.shippingAddress?.phone || user?.phone,
+          firstName: user?.firstName || order?.shippingAddress?.fullName?.split(" ")?.[0],
+          lastName: user?.lastName,
+        },
+        customData: {
+          currency: "INR",
+          value: Number(order?.totalAmount) || 0,
+          content_type: "product",
+          content_ids: items.map((i: any) => String(i.productId || i.sku || "")).filter(Boolean),
+          contents: items.map((i: any) => ({
+            id: String(i.productId || i.sku || ""),
+            quantity: Number(i.quantity) || 1,
+            item_price: Number(i.price) || 0,
+          })),
+          order_id: orderIdStr,
+        },
+      });
+    } catch {
+      // Non-blocking telemetry
+    }
+  }
+
   private static async dispatchOrderConfirmationEmail(
     order: any,
     user?: any,
     emailTargetOverride?: string
   ): Promise<void> {
+    void this.dispatchMetaPurchaseEvent(order, user).catch(() => {});
     const emailTarget = emailTargetOverride || this.resolveOrderEmailRecipient(order, user);
     if (!emailTarget) return;
 

@@ -12,6 +12,7 @@ import {
   IInstagramReel,
   ISocialMediaSectionConfig,
 } from "@store4riders/shared-types";
+import { normalizeHomepageLinkUrl } from "@store4riders/shared-utils";
 import { ReelEditorModal } from "./ReelEditorModal";
 import { ImageUploadWebP } from "./ImageUploadWebP";
 import { LinkSelectorInput } from "./LinkSelectorInput";
@@ -55,7 +56,7 @@ function mapSocialConfigToState(sm: Partial<ISocialMediaSectionConfig>): ISocial
     reelImages: Array.isArray(sm.reelImages) ? sm.reelImages : [],
     bannerTop: {
       imageUrl: sm.bannerTop?.imageUrl || "",
-      linkUrl: sm.bannerTop?.linkUrl || "",
+      linkUrl: normalizeHomepageLinkUrl(sm.bannerTop?.linkUrl, ""),
       title: sm.bannerTop?.title || "",
       subtitle: sm.bannerTop?.subtitle || "",
       description: sm.bannerTop?.description || "",
@@ -65,7 +66,7 @@ function mapSocialConfigToState(sm: Partial<ISocialMediaSectionConfig>): ISocial
     },
     bannerBottom: {
       imageUrl: sm.bannerBottom?.imageUrl || "",
-      linkUrl: sm.bannerBottom?.linkUrl || "",
+      linkUrl: normalizeHomepageLinkUrl(sm.bannerBottom?.linkUrl, ""),
       title: sm.bannerBottom?.title || "",
       subtitle: sm.bannerBottom?.subtitle || "",
       description: sm.bannerBottom?.description || "",
@@ -127,11 +128,22 @@ export function AdminInstaReelsModule() {
     successMsg = "Changes saved successfully!"
   ) => {
     if (!config?.sections) return;
+    const normalizedSocial: ISocialMediaSectionConfig = {
+      ...updatedSocial,
+      bannerTop: {
+        ...updatedSocial.bannerTop,
+        linkUrl: normalizeHomepageLinkUrl(updatedSocial.bannerTop?.linkUrl, ""),
+      },
+      bannerBottom: {
+        ...updatedSocial.bannerBottom,
+        linkUrl: normalizeHomepageLinkUrl(updatedSocial.bannerBottom?.linkUrl, ""),
+      },
+    };
     updateMutation.mutate(
       {
         sections: {
           ...config.sections,
-          socialMedia: updatedSocial,
+          socialMedia: normalizedSocial,
         },
       },
       {

@@ -167,6 +167,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const [metaTitle, setMetaTitle] = useState("");
   const [metaDescription, setMetaDescription] = useState("");
   const [metaKeywords, setMetaKeywords] = useState("");
+  const [googleProductCategory, setGoogleProductCategory] = useState("");
   const [faqs, setFaqs] = useState<ProductFaq[]>([]);
   const [hasRestoredDraft, setHasRestoredDraft] = useState(false);
   const DRAFT_STORAGE_KEY = "store4riders_product_create_draft";
@@ -545,6 +546,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       setMetaTitle(existingProduct.metaTitle || "");
       setMetaDescription(existingProduct.metaDescription || "");
       setMetaKeywords(existingProduct.metaKeywords || "");
+      setGoogleProductCategory(existingProduct.googleProductCategory || "");
       setFaqs(existingProduct.faqs || []);
     }
   }, [mode, existingProduct]);
@@ -1229,6 +1231,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       metaTitle: metaTitle.trim() || null,
       metaDescription: metaDescription.trim() || null,
       metaKeywords: metaKeywords.trim() || null,
+      googleProductCategory: googleProductCategory.trim() || null,
       faqs: faqs.filter((f) => f.question.trim() && f.answer.trim()),
     };
 
@@ -1437,6 +1440,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setMetaDescription,
     metaKeywords,
     setMetaKeywords,
+    googleProductCategory,
+    setGoogleProductCategory,
     faqs,
     setFaqs,
 

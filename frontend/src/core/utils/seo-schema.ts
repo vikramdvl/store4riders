@@ -472,3 +472,38 @@ export function getRobotsMetadata(customIndex: boolean = true) {
   };
 }
 
+export const DEFAULT_OG_IMAGE = "/Store4riders-Logo.webp";
+
+/**
+ * DRY helper for consistent Open Graph + Twitter metadata across storefront routes.
+ */
+export function buildSocialMetadata(params: {
+  title: string;
+  description: string;
+  url?: string;
+  imageUrl?: string;
+  imageAlt?: string;
+  type?: "website" | "article";
+}) {
+  const image = (params.imageUrl || "").trim() || DEFAULT_OG_IMAGE;
+  const alt = (params.imageAlt || params.title || "Store4Riders").trim();
+
+  return {
+    openGraph: {
+      title: params.title,
+      description: params.description,
+      ...(params.url ? { url: params.url } : {}),
+      type: params.type || "website",
+      siteName: "Store4Riders",
+      locale: "en_IN",
+      images: [{ url: image, alt }],
+    },
+    twitter: {
+      card: "summary_large_image" as const,
+      title: params.title,
+      description: params.description,
+      images: [image],
+    },
+  };
+}
+

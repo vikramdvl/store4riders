@@ -6,6 +6,7 @@ import Link from "next/link";
 import { apiClient } from "@/core/api/client";
 import { useCategoryTree, useCreateCategory } from "@/core/hooks/useCategories";
 import { getStoreNavbarCategoryTree, IStoreCategoryNode } from "@/core/utils/navCategories";
+import { normalizeHomepageLinkUrl } from "@store4riders/shared-utils";
 import {
   Search,
   FolderTree,
@@ -230,10 +231,11 @@ export function ProductCategoryPicker({
 
   const handleSelectCustom = () => {
     if (!customUrl.trim()) return;
+    const normalizedUrl = normalizeHomepageLinkUrl(customUrl, customUrl.trim());
     onSelect({
       type: "custom",
-      linkUrl: customUrl.trim(),
-      title: customTitle.trim() || customUrl.trim(),
+      linkUrl: normalizedUrl,
+      title: customTitle.trim() || normalizedUrl,
     });
     onClose();
   };

@@ -7,6 +7,7 @@
 declare global {
   interface Window {
     dataLayer?: any[];
+    gtag?: (...args: any[]) => void;
     fbq?: (
       command: "track" | "trackCustom" | "init",
       eventName: string,
@@ -42,6 +43,10 @@ export function pushToDataLayer(eventPayload: Record<string, any>): void {
   if (typeof window === "undefined") return;
   window.dataLayer = window.dataLayer || [];
   window.dataLayer.push(eventPayload);
+  if (typeof window.gtag === "function" && typeof eventPayload.event === "string") {
+    const { event, ...params } = eventPayload;
+    window.gtag("event", event, params);
+  }
 }
 
 /**

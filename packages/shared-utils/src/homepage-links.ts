@@ -68,11 +68,13 @@ const LEGACY_HOMEPAGE_CATEGORY_LINKS: Record<string, string> = {
   "/bike-spare-parts-online": "/bike-spares",
 };
 
-const STOREFRONT_INTERNAL_ORIGIN_REGEX = /^https?:\/\/(?:www\.)?store4riders\.com(?=\/|$)/i;
+const STOREFRONT_INTERNAL_ORIGIN_REGEX =
+  /^(?:https?:)?\/\/(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io|(?:localhost|127\.0\.0\.1))(?::\d+)?(?=\/|$|\?|#)/i;
 
 /**
  * Normalizes a configured homepage destination link to a valid canonical storefront path.
- * Preserves external links and query/hash parameters while resolving legacy category paths.
+ * Preserves external links and query/hash parameters while resolving internal/staging origins
+ * and legacy category paths.
  */
 export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: string): string {
   const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
@@ -80,14 +82,15 @@ export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: s
     return fallbackUrl || "";
   }
 
-  // Strip own domain origin if admin pasted an absolute Store4Riders URL
+  // Strip own domain or staging/local origin if admin pasted an absolute Store4Riders URL
+  const isInternalOrigin = STOREFRONT_INTERNAL_ORIGIN_REGEX.test(trimmed);
   let normalized = trimmed.replace(STOREFRONT_INTERNAL_ORIGIN_REGEX, "");
-  if (STOREFRONT_INTERNAL_ORIGIN_REGEX.test(trimmed) && !normalized) {
-    normalized = "/";
+  if (isInternalOrigin && (!normalized || normalized.startsWith("?") || normalized.startsWith("#"))) {
+    normalized = `/${normalized}`;
   }
 
   // Keep external URLs (Instagram, YouTube, etc.) untouched
-  if (/^https?:\/\//i.test(normalized) || /^mailto:/i.test(normalized) || /^tel:/i.test(normalized)) {
+  if (/^https?:\/\//i.test(normalized) || /^\/\/[^/]/i.test(normalized) || /^mailto:/i.test(normalized) || /^tel:/i.test(normalized)) {
     return normalized;
   }
 
@@ -100,10 +103,10 @@ export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: s
   if (!cleanPath.startsWith("/")) {
     cleanPath = `/${cleanPath}`;
   }
+  cleanPath = cleanPath.replace(/\.html$/i, "") || "/";
 
-  // Strip legacy .html extension and accidental /category prefix for lookup
+  // Strip accidental /category prefix for lookup
   const lookupPath = cleanPath
-    .replace(/\.html$/i, "")
     .replace(/^\/category(?=\/)/i, "")
     .toLowerCase();
 

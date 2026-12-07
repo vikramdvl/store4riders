@@ -58,6 +58,7 @@ export function AdminIntegrationsSettings() {
       "payuMerchantKey", "payuSalt",
       "ccavenueMerchantId", "ccavenueAccessCode", "ccavenueWorkingKey",
       "paymentEnvironment",
+      "gaMeasurementId", "gtmId", "fbPixelId", "googleSiteVerification",
     ];
     for (const key of integrationKeys) {
       if (formData[key] !== undefined) {
@@ -224,6 +225,108 @@ export function AdminIntegrationsSettings() {
                   <input type="password" name="ccavenueWorkingKey" value={formData.ccavenueWorkingKey || ""} onChange={handleChange} className="w-full px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none font-mono" placeholder="No key configured" />
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Analytics, Tag Manager & Site Verification */}
+        <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-sm">
+          <div className="bg-neutral-50 px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-black text-neutral-900 uppercase">Analytics &amp; Site Verification</h2>
+            <p className="text-xs text-neutral-500">
+              Configure Google Analytics 4, Google Tag Manager, Meta Pixel, and Google Search Console verification without redeploying.
+            </p>
+          </div>
+          <div className="p-6 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">Google Analytics 4 (Measurement ID)</label>
+              <input
+                type="text"
+                name="gaMeasurementId"
+                value={formData.gaMeasurementId || ""}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none font-mono"
+                placeholder="e.g. G-XXXXXXXXXX"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">Google Tag Manager (Container ID)</label>
+              <input
+                type="text"
+                name="gtmId"
+                value={formData.gtmId || ""}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none font-mono"
+                placeholder="e.g. GTM-XXXXXXX"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">Meta / Facebook Pixel ID</label>
+              <input
+                type="text"
+                name="fbPixelId"
+                value={formData.fbPixelId || ""}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none font-mono"
+                placeholder="e.g. 123456789012345"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] font-bold text-neutral-500 uppercase block mb-1">Google Site Verification Token</label>
+              <input
+                type="text"
+                name="googleSiteVerification"
+                value={formData.googleSiteVerification || ""}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-neutral-300 rounded text-sm focus:border-brand focus:outline-none font-mono"
+                placeholder="Content value from Search Console meta tag"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Google Merchant Center Product Feed */}
+        <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-sm">
+          <div className="bg-neutral-50 px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-black text-neutral-900 uppercase">Google Merchant Product Feed</h2>
+            <p className="text-xs text-neutral-500">
+              Live RSS 2.0 XML product &amp; variant feed for Google Merchant Center Shopping Ads &amp; Free Listings.
+            </p>
+          </div>
+          <div className="p-6 flex flex-col sm:flex-row sm:items-center gap-3">
+            <input
+              type="text"
+              readOnly
+              value={
+                typeof window !== "undefined"
+                  ? `${window.location.origin}/feed/google-merchant.xml`
+                  : "/feed/google-merchant.xml"
+              }
+              className="flex-1 px-3 py-2 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono text-neutral-700"
+            />
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const url =
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/feed/google-merchant.xml`
+                      : "/feed/google-merchant.xml";
+                  navigator.clipboard?.writeText(url);
+                  toast.success("Feed URL copied!");
+                }}
+                className="px-4 py-2 border border-neutral-300 rounded text-xs font-bold text-neutral-700 hover:bg-neutral-100 transition-colors"
+              >
+                Copy Feed URL
+              </button>
+              <a
+                href="/feed/google-merchant.xml"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 bg-neutral-900 text-white rounded text-xs font-bold hover:bg-neutral-800 transition-colors"
+              >
+                Preview XML
+              </a>
             </div>
           </div>
         </div>

@@ -38,6 +38,8 @@ export const createBlogPostSchema = z.object({
   publishedAt: z.union([z.string(), z.date()]).optional(),
   readingTimeMinutes: z.number().int().optional(),
   wordCount: z.number().int().optional(),
+  relatedPostIds: z.array(z.string().trim().min(1).max(120)).max(20).optional().default([]),
+  relatedProductSkus: z.array(z.string().trim().min(1).max(100)).max(20).optional().default([]),
   metaTitle: z.string().max(100).optional().or(z.literal("")),
   metaDescription: z.string().max(500).optional().or(z.literal("")),
   metaKeywords: z.string().max(500).optional().or(z.literal("")),
@@ -55,4 +57,22 @@ export const blogQuerySchema = z.object({
   tag: z.string().optional(),
   sortBy: z.enum(["publishedAt", "createdAt", "views", "title"]).optional().default("publishedAt"),
   sortOrder: z.enum(["asc", "desc"]).optional().default("desc"),
+});
+
+export const createBlogCommentSchema = z.object({
+  authorName: z.string().trim().min(2, "Name must be at least 2 characters").max(80),
+  authorEmail: z.string().trim().email("Please enter a valid email").max(120).optional().or(z.literal("")),
+  comment: z.string().trim().min(5, "Comment must be at least 5 characters").max(2000),
+});
+
+export const moderateBlogCommentSchema = z.object({
+  status: z.enum(["pending", "approved", "rejected"]).optional(),
+  adminReply: z.string().trim().max(1000).optional().or(z.literal("")),
+});
+
+export const adminBlogCommentsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional().default(1),
+  limit: z.coerce.number().int().positive().max(100).optional().default(20),
+  status: z.enum(["all", "pending", "approved", "rejected"]).optional().default("all"),
+  search: z.string().trim().max(100).optional().default(""),
 });

@@ -69,6 +69,8 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabType>("content");
   const [tagInput, setTagInput] = useState("");
+  const [relatedSkuInput, setRelatedSkuInput] = useState("");
+  const [relatedPostSearch, setRelatedPostSearch] = useState("");
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [isGuidelinesOpen, setIsGuidelinesOpen] = useState(true);
   const [isSuggestModalOpen, setIsSuggestModalOpen] = useState(false);
@@ -107,6 +109,8 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
       categoryName: "",
       categorySlug: "",
       tags: [],
+      relatedPostIds: [],
+      relatedProductSkus: [],
       author: {
         name: "Store4Riders Team",
         jobTitle: "Riding Gear Specialist",
@@ -130,6 +134,8 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
   const videoUrlValue = watch("videoUrl");
   const statusValue = watch("status");
   const tagsValue = (watch("tags") as string[]) || [];
+  const relatedPostIdsValue = (watch("relatedPostIds") as string[]) || [];
+  const relatedProductSkusValue = (watch("relatedProductSkus") as string[]) || [];
   const metaTitleValue = watch("metaTitle") || "";
   const metaDescriptionValue = watch("metaDescription") || "";
 
@@ -152,6 +158,8 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
         categoryName: post.categoryName || "",
         categorySlug: post.categorySlug || "",
         tags: post.tags || [],
+        relatedPostIds: post.relatedPostIds || [],
+        relatedProductSkus: post.relatedProductSkus || [],
         author: {
           name: post.author?.name || "Store4Riders Team",
           jobTitle: post.author?.jobTitle || "Riding Gear Specialist",
@@ -1084,6 +1092,146 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Manual Related Articles & Related Products (SKUs) */}
+          <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-2xs space-y-5">
+            <div className="border-b border-slate-100 pb-3">
+              <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                <LinkIcon size={16} className="text-brand" /> Manual Related Articles &amp; Products
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Hand-pick related guides (auto-backfills by category/tags if fewer than 3) and recommend Store4Riders gear by SKU.
+              </p>
+            </div>
+
+            {/* Manual Related Posts */}
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Related Guides ({relatedPostIdsValue.length} selected)
+                </label>
+                <Input
+                  value={relatedPostSearch}
+                  onChange={(e) => setRelatedPostSearch(e.target.value)}
+                  placeholder="Filter articles..."
+                  className="max-w-xs text-xs"
+                />
+              </div>
+              <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                {publishedArticles
+                  .filter((art) =>
+                    !relatedPostSearch.trim() ||
+                    art.title.toLowerCase().includes(relatedPostSearch.trim().toLowerCase())
+                  )
+                  .slice(0, 30)
+                  .map((art) => {
+                    const artKey = String(art._id || art.slug);
+                    const checked =
+                      relatedPostIdsValue.includes(artKey) ||
+                      relatedPostIdsValue.includes(art.slug);
+                    return (
+                      <label
+                        key={artKey}
+                        className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setValue("relatedPostIds", [...relatedPostIdsValue, artKey]);
+                            } else {
+                              setValue(
+                                "relatedPostIds",
+                                relatedPostIdsValue.filter((v) => v !== artKey && v !== art.slug)
+                              );
+                            }
+                          }}
+                          className="rounded border-slate-300 text-brand focus:ring-brand"
+                        />
+                        <span className="font-medium text-slate-800 line-clamp-1">{art.title}</span>
+                        {art.categoryName && (
+                          <span className="ml-auto text-[10px] text-slate-400 shrink-0">
+                            {art.categoryName}
+                          </span>
+                        )}
+                      </label>
+                    );
+                  })}
+                {publishedArticles.length === 0 && (
+                  <p className="p-3 text-xs text-slate-400">No other published articles found.</p>
+                )}
+              </div>
+            </div>
+
+            {/* Manual Related Product SKUs */}
+            <div className="space-y-2 pt-3 border-t border-slate-100">
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700">
+                Recommended Product SKUs ({relatedProductSkusValue.length})
+              </label>
+              <div className="flex items-center gap-2 max-w-md">
+                <Input
+                  value={relatedSkuInput}
+                  onChange={(e) => setRelatedSkuInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      const clean = relatedSkuInput.trim();
+                      if (clean && !relatedProductSkusValue.includes(clean)) {
+                        setValue("relatedProductSkus", [...relatedProductSkusValue, clean]);
+                        setRelatedSkuInput("");
+                      }
+                    }
+                  }}
+                  placeholder="Enter product SKU (e.g. AX-APEX-BLK) & press Enter"
+                  className="text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    const entries = relatedSkuInput
+                      .split(",")
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (entries.length > 0) {
+                      const next = Array.from(new Set([...relatedProductSkusValue, ...entries]));
+                      setValue("relatedProductSkus", next);
+                      setRelatedSkuInput("");
+                    }
+                  }}
+                  className="text-xs font-bold shrink-0"
+                >
+                  <Plus size={14} className="mr-1" /> Add SKU
+                </Button>
+              </div>
+              {relatedProductSkusValue.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {relatedProductSkusValue.map((sku) => (
+                    <span
+                      key={sku}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-brand/10 text-brand border border-brand/20"
+                    >
+                      {sku}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setValue(
+                            "relatedProductSkus",
+                            relatedProductSkusValue.filter((s) => s !== sku)
+                          )
+                        }
+                        className="hover:text-red-600 cursor-pointer"
+                        title="Remove SKU"
+                      >
+                        <X size={12} />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Author Details & Social Profiles (Google E-E-A-T Certified) */}

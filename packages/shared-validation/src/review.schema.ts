@@ -17,5 +17,25 @@ export const storeReviewsQuerySchema = z.object({
   excludeIds: z.array(z.string().trim().min(1).max(120)).max(100).optional().default([]),
 });
 
-export type StoreReviewsQueryInput = z.infer<typeof storeReviewsQuerySchema>;
+export const moderateReviewSchema = z
+  .object({
+    status: z.enum(["pending", "approved", "rejected"]).optional(),
+    isVerified: z.boolean().optional(),
+    adminReply: z.string().trim().max(1000, "Reply cannot exceed 1000 characters").optional(),
+  })
+  .refine(
+    (d) => d.status !== undefined || d.isVerified !== undefined || d.adminReply !== undefined,
+    { message: "At least one moderation field (status, isVerified, adminReply) is required" }
+  );
 
+export const adminReviewsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional().default(1),
+  limit: z.coerce.number().int().min(1).max(100).optional().default(20),
+  status: z.enum(["all", "pending", "approved", "rejected"]).optional().default("all"),
+  search: z.string().trim().max(100).optional().default(""),
+  rating: z.coerce.number().int().min(1).max(5).optional(),
+});
+
+export type StoreReviewsQueryInput = z.infer<typeof storeReviewsQuerySchema>;
+export type ModerateReviewInput = z.infer<typeof moderateReviewSchema>;
+export type AdminReviewsQueryInput = z.infer<typeof adminReviewsQuerySchema>;

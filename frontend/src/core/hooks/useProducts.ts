@@ -82,6 +82,7 @@ export interface IBackendProduct {
   metaTitle?: string;
   metaKeywords?: string;
   metaDescription?: string;
+  googleProductCategory?: string | null;
   createdAt?: string;
   updatedAt?: string;
   allowBackorders?: boolean;
@@ -294,9 +295,10 @@ export function useProductBySlug(slug: string, initialData?: IBackendProduct) {
  * Fetch smart kit recommendations for a product.
  * Returns complementary gear across different riding categories.
  */
-export function useProductKit(slug: string, enabled: boolean = true) {
+export function useProductKit(slug: string, enabled: boolean = true, initialData?: IBackendProduct[]) {
   return useQuery({
     queryKey: ["product-kit", slug],
+    initialData,
     queryFn: async () => {
       if (!slug) return [];
       const response = await apiClient.get<{ data: IBackendProduct[] }>(`/products/${slug}/kit`);
@@ -313,9 +315,10 @@ export function useProductKit(slug: string, enabled: boolean = true) {
 /**
  * Fetch upsell recommendations for a product ("You May Also Like").
  */
-export function useProductUpsell(slug: string, enabled: boolean = true) {
+export function useProductUpsell(slug: string, enabled: boolean = true, initialData?: IBackendProduct[]) {
   return useQuery({
     queryKey: ["product-upsell", slug],
+    initialData,
     queryFn: async () => {
       if (!slug) return [];
       const response = await apiClient.get<{ data: IBackendProduct[] }>(`/products/${slug}/upsell`);
@@ -329,9 +332,10 @@ export function useProductUpsell(slug: string, enabled: boolean = true) {
 /**
  * Fetch cross-sell recommendations for a product ("Frequently Bought Together").
  */
-export function useProductCrossSell(slug: string, enabled: boolean = true) {
+export function useProductCrossSell(slug: string, enabled: boolean = true, initialData?: IBackendProduct[]) {
   return useQuery({
     queryKey: ["product-cross-sell", slug],
+    initialData,
     queryFn: async () => {
       if (!slug) return [];
       const response = await apiClient.get<{ data: IBackendProduct[] }>(`/products/${slug}/cross-sell`);

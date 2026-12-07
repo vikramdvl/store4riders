@@ -1,4 +1,4 @@
-import { addMigrationJob, MigrationJobData } from "../../core/queue/migration.queue";
+import { addExportCsvJob, addMigrationJob, MigrationJobData } from "../../core/queue/migration.queue";
 import { getMigrationPresignedUrl, getS3Stream } from "../../core/storage/s3";
 import { AppError } from "../../core/errors/AppError";
 import csv from "csv-parser";
@@ -82,6 +82,88 @@ export class MigrationService {
       progress,
       result: job.returnvalue || null,
       failedReason: job.failedReason || null
+    };
+  }
+
+  /**
+   * Starts a background CSV export job (all products or filtered by brand)
+   */
+  static async startCsvExport(params: { brand?: string; adminId: string }) {
+    const cleanBrand =
+      typeof params.brand === "string" && params.brand.trim() && params.brand.trim() !== "all"
+        ? params.brand.trim()
+        : undefined;
+
+    const job = await addExportCsvJob({
+      brand: cleanBrand,
+      adminId: params.adminId || "admin",
+    });
+
+    return {
+      jobId: job.id,
+      message: "CSV export job added successfully. Generating in background.",
+    };
+  }
+
+  /**
+   * Returns status and download URL for an async CSV export job
+   */
+  static async getExportJobStatus(jobId: string) {
+    const { getMigrationJob } = await import("../../core/queue/migration.queue");
+    const job = await getMigrationJob(jobId);
+
+    if (!job || job.name !== "exportCSV") {
+      throw new AppError("Export job not found", 404);
+    }
+
+    const state = await job.getState();
+    const progress = job.progress;
+    const rawResult = job.returnvalue || null;
+    const result =
+      rawResult && !rawResult.downloadUrl && rawResult.localFilePath
+        ? { ...rawResult, downloadUrl: `/migration/export/download/${job.id}` }
+        : rawResult;
+
+    return {
+      jobId: job.id,
+      state,
+      progress,
+      result,
+      failedReason: job.failedReason || null,
+    };
+  }
+
+  /**
+   * Resolves a locally staged CSV export file for Admin-authenticated download
+   */
+  static async getExportFileForDownload(jobId: string): Promise<{ filePath: string; filename: string }> {
+    const { getMigrationJob } = await import("../../core/queue/migration.queue");
+    const { getLocalCsvExportDir } = await import("../../core/storage/s3");
+    const path = await import("path");
+    const fs = await import("fs");
+
+    const job = await getMigrationJob(jobId);
+    if (!job || job.name !== "exportCSV") {
+      throw new AppError("Export job not found", 404);
+    }
+
+    const result = job.returnvalue as { localFilePath?: string; filename?: string } | null;
+    if (!result?.localFilePath) {
+      throw new AppError("Local export file is not available for this job", 404);
+    }
+
+    const exportRoot = path.resolve(getLocalCsvExportDir());
+    const resolvedFile = path.resolve(result.localFilePath);
+    if (!resolvedFile.startsWith(exportRoot + path.sep)) {
+      throw new AppError("Invalid export file path", 403);
+    }
+    if (!fs.existsSync(resolvedFile)) {
+      throw new AppError("Export file has expired or been removed", 404);
+    }
+
+    return {
+      filePath: resolvedFile,
+      filename: result.filename || "store4riders_products.csv",
     };
   }
 
