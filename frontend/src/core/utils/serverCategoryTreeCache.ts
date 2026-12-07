@@ -5,8 +5,25 @@ interface CategoryTreeCacheEntry {
   expiresAt: number;
 }
 
-const cacheStore = new Map<string, CategoryTreeCacheEntry>();
-const inFlightRequests = new Map<string, Promise<any[]>>();
+interface CategoryTreeCacheState {
+  cacheStore: Map<string, CategoryTreeCacheEntry>;
+  inFlightRequests: Map<string, Promise<any[]>>;
+  generation: number;
+}
+
+const GLOBAL_CATEGORY_TREE_KEY = Symbol.for("store4riders.serverCategoryTreeCache");
+
+function getCategoryTreeCacheState(): CategoryTreeCacheState {
+  const g = globalThis as Record<symbol, CategoryTreeCacheState | undefined>;
+  if (!g[GLOBAL_CATEGORY_TREE_KEY]) {
+    g[GLOBAL_CATEGORY_TREE_KEY] = {
+      cacheStore: new Map<string, CategoryTreeCacheEntry>(),
+      inFlightRequests: new Map<string, Promise<any[]>>(),
+      generation: 0,
+    };
+  }
+  return g[GLOBAL_CATEGORY_TREE_KEY];
+}
 
 /**
  * Normalizes an API base URL to a `/v1` root URL.
@@ -27,19 +44,23 @@ export async function getCachedServerCategoryTree(
   apiBase: string,
   ttlMs: number = DEFAULT_CATEGORY_TREE_TTL_MS
 ): Promise<any[]> {
+  const state = getCategoryTreeCacheState();
   const normalizedBase = normalizeApiBase(apiBase);
   const now = Date.now();
-  const cached = cacheStore.get(normalizedBase);
+  const cached = state.cacheStore.get(normalizedBase);
   if (cached && cached.expiresAt > now) {
     return cached.data;
   }
 
-  const existingRequest = inFlightRequests.get(normalizedBase);
+  const existingRequest = state.inFlightRequests.get(normalizedBase);
   if (existingRequest) {
     return existingRequest;
   }
 
-  const requestPromise = (async () => {
+  const requestGen = state.generation;
+  let settled = false;
+  let requestPromise: Promise<any[]> | null = null;
+  requestPromise = (async () => {
     try {
       const res = await fetch(`${normalizedBase}/categories/tree`, {
         cache: "no-store",
@@ -48,8 +69,8 @@ export async function getCachedServerCategoryTree(
       if (!res.ok) return [];
       const json = await res.json();
       const tree = Array.isArray(json?.data) ? json.data : [];
-      if (tree.length > 0) {
-        cacheStore.set(normalizedBase, {
+      if (tree.length > 0 && state.generation === requestGen) {
+        state.cacheStore.set(normalizedBase, {
           data: tree,
           expiresAt: Date.now() + ttlMs,
         });
@@ -58,11 +79,16 @@ export async function getCachedServerCategoryTree(
     } catch {
       return [];
     } finally {
-      inFlightRequests.delete(normalizedBase);
+      settled = true;
+      if (requestPromise && state.inFlightRequests.get(normalizedBase) === requestPromise) {
+        state.inFlightRequests.delete(normalizedBase);
+      }
     }
   })();
 
-  inFlightRequests.set(normalizedBase, requestPromise);
+  if (!settled) {
+    state.inFlightRequests.set(normalizedBase, requestPromise);
+  }
   return requestPromise;
 }
 
@@ -70,5 +96,8 @@ export async function getCachedServerCategoryTree(
  * Clears the in-memory SSR category tree cache (called during admin revalidation).
  */
 export function clearServerCategoryTreeCache(): void {
-  cacheStore.clear();
+  const state = getCategoryTreeCacheState();
+  state.generation += 1;
+  state.cacheStore.clear();
+  state.inFlightRequests.clear();
 }

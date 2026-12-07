@@ -26,13 +26,22 @@ describe('cleanRichContent Utility', () => {
     expect(count).toBe(1);
   });
 
-  it('should strip dangerous scripts and iframes', () => {
-    const malicious = '<p>Safe</p><script>alert("hack")</script><iframe src="evil.com"></iframe>';
-    const cleaned = cleanRichContent(malicious);
+  it('should strip dangerous scripts and untrusted iframes while preserving trusted YouTube and Vimeo video embeds', () => {
+    const html = [
+      '<p>Safe</p>',
+      '<script>alert("hack")</script>',
+      '<iframe src="https://evil.com/phish"></iframe>',
+      '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" onclick="alert(1)"></iframe>',
+      '<iframe src="https://player.vimeo.com/video/123456789"></iframe>',
+    ].join('');
+    const cleaned = cleanRichContent(html);
 
     expect(cleaned).not.toContain('<script');
-    expect(cleaned).not.toContain('<iframe');
+    expect(cleaned).not.toContain('evil.com');
+    expect(cleaned).not.toContain('onclick');
     expect(cleaned).toContain('Safe');
+    expect(cleaned).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
+    expect(cleaned).toContain('https://player.vimeo.com/video/123456789');
   });
 
   it('should strip inline javascript event handlers (onerror, onclick)', () => {
@@ -207,5 +216,36 @@ describe('Rich HTML emptiness helpers', () => {
     expect(hasMeaningfulRichHtml('<p>ECE 22.06 Helmet</p>')).toBe(true);
     expect(hasMeaningfulRichHtml('<img src="https://cdn.example.com/chart.webp" alt="Chart" />')).toBe(true);
     expect(normalizeRichHtmlForSave('  <p>Answer</p>  ')).toBe('<p>Answer</p>');
+  });
+
+  it('preserves <thead> and <tbody> tags without rewriting <thead> as <th>', () => {
+    const html = '<table><thead><tr><th>Feature</th><th>Spec</th></tr></thead><tbody><tr><td>Armor</td><td>CE Level 2</td></tr></tbody></table>';
+    const cleaned = cleanRichContent(html);
+
+    expect(cleaned).toContain('<thead>');
+    expect(cleaned).toContain('<tbody>');
+    expect(cleaned).not.toContain('<thead><thead>');
+    // Only the two real <th> cells should receive the styled <th> markup
+    expect(cleaned.match(/<th\b/g)?.length).toBe(2);
+  });
+
+  it('adds s4r-media-table class for 2-column image+explanation tables without <th>', () => {
+    const html = '<table><tbody><tr><td><img src="https://cdn.example.com/a.webp" alt="A" /></td><td><p>Explained</p></td></tr></tbody></table>';
+    const cleaned = cleanRichContent(html);
+
+    expect(cleaned).toContain("s4r-media-table");
+    expect(cleaned).toContain("overflow-x-auto");
+  });
+
+  it('preserves non-overflow card wrappers around tables and remains idempotent on re-sanitization', () => {
+    const cardWrapped = '<div class="my-4 bg-slate-50"><table><tr><th colspan="2">Specs</th></tr><tr><td>Shell</td><td>Polycarbonate</td></tr></table></div><iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>';
+    const firstPass = cleanRichContent(cardWrapped);
+    const secondPass = cleanRichContent(firstPass);
+
+    expect(firstPass).toContain('<div class="my-4 bg-slate-50">');
+    expect(firstPass).toContain('</div></div>');
+    expect(secondPass).toContain('colspan="2"');
+    expect((secondPass.match(/overflow-x-auto/g) || []).length).toBe(1);
+    expect(secondPass).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
   });
 });

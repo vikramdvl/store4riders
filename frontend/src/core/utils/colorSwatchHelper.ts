@@ -3,6 +3,14 @@
  * Kept in a lightweight, dependency-free module so catalog/homepage bundles never pull in the heavy PDP module.
  */
 
+import {
+  formatSecondaryOptionLabel,
+  isMeaningfulVariantValue,
+  isVariantColorKey,
+  isVariantSecondaryOptionKey,
+  parseConfigurableVariationLabels,
+} from "@store4riders/shared-utils";
+
 export const parseVariations = (
   variationsStr?: string,
   variationLabelsStr?: string
@@ -11,15 +19,11 @@ export const parseVariations = (
   const sizes = new Set<string>();
   let sizeLabel = "SIZE";
 
-  if (variationLabelsStr) {
-    // E.g. "eu_size_for_boots=EU Size for boots,color=Color"
-    const labelPairs = variationLabelsStr.split(",");
-    for (const pair of labelPairs) {
-      const [k, lbl] = pair.split("=");
-      if (k && lbl && !k.toLowerCase().includes("color") && !k.toLowerCase().includes("colour")) {
-        sizeLabel = lbl.trim().toUpperCase();
-        break;
-      }
+  const labelMap = parseConfigurableVariationLabels(variationLabelsStr);
+  for (const [k, lbl] of Object.entries(labelMap)) {
+    if (!isVariantColorKey(k) && lbl) {
+      sizeLabel = lbl.toUpperCase();
+      break;
     }
   }
 
@@ -29,23 +33,19 @@ export const parseVariations = (
   for (const variant of variants) {
     const attrs = variant.split(",");
     for (const attr of attrs) {
-      const [key, value] = attr.split("=");
-      if (!key || !value) continue;
-      const k = key.trim().toLowerCase();
-      const v = value.trim();
+      const eqIdx = attr.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = attr.slice(0, eqIdx).trim();
+      const v = attr.slice(eqIdx + 1).trim();
+      if (!key || !isMeaningfulVariantValue(v)) continue;
+      const k = key.toLowerCase();
 
-      if (k === "sku") continue;
-
-      if (k.includes("color") || k.includes("colour")) {
+      if (isVariantColorKey(k)) {
         colors.add(v);
-      } else {
+      } else if (isVariantSecondaryOptionKey(k, labelMap)) {
         sizes.add(v);
         if (sizeLabel === "SIZE") {
-          if (k === "eu_size_for_boots") {
-            sizeLabel = "EU SIZE FOR BOOTS";
-          } else if (!k.includes("size")) {
-            sizeLabel = key.trim().replace(/_/g, " ").toUpperCase();
-          }
+          sizeLabel = formatSecondaryOptionLabel(key, labelMap);
         }
       }
     }

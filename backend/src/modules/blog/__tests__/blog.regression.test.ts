@@ -57,7 +57,7 @@ describe("Blog Module Regression Suite (Repository, Service & Controller)", () =
 
       expect(findSpy).toHaveBeenCalledWith(
         expect.objectContaining({
-          slug: { $ne: "current-post" },
+          slug: { $nin: ["current-post"] },
           status: "published",
         })
       );

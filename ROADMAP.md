@@ -1894,12 +1894,12 @@ logger.warn(`[Recommendations] Redis error, falling back to DB`, { slug, error: 
 
 ### Security Tasks
 
-- [ ] **16.1** Add CSP headers
+- [/] **16.1** Add CSP headers
   - Whitelist scripts (GTM, GA4, Razorpay, PayU, etc.), styles, images, fonts
-  - Test with report-only mode first
-- [ ] **16.2** Add CSRF protection
-  - Generate CSRF token on page load
-  - Validate on all state-changing requests
+  - Test with report-only mode first (site-wide `Content-Security-Policy-Report-Only` added in `frontend/next.config.js`; switch to enforcing after staging verification)
+- [x] **16.2** Add CSRF protection
+  - Generate CSRF token on page load (`GET /api/v1/auth/csrf-token` + `apiClient` auto-fetch/cache)
+  - Validate on all state-changing requests (`validateCsrfRequest` in `backend/src/core/middlewares/csrf.ts` & `route.ts`, with transparent 403 retry in `client.ts`)
 - [x] **16.3** Build audit log system
   - `audit-log.model.ts` â€” action, userId, resourceType, resourceId, oldValue, newValue, ip, timestamp
   - Log all admin actions: product create/update/delete, order status changes, user role changes

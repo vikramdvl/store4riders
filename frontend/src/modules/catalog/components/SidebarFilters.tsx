@@ -11,6 +11,7 @@ import { useProductAggregations } from "@/core/hooks/useProducts";
 import {
   extractNormalizedGenders,
   isJunkColorValue,
+  normalizeColorCompareKey,
   slugify,
   sortSizeEntities,
 } from "@store4riders/shared-utils";
@@ -252,24 +253,59 @@ export function SidebarFilters({
       })
     : [];
     
-  const BRANDS = aggregations?.brands 
-    ? aggregations.brands.slice(0, 15).map((b: any) => ({ name: b.name, short: b.name, count: b.count }))
-    : [];
+  const activeBrands = parseCsvParam(currentBrandParam || null);
+  const activeSizes = parseCsvParam(searchParams.get("size"));
+  const activeColours = parseCsvParam(searchParams.get("colour") || searchParams.get("color"));
+
+  const BRANDS = useMemo(() => {
+    if (!aggregations?.brands) return [];
+    const list = aggregations.brands
+      .slice(0, 15)
+      .map((b: any) => ({ name: b.name, short: b.name, count: b.count }));
+    for (const activeBrand of activeBrands) {
+      const targetSlug = slugify(activeBrand.trim().toLowerCase());
+      const alreadyShown = list.some(
+        (b: any) => b.name.trim().toLowerCase() === activeBrand.trim().toLowerCase() || slugify(b.name.trim().toLowerCase()) === targetSlug
+      );
+      if (!alreadyShown) {
+        const fromFull = aggregations.brands.find(
+          (b: any) => b.name.trim().toLowerCase() === activeBrand.trim().toLowerCase() || slugify(b.name.trim().toLowerCase()) === targetSlug
+        );
+        list.push(
+          fromFull
+            ? { name: fromFull.name, short: fromFull.name, count: fromFull.count }
+            : { name: activeBrand, short: activeBrand, count: 0 }
+        );
+      }
+    }
+    return list;
+  }, [aggregations?.brands, activeBrands]);
     
   const SIZES = useMemo(() => {
     if (!aggregations?.sizes) return [];
-    return sortSizeEntities(
-      aggregations.sizes.map((s: any) => ({ name: s.name, count: s.count })),
-      (s: any) => s.name
-    );
-  }, [aggregations?.sizes]);
+    const list = aggregations.sizes.map((s: any) => ({ name: s.name, count: s.count }));
+    for (const activeSize of activeSizes) {
+      if (!list.some((s: any) => s.name.trim().toLowerCase() === activeSize.trim().toLowerCase())) {
+        list.push({ name: activeSize, count: 0 });
+      }
+    }
+    return sortSizeEntities(list, (s: any) => s.name);
+  }, [aggregations?.sizes, activeSizes]);
     
   const COLOURS = useMemo(() => {
     if (!aggregations?.colors) return [];
     
-    return aggregations.colors
+    const rawColors = aggregations.colors
       .filter((c: any) => !isJunkColorValue(c?.name))
-      .map((c: any) => {
+      .map((c: any) => ({ name: c.name, count: c.count }));
+    for (const activeColour of activeColours) {
+      const key = normalizeColorCompareKey(activeColour);
+      if (key && !rawColors.some((c: any) => normalizeColorCompareKey(c.name) === key)) {
+        rawColors.push({ name: activeColour, count: 0 });
+      }
+    }
+
+    return rawColors.map((c: any) => {
       const nameLower = c.name.toLowerCase();
       let hex = "#cccccc";
       
@@ -287,7 +323,7 @@ export function SidebarFilters({
 
       return { name: c.name, count: c.count, hex };
     });
-  }, [aggregations?.colors]);
+  }, [aggregations?.colors, activeColours]);
 
   const DYNAMIC_FILTERS = useMemo(() => {
     if (!aggregations?.dynamicAttributes) return [];
@@ -320,10 +356,6 @@ export function SidebarFilters({
     });
   }, [aggregations?.dynamicAttributes]);
 
-  const activeBrands = parseCsvParam(currentBrandParam || null);
-  const activeSizes = parseCsvParam(searchParams.get("size"));
-  const activeColours = parseCsvParam(searchParams.get("colour") || searchParams.get("color"));
-
   // Local optimistic state for instant (0ms) visual checkbox ticking
   const [optimisticParams, setOptimisticParams] = React.useState<Record<string, string[]>>({});
 
@@ -348,6 +380,14 @@ export function SidebarFilters({
       const itemGenders = extractNormalizedGenders(item).map((g) => g.toLowerCase());
       const valueGenders = extractNormalizedGenders(value).map((g) => g.toLowerCase());
       return valueGenders.some((vg) => itemGenders.includes(vg));
+    }
+    if (paramName === "colour") {
+      return normalizeColorCompareKey(item) === normalizeColorCompareKey(value);
+    }
+    if (paramName === "brand") {
+      const a = item.trim().toLowerCase();
+      const b = value.trim().toLowerCase();
+      return a === b || slugify(a) === slugify(b);
     }
     return item.trim().toLowerCase() === value.trim().toLowerCase();
   };
@@ -491,7 +531,7 @@ export function SidebarFilters({
     toggleArrayParam(paramName, value);
   };
 
-  const isDedicatedBrandView = isBrandPage || (!currentCategory && !!currentBrandParam);
+  const isDedicatedBrandView = isBrandPage;
 
   const clearAllFilters = () => {
     setOptimisticParams({});

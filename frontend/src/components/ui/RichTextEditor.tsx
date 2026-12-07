@@ -10,7 +10,34 @@ import {
 import Button from "./Button";
 import { toast } from "sonner";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
-import { normalizeExternalImageUrl, resolveMagentoMediaUrls } from "@/core/utils/mediaUrlHelper";
+import {
+  buildMediaFeatureTableHtml,
+  formatTableCellTag,
+  isMediaFeatureTableHtml,
+  stripUnsafeRichHtml,
+} from "@/core/utils/cleanRichContent";
+import { type VideoEmbedInfo, getVideoEmbedInfo, normalizeExternalImageUrl, resolveMagentoMediaUrls } from "@/core/utils/mediaUrlHelper";
+
+function buildVideoEmbedHtml(embed: Pick<VideoEmbedInfo, "type" | "embedUrl">): string {
+  const title = embed.type === "vimeo" ? "Vimeo video player" : "YouTube video player";
+  return `<div class="my-6 aspect-video w-full max-w-2xl mx-auto rounded-xl overflow-hidden shadow-md">
+  <iframe
+    src="${embed.embedUrl}"
+    title="${title}"
+    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+    allowfullscreen
+    loading="lazy"
+    class="w-full h-full"
+  ></iframe>
+</div><p><br></p>`;
+}
+
+function escapePlainTextForHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
 
 interface RichTextEditorProps {
   value: string;
@@ -122,13 +149,9 @@ function markdownToHtml(md: string): string {
  * and ensures 100% responsive tables that never overflow mobile screens.
  */
 function sanitizePastedHtml(html: string): string {
-  let clean = html;
-
-  // 1. Strip scripts, styles, objects, embeds, meta, link, xml
-  clean = clean.replace(/<(script|style|object|embed|iframe|applet)[\s\S]*?<\/\1>/gi, "");
-  clean = clean.replace(/<(iframe|embed|object)[^>]*>/gi, "");
-  clean = clean.replace(/on\w+\s*=\s*["'][^"']*["']/gi, "");
-  clean = clean.replace(/<(meta|link)[^>]*>/gi, "");
+  // 1. Preserve only trusted YouTube/Vimeo embeds, and strip executable tags, event handlers, and unsafe URIs
+  let clean = stripUnsafeRichHtml(html);
+  clean = clean.replace(/<(?:meta|link)[^>]*>/gi, "");
   clean = clean.replace(/<!--[\s\S]*?-->/g, "");
   clean = clean.replace(/<xml[\s\S]*?<\/xml>/gi, "");
 
@@ -163,8 +186,11 @@ function sanitizePastedHtml(html: string): string {
   clean = clean.replace(/<h2(?![^>]*class=)[^>]*>/gi, '<h2 class="font-bold text-lg text-slate-900 mt-5 mb-2">');
   clean = clean.replace(/<h3(?![^>]*class=)[^>]*>/gi, '<h3 class="font-bold text-base text-slate-900 mt-4 mb-2">');
 
-  // 6. Unwrap <p> tags inside <td> and <th> (eliminates Google Docs / Word line bloat)
-  clean = clean.replace(/<(td|th)[^>]*>\s*<p[^>]*>([\s\S]*?)<\/p>\s*<\/\1>/gi, "<$1>$2</$1>");
+  // 6. Unwrap single-paragraph <p> inside <td>/<th> (eliminates Google Docs / Word line bloat) while keeping multi-paragraph cells valid
+  clean = clean.replace(
+    /<(td|th)([^>]*)>\s*<p[^>]*>((?:(?!<\/?p\b)[\s\S])*?)<\/p>\s*<\/\1>/gi,
+    "<$1$2>$3</$1>"
+  );
 
   // 7. Strip destructive inline styles (fixed widths, fixed colors, fixed fonts, Word margins)
   clean = clean.replace(/style="([^"]*)"/gi, (_match: string, styles: string) => {
@@ -203,27 +229,40 @@ function sanitizePastedHtml(html: string): string {
   }
 
   // 10. Excel / Word / Web Table enhancement (header generation & responsive wrapper)
-  clean = clean.replace(/<table[^>]*>([\s\S]*?)<\/table>/gi, (_match: string, innerTable: string) => {
+  clean = clean.replace(/<table([^>]*)>([\s\S]*?)<\/table>/gi, (_match: string, rawAttrs: string, innerTable: string) => {
     let rowsContent = innerTable.replace(/<\/?(?:tbody|thead)[^>]*>/gi, "").trim();
-    const hasTh = /<th[\s>]/i.test(rowsContent);
+    const hasTh = /<th\b/i.test(rowsContent);
+    const isMediaFeatureTable = isMediaFeatureTableHtml(rowsContent, rawAttrs);
 
-    if (!hasTh) {
-      // If table has no <th> (like Excel HTML), convert first <tr> to <thead><tr><th>...</th></tr></thead>
+    if (!hasTh && !isMediaFeatureTable) {
+      // If table has no <th> and no embedded images (like Excel HTML), convert first <tr> to <thead><tr><th>...</th></tr></thead>
       rowsContent = rowsContent.replace(/<tr[^>]*>([\s\S]*?)<\/tr>/i, (_rowMatch: string, rowCells: string) => {
-        const thCells = rowCells.replace(/<td[^>]*>([\s\S]*?)<\/td>/gi, (_tdMatch: string, tdInner: string) => {
-          return `<th class="border border-slate-300 bg-slate-100 p-2 text-left font-bold text-slate-800">${tdInner.trim() || "-"}</th>`;
+        const thCells = rowCells.replace(/<td\b([^>]*)>([\s\S]*?)<\/td>/gi, (_tdMatch: string, tdAttrs: string, tdInner: string) => {
+          return `${formatTableCellTag("th", tdAttrs, "border border-slate-300 bg-slate-100 p-2 text-left font-bold text-slate-800")}${tdInner.trim() || "-"}</th>`;
         });
         return `<thead>\n  <tr class="bg-slate-100 font-bold">\n    ${thCells}\n  </tr>\n</thead>\n<tbody>`;
       });
       rowsContent = rowsContent + "\n</tbody>";
     } else {
-      rowsContent = rowsContent.replace(/<th(?![^>]*class=)[^>]*>/gi, '<th class="border border-slate-300 bg-slate-100 p-2 text-left font-bold text-slate-800">');
+      rowsContent = rowsContent.replace(
+        /<th\b(?![^>]*class=)([^>]*)>/gi,
+        (_thMatch: string, thAttrs: string) =>
+          formatTableCellTag("th", thAttrs, "border border-slate-300 bg-slate-100 p-2 text-left font-bold text-slate-800")
+      );
       rowsContent = `<tbody>\n${rowsContent}\n</tbody>`;
     }
 
-    rowsContent = rowsContent.replace(/<td(?![^>]*class=)[^>]*>/gi, '<td class="border border-slate-300 p-2 text-slate-700">');
+    rowsContent = rowsContent.replace(
+      /<td\b(?![^>]*class=)([^>]*)>/gi,
+      (_tdMatch: string, tdAttrs: string) =>
+        formatTableCellTag("td", tdAttrs, "border border-slate-300 p-2 text-slate-700 align-top")
+    );
 
-    return `<div class="overflow-x-auto my-4 rounded-lg border border-slate-200 shadow-2xs"><table class="w-full border-collapse border border-slate-300 text-xs sm:text-sm">\n${rowsContent.trim()}\n</table></div>`;
+    const tableClass = isMediaFeatureTable
+      ? "s4r-media-table w-full border-collapse text-xs sm:text-sm"
+      : "w-full border-collapse border border-slate-300 text-xs sm:text-sm";
+
+    return `<div class="overflow-x-auto my-4 rounded-lg border border-slate-200 shadow-2xs"><table class="${tableClass}">\n${rowsContent.trim()}\n</table></div>`;
   });
 
   return clean.trim();
@@ -741,13 +780,48 @@ export function RichTextEditor({
       return;
     }
 
+    // 4b. Plain-text HTML embed or snippet (e.g. YouTube "Copy embed code" <iframe>, <table>, <figure>)
+    const trimmedPlain = (pastedText || "").trim();
+    if (trimmedPlain && /<\/?(?:iframe|table|figure|div|section|blockquote|h[1-6]|ul|ol|p)\b[\s\S]*>/i.test(trimmedPlain)) {
+      const sanitized = sanitizePastedHtml(trimmedPlain);
+      if (sanitized.trim()) {
+        insertHtmlAtCursor(sanitized);
+        toast.success("Embedded HTML content auto-formatted!");
+      }
+      return;
+    }
+
+    // 4c. Standalone YouTube or Vimeo link pasted onto an empty block/line
+    if (trimmedPlain && !/\s/.test(trimmedPlain) && /^https?:\/\//i.test(trimmedPlain)) {
+      const videoEmbed = getVideoEmbedInfo(trimmedPlain);
+      if (videoEmbed && (videoEmbed.type === "youtube" || videoEmbed.type === "vimeo")) {
+        const sel = typeof window !== "undefined" ? window.getSelection() : null;
+        let currentBlockText = "";
+        if (sel && sel.rangeCount > 0 && editorRef.current) {
+          const anchorNode = sel.anchorNode;
+          if (anchorNode && editorRef.current.contains(anchorNode)) {
+            const el = anchorNode.nodeType === Node.TEXT_NODE ? anchorNode.parentElement : (anchorNode as HTMLElement);
+            const block = el?.closest("p, div, li, td, th, h1, h2, h3, h4, blockquote");
+            currentBlockText = (
+              block && block !== editorRef.current ? block.textContent : editorRef.current.textContent
+            )?.trim() || "";
+          }
+        }
+        if (!currentBlockText) {
+          insertHtmlAtCursor(buildVideoEmbedHtml(videoEmbed));
+          toast.success("Video link auto-embedded!");
+          return;
+        }
+      }
+    }
+
     // 5. Standard Plain Text fallback with paragraph preservation
     if (pastedText) {
       const paragraphs = pastedText
         .split(/\r?\n\r?\n/)
-        .map((p) => `<p>${p.replace(/\r?\n/g, "<br>")}</p>`)
+        .map((p) => `<p>${escapePlainTextForHtml(p).replace(/\r?\n/g, "<br>")}</p>`)
         .join("");
-      insertHtmlAtCursor(paragraphs || pastedText);
+      insertHtmlAtCursor(paragraphs || escapePlainTextForHtml(pastedText));
     }
   };
 
@@ -830,6 +904,16 @@ export function RichTextEditor({
     toast.success("SEO Topic Section (H2 + Bullets) inserted");
   };
 
+  const insertImageFeatureTable = () => {
+    insertHtmlAtCursor(
+      buildMediaFeatureTableHtml({
+        mediaPrompt: "Click here &amp; use the <strong>Image</strong> button above to insert feature photo",
+      })
+    );
+    setIsSeoBlocksOpen(false);
+    toast.success("Image + Explanation 2-column layout inserted");
+  };
+
   const insertSafetyCertBox = () => {
     const html = `<div class="my-4 p-4 bg-slate-50 border-l-4 border-[#AB1509] rounded-r-xl shadow-2xs">
   <h3 class="text-sm font-bold text-slate-900 mb-1">Safety &amp; Compliance Standards</h3>
@@ -893,39 +977,26 @@ export function RichTextEditor({
     }
   };
 
-  // YouTube Video Embed
+  // YouTube / Vimeo Video Embed (supports regular, Shorts, Live, youtu.be, and Vimeo URLs)
   const handleInsertVideo = () => {
-    if (!videoUrl.trim()) {
-      toast.error("Please enter a YouTube video URL");
+    const trimmedUrl = videoUrl.trim();
+    if (!trimmedUrl) {
+      toast.error("Please enter a YouTube or Vimeo video URL");
       return;
     }
 
-    let embedId = "";
-    const regExp = /^.*(youtu.be\/|v\/|u\/\w\/|embed\/|watch\?v=|\&v=)([^#\&\?]*).*/;
-    const match = videoUrl.trim().match(regExp);
-
-    if (match && match[2].length === 11) {
-      embedId = match[2];
-    } else {
-      toast.error("Could not parse YouTube video ID from URL");
+    const embed = getVideoEmbedInfo(trimmedUrl);
+    if (!embed || (embed.type !== "youtube" && embed.type !== "vimeo")) {
+      toast.error("Could not parse a valid YouTube or Vimeo video URL");
       return;
     }
 
-    const html = `<div class="my-6 aspect-video w-full max-w-2xl mx-auto rounded-xl overflow-hidden shadow-md">
-  <iframe 
-    src="https://www.youtube.com/embed/${embedId}" 
-    title="YouTube video player" 
-    frameborder="0" 
-    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" 
-    allowfullscreen
-    class="w-full h-full"
-  ></iframe>
-</div><p><br></p>`;
+    const html = buildVideoEmbedHtml(embed);
 
     insertHtmlAtCursor(html);
     setVideoUrl("");
     setIsVideoModalOpen(false);
-    toast.success("YouTube video embedded successfully");
+    toast.success("Video embedded successfully");
   };
 
   // Link Insertion with SEO Dofollow / Nofollow logic
@@ -1320,6 +1391,17 @@ export function RichTextEditor({
               </button>
               <button
                 type="button"
+                onClick={insertImageFeatureTable}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 flex items-center gap-2 cursor-pointer font-medium"
+              >
+                <ImageIcon size={13} className="text-orange-600" />
+                <div>
+                  <span className="block">Image + Explanation (2-Col)</span>
+                  <span className="text-[10px] text-slate-400 font-normal">Photo on left, feature details on right</span>
+                </div>
+              </button>
+              <button
+                type="button"
                 onClick={insertSafetyCertBox}
                 className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-slate-100 text-slate-800 flex items-center gap-2 cursor-pointer font-medium"
               >
@@ -1372,7 +1454,7 @@ export function RichTextEditor({
           onSelect={updateSelectionAndFloatingToolbar}
           style={{ minHeight }}
           data-placeholder={placeholder}
-          className="p-5 prose max-w-none focus:outline-none text-sm text-slate-800 leading-relaxed overflow-y-auto cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:pointer-events-none prose-headings:font-bold prose-headings:text-slate-900 prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline prose-table:w-full prose-table:border-collapse prose-table:text-xs sm:prose-table:text-sm prose-th:border prose-th:border-slate-300 prose-th:bg-slate-100 prose-th:p-2 prose-td:border prose-td:border-slate-300 prose-td:p-2"
+          className="s4r-rich-content p-5 prose max-w-none focus:outline-none text-sm text-slate-800 leading-relaxed overflow-y-auto cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:pointer-events-none prose-headings:font-bold prose-headings:text-slate-900 prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline prose-table:w-full prose-table:border-collapse prose-table:text-xs sm:prose-table:text-sm prose-th:border prose-th:border-slate-300 prose-th:bg-slate-100 prose-th:p-2 prose-td:border prose-td:border-slate-300 prose-td:p-2"
         />
       )}
 

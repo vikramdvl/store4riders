@@ -48,6 +48,9 @@ export function resolveOrderQuantityBounds({
   return { minQty, maxQty, configuredMaxQty };
 }
 
+/** Magento uses 10000 as an "unlimited" default max_sale_qty sentinel */
+const MAGENTO_UNLIMITED_MAX_QTY_SENTINEL = 10000;
+
 /**
  * Returns a concise human-readable per-order limit label, or null if no custom limits are set.
  */
@@ -58,7 +61,8 @@ export function formatOrderLimitLabel(
   const min = Number(minCartQty);
   const max = Number(maxCartQty);
   const hasMin = Number.isFinite(min) && min > 1;
-  const hasMax = Number.isFinite(max) && max >= 1;
+  const hasMax =
+    Number.isFinite(max) && max >= 1 && max < MAGENTO_UNLIMITED_MAX_QTY_SENTINEL;
 
   if (hasMin && hasMax) return `Order ${Math.floor(min)}–${Math.floor(max)} / order`;
   if (hasMin) return `Min ${Math.floor(min)} / order`;

@@ -5,7 +5,14 @@ import { Suspense, useEffect, useMemo } from "react";
 import { useProductBySlug, useProductKit, useProductUpsell, useProductCrossSell, useProductReviews, IBackendProduct } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
 import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
-import { resolveProductSpecificationsFromTree, sortSizes } from "@store4riders/shared-utils";
+import {
+  extractVariantSecondaryOption,
+  isMeaningfulVariantValue,
+  isVariantColorKey,
+  parseConfigurableVariationLabels,
+  resolveProductSpecificationsFromTree,
+  sortSizes,
+} from "@store4riders/shared-utils";
 import { ProductDetailModule } from "@/modules/product-detail";
 import { normalizeExternalImageUrl, deduplicateProductImages, getProductThumbnailUrl, getPreferredInStockColor, isUtilityOrInfographicImage } from "@/core/utils/mediaUrlHelper";
 import { PDPData, KitProduct } from "@/modules/product-detail/types/product-detail.types";
@@ -210,7 +217,7 @@ const parseVariationsToRawVariants = (variationsStr?: string, parentStockStatus:
  * Maps raw backend product to PDP display data.
  * Separated out so the main component stays clean.
  */
-const mapProductToPDP = (
+export const mapProductToPDP = (
   product: IBackendProduct,
   kitProducts: KitProduct[],
   upSellProducts: KitProduct[],
@@ -237,6 +244,7 @@ const mapProductToPDP = (
     price: v.price,
     specialPrice: v.specialPrice,
     stock: v.stock,
+    ...(v.status ? { status: v.status } : {}),
     attributes: v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {}),
     imageUrl: v.imageUrl
   }));
@@ -355,11 +363,19 @@ const mapProductToPDP = (
   let sizes: string[] = [];
   let sizeLabel = "SIZE";
 
+  const variationLabelsStr = (product as any).configurableVariationLabels as string | undefined;
+  const parsedLabelMap = parseConfigurableVariationLabels(variationLabelsStr);
+  for (const [k, lbl] of Object.entries(parsedLabelMap)) {
+    if (!isVariantColorKey(k) && lbl) {
+      sizeLabel = lbl.toUpperCase();
+      break;
+    }
+  }
+
   // Prefer extracting from rawVariants
   const colorSet = new Set<string>();
   const sizeSet = new Set<string>();
-  const isJunkVariantVal = (val?: string) =>
-    Boolean(val && ["standard", "default", "none", "n/a", "na", "-", "--"].includes(val.trim().toLowerCase()));
+  const isJunkVariantVal = (val?: string) => !isMeaningfulVariantValue(val);
 
   const hasColor = (set: Set<string>, candidate: string) => {
     const normCand = normalizeColorKey(candidate);
@@ -370,28 +386,28 @@ const mapProductToPDP = (
     rawVariants.forEach((variant: any) => {
       if (variant.attributes) {
         Object.entries(variant.attributes).forEach(([key, value]) => {
-          const k = key.toLowerCase();
           const v = String(value).trim();
-          if (k === 'sku' || !v || isJunkVariantVal(v)) return;
-          if (k.includes('color') || k.includes('colour')) {
-            if (!hasColor(colorSet, v)) colorSet.add(v);
-          } else {
-            sizeSet.add(v);
-            if (k === 'eu_size_for_boots' && sizeLabel === "SIZE") {
-              sizeLabel = "EU SIZE FOR BOOTS";
-            } else if (!k.includes('size') && sizeLabel === "SIZE") {
-              sizeLabel = key.replace(/_/g, ' ').trim().toUpperCase();
-            }
+          if (!v || isJunkVariantVal(v)) return;
+          if (isVariantColorKey(key) && !hasColor(colorSet, v)) {
+            colorSet.add(v);
           }
         });
+
+        const secondaryOpt = extractVariantSecondaryOption(variant.attributes, variationLabelsStr);
+        if (secondaryOpt && isMeaningfulVariantValue(secondaryOpt.value)) {
+          sizeSet.add(secondaryOpt.value);
+          if (sizeLabel === "SIZE" && secondaryOpt.label !== "SIZE") {
+            sizeLabel = secondaryOpt.label;
+          }
+        }
       }
     });
   } else {
     // Fallback to parsing the legacy Magento string
-    const parsed = parseVariations(product.configurableVariations, (product as any).configurableVariationLabels);
+    const parsed = parseVariations(product.configurableVariations, variationLabelsStr);
     parsed.colors.forEach(c => { if (c && !isJunkVariantVal(c) && !hasColor(colorSet, c)) colorSet.add(c); });
     parsed.sizes.forEach(s => { if (s && !isJunkVariantVal(s)) sizeSet.add(s); });
-    sizeLabel = parsed.sizeLabel || "SIZE";
+    sizeLabel = parsed.sizeLabel || sizeLabel;
   }
 
   // Add colors from colorImages map if any exist that weren't in variants
@@ -657,6 +673,7 @@ const mapProductToPDP = (
     colors: mappedColors,
     sizes: sizes.length > 0 ? sizes : [],
     sizeLabel,
+    ...(variationLabelsStr ? { configurableVariationLabels: variationLabelsStr } : {}),
     kitProducts: finalKitProducts,
     storeReviews: storeReviews || [],
     productReviews: reviews || [],
@@ -865,11 +882,15 @@ export const ProductDetailPageModule = ({
     categoryTree,
   ]);
 
+  const isUnpublishedProduct =
+    typeof (product as any)?.status === "string" &&
+    ["draft", "archived"].includes((product as any).status.trim().toLowerCase());
+
   if (isLoading) {
     return <ProductDetailLoading />;
   }
 
-  if (error || !product || !mappedProduct) {
+  if (error || !product || isUnpublishedProduct || !mappedProduct) {
     return <div className="text-center py-32 text-red-500 font-bold">Product not found</div>;
   }
 

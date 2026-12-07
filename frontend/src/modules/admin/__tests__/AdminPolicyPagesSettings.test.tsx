@@ -108,4 +108,18 @@ describe("AdminPolicyPagesSettings", () => {
     expect(canonicalSlugInput.readOnly).toBe(true);
     expect(canonicalSlugInput.value).toBe("shipping-policies-store4riders");
   });
+
+  it("mounts unified RichTextEditor tools and renders s4r-rich-content in Storefront Preview", async () => {
+    renderWithQueryClient(<AdminPolicyPagesSettings />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Policy & Page Content Editor/i)).toBeDefined();
+    });
+
+    expect(screen.getByTitle("Embed YouTube Video")).toBeDefined();
+    expect(screen.getByTitle(/Insert Pre-made Templates/i)).toBeDefined();
+
+    fireEvent.click(screen.getByRole("button", { name: /Storefront Preview/i }));
+    expect(document.querySelector(".policy-prose.s4r-rich-content")).not.toBeNull();
+  });
 });

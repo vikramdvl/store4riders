@@ -14,7 +14,13 @@ import {
   CheckBadgeIcon
 } from "@heroicons/react/24/solid";
 import { toast } from "sonner";
-import { formatPrice, sortSizes, resolveOrderQuantityBounds, formatOrderLimitLabel } from "@store4riders/shared-utils";
+import {
+  extractVariantColorFromAttributes,
+  extractVariantSecondaryOption,
+  formatPrice,
+  resolveOrderQuantityBounds,
+  sortSizes,
+} from "@store4riders/shared-utils";
 import { useCartStore } from "@/stores/useCartStore";
 import { useProductBySlug, IBackendProduct } from "@/core/hooks/useProducts";
 import { CatalogProduct } from "../types/catalog.types";
@@ -56,10 +62,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     setMounted(true);
   }, []);
 
-  // Fetch full backend product with variants & configurable options if available
+  // Fetch full backend product with variants & configurable options if available;
+  // keep slim/list rawProduct as placeholderOnly so it never poisons the PDP query cache.
   const { data: fullProduct } = useProductBySlug(
     isOpen ? (product.rawSlug || "") : "",
-    product.rawProduct as IBackendProduct | undefined
+    product.rawProduct as IBackendProduct | undefined,
+    { placeholderOnly: true }
   );
 
   const activeProduct = fullProduct || product.rawProduct || (product as any);
@@ -130,7 +138,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     if (rawVariants.length > 0) {
       rawVariants.forEach((v: any) => {
         const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-        const sVal = attrs.size || attrs.eu_size || attrs.eu_size_for_boots;
+        const sVal = extractVariantSecondaryOption(attrs, activeProduct?.configurableVariationLabels)?.value;
         if (sVal && !isJunkVariantVal(sVal)) {
           set.add(sVal.trim());
         }
@@ -159,10 +167,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     const normCol = targetColor.trim().toLowerCase();
     const matching = rawVariants.filter((v: any) => {
       const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-      const vSize = attrs.size || attrs.eu_size || attrs.eu_size_for_boots;
+      const vSize = extractVariantSecondaryOption(attrs, activeProduct?.configurableVariationLabels)?.value;
       if (!vSize || String(vSize).trim().toLowerCase() !== normSize) return false;
       if (!normCol) return true;
-      const vColor = attrs.color || attrs.colour;
+      const vColor = extractVariantColorFromAttributes(attrs);
       return !vColor || isJunkVariantVal(String(vColor)) || String(vColor).trim().toLowerCase() === normCol;
     });
     if (matching.length === 0) return false;
@@ -671,14 +679,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                   <PlusIcon className="w-3.5 h-3.5 text-neutral-700" />
                 </button>
               </div>
-              {(() => {
-                const limitLabel = formatOrderLimitLabel(quantityBounds.minQty, quantityBounds.configuredMaxQty);
-                return limitLabel ? (
-                  <span className="text-[11px] font-semibold text-neutral-500">
-                    {limitLabel}
-                  </span>
-                ) : null;
-              })()}
             </div>
 
             {/* Live Stock Badge */}

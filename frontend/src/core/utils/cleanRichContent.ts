@@ -1,4 +1,4 @@
-import { resolveMagentoMediaUrls } from "./mediaUrlHelper";
+import { resolveMagentoMediaUrls, sanitizeTrustedVideoIframes } from "./mediaUrlHelper";
 
 /**
  * Utility to sanitize, clean, and format rich HTML content from Magento / CMS.
@@ -11,6 +11,86 @@ import { resolveMagentoMediaUrls } from "./mediaUrlHelper";
 
 const INTERNAL_STOREFRONT_HOST_PATTERN =
   /^(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io)$/i;
+
+/**
+ * Strips executable markup and unsafe event/URI handlers while preserving trusted YouTube/Vimeo embeds.
+ * Shared across both editor paste sanitization and storefront rendering.
+ */
+export function stripUnsafeRichHtml(html: string): string {
+  if (!html) return "";
+  let safe = sanitizeTrustedVideoIframes(html);
+  safe = safe.replace(/<(script|style|object|embed|applet|base|meta|link)[\s\S]*?<\/\1>/gi, "");
+  safe = safe.replace(/<(script|embed|object|base|meta|link)[^>]*\/?>/gi, "");
+  // Strip quoted, single-quoted, and unquoted inline event handlers (e.g. onclick="...", onload=alert(1))
+  safe = safe.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  // Neutralize javascript:, vbscript:, and data:text/html URIs in href/src/action/formaction attributes
+  safe = safe.replace(
+    /(\b(?:href|src|action|formaction|xlink:href)\s*=\s*["']?)\s*(?:javascript|vbscript|data\s*:\s*text\/html)\s*:[^"'\s>]*/gi,
+    "$1#"
+  );
+  return safe;
+}
+
+/**
+ * Detects whether a table represents a 2-column media+explanation feature layout rather than tabular data.
+ */
+export function isMediaFeatureTableHtml(innerHtml: string, rawAttrs: string = ""): boolean {
+  if (/\bs4r-media-table\b/i.test(rawAttrs)) return true;
+  return !/<th\b/i.test(innerHtml) && /<(?:img|iframe|video)\b/i.test(innerHtml);
+}
+
+/**
+ * Preserves table cell span attributes (`colspan`, `rowspan`) while normalizing cell classes.
+ */
+export function formatTableCellTag(tag: "th" | "td", rawAttrs: string, defaultClass: string): string {
+  const attrsStr = String(rawAttrs || "");
+  const spanAttrs: string[] = [];
+  const colspanMatch = attrsStr.match(/\bcolspan\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  if (colspanMatch) {
+    const val = colspanMatch[1] || colspanMatch[2] || colspanMatch[3];
+    if (val) spanAttrs.push(`colspan="${val}"`);
+  }
+  const rowspanMatch = attrsStr.match(/\browspan\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  if (rowspanMatch) {
+    const val = rowspanMatch[1] || rowspanMatch[2] || rowspanMatch[3];
+    if (val) spanAttrs.push(`rowspan="${val}"`);
+  }
+  const spanPrefix = spanAttrs.length > 0 ? ` ${spanAttrs.join(" ")}` : "";
+  return `<${tag}${spanPrefix} class="${defaultClass}">`;
+}
+
+/**
+ * Builds the canonical 2-column media + explanation table block (`s4r-media-table`).
+ */
+export function buildMediaFeatureTableHtml(options?: {
+  mediaPrompt?: string;
+  title?: string;
+  body?: string;
+  trailingBreak?: boolean;
+}): string {
+  const mediaPrompt =
+    options?.mediaPrompt ||
+    "Click here &amp; use the <strong>Image</strong> or <strong>Video</strong> toolbar button to insert photo/video";
+  const title = options?.title || "Feature Highlight Title";
+  const body =
+    options?.body ||
+    "Write a clear explanation about this feature, material, certification, or rider benefit here.";
+  const suffix = options?.trailingBreak === false ? "" : "<p><br></p>";
+
+  return `<table class="s4r-media-table w-full my-4 border-collapse border border-slate-200 rounded-lg text-xs sm:text-sm">
+  <tbody>
+    <tr>
+      <td class="border border-slate-200 p-3 align-middle text-center bg-slate-50/60">
+        <p class="text-xs text-slate-500">${mediaPrompt}</p>
+      </td>
+      <td class="border border-slate-200 p-4 align-middle">
+        <h3>${title}</h3>
+        <p>${body}</p>
+      </td>
+    </tr>
+  </tbody>
+</table>${suffix}`;
+}
 
 function isInternalStorefrontHostname(hostname: string): boolean {
   const cleanHost = (hostname || "").toLowerCase().trim();
@@ -35,10 +115,8 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
       .replace(/&amp;/g, '&');
   }
 
-  // 0. Security: Strip dangerous executable tags & event handlers before rendering on storefront
-  clean = clean.replace(/<(script|style|object|embed|iframe|applet)[\s\S]*?<\/\1>/gi, "");
-  clean = clean.replace(/<(script|iframe|embed|object)[^>]*>/gi, "");
-  clean = clean.replace(/on\w+\s*=\s*["'][^"']*["']/gi, "");
+  // 0. Security: Preserve only trusted YouTube/Vimeo video iframes and strip all dangerous executable tags/handlers
+  clean = stripUnsafeRichHtml(clean);
 
   // 1. Strip FAQs if accidentally embedded inside category or brand description (skip when rendering full blog articles)
   if (!options.preserveFaqs) {
@@ -154,21 +232,39 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
   });
 
   // 5. Force tables to be responsive with smooth scroll container without overflowing page
-  clean = clean.replace(/<div class="[^"]*overflow-[^"]*">\s*<table/gi, "<table");
-  clean = clean.replace(/<\/table>\s*<\/div>/gi, "</table>");
+  // Unwrap paired overflow-wrapper divs around tables without touching unrelated card/container wrappers
+  clean = clean.replace(
+    /<div\b[^>]*class=["'][^"']*overflow-[^"']*["'][^>]*>\s*(<table\b(?:(?!<table\b)[\s\S])*?<\/table>)\s*<\/div>/gi,
+    "$1"
+  );
 
   clean = clean.replace(
-    /<table[^>]*>/gi,
-    '<div class="w-full max-w-full overflow-x-auto my-3 rounded-lg border border-neutral-200 shadow-2xs"><table class="w-full min-w-full border-collapse border border-neutral-200 text-xs sm:text-sm text-neutral-800">'
+    /<table\b([^>]*)>((?:(?!<table\b)[\s\S])*?)<\/table>/gi,
+    (_match, rawAttrs, innerHtml) => {
+      const attrsStr = String(rawAttrs || "");
+      const cls = isMediaFeatureTableHtml(String(innerHtml || ""), attrsStr)
+        ? "w-full min-w-full border-collapse s4r-media-table text-xs sm:text-sm text-neutral-800"
+        : "w-full min-w-full border-collapse text-xs sm:text-sm text-neutral-800";
+      return `<div class="w-full max-w-full overflow-x-auto my-3 rounded-lg border border-neutral-200 shadow-2xs"><table class="${cls}">${innerHtml}</table></div>`;
+    }
   );
-  clean = clean.replace(/<\/table>/gi, "</table></div>");
   clean = clean.replace(
-    /<th[^>]*>/gi,
-    '<th class="border border-neutral-200 bg-neutral-100/90 p-2 text-left font-bold align-top text-xs sm:text-sm">'
+    /<th\b([^>]*)>/gi,
+    (_m, attrs) =>
+      formatTableCellTag(
+        "th",
+        String(attrs || ""),
+        "border border-neutral-200 bg-neutral-100/90 p-2 text-left font-bold align-top text-xs sm:text-sm"
+      )
   );
   clean = clean.replace(
-    /<td[^>]*>/gi,
-    '<td class="border border-neutral-200 p-2 align-top text-xs sm:text-sm">'
+    /<td\b([^>]*)>/gi,
+    (_m, attrs) =>
+      formatTableCellTag(
+        "td",
+        String(attrs || ""),
+        "border border-neutral-200 p-2 align-top text-xs sm:text-sm"
+      )
   );
 
   // 6. Remove broken Magento product placeholders & hover-duplicate product images, then normalize all <img> tags cleanly

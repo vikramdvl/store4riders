@@ -15,6 +15,7 @@ import { ApiResponse } from "@/core/response/ApiResponse";
 import { BlockedIpService } from "@/modules/blocked-ip/blocked-ip.service";
 import { AuditLogService } from "@/modules/audit-log/audit-log.service";
 import { getClientIp, isLoopbackIp } from "@/core/utils/clientIp";
+import { validateCsrfRequest } from "@/core/middlewares/csrf";
 
 export const dynamic = "force-dynamic";
 
@@ -112,6 +113,12 @@ const handleRequest = async (
 
     if (isStateChanging && requestOrigin && !hasBearerAuth && !isWebhookEndpoint && !isOriginAllowed(requestOrigin)) {
       const csrfRes = ApiResponse.error("Cross-origin request denied", 403);
+      return applyHeaders(csrfRes, req);
+    }
+
+    const csrfCheck = validateCsrfRequest(req, isWebhookEndpoint);
+    if (!csrfCheck.valid) {
+      const csrfRes = ApiResponse.error(csrfCheck.reason || "Invalid CSRF token", 403);
       return applyHeaders(csrfRes, req);
     }
 

@@ -40,6 +40,47 @@ import {
 } from "@/core/utils/navCategories";
 import { toast } from "sonner";
 import Link from "next/link";
+import {
+  getProductThumbnailUrl,
+  normalizeExternalImageUrl,
+  toCatalogCdnWebpUrl,
+} from "@/core/utils/mediaUrlHelper";
+
+function AdminProductThumbnail({ product }: { product: any }) {
+  const rawThumb = product.images?.[0]?.url || getProductThumbnailUrl(product, undefined, "");
+  const normalizedUrl = normalizeExternalImageUrl(rawThumb);
+  const cdnUrl = toCatalogCdnWebpUrl(normalizedUrl) || normalizedUrl;
+  const [src, setSrc] = useState(cdnUrl);
+
+  useEffect(() => {
+    setSrc(cdnUrl);
+  }, [cdnUrl]);
+
+  if (!src) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-slate-300">
+        <Box size={18} />
+      </div>
+    );
+  }
+
+  return (
+    <Image
+      src={src}
+      alt={product.name}
+      fill
+      sizes="40px"
+      className="object-contain"
+      onError={() => {
+        if (normalizedUrl && src !== normalizedUrl) {
+          setSrc(normalizedUrl);
+        } else {
+          setSrc("");
+        }
+      }}
+    />
+  );
+}
 
 const ATTRIBUTE_SETS = [
   "All Attribute Sets",
@@ -518,34 +559,21 @@ export function AdminProducts() {
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Price</th>
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Status</th>
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Type</th>
-                  <th className="px-5 py-3 font-semibold uppercase tracking-wider text-[11px] text-right">Actions</th>
+                  <th className="sticky right-0 z-10 bg-[#3E3835] px-4 py-3 font-semibold uppercase tracking-wider text-[11px] text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.2)]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {data?.items?.map((product) => {
-                  const thumbnail = product.images?.[0]?.url;
                   const isProductDisabled =
                     product.status === "draft" ||
                     product.status === "archived" ||
                     product.stockStatus === 0;
 
                   return (
-                    <tr key={product._id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={product._id} className="group hover:bg-slate-50/70 transition-colors">
                       <td className="px-4 py-3">
                         <div className="relative w-10 h-10 bg-slate-100 rounded border border-slate-200 flex-shrink-0 overflow-hidden">
-                          {thumbnail ? (
-                            <Image
-                              src={thumbnail}
-                              alt={product.name}
-                              fill
-                              sizes="40px"
-                              className="object-contain"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-slate-300">
-                              <Box size={18} />
-                            </div>
-                          )}
+                          <AdminProductThumbnail product={product} />
                         </div>
                       </td>
 
@@ -614,7 +642,7 @@ export function AdminProducts() {
                         {product.productType === "configurable" ? "Configurable" : "Simple"}
                       </td>
 
-                      <td className="px-5 py-3 text-right">
+                      <td className="sticky right-0 z-10 bg-white group-hover:bg-slate-50 px-4 py-3 text-right border-l border-slate-100 shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.06)]">
                         <div className="flex items-center justify-end space-x-1.5">
                           <Link
                             href={`/admin/products/${product.slug || product._id}/edit`}

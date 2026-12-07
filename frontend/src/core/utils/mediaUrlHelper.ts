@@ -1,3 +1,5 @@
+import { normalizeColorCompareKey } from "@store4riders/shared-utils";
+
 export interface VideoEmbedInfo {
   type: "youtube" | "vimeo" | "video" | "iframe";
   embedUrl: string;
@@ -87,7 +89,7 @@ export function getVideoEmbedInfo(url?: string | null): VideoEmbedInfo | null {
   // - https://www.youtube.com/embed/dQw4w9WgXcQ
   // - https://www.youtube.com/shorts/dQw4w9WgXcQ
   // - https://www.youtube.com/live/dQw4w9WgXcQ
-  const ytRegex = /(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
+  const ytRegex = /(?:youtube(?:-nocookie)?\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/i;
   const ytMatch = trimmed.match(ytRegex);
   if (ytMatch && ytMatch[1]) {
     const videoId = ytMatch[1];
@@ -134,6 +136,65 @@ export function getVideoEmbedInfo(url?: string | null): VideoEmbedInfo | null {
   }
 
   return null;
+}
+
+const TRUSTED_VIDEO_IFRAME_HOSTS = new Set([
+  "www.youtube.com",
+  "youtube.com",
+  "www.youtube-nocookie.com",
+  "youtube-nocookie.com",
+  "player.vimeo.com",
+]);
+
+function extractIframeAttr(attrs: string, attrName: string): string {
+  const re = new RegExp(`\\b${attrName}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i");
+  const match = attrs.match(re);
+  return (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+}
+
+/**
+ * Strips untrusted <iframe> tags while preserving safe, sandboxed YouTube and Vimeo embeds.
+ * Re-normalizes embed URLs through `getVideoEmbedInfo` and strips inline event handlers/styles.
+ */
+export function sanitizeTrustedVideoIframes(html: string): string {
+  if (!html) return "";
+
+  const sanitizeMatch = (rawAttrs: string): string => {
+    const rawSrc = extractIframeAttr(rawAttrs, "src");
+    if (!rawSrc) return "";
+
+    const normalizedSrc = rawSrc.startsWith("//")
+      ? `https:${rawSrc}`
+      : rawSrc.replace(/^http:\/\//i, "https://");
+
+    let parsedHost = "";
+    try {
+      parsedHost = new URL(normalizedSrc).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+
+    if (!TRUSTED_VIDEO_IFRAME_HOSTS.has(parsedHost)) {
+      return "";
+    }
+
+    const embed = getVideoEmbedInfo(normalizedSrc);
+    if (!embed || (embed.type !== "youtube" && embed.type !== "vimeo")) {
+      return "";
+    }
+
+    const rawTitle = extractIframeAttr(rawAttrs, "title");
+    const safeTitle = (rawTitle || (embed.type === "vimeo" ? "Vimeo video player" : "YouTube video player"))
+      .replace(/["<>]/g, "")
+      .trim();
+
+    return `<iframe src="${embed.embedUrl}" title="${safeTitle}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy" class="w-full h-full rounded-xl"></iframe>`;
+  };
+
+  return html.replace(
+    /<iframe\b([^>]*)>(?:(?:(?!<iframe\b)[\s\S])*?<\/iframe>)?/gi,
+    (_m, attrs) => sanitizeMatch(String(attrs || ""))
+  );
 }
 
 
@@ -649,16 +710,21 @@ export function getProductThumbnailUrl(
   // 1. If preferredColor is specified, try to match it with highest studio fidelity
   if (preferredColor) {
     const normColor = preferredColor.trim().toLowerCase();
-    const colorSlug = normColor.replace(/[\/\s_]+/g, "-");
-    const colorUnderscore = normColor.replace(/[\/\s-]+/g, "_");
+    const normCompareKey = normalizeColorCompareKey(preferredColor);
+    const colorSlug = normCompareKey.replace(/[\/\s_]+/g, "-");
+    const colorUnderscore = normCompareKey.replace(/[\/\s-]+/g, "_");
+    const colorTokens = normCompareKey.split(/[\/\s-]+/).filter((t) => t.length > 2);
     const matchesImgColor = (img: any) => {
       if (detectImageColor(img, [preferredColor]) === preferredColor) return true;
       const alt = (img?.altText || "").toLowerCase();
       const url = (typeof img === "string" ? img : img?.url || "").toLowerCase();
+      const altCompare = normalizeColorCompareKey(alt);
       return (
         alt.includes(normColor) ||
-        url.includes(colorSlug) ||
-        url.includes(colorUnderscore)
+        (normCompareKey.length > 0 && altCompare.includes(normCompareKey)) ||
+        (colorSlug.length > 0 && url.includes(colorSlug)) ||
+        (colorUnderscore.length > 0 && url.includes(colorUnderscore)) ||
+        (colorTokens.length > 1 && colorTokens.every((t) => url.includes(t) || alt.includes(t)))
       );
     };
 
@@ -689,35 +755,91 @@ export function getProductThumbnailUrl(
       }
     }
 
-    // 1c. Check colorImages map
+    // 1c. Check colorImages map (exact normalized match first; never let shorter key like "Black" hijack "Black/Orange")
     if (product.colorImages) {
       const cMap: Record<string, string> = product.colorImages instanceof Map
         ? Object.fromEntries(product.colorImages)
         : product.colorImages;
-      const matchedKey = Object.keys(cMap).find(
-        (k) => k.trim().toLowerCase() === normColor || normColor.includes(k.trim().toLowerCase())
-      );
+      const keys = Object.keys(cMap);
+      const exactKey = keys.find((k) => normalizeColorCompareKey(k) === normCompareKey);
+      const superKey =
+        exactKey ||
+        keys.find((k) => {
+          const kNorm = normalizeColorCompareKey(k);
+          return kNorm && normCompareKey && kNorm.includes(normCompareKey);
+        });
+      const tokenKey =
+        superKey ||
+        (colorTokens.length > 1
+          ? keys.find((k) => {
+              const kNorm = normalizeColorCompareKey(k);
+              return colorTokens.every((t) => kNorm.includes(t));
+            })
+          : undefined);
+      const matchedKey = tokenKey;
       if (matchedKey && cMap[matchedKey] && cMap[matchedKey] !== fallback) {
         const clean = normalizeExternalImageUrl(cMap[matchedKey]);
         if (clean) return clean;
       }
     }
 
-    // 1d. Check variants
+    // 1d. Check variants (exact normalized match first, then SKU token match against product.images)
     const variantsList = Array.isArray(product.variants) && product.variants.length > 0
       ? product.variants
       : (Array.isArray(product.rawVariants) && product.rawVariants.length > 0 ? product.rawVariants : []);
 
     if (variantsList.length > 0) {
-      const matchedVariant = variantsList.find((v: any) => {
+      const getVariantColorKey = (v: any) => {
         const vAttrs = v?.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v?.attributes || {});
-        const vColor = (vAttrs.color || vAttrs.colour || v?.color || v?.colour || "").trim().toLowerCase();
-        return vColor && (vColor === normColor || vColor.includes(normColor) || normColor.includes(vColor));
+        const raw = (vAttrs.color || vAttrs.colour || v?.color || v?.colour || "").trim();
+        return normalizeColorCompareKey(raw);
+      };
+      const exactVariants = variantsList.filter((v: any) => {
+        const vk = getVariantColorKey(v);
+        return vk && vk === normCompareKey;
       });
-      const vUrl = matchedVariant?.imageUrl || matchedVariant?.images?.[0]?.url;
+      const candidateVariants =
+        exactVariants.length > 0
+          ? exactVariants
+          : variantsList.filter((v: any) => {
+              const vk = getVariantColorKey(v);
+              return vk && normCompareKey && (vk.includes(normCompareKey) || (colorTokens.length > 1 && colorTokens.every((t) => vk.includes(t))));
+            });
+
+      const matchedVariantWithImg =
+        candidateVariants.find((v: any) => (Number(v?.stock) || 0) > 0 && (v?.imageUrl || v?.images?.[0]?.url)) ||
+        candidateVariants.find((v: any) => Boolean(v?.imageUrl || v?.images?.[0]?.url));
+      const vUrl = matchedVariantWithImg?.imageUrl || matchedVariantWithImg?.images?.[0]?.url;
       if (vUrl && vUrl !== fallback && !isUtilityOrInfographicImage(vUrl)) {
         const clean = normalizeExternalImageUrl(vUrl);
         if (clean) return clean;
+      }
+
+      const skuVariant = candidateVariants.find((v: any) => Boolean(v?.sku));
+      if (skuVariant?.sku && Array.isArray(product.images) && product.images.length > 0) {
+        const skuTokens = String(skuVariant.sku)
+          .toLowerCase()
+          .split(/[-_/\s+]+/)
+          .filter((t) => t.length > 2);
+        let bestImg: any = null;
+        let bestScore = 0;
+        for (const img of product.images) {
+          if (isUtilityOrInfographicImage(img)) continue;
+          const urlLower = (typeof img === "string" ? img : img?.url || "").toLowerCase();
+          let score = 0;
+          for (const token of skuTokens) {
+            if (urlLower.includes(token)) score += token.length;
+          }
+          if (score > bestScore) {
+            bestScore = score;
+            bestImg = img;
+          }
+        }
+        if (bestImg && bestScore > 3) {
+          const u = typeof bestImg === "string" ? bestImg : bestImg.url;
+          const clean = normalizeExternalImageUrl(u);
+          if (clean) return clean;
+        }
       }
     }
 
@@ -1112,6 +1234,32 @@ export function preloadImageUrls(
     }
     img.src = primaryUrl;
   }
+}
+
+/**
+ * Builds an ordered, deduplicated list of candidate image URLs (with CloudFront WebP
+ * variants and normalized external URLs) ending with a local fallback asset.
+ */
+export function buildImageFallbackCandidates(
+  rawUrls: Array<string | undefined | null>,
+  fallback: string = "/no-image.svg"
+): string[] {
+  const urls: string[] = [];
+  for (const raw of rawUrls) {
+    if (!raw || typeof raw !== "string") continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed === fallback) continue;
+    const normalized = normalizeExternalImageUrl(trimmed);
+    if (normalized && normalized !== fallback && !urls.includes(normalized)) {
+      urls.push(normalized);
+    }
+    const webp = toCatalogCdnWebpUrl(normalized);
+    if (webp && webp !== normalized && !urls.includes(webp)) {
+      urls.push(webp);
+    }
+  }
+  urls.push(fallback);
+  return urls;
 }
 
 

@@ -1,4 +1,6 @@
 import * as cheerio from "cheerio";
+import dns from "dns/promises";
+import net from "net";
 import sharp from "sharp";
 import { getPresignedUrl, uploadBufferToS3 } from "../../core/storage/s3";
 import { AppError } from "../../core/errors/AppError";
@@ -6,6 +8,68 @@ import { logger } from "../../core/utils/logger";
 
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.replace(/^::ffff:/i, "").toLowerCase();
+  if (normalized === "::1" || normalized === "::" || normalized.startsWith("fe80:") || normalized.startsWith("fc") || normalized.startsWith("fd")) {
+    return true;
+  }
+  if (net.isIPv4(normalized)) {
+    const parts = normalized.split(".").map(Number);
+    const [a, b] = parts;
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(rawUrl.trim());
+  } catch {
+    throw new AppError("Invalid URL provided", 400);
+  }
+
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new AppError("Only HTTP and HTTPS URLs are allowed", 400);
+  }
+
+  const hostname = parsedUrl.hostname.toLowerCase();
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal")
+  ) {
+    throw new AppError("Access to internal or local hosts is forbidden", 400);
+  }
+
+  if (net.isIP(hostname) && isPrivateOrReservedIp(hostname)) {
+    throw new AppError("Access to private or reserved IP addresses is forbidden", 400);
+  }
+
+  try {
+    const records = await dns.lookup(hostname, { all: true });
+    if (records.some((r) => isPrivateOrReservedIp(r.address))) {
+      throw new AppError("Target host resolves to a private or reserved IP address", 400);
+    }
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    // If DNS lookup is unavailable (e.g. offline test/proxy), static host/IP checks above still apply
+  }
+
+  return parsedUrl;
+}
 
 export interface DiscoveredImage {
   url: string;
@@ -55,12 +119,7 @@ export class UploadService {
    */
   static async scrapeImagesFromUrl(targetUrl: string): Promise<ScrapeResult> {
     const trimmed = targetUrl.trim();
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(trimmed);
-    } catch {
-      throw new AppError("Invalid URL provided", 400);
-    }
+    const parsedUrl = await assertSafeExternalUrl(trimmed);
 
     // Check if it's already a direct image extension
     const imageExtensions = /\.(jpe?g|png|webp|avif|gif)(\?.*)?$/i;
@@ -291,9 +350,9 @@ export class UploadService {
       try {
         let parsed: URL;
         try {
-          parsed = new URL(item.url);
-        } catch {
-          errors.push({ url: item.url, error: "Invalid URL string" });
+          parsed = await assertSafeExternalUrl(item.url);
+        } catch (urlErr: any) {
+          errors.push({ url: item.url, error: urlErr?.message || "Invalid or unsafe URL" });
           continue;
         }
 

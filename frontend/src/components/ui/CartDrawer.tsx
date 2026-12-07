@@ -2,13 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel, resolveCartItemUnitPrice } from "@store4riders/shared-utils";
-import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
+import { formatPrice, resolveOrderQuantityBounds, resolveCartItemUnitPrice } from "@store4riders/shared-utils";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import { 
   XMarkIcon, 
   TrashIcon, 
@@ -19,8 +18,6 @@ import {
   ShieldCheckIcon,
   TruckIcon
 } from "@heroicons/react/24/outline";
-
-const FALLBACK_IMAGE = "/no-image.svg";
 
 export const CartDrawer: React.FC = () => {
   const router = useRouter();
@@ -151,7 +148,6 @@ export const CartDrawer: React.FC = () => {
                 const product = item.product || {};
                 const name = product.name || "Riding Gear";
                 const price = resolveCartItemUnitPrice(item);
-                const rawImg = getCartItemImage(item, FALLBACK_IMAGE);
                 const isRealOption = (v?: string) =>
                   Boolean(v && !["standard", "default", "none", "n/a", "na", "-", "--"].includes(v.trim().toLowerCase()));
                 const selectedColor = isRealOption(product.selectedColor) ? product.selectedColor : "";
@@ -170,10 +166,9 @@ export const CartDrawer: React.FC = () => {
                     
                     {/* Thumbnail */}
                     <div className="relative w-20 h-20 bg-neutral-100 rounded-sm overflow-hidden shrink-0 border border-neutral-200">
-                      <Image
-                        src={rawImg}
+                      <CartItemImage
+                        item={item}
                         alt={name}
-                        fill
                         className="object-contain p-1"
                         sizes="80px"
                       />
@@ -243,7 +238,7 @@ export const CartDrawer: React.FC = () => {
                             <PlusIcon className="w-2.5 h-2.5 stroke-[2.5]" />
                           </button>
                         </div>
-                        {(() => { const limitLabel = formatOrderLimitLabel(bounds.minQty, bounds.configuredMaxQty); return limitLabel ? <span className="text-[10px] font-semibold text-neutral-500 whitespace-nowrap">{limitLabel}</span> : null; })()}
+                        
                         </div>
 
                         <button

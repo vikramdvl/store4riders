@@ -4,7 +4,7 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import Image from "next/image";
 import { Play, ZoomIn, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { ProductImage } from "../types/product-detail.types";
-import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl, preloadImageUrls } from "@/core/utils/mediaUrlHelper";
+import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl, preloadImageUrls, buildImageFallbackCandidates } from "@/core/utils/mediaUrlHelper";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 import { isDesktopViewport } from "@/core/utils/viewport";
 
@@ -37,16 +37,29 @@ const Thumbnail = React.memo(
     onClick: () => void;
   }) => {
     const rawUrl = img?.url || (idx === 0 ? fallbackUrl : "");
-    const normalizedUrl = normalizeExternalImageUrl(rawUrl);
-    const cdnUrl = toGalleryCdnUrl(rawUrl);
-    const [src, setSrc] = useState(cdnUrl || fallbackUrl || FALLBACK_IMAGE);
+    const candidates = useMemo(
+      () => buildImageFallbackCandidates([toGalleryCdnUrl(rawUrl), rawUrl], FALLBACK_IMAGE),
+      [rawUrl]
+    );
+    const [attemptIdx, setAttemptIdx] = useState(0);
+    const imgRef = useRef<HTMLImageElement>(null);
+
+    const src = candidates[Math.min(attemptIdx, candidates.length - 1)] || FALLBACK_IMAGE;
 
     useEffect(() => {
-      const u = img?.url || (idx === 0 ? fallbackUrl : "");
-      if (u) {
-        setSrc(toGalleryCdnUrl(u));
+      setAttemptIdx(0);
+    }, [img?.url]);
+
+    const advanceFallback = useCallback(() => {
+      setAttemptIdx((prev) => (prev + 1 < candidates.length ? prev + 1 : prev));
+    }, [candidates.length]);
+
+    useEffect(() => {
+      const el = imgRef.current;
+      if (el && el.complete && el.naturalWidth === 0 && src !== FALLBACK_IMAGE) {
+        advanceFallback();
       }
-    }, [img?.url, idx, fallbackUrl]);
+    }, [src, advanceFallback]);
 
     return (
       <button
@@ -58,21 +71,14 @@ const Thumbnail = React.memo(
         }`}
       >
         <img
+          ref={imgRef}
           src={src}
           alt={img?.altText || (productTitle ? `${productTitle} thumbnail ${idx + 1}` : `Product thumbnail ${idx + 1}`)}
           referrerPolicy="no-referrer"
           loading="lazy"
           decoding="async"
           className="w-full h-full object-contain mix-blend-multiply absolute inset-0"
-          onError={() => {
-            if (normalizedUrl && src !== normalizedUrl) {
-              setSrc(normalizedUrl);
-            } else if (fallbackUrl && src !== fallbackUrl) {
-              setSrc(fallbackUrl);
-            } else {
-              setSrc(FALLBACK_IMAGE);
-            }
-          }}
+          onError={advanceFallback}
         />
       </button>
     );
@@ -461,11 +467,11 @@ export const ProductGallery: React.FC<{
                 const rawActive = displayedImages[activeIndex]?.url
                   ? normalizeExternalImageUrl(displayedImages[activeIndex].url)
                   : "";
-                const firstImg = displayedImages[0]?.url ? normalizeExternalImageUrl(displayedImages[0].url) : "";
-                if (rawActive && mainSrc !== rawActive) {
+                const cdnActive = displayedImages[activeIndex]?.url
+                  ? toGalleryCdnUrl(displayedImages[activeIndex].url)
+                  : "";
+                if (rawActive && mainSrc === cdnActive && mainSrc !== rawActive) {
                   setMainSrc(rawActive);
-                } else if (firstImg && mainSrc !== firstImg) {
-                  setMainSrc(firstImg);
                 } else {
                   setMainSrc(FALLBACK_IMAGE);
                 }

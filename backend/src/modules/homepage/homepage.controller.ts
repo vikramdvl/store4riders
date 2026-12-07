@@ -7,6 +7,7 @@ import { HomepageService } from "./homepage.service";
 import { HomepageValidator } from "./homepage.validator";
 import { ApiResponse } from "../../core/response/ApiResponse";
 import { logger } from "../../core/utils/logger";
+import { timingSafeTokenCompare, verifyHmacSha256Signature } from "../../core/utils/webhookAuth";
 
 export class HomepageController {
   /**
@@ -121,15 +122,24 @@ export class HomepageController {
       const mode = url.searchParams.get("hub.mode");
       const token = url.searchParams.get("hub.verify_token");
       const challenge = url.searchParams.get("hub.challenge");
-      const verifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN || "store4riders_meta_token";
+      const verifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN;
 
-      if (mode === "subscribe" && token === verifyToken) {
+      if (mode === "subscribe" && verifyToken && timingSafeTokenCompare(token, verifyToken)) {
         return new NextResponse(challenge || "", { status: 200, headers: { "Content-Type": "text/plain" } });
       }
       return new NextResponse("Forbidden", { status: 403 });
     }
 
     if (method === "POST") {
+      const rawBody = await req.text();
+      const appSecret = process.env.META_APP_SECRET || process.env.INSTAGRAM_APP_SECRET;
+      if (appSecret) {
+        const sigHeader = req.headers.get("x-hub-signature-256") || "";
+        const sig = sigHeader.replace(/^sha256=/i, "").trim();
+        if (!sig || !verifyHmacSha256Signature([rawBody], appSecret, sig)) {
+          return ApiResponse.error("Invalid Meta webhook signature", 403);
+        }
+      }
       try {
         logger.info("Instagram Real-Time Webhook received from Meta. Triggering live sync...");
         await HomepageService.syncInstagramFeed();

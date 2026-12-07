@@ -1,3 +1,8 @@
+import {
+  areCategorySlugsEquivalent,
+  getStoreNavbarCategoryTree,
+} from "@/core/utils/navCategories";
+
 /**
  * Server-side payload slimming helpers for Catalog / Category pages.
  * Strips deep recursive category `children`, unused heavy product HTML descriptions,
@@ -5,47 +10,69 @@
  * needs to download the multi-megabyte `/categories/tree` payload.
  */
 
-function resolveInheritedSizeChart(categoryNode: any, tree: any[]): string | undefined {
-  if (!categoryNode) return undefined;
-  const direct = categoryNode.sizeChart || categoryNode.size_chart;
-  if (direct) return direct;
+function findAncestorsByPredicate(
+  nodes: any[],
+  matches: (node: any) => boolean,
+  ancestors: any[] = []
+): any[] | null {
+  for (const n of nodes) {
+    if (!n || n.isDeleted) continue;
+    if (matches(n)) {
+      return ancestors;
+    }
+    if (Array.isArray(n.children) && n.children.length > 0) {
+      const found = findAncestorsByPredicate(n.children, matches, [...ancestors, n]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+function findAncestorSizeChartInTree(tree: any[], categoryNode: any): string | undefined {
   if (!Array.isArray(tree) || tree.length === 0) return undefined;
 
-  const target = String(
-    categoryNode.slug || categoryNode._id || categoryNode.id || ""
-  ).toLowerCase();
-  if (!target) return undefined;
+  const targetId = String(categoryNode._id || categoryNode.id || "").toLowerCase().trim();
+  const targetSlug = String(categoryNode.slug || "")
+    .replace(/\.html$/i, "")
+    .toLowerCase()
+    .trim();
+  if (!targetId && !targetSlug) return undefined;
 
-  const findAncestors = (
-    nodes: any[],
-    ancestors: any[] = []
-  ): any[] | null => {
-    for (const n of nodes) {
-      if (!n || n.isDeleted) continue;
-      const id = String(n._id || n.id || "").toLowerCase();
-      const slug = String(n.slug || "").toLowerCase();
-      if (
-        id === target ||
-        slug === target ||
-        (slug && slug.replace(/s$/, "") === target.replace(/s$/, ""))
-      ) {
-        return ancestors;
-      }
-      if (Array.isArray(n.children) && n.children.length > 0) {
-        const found = findAncestors(n.children, [...ancestors, n]);
-        if (found) return found;
-      }
-    }
-    return null;
-  };
+  const ancestors =
+    findAncestorsByPredicate(tree, (n) => {
+      const id = String(n._id || n.id || "").toLowerCase().trim();
+      const slug = String(n.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      return Boolean((targetId && id === targetId) || (targetSlug && slug === targetSlug));
+    }) ||
+    (targetSlug
+      ? findAncestorsByPredicate(tree, (n) => {
+          const slug = String(n.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+          return Boolean(
+            slug &&
+              (slug.replace(/s$/, "") === targetSlug.replace(/s$/, "") ||
+                areCategorySlugsEquivalent(slug, targetSlug))
+          );
+        })
+      : null);
 
-  const ancestors = findAncestors(tree);
   if (!ancestors || ancestors.length === 0) return undefined;
 
   const ancestorWithChart = [...ancestors]
     .reverse()
     .find((a) => a?.sizeChart || a?.size_chart);
   return ancestorWithChart?.sizeChart || ancestorWithChart?.size_chart;
+}
+
+function resolveInheritedSizeChart(categoryNode: any, tree: any[]): string | undefined {
+  if (!categoryNode) return undefined;
+  const direct = categoryNode.sizeChart || categoryNode.size_chart;
+  if (direct) return direct;
+  if (!Array.isArray(tree) || tree.length === 0) return undefined;
+
+  return (
+    findAncestorSizeChartInTree(tree, categoryNode) ||
+    findAncestorSizeChartInTree(getStoreNavbarCategoryTree(tree), categoryNode)
+  );
 }
 
 export function slimCategoryNodeForClient(categoryNode: any, tree: any[] = []): any {
@@ -137,7 +164,14 @@ export function slimCatalogProductForClient(p: any): any {
     specialPrice: p.specialPrice,
     stockStatus: p.stockStatus,
     qty: p.qty,
+    minCartQty: p.minCartQty,
+    maxCartQty: p.maxCartQty,
     allowBackorders: p.allowBackorders,
+    isFreeShipping: p.isFreeShipping,
+    shippingFee: p.shippingFee,
+    taxClassName: p.taxClassName,
+    weight: p.weight,
+    productType: p.productType,
     isFeatured: p.isFeatured,
     isBestSeller: p.isBestSeller,
     showFeaturedBadge: p.showFeaturedBadge,
@@ -146,12 +180,13 @@ export function slimCatalogProductForClient(p: any): any {
     thumbnail: p.thumbnail,
     image: p.image,
     configurableVariations: p.configurableVariations,
+    configurableVariationLabels: p.configurableVariationLabels,
     colorImages: p.colorImages,
     colorSwatches: p.colorSwatches,
     attributes: p.attributes,
     metaTitle: !p.basePrice ? p.metaTitle : undefined,
     images: Array.isArray(p.images)
-      ? p.images.slice(0, 3).map((i: any) =>
+      ? p.images.slice(0, 12).map((i: any) =>
           typeof i === "string"
             ? i
             : {

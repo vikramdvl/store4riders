@@ -236,4 +236,26 @@ describe("Admin Blog Create / Upload / Edit / Delete Regression Suite", () => {
     });
     expect(createMutateAsyncMock).not.toHaveBeenCalled();
   });
+
+  it("AdminBlogEditor supports 2-Col Image + Text insertion and renders guide-article-body + s4r-rich-content in Live Preview", async () => {
+    render(<AdminBlogEditor />);
+
+    fireEvent.change(screen.getByLabelText("Article Content"), {
+      target: {
+        value:
+          '<div class="aspect-video"><iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe></div><iframe src="https://evil.example/bad"></iframe>',
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ 2-Col Image \+ Text/i }));
+    const contentArea = screen.getByLabelText("Article Content") as HTMLTextAreaElement;
+    expect(contentArea.value).toContain("s4r-media-table");
+
+    fireEvent.click(screen.getByRole("button", { name: /Live Preview/i }));
+    const previewBody = document.querySelector(".guide-article-body.s4r-rich-content");
+    expect(previewBody).not.toBeNull();
+    expect(previewBody?.innerHTML).toContain("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(previewBody?.innerHTML).not.toContain("evil.example");
+    expect(previewBody?.innerHTML).toContain("s4r-media-table");
+  });
 });

@@ -10,12 +10,13 @@ import { ColorOption } from "../types/product-detail.types";
 import { useCartStore } from "@/stores/useCartStore";
 import { useUIStore } from "@/stores/useUIStore";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
-import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
+import { buildImageFallbackCandidates } from "@/core/utils/mediaUrlHelper";
 import { SizeChartModal } from "./SizeChartModal";
 
 interface StickyFooterBarProps {
   productName: string;
   productImage?: string;
+  fallbackImage?: string;
   priceFormatted: string;
   unitPrice?: number;
   originalPriceFormatted?: string;
@@ -71,6 +72,7 @@ const MobileSelectorTrigger: React.FC<{
 export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   productName,
   productImage,
+  fallbackImage,
   priceFormatted,
   unitPrice,
   originalPriceFormatted,
@@ -105,8 +107,14 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   const [isSizePromptModal, setIsSizePromptModal] = useState(false);
   const [sizeError, setSizeError] = useState(false);
   const [colorError, setColorError] = useState(false);
-  const [modalImgError, setModalImgError] = useState(false);
+  const [modalImgIdx, setModalImgIdx] = useState(0);
   const [quantity, setQuantity] = useState<number>(effectiveMin);
+
+  const modalImageCandidates = React.useMemo(
+    () => buildImageFallbackCandidates([productImage, fallbackImage], "/no-image.svg"),
+    [productImage, fallbackImage]
+  );
+  const modalImagesKey = modalImageCandidates.join("|");
   
   const cartItems = useCartStore((state) => state.items);
   const cartCount = cartItems.reduce((acc, item) => acc + (item.quantity || 1), 0);
@@ -135,8 +143,8 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   }, [openDropdown, closeDropdown]);
 
   useEffect(() => {
-    setModalImgError(false);
-  }, [productImage]);
+    setModalImgIdx(0);
+  }, [modalImagesKey]);
 
   // Clamp selected quantity into [effectiveMin, maxStock] when variant/cart limits change
   useEffect(() => {
@@ -478,13 +486,13 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
         </div>
 
         {/* DESKTOP LAYOUT (Preserved Exactly As Before) */}
-        <div className="hidden md:flex justify-between items-center w-full">
+        <div className="hidden md:flex justify-between items-center gap-4 w-full">
           {/* Left: Product Name & Price (Desktop) */}
-          <div className="flex flex-col min-w-0 max-w-[280px] lg:max-w-md">
+          <div className="flex flex-col min-w-[140px] max-w-[240px] lg:max-w-xs shrink-0">
             <span className="font-heading text-xs md:text-sm font-medium text-neutral-900 truncate leading-tight">
               {productName}
             </span>
-            <div className="flex items-baseline gap-2 mt-0.5">
+            <div className="flex items-baseline gap-2 mt-0.5 whitespace-nowrap">
               <span className="text-[#111111] font-extrabold text-base md:text-xl leading-tight">
                 {displayedPriceFormatted}
               </span>
@@ -497,16 +505,16 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
           </div>
 
           {/* Right: Selectors & CTA */}
-          <div className="flex items-center gap-4 justify-end">
+          <div className="flex items-center gap-4 justify-end min-w-0 flex-1">
             {/* Desktop: Full Color Selector */}
             {hasColors && (
-              <div className="flex flex-col gap-1">
+              <div className="flex flex-col gap-1 shrink-0">
                 <div className="flex items-center gap-1.5 text-[9px] uppercase font-bold tracking-wider text-neutral-500">
                   <span className={colorError && !activeColor ? "text-red-600" : ""}>COLOR:</span>
                   <span className={`font-extrabold ${colorError && !activeColor ? "text-red-600" : "text-neutral-900"}`}>{activeColor || "Select"}</span>
-                  {!activeColor && (
-                    <span className={`text-[9px] font-extrabold uppercase tracking-wider ${colorError ? "text-red-600 animate-pulse" : "text-amber-600"}`}>
-                      {colorError ? "• Required" : "• Select"}
+                  {colorError && !activeColor && (
+                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-red-600 animate-pulse">
+                      • Required
                     </span>
                   )}
                 </div>
@@ -543,15 +551,15 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
 
             {/* Desktop: Full Size Selector */}
             {hasSizes && (
-              <div className={`flex flex-col gap-1 ${hasColors ? "border-l border-neutral-200/80 pl-4" : ""} min-w-[150px]`}>
+              <div className={`flex flex-col gap-1 min-w-0 ${hasColors ? "border-l border-neutral-200/80 pl-4" : ""}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className={`text-[9px] uppercase font-bold tracking-wider ${sizeError && !activeSize ? "text-red-600" : "text-neutral-500"}`}>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className={`text-[9px] uppercase font-bold tracking-wider truncate ${sizeError && !activeSize ? "text-red-600" : "text-neutral-500"}`}>
                       {sizeLabel}
                     </span>
-                    {!activeSize && (
-                      <span className={`text-[9px] font-extrabold uppercase tracking-wider ${sizeError ? "text-red-600 animate-pulse" : "text-amber-600"}`}>
-                        {sizeError ? "• Required" : "• Select"}
+                    {sizeError && !activeSize && (
+                      <span className="text-[9px] font-extrabold uppercase tracking-wider shrink-0 text-red-600 animate-pulse">
+                        • Required
                       </span>
                     )}
                   </div>
@@ -560,7 +568,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                       type="button"
                       suppressHydrationWarning
                       onClick={() => setShowSizeChart(true)}
-                      className="flex items-center gap-1 text-blue-700 hover:text-blue-900 group transition-colors"
+                      className="flex items-center gap-1 text-blue-700 hover:text-blue-900 group transition-colors shrink-0"
                     >
                       <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="text-blue-700 shrink-0">
                         <rect x="2" y="8" width="20" height="8" rx="1" />
@@ -569,11 +577,11 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                         <line x1="14" y1="16" x2="14" y2="12" />
                         <line x1="18" y1="16" x2="18" y2="12" />
                       </svg>
-                      <span className="text-[9px] font-black uppercase text-blue-700 group-hover:text-blue-900 underline underline-offset-2 tracking-wider">SIZE CHART</span>
+                      <span className="text-[9px] font-black uppercase text-blue-700 group-hover:text-blue-900 underline underline-offset-2 tracking-wider whitespace-nowrap">SIZE CHART</span>
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-1" suppressHydrationWarning>
+                <div className="flex items-center gap-1 overflow-x-auto max-w-full pb-0.5 scrollbar-none" suppressHydrationWarning>
                   {sizes.map(size => {
                     const isSelected = activeSize === size;
                     const isDisabled = disabledSizes.includes(size);
@@ -584,7 +592,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                         suppressHydrationWarning
                         onClick={() => handleSizeClick(size)}
                         disabled={isDisabled}
-                        className={`min-w-[32px] h-8 px-2 text-xs font-bold rounded-lg border transition-all duration-150 ${
+                        className={`min-w-[32px] h-8 px-2 text-xs font-bold rounded-lg border transition-all duration-150 shrink-0 whitespace-nowrap ${
                           isDisabled 
                             ? "border-neutral-200 text-neutral-400 bg-neutral-100/50 cursor-not-allowed line-through" 
                             : isSelected 
@@ -609,6 +617,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                 <div className="flex items-center border border-neutral-300 rounded-lg bg-neutral-50 h-[42px] overflow-hidden shadow-2xs">
                   <button
                     type="button"
+                    suppressHydrationWarning
                     onClick={handleDecreaseQuantity}
                     aria-disabled={quantity <= effectiveMin}
                     aria-label="Decrease quantity"
@@ -623,6 +632,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
                   </span>
                   <button
                     type="button"
+                    suppressHydrationWarning
                     onClick={handleIncreaseQuantity}
                     aria-disabled={typeof maxStock === "number" && quantity >= maxStock}
                     aria-label="Increase quantity"
@@ -690,15 +700,20 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
 
             {/* Header with Product Preview */}
             <div className="relative p-4 sm:p-5 border-b border-neutral-100 flex items-start gap-3 sm:gap-4 bg-neutral-50/70">
-              {productImage && (
+              {(productImage || fallbackImage) && (
                 <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-white rounded-xl border border-neutral-200/80 p-1 shrink-0 overflow-hidden shadow-2xs">
                   <Image
-                    src={modalImgError ? "/no-image.svg" : (normalizeExternalImageUrl(productImage) || "/no-image.svg")}
+                    src={modalImageCandidates[Math.min(modalImgIdx, modalImageCandidates.length - 1)] || "/no-image.svg"}
                     alt={productName}
                     fill
                     sizes="80px"
                     unoptimized
-                    onError={() => setModalImgError(true)}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setModalImgIdx((prev) =>
+                        prev + 1 < modalImageCandidates.length ? prev + 1 : prev
+                      )
+                    }
                     className="object-contain mix-blend-multiply p-0.5"
                   />
                 </div>

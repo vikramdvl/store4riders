@@ -12,8 +12,11 @@ import { getProductThumbnailUrl, getPreferredInStockColor } from "@/core/utils/m
 import { findCategoryNodeInTree } from "@/core/utils/navCategories";
 import {
   buildProductVariantHref,
+  extractVariantAttrValue,
   getInStockProductColors,
+  isVariantInStock,
   normalizeColorCompareKey,
+  resolveAllMatchingColorOptions,
   resolveMatchingColorOption,
   resolveProductPricingSummary,
 } from "@store4riders/shared-utils";
@@ -75,16 +78,17 @@ export const ProductsPageModule = ({
     dynamicParams.colour = dynamicParams.color;
   }
 
+  const isBrandRoute = Boolean(params?.brandSlug);
   const { data: catTreeData } = useCategoryTree({
     enabled: !initialCategoryNode && Boolean(category),
   });
-  const { data: brandData } = useBrand(brand && !category ? brand : "");
+  const { data: brandData } = useBrand(isBrandRoute && brand && !category ? brand : "");
   let categoryNode = initialCategoryNode;
   if (!categoryNode && category && catTreeData) {
     categoryNode = findCategoryNodeInTree(catTreeData, category, {
       includeNavbarFallback: true,
     });
-  } else if (!categoryNode && brand && brandData) {
+  } else if (!categoryNode && isBrandRoute && brand && brandData) {
     categoryNode = brandData;
   }
 
@@ -198,7 +202,13 @@ export const ProductsPageModule = ({
       return true;
     });
 
-    return uniqueProducts.map((p) => {
+    const requestedColors = activeColorParam
+      ? activeColorParam.split(",").map((c) => c.trim()).filter(Boolean)
+      : [];
+    const isMultiColorFilter = requestedColors.length > 1;
+    const activeFilterSizesLower = (filterSizes || []).map((s: string) => s.trim().toLowerCase()).filter(Boolean);
+
+    return uniqueProducts.flatMap((p) => {
     let cleanCat = "ACCESSORIES";
     const pAny = p as any;
     const BROAD_ROOT_SLUGS = new Set([
@@ -261,7 +271,7 @@ export const ProductsPageModule = ({
       : undefined;
     const cardDisplayColor = matchedFilterColor || sizePreferredColor || defaultPreferredColor;
 
-    return {
+    const baseCard: CatalogProduct = {
       id: p._id,
       name: p.name,
       category: cleanCat,
@@ -400,8 +410,50 @@ export const ProductsPageModule = ({
         return uniqueSwatches;
       })(),
     };
+
+    if (isMultiColorFilter) {
+      let matchedColors = resolveAllMatchingColorOptions(inStockColorNames, requestedColors);
+      if (activeFilterSizesLower.length > 0 && hasVariants && !p.allowBackorders) {
+        const variantsWithColorAndSize = p.variants!.filter((v: any) => {
+          const vCol = extractVariantAttrValue(v?.attributes, ["color", "colour"]);
+          const vSiz = extractVariantAttrValue(v?.attributes, ["size", "eu_size", "eu_size_for_boots"]);
+          return Boolean(vCol && vSiz);
+        });
+        if (variantsWithColorAndSize.length > 0) {
+          matchedColors = matchedColors.filter((color) => {
+            const colorKey = normalizeColorCompareKey(color);
+            return variantsWithColorAndSize.some((v: any) => {
+              if (!isVariantInStock(p, v)) return false;
+              const vCol = extractVariantAttrValue(v.attributes, ["color", "colour"]);
+              const vSiz = extractVariantAttrValue(v.attributes, ["size", "eu_size", "eu_size_for_boots"]);
+              return (
+                vCol &&
+                normalizeColorCompareKey(vCol) === colorKey &&
+                vSiz &&
+                activeFilterSizesLower.includes(vSiz.toLowerCase())
+              );
+            });
+          });
+        }
+      }
+
+      if (matchedColors.length > 1) {
+        return matchedColors.map((color) => ({
+          ...baseCard,
+          id: `${p._id}::${normalizeColorCompareKey(color)}`,
+          imageUrl: getProductThumbnailUrl(p, color),
+          productUrl: buildProductVariantHref(`/${p.slug}`, {
+            color,
+            size: singleFilterSize,
+          }),
+          selectedFilterColor: color,
+        }));
+      }
+    }
+
+    return [baseCard];
   });
-  }, [data?.items, activeColorParam, singleFilterSize]);
+  }, [data?.items, activeColorParam, singleFilterSize, filterSizes]);
 
   if (error) return <div className="text-center py-32 text-red-500 font-bold">Failed to load products</div>;
 

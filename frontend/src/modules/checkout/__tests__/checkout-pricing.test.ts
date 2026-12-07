@@ -154,4 +154,35 @@ describe("calculateCheckoutPricing", () => {
     expect(res.codHandlingFeePreview).toBe(0);
     expect(res.totalAmount).toBe(0);
   });
+
+  it("sums item-specific shipping surcharges (per-unit * quantity) across all items", () => {
+    const freeStd = calculateCheckoutPricing({
+      items: [
+        { lineTotal: 799, quantity: 1, shippingFee: 150 },
+        { lineTotal: 13999, quantity: 1, shippingFee: 250 },
+        { lineTotal: 9597, quantity: 3, shippingFee: 250 },
+      ],
+      baseShippingFee: 100,
+      freeShippingThreshold: 3000,
+    });
+
+    expect(freeStd.qualifiesForFreeShipping).toBe(true);
+    expect(freeStd.hasHeavyItemSurcharge).toBe(true);
+    expect(freeStd.shippingCost).toBe(1150);
+    expect(freeStd.totalAmount).toBe(799 + 13999 + 9597 + 1150);
+
+    const belowThreshold = calculateCheckoutPricing({
+      items: [
+        { lineTotal: 799, quantity: 2, shippingFee: 150 },
+        { lineTotal: 999, quantity: 1, shippingFee: 250 },
+      ],
+      baseShippingFee: 100,
+      freeShippingThreshold: 3000,
+    });
+
+    expect(belowThreshold.qualifiesForFreeShipping).toBe(false);
+    expect(belowThreshold.hasHeavyItemSurcharge).toBe(true);
+    expect(belowThreshold.shippingCost).toBe(550);
+    expect(belowThreshold.totalAmount).toBe(799 + 999 + 550);
+  });
 });

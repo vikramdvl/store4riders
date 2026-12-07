@@ -28,6 +28,7 @@ interface MigrationCompletionResult {
   updatedVariantsCount?: number;
   skippedGarbageCount?: number;
   failCount?: number;
+  revalidatedPaths?: string[];
   errors?: Array<{ batch?: number; sku?: string; error: string }>;
 }
 
@@ -85,7 +86,13 @@ export function ProductMigration() {
             queryClient.invalidateQueries({ queryKey: ["admin-products"] });
             queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });
             queryClient.invalidateQueries({ queryKey: ["search"] });
-            revalidateStorefrontPaths(["/", "/products", "/sale", "/search"]);
+            revalidateStorefrontPaths([
+              "/",
+              "/products",
+              "/sale",
+              "/search",
+              ...(Array.isArray(resData.revalidatedPaths) ? resData.revalidatedPaths : []),
+            ]);
             setStatus({ 
               type: "success", 
               message: `Upload Complete! Successfully processed ${resData.successCount || 0} record(s) into the catalog.` 
@@ -404,6 +411,12 @@ export function ProductMigration() {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
             <span>
               💡 <strong>Safe Partial Bulk Update:</strong> You can upload a focused CSV with only <code className="font-bold">sku</code> and <code className="font-bold">weight, length, breadth, height</code> (or <code className="font-bold">qty, price</code>) — omitted titles, slugs, photos, stock, and specifications are preserved automatically!
+            </span>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-100 border border-slate-200 rounded-lg text-[11px] text-slate-800">
+            <span>
+              🔒 <strong>Unpublish / Status Protection (<code className="font-bold">status</code>):</strong> To unpublish a live product via CSV, use <code className="font-bold">draft</code>, <code className="font-bold">disabled</code>, <code className="font-bold">unpublished</code>, or <code className="font-bold">archived</code>. Numeric <code className="font-bold">0</code> is intentionally ignored on already published products to prevent accidental takedowns (use <code className="font-bold">1</code>, <code className="font-bold">enabled</code>, or <code className="font-bold">published</code> to publish).
             </span>
           </div>
 

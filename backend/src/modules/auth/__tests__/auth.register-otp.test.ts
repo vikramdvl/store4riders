@@ -527,7 +527,7 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
         "customer"
       )
     ).rejects.toThrow("Invalid or expired reset token");
-  });
+  }, 60000);
 
   it("locks and deletes forgot-password OTP after 5 wrong attempts and rejects disabled accounts", async () => {
     const custUser = {

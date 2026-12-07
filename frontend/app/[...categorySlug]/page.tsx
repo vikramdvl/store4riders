@@ -45,15 +45,41 @@ const API_BASE = rawApiBase.includes("/v1")
   ? `${rawApiBase}/v1`
   : `${rawApiBase}/api/v1`;
 
+async function fetchJsonWithFreshFallback(url: string, revalidateSeconds: number, timeoutMs: number): Promise<any | null> {
+  try {
+    let res = await fetch(url, {
+      next: { revalidate: revalidateSeconds },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    // Never let a cached 404 or transient error hide newly imported or restored records for an hour.
+    if (!res.ok) {
+      res = await fetch(url, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    }
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 const getProduct = cache(async (slug: string) => {
   try {
     const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}`, {
-      next: { revalidate: 3600 },
+      cache: "no-store",
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
     const json = await res.json();
-    return json?.data || null;
+    const product = json?.data || null;
+    if (!product) return null;
+    const status = typeof product.status === "string" ? product.status.trim().toLowerCase() : "";
+    if (status === "draft" || status === "archived") {
+      return null;
+    }
+    return product;
   } catch {
     return null;
   }
@@ -83,7 +109,7 @@ function slimRecommendationProduct(p: any) {
 const getProductKit = cache(async (slug: string) => {
   try {
     const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/kit`, {
-      next: { revalidate: 3600 },
+      cache: "no-store",
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return undefined;
@@ -97,7 +123,7 @@ const getProductKit = cache(async (slug: string) => {
 const getProductUpsell = cache(async (slug: string) => {
   try {
     const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/upsell`, {
-      next: { revalidate: 3600 },
+      cache: "no-store",
       signal: AbortSignal.timeout(2500),
     });
     if (!res.ok) return undefined;
@@ -125,14 +151,12 @@ const getCategoryNode = cache(async (categorySlug: string) => {
       if (node) return node;
     }
 
-    const singleRes = await fetch(`${API_BASE}/categories/${encodeURIComponent(categorySlug)}`, {
-      next: { revalidate: 300 },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (singleRes.ok) {
-      const singleData = await singleRes.json();
-      if (singleData?.data) return singleData.data;
-    }
+    const singleJson = await fetchJsonWithFreshFallback(
+      `${API_BASE}/categories/${encodeURIComponent(categorySlug)}`,
+      300,
+      5000
+    );
+    if (singleJson?.data) return singleJson.data;
 
     return null;
   } catch {
@@ -141,30 +165,22 @@ const getCategoryNode = cache(async (categorySlug: string) => {
 });
 
 const getCategoryInitialProducts = cache(async (category: string) => {
-  try {
-    const prodRes = await fetch(
-      `${API_BASE}/products?category=${encodeURIComponent(category)}&limit=12`,
-      {
-        next: { revalidate: 3600 },
-        signal: AbortSignal.timeout(6000),
-      }
-    );
-    if (!prodRes.ok) return undefined;
-    const prodData = await prodRes.json();
-    const raw = prodData?.data;
-    if (!raw) return undefined;
+  const prodData = await fetchJsonWithFreshFallback(
+    `${API_BASE}/products?category=${encodeURIComponent(category)}&limit=12`,
+    3600,
+    6000
+  );
+  const raw = prodData?.data;
+  if (!raw) return undefined;
 
-    const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw) ? raw : [];
-    return {
-      items,
-      totalCount: raw.totalCount ?? items.length,
-      page: raw.page ?? 1,
-      limit: raw.limit ?? 12,
-      totalPages: raw.totalPages ?? Math.max(1, Math.ceil((raw.totalCount ?? items.length) / 12)),
-    };
-  } catch {
-    return undefined;
-  }
+  const items = Array.isArray(raw.items) ? raw.items : Array.isArray(raw) ? raw : [];
+  return {
+    items,
+    totalCount: raw.totalCount ?? items.length,
+    page: raw.page ?? 1,
+    limit: raw.limit ?? 12,
+    totalPages: raw.totalPages ?? Math.max(1, Math.ceil((raw.totalCount ?? items.length) / 12)),
+  };
 });
 
 const getPolicyPage = cache(async (candidateSlug: string) => {
@@ -417,7 +433,7 @@ function renderPolicyPage(policyPage: any, candidateSlug: string) {
       }
     >
       <div
-        className="policy-content prose prose-slate text-left max-w-none text-slate-700 leading-relaxed space-y-4"
+        className="policy-content s4r-rich-content prose prose-slate text-left max-w-none text-slate-700 leading-relaxed space-y-4"
         dangerouslySetInnerHTML={{ __html: cleanRichContent(policyPage.contentHtml || "") }}
       />
     </PolicyPageLayout>

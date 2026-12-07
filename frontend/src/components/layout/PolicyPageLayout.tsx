@@ -305,7 +305,37 @@ export function PolicyPageLayout({
       </header>
 
       {/* Breadcrumb Navigation */}
-      <Breadcrumb items={breadcrumbItems} containerClassName="max-w-7xl" />
+      {isSettingsLoading && !settings ? (
+        <nav
+          aria-label="Breadcrumb"
+          className="w-full bg-white border-b border-neutral-100"
+        >
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center gap-1.5 text-xs font-medium text-neutral-500">
+            <Link href="/" className="hover:text-brand transition-colors text-neutral-500 font-medium">
+              Home
+            </Link>
+            <span aria-hidden="true" className="mx-1.5 text-neutral-300 font-normal select-none">
+              /
+            </span>
+            {isSubPolicyPage && (
+              <>
+                <Link
+                  href="/store4riders-store-policies"
+                  className="hover:text-brand transition-colors text-neutral-500 font-medium"
+                >
+                  Store Policies
+                </Link>
+                <span aria-hidden="true" className="mx-1.5 text-neutral-300 font-normal select-none">
+                  /
+                </span>
+              </>
+            )}
+            <span className="inline-block h-3.5 w-36 bg-slate-200 rounded animate-pulse align-middle" />
+          </div>
+        </nav>
+      ) : (
+        <Breadcrumb items={breadcrumbItems} containerClassName="max-w-7xl" />
+      )}
 
       {/* Main Content Body */}
       <div className="flex-1 w-full py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
@@ -539,7 +569,7 @@ export function PolicyPageLayout({
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-6 sm:p-10 min-w-0 max-w-full overflow-hidden">
                 <article
                   onClick={(e) => handleRichTextClick(e, router)}
-                  className="policy-prose text-left break-words max-w-none text-slate-700 leading-relaxed text-sm sm:text-base space-y-6 prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline"
+                  className="policy-prose s4r-rich-content text-left break-words max-w-none text-slate-700 leading-relaxed text-sm sm:text-base space-y-6 prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline"
                 >
                   {isSettingsLoading && !settings ? (
                     <div className="space-y-4 py-2 animate-pulse" aria-label="Loading policy content">

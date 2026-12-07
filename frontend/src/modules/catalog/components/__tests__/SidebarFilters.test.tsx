@@ -5,6 +5,8 @@ import { SidebarFilters } from "../SidebarFilters";
 import { ActiveFilterBar } from "../ActiveFilterBar";
 
 let currentSearchParams = new URLSearchParams();
+let currentRouteParams: Record<string, any> = { categorySlug: ["riding-gears", "riding-jackets"] };
+let currentPathname = "/riding-gears/riding-jackets";
 const mockUpdateQueryUrlShallow = vi.fn((url: string) => {
   const [, qs = ""] = url.split("?");
   currentSearchParams = new URLSearchParams(qs);
@@ -12,8 +14,8 @@ const mockUpdateQueryUrlShallow = vi.fn((url: string) => {
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
-  useParams: () => ({ categorySlug: ["riding-gears", "riding-jackets"] }),
-  usePathname: () => "/riding-gears/riding-jackets",
+  useParams: () => currentRouteParams,
+  usePathname: () => currentPathname,
   useSearchParams: () => currentSearchParams,
 }));
 
@@ -63,6 +65,8 @@ vi.mock("@/core/hooks/useProducts", () => ({
 describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
   beforeEach(() => {
     currentSearchParams = new URLSearchParams();
+    currentRouteParams = { categorySlug: ["riding-gears", "riding-jackets"] };
+    currentPathname = "/riding-gears/riding-jackets";
     mockUpdateQueryUrlShallow.mockClear();
     mockUseProductAggregations.mockClear();
   });
@@ -274,6 +278,58 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
       anchor.remove();
       window.scrollTo = origScrollTo;
       Object.defineProperty(window, "scrollY", { value: origScrollY, configurable: true, writable: true });
+    }
+  });
+
+  it("keeps Brand filter section, Brand active pill, and Clear All working when filtering by brand on /products", () => {
+    currentRouteParams = {};
+    currentPathname = "/products";
+    currentSearchParams = new URLSearchParams("brand=Rynox");
+
+    render(
+      <>
+        <SidebarFilters />
+        <ActiveFilterBar />
+      </>
+    );
+
+    // Brand accordion and both brand options must remain visible (not hidden as a dedicated /brands/ page)
+    expect(screen.getByRole("button", { name: /^Brand$/i })).toBeInTheDocument();
+    expect(screen.getByLabelText("Rynox")).toBeChecked();
+    expect(screen.getByLabelText("Viaterra")).not.toBeChecked();
+
+    // Brand active pill must appear and Clear All (both sidebar & active bar) must clear ?brand=Rynox
+    expect(screen.getByLabelText("Remove Brand Rynox")).toBeInTheDocument();
+    const clearButtons = screen.getAllByRole("button", { name: /Clear All/i });
+    expect(clearButtons.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(clearButtons[0]);
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith("/products");
+    fireEvent.click(clearButtons[1]);
+    expect(mockUpdateQueryUrlShallow).toHaveBeenLastCalledWith("/products");
+  });
+
+  it("keeps already-checked brand, size, and color options visible with (0) when narrowing other filters", () => {
+    currentRouteParams = {};
+    currentPathname = "/products";
+    currentSearchParams = new URLSearchParams("brand=Rynox,SMK%20Helmets&size=44&colour=Black/Blue");
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        brands: [{ name: "Rynox", count: 2 }], // SMK Helmets dropped to 0 after narrowing
+        sizes: [{ name: "M", count: 6 }], // Size 44 dropped to 0
+        colors: [{ name: "Black", count: 2 }], // Black/Blue dropped to 0
+      },
+    });
+
+    try {
+      render(<SidebarFilters />);
+      expect(screen.getByLabelText("SMK Helmets")).toBeChecked();
+      expect(screen.getByLabelText("44")).toBeChecked();
+      expect(screen.getByLabelText("Black/Blue")).toBeChecked();
+      expect(screen.getAllByText("(0)")).toHaveLength(3);
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }
   });
 });

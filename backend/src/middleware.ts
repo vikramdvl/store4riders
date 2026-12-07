@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  ALLOWED_CORS_HEADERS,
+  ALLOWED_CORS_METHODS,
+  resolveAllowedCorsOrigin,
+} from "./core/middlewares/cors";
 
 const isProd = process.env.NODE_ENV === "production";
 
 const CORS_HEADERS = {
-  "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers":
-    "Content-Type, Authorization, x-auth-scope, X-Auth-Scope, x-request-id, idempotency-key, Idempotency-Key, Accept, Cache-Control, X-Requested-With, Pragma",
+  "Access-Control-Allow-Methods": ALLOWED_CORS_METHODS,
+  "Access-Control-Allow-Headers": ALLOWED_CORS_HEADERS,
   "Access-Control-Allow-Credentials": "true",
   "Access-Control-Max-Age": "86400",
 };
@@ -47,27 +51,7 @@ const verifyDocsSessionToken = async (tokenValue?: string): Promise<boolean> => 
 
 function resolveOrigin(origin: string): string {
   if (!isProd && origin) return origin;
-  const envOrigins = [
-    ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(",") : []),
-    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : []),
-  ]
-    .map((u) => u.trim().replace(/\/+$/, ""))
-    .filter(Boolean);
-
-  const allowedSet = new Set([
-    "https://store4riders.com",
-    "https://www.store4riders.com",
-    ...envOrigins,
-  ]);
-
-  const isAllowed =
-    allowedSet.has(origin) ||
-    origin === "https://store4riders.com" ||
-    origin.endsWith(".store4riders.com") ||
-    origin.endsWith(".vercel.app");
-
-  if (origin && isAllowed) return origin;
-  return envOrigins[0] || "https://www.store4riders.com";
+  return resolveAllowedCorsOrigin(origin);
 }
 
 export async function middleware(req: NextRequest) {

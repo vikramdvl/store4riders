@@ -254,4 +254,61 @@ describe('ProductValidator', () => {
     expect(rx.test('Male')).toBe(false);
     expect(rx.test('Men')).toBe(false);
   });
+
+  it('should guard variant price fallback behind noActiveLowerSpecialPrice so discounted products do not leak into higher price buckets', () => {
+    const req = createMockReq('http://localhost/api/products?minPrice=3000&maxPrice=6000');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+    const priceCond = andConditions.find((cond: any) => cond.$or && cond.$or[0]?.specialPrice?.$gte === 3000);
+    expect(priceCond).toBeDefined();
+
+    // Root specialPrice branch must require specialPrice < basePrice (or missing/zero basePrice)
+    expect(priceCond.$or[0].$or).toBeDefined();
+
+    // In-stock variant price-only branch (index 3) and backorder variant price-only branch (index 5)
+    // must both carry the root noActiveLowerSpecialPrice guard
+    const inStockVariantPriceBranch = priceCond.$or[3];
+    const backorderVariantPriceBranch = priceCond.$or[5];
+    expect(inStockVariantPriceBranch.$or).toBeDefined();
+    expect(inStockVariantPriceBranch.variants?.$elemMatch?.price).toEqual({ $gte: 3000, $lte: 6000 });
+    expect(backorderVariantPriceBranch.allowBackorders).toBe(true);
+    expect(backorderVariantPriceBranch.$or).toBeDefined();
+    expect(backorderVariantPriceBranch.variants?.$elemMatch?.price).toEqual({ $gte: 3000, $lte: 6000 });
+  });
+
+  it('should match slash-separated colors tolerantly (e.g. Black/Red matches Black / Red without matching Black/Grey/Red)', () => {
+    const req = createMockReq('http://localhost/api/products?colour=Black/Red');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+    const colorCond = andConditions.find((cond: any) => cond.$or && cond.$or.some((s: any) => s['variants.attributes.color']));
+    expect(colorCond).toBeDefined();
+
+    const variantColorBranch = colorCond.$or.find((s: any) => s['variants.attributes.color']);
+    const regex = variantColorBranch['variants.attributes.color'].$in.find((v: any) => v instanceof RegExp) as RegExp;
+    expect(regex).toBeInstanceOf(RegExp);
+    expect(regex.test('Black/Red')).toBe(true);
+    expect(regex.test('Black / Red')).toBe(true);
+    expect(regex.test('black / red')).toBe(true);
+    expect(regex.test('Black/Grey/Red')).toBe(false);
+  });
+
+  it('should exclude disabled variants (status="disabled") from storefront stock and attribute filters', () => {
+    const req = createMockReq('http://localhost/api/products?brand=Rolon');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+
+    const baseStockCond = andConditions.find(
+      (cond: any) =>
+        Array.isArray(cond?.$or) &&
+        cond.$or.some((branch: any) => branch?.variants?.$elemMatch?.status?.$ne === 'disabled')
+    );
+    expect(baseStockCond).toBeDefined();
+    expect(
+      baseStockCond.$or.some(
+        (branch: any) =>
+          branch?.variants?.$elemMatch?.stock?.$gt === 0 &&
+          branch?.variants?.$elemMatch?.status?.$ne === 'disabled'
+      )
+    ).toBe(true);
+  });
 });

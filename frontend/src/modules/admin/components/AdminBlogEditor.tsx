@@ -52,7 +52,7 @@ import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { createBlogPostSchema } from "@store4riders/shared-validation";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
-import { cleanRichContent } from "@/core/utils/cleanRichContent";
+import { buildMediaFeatureTableHtml, cleanRichContent } from "@/core/utils/cleanRichContent";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { slugify } from "@store4riders/shared-utils";
 import { getVideoEmbedInfo } from "@/modules/guides";
@@ -324,6 +324,17 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
   </table>
 </div>`,
       "Comparison Table"
+    );
+  };
+
+  const insertMediaFeatureRow = () => {
+    appendSnippet(
+      buildMediaFeatureTableHtml({
+        title: "Feature / Gear Highlight",
+        body: "Write your explanation, material breakdown, fitment feedback, or safety notes on the right side.",
+        trailingBreak: false,
+      }),
+      "2-Col Image + Explanation"
     );
   };
 
@@ -722,6 +733,14 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
 
             <button
               type="button"
+              onClick={insertMediaFeatureRow}
+              className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 hover:text-orange-600 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
+            >
+              <ImageIcon size={13} className="text-orange-600" /> + 2-Col Image + Text
+            </button>
+
+            <button
+              type="button"
               onClick={insertSafetyWarningBox}
               className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg text-xs font-bold text-slate-700 hover:text-amber-600 transition-colors cursor-pointer flex items-center gap-1 shadow-2xs"
             >
@@ -897,7 +916,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
                     <span>Valid {videoEmbed.type.toUpperCase()} Video Detected — Live Interactive Preview:</span>
                   </div>
                   <div className="relative aspect-video w-full rounded-xl overflow-hidden shadow-md border border-slate-300 bg-black">
-                    {videoEmbed.type === "youtube" || videoEmbed.type === "vimeo" ? (
+                    {videoEmbed.type === "youtube" || videoEmbed.type === "vimeo" || videoEmbed.type === "iframe" ? (
                       <iframe
                         src={videoEmbed.embedUrl}
                         title="Admin Video Preview"
@@ -1621,7 +1640,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
 
           {/* Rendered HTML */}
           <div
-            className="prose prose-slate prose-sm sm:prose-base max-w-none leading-relaxed prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline prose-a:font-medium prose-img:rounded-lg prose-img:shadow-sm prose-img:my-4 prose-img:mx-auto"
+            className="guide-article-body s4r-rich-content prose prose-slate prose-sm sm:prose-base max-w-none leading-relaxed prose-a:text-blue-600 hover:prose-a:text-blue-800 prose-a:underline prose-a:font-medium prose-img:rounded-lg prose-img:shadow-sm prose-img:my-4 prose-img:mx-auto"
             dangerouslySetInnerHTML={{
               __html: contentValue
                 ? cleanRichContent(contentValue, { preserveFaqs: true })

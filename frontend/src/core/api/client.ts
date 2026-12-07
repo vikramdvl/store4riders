@@ -26,12 +26,47 @@ export const apiClient = axios.create({
   },
 });
 
-// Add an interceptor for tokens from Zustand store
+const MUTATING_HTTP_METHODS = new Set(["post", "put", "patch", "delete"]);
+let cachedCsrfToken: string | null = null;
+let csrfInFlightPromise: Promise<string | null> | null = null;
+
+/**
+ * Fetches and caches a signed CSRF token from the backend, deduplicating concurrent calls.
+ */
+export async function getCsrfToken(forceRefresh = false): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (!forceRefresh && cachedCsrfToken) return cachedCsrfToken;
+  if (!forceRefresh && csrfInFlightPromise) return csrfInFlightPromise;
+
+  csrfInFlightPromise = axios
+    .get(`${API_URL}/auth/csrf-token`, { withCredentials: true, timeout: 8000 })
+    .then((res) => {
+      const token = res.data?.data?.csrfToken || null;
+      cachedCsrfToken = token;
+      return token;
+    })
+    .catch(() => null)
+    .finally(() => {
+      csrfInFlightPromise = null;
+    });
+
+  return csrfInFlightPromise;
+}
+
+// Add an interceptor for tokens from Zustand store and CSRF protection
 apiClient.interceptors.request.use(async (config) => {
   if (typeof window !== "undefined") {
     const portalScope = isAdminPortalContext() ? "admin" : "customer";
     if (!config.headers["x-auth-scope"]) {
       config.headers["x-auth-scope"] = portalScope;
+    }
+
+    const method = String(config.method || "get").toLowerCase();
+    if (MUTATING_HTTP_METHODS.has(method) && !config.headers["x-csrf-token"]) {
+      const csrfToken = await getCsrfToken();
+      if (csrfToken) {
+        config.headers["x-csrf-token"] = csrfToken;
+      }
     }
 
     let { isAuthenticated, token, user } = useAuthStore.getState();
@@ -171,13 +206,18 @@ export async function refreshAccessToken(explicitScope?: "admin" | "customer"): 
 
       const activeRefreshToken = !current.user || currentScope === portalScope ? current.refreshToken : undefined;
 
+      const csrfToken = await getCsrfToken();
+
       // Send both HttpOnly cookie and scope header/body fallback for cross-origin support
       const refreshResponse = await axios.post(
         `${API_URL}/auth/refresh`,
         { refreshToken: activeRefreshToken || undefined },
         {
           withCredentials: true,
-          headers: { "x-auth-scope": portalScope },
+          headers: {
+            "x-auth-scope": portalScope,
+            ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
+          },
         }
       );
 
@@ -322,6 +362,19 @@ apiClient.interceptors.response.use(
       originalRequest?.url?.includes("/auth/send-register-otp") ||
       originalRequest?.url?.includes("/auth/refresh") ||
       originalRequest?.url?.includes("/auth/logout");
+
+    // Transparently refresh and retry once on expired/missing CSRF token (403)
+    const errorMsgLower = String(error.response?.data?.error || "").toLowerCase();
+    if (error.response?.status === 403 && errorMsgLower.includes("csrf") && !originalRequest._csrfRetry) {
+      originalRequest._csrfRetry = true;
+      cachedCsrfToken = null;
+      const freshCsrf = await getCsrfToken(true);
+      if (freshCsrf) {
+        originalRequest.headers = originalRequest.headers || {};
+        originalRequest.headers["x-csrf-token"] = freshCsrf;
+        return apiClient(originalRequest);
+      }
+    }
 
     // Only attempt refresh on 401 Unauthorized
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthRoute) {

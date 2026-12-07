@@ -885,8 +885,12 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
     const classified = classifyCsvHeaders(csvNovHeaders);
     expect(classified.attributeColumns).toEqual([]);
     expect(classified.standardFields).toContain("thumbnail_image");
+    expect(classified.standardFields).toContain("small_image");
+    expect(classified.standardFields).toContain("additional_attributes");
     expect(classified.standardFields).toContain("min_cart_qty");
     expect(classified.standardFields).toContain("max_cart_qty");
+    expect(classified.ignoredColumns).not.toContain("additional_attributes");
+    expect(classified.ignoredColumns).not.toContain("small_image");
     expect(classified.ignoredColumns).toContain("use_config_min_qty");
     expect(classified.ignoredColumns).toContain("manage_stock");
     expect(classified.ignoredColumns).toContain("product_websites");
@@ -928,5 +932,215 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
       status: "draft",
     });
     expect(existingDraftPatch.status).toBeUndefined();
+  });
+
+  it("ignores Magento max_cart_qty=10000 sentinel while parsing integer decimals and scrubbing stale polluted attributes", () => {
+    const sentinelMapped = mapCsvRowToProductData(
+      {
+        sku: "MAG-10000",
+        name: "Regular Jacket",
+        price: "4999",
+        max_cart_qty: "10000",
+        use_config_max_sale_qty: "1",
+      },
+      noopFormatImg
+    );
+    expect(sentinelMapped.maxCartQty).toBeUndefined();
+
+    const cappedDecimalMapped = mapCsvRowToProductData(
+      {
+        sku: "MAG-CAP-5",
+        name: "Limited Helmet",
+        price: "7999",
+        max_cart_qty: "5.0000",
+        use_config_max_sale_qty: "0",
+      },
+      noopFormatImg
+    );
+    expect(cappedDecimalMapped.maxCartQty).toBe(5);
+
+    const parentMapped = mapCsvRowToProductData(
+      {
+        sku: "PAR-CLEAN",
+        name: "Touring Jacket",
+        product_type: "configurable",
+        configurable_variation_labels: "size=Size,color=Color",
+      },
+      noopFormatImg
+    );
+    parentMapped.variants = [
+      {
+        sku: "PAR-YLW-M",
+        price: 6999,
+        stock: 7,
+        attributes: { color: "Yellow", size: "M" },
+        _present: {
+          ...parentMapped._present,
+          hasBasePrice: true,
+          hasQty: true,
+        },
+      },
+    ];
+
+    const cleanedPatch = buildExistingProductUpdateDoc(parentMapped, {
+      sku: "PAR-CLEAN",
+      attributes: {
+        product_websites: "base",
+        use_config_min_qty: "1",
+        material: "Cordura 600D",
+      },
+      variants: [
+        {
+          sku: "PAR-YLW-M",
+          price: 6999,
+          stock: 7,
+          attributes: {
+            color: "Yellow",
+            size: "M",
+            product_websites: "base",
+            page_layout: "2 columns with right bar",
+            brand: "Rynox Gear",
+            material: "Cordura 600D",
+            gender: "Male",
+          },
+        },
+      ],
+    });
+
+    expect(cleanedPatch.variants[0].attributes).toEqual({
+      color: "Yellow",
+      size: "M",
+    });
+  });
+
+  it("parses Magento 4-decimal quantities like 7.0000 and 1.0000 flags accurately", () => {
+    const mapped = mapCsvRowToProductData(
+      {
+        sku: "MAG-DEC-QTY",
+        name: "Touring Tail Bag",
+        price: "3999.000000",
+        qty: "9.0000",
+        is_in_stock: "1",
+        allow_backorders: "1.0000",
+        use_config_max_sale_qty: "1.0000",
+        max_cart_qty: "5.0000",
+      },
+      noopFormatImg
+    );
+
+    expect(mapped.qty).toBe(9);
+    expect(mapped._present.hasQty).toBe(true);
+    expect(mapped.stockStatus).toBe(1);
+    expect(mapped.allowBackorders).toBe(true);
+    expect(mapped.maxCartQty).toBeUndefined();
+  });
+
+  it("normalizes shipping_fee/shippingFee aliases into attributes.ship_cost and forces isFreeShipping false when > 0", () => {
+    const mapped = mapCsvRowToProductData(
+      {
+        sku: "TOPBOX-1",
+        name: "Aluminum Top Box",
+        price: "14999",
+        shipping_fee: "250",
+      },
+      noopFormatImg
+    );
+
+    expect(mapped.attributes.ship_cost).toBe("250");
+    expect(mapped.attributes).not.toHaveProperty("shipping_fee");
+    expect(mapped.isFreeShipping).toBe(false);
+    expect(mapped._present.hasFreeShipping).toBe(true);
+  });
+
+  it("matches worker parity in buildCsvMigrationPreview for zero-price configurables, same-CSV child prices, and duplicate SKUs", () => {
+    const report = buildCsvMigrationPreview({
+      headers: ["sku", "product_type", "name", "price", "visibility", "configurable_variations"],
+      allRows: [
+        {
+          sku: "ZERO-CONF-NOPRICE",
+          product_type: "configurable",
+          name: "Broken Configurable",
+          price: "0",
+          configurable_variations: "size=Size,color=Color",
+        },
+        {
+          sku: "CHILD-PRICED-1",
+          product_type: "simple",
+          name: "Child Variant 1",
+          price: "5999",
+          visibility: "Not Visible Individually",
+        },
+        {
+          sku: "VALID-MULTI-CONF",
+          product_type: "configurable",
+          name: "Multi-Row Jacket",
+          price: "0",
+          configurable_variations: "sku=CHILD-PRICED-1,color=Black",
+        },
+        { sku: "DUP-SIMP", product_type: "simple", name: "Dup Item", price: "999" },
+        { sku: "dup-simp", product_type: "simple", name: "", price: "1299" },
+      ],
+      existingRoots: [],
+      existingVariantParents: [],
+      formatImageUrl: noopFormatImg,
+    });
+
+    expect(report.summary.skipCount).toBe(1);
+    expect(report.summary.createCount).toBe(2); // VALID-MULTI-CONF + merged DUP-SIMP
+    expect(report.summary.variantCreateCount).toBe(1);
+
+    const skippedConf = report.rows.find((r) => r.sku === "ZERO-CONF-NOPRICE");
+    expect(skippedConf?.action).toBe("skip");
+    expect(skippedConf?.reason).toContain("zero price");
+
+    const validConf = report.rows.find((r) => r.sku === "VALID-MULTI-CONF");
+    expect(validConf?.action).toBe("create");
+    expect(validConf?.changes).toContain("price: ₹5999");
+
+    const dupRow = report.rows.find((r) => r.sku.toLowerCase() === "dup-simp");
+    expect(dupRow?.action).toBe("create");
+    expect(dupRow?.changes).toContain("price: ₹1299");
+  });
+
+  it("maps video_url, tags, google_product_category, merchandising flags, and additional_attributes gender while protecting blank cells", () => {
+    const mapped = mapCsvRowToProductData(
+      {
+        sku: "FULL-META-1",
+        name: "Sena Mesh Intercom",
+        price: "12999",
+        video_url: "https://youtube.com/watch?v=dQw4w9WgXcQ",
+        google_product_category: "Vehicles & Parts > Vehicle Parts & Accessories > Motorcycle Protective Gear",
+        tags: "intercom, bluetooth, touring",
+        is_featured: "1",
+        show_featured_badge: "1",
+        is_best_seller: "0",
+        additional_attributes: 'gender="Unisex",brand="Sena"',
+      },
+      noopFormatImg
+    );
+
+    expect(mapped.videoUrl).toBe("https://youtube.com/watch?v=dQw4w9WgXcQ");
+    expect(mapped.googleProductCategory).toBe(
+      "Vehicles & Parts > Vehicle Parts & Accessories > Motorcycle Protective Gear"
+    );
+    expect(mapped.tags).toEqual(["intercom", "bluetooth", "touring"]);
+    expect(mapped.isFeatured).toBe(true);
+    expect(mapped.showFeaturedBadge).toBe(true);
+    expect(mapped.isBestSeller).toBe(false);
+    expect(mapped.gender).toBe("Unisex");
+    expect(mapped.brand).toBe("Sena");
+
+    const blankMapped = mapCsvRowToProductData(
+      { sku: "FULL-META-1", price: "11999", video_url: "", tags: "", is_featured: "" },
+      noopFormatImg
+    );
+    const patch = buildExistingProductUpdateDoc(blankMapped, {
+      sku: "FULL-META-1",
+      videoUrl: "https://youtube.com/watch?v=old",
+      tags: ["intercom"],
+      isFeatured: true,
+      status: "published",
+    });
+    expect(patch).toEqual({ basePrice: 11999 });
   });
 });

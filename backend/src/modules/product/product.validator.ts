@@ -4,7 +4,7 @@ import {
   createProductSchema,
   updateProductSchema,
 } from "@store4riders/shared-validation";
-import { getGenderQueryTerms } from "@store4riders/shared-utils";
+import { getGenderQueryTerms, normalizeColorCompareKey } from "@store4riders/shared-utils";
 import { ValidationError } from "../../core/errors/AppError";
 import {
   resolveFuzzySearchTerms,
@@ -27,6 +27,28 @@ export class ProductValidator {
    */
   private static escapeRegExp(string: string) {
     return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); // $& means the whole matched string
+  }
+
+  /**
+   * Builds a separator-tolerant regex pattern for color matching, aligned with normalizeColorCompareKey.
+   */
+  private static buildColorRegexPattern(color: string): string {
+    const normalized = normalizeColorCompareKey(color);
+    return normalized
+      .split("/")
+      .map((part) =>
+        part
+          .split(" ")
+          .filter(Boolean)
+          .map((word) => ProductValidator.escapeRegExp(word))
+          .join("[\\s.]+")
+      )
+      .join("\\s*\\/\\s*");
+  }
+
+  private static buildColorMatchRegex(color: string): RegExp {
+    const pattern = ProductValidator.buildColorRegexPattern(color);
+    return new RegExp(`^\\s*${pattern}\\s*$`, "i");
   }
 
   /**
@@ -71,11 +93,24 @@ export class ProductValidator {
       });
 
       // Hide out-of-stock products completely on storefront:
-      // Strictly allow only products that have active stock or allowBackorders: true
+      // Strictly allow only products that have active stock (non-disabled variants) or allowBackorders: true
       andConditions.push({
         $or: [
-          { allowBackorders: true },
-          { "variants.stock": { $gt: 0 } },
+          {
+            allowBackorders: true,
+            $or: [
+              { "variants.0": { $exists: false } },
+              { "variants.status": { $ne: "disabled" } },
+            ],
+          },
+          {
+            variants: {
+              $elemMatch: {
+                stock: { $gt: 0 },
+                status: { $ne: "disabled" },
+              },
+            },
+          },
           {
             $and: [
               { "variants.0": { $exists: false } },
@@ -250,7 +285,20 @@ export class ProductValidator {
           { specialPrice: { $exists: false } },
           { specialPrice: null },
           { specialPrice: { $lte: 0 } },
-          { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
+          {
+            $and: [
+              { basePrice: { $gt: 0 } },
+              { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
+            ],
+          },
+        ],
+      };
+
+      const noVariantSpecialPrice = {
+        $or: [
+          { specialPrice: { $exists: false } },
+          { specialPrice: null },
+          { specialPrice: { $lte: 0 } },
         ],
       };
 
@@ -260,26 +308,41 @@ export class ProductValidator {
               variants: {
                 $elemMatch: {
                   stock: { $gt: 0 },
-                  $or: [
-                    { specialPrice: { ...variantCond, $gt: 0 } },
-                    {
-                      price: variantCond,
-                      $or: [
-                        { specialPrice: { $exists: false } },
-                        { specialPrice: null },
-                        { specialPrice: { $lte: 0 } },
-                      ],
-                    },
-                  ],
+                  status: { $ne: "disabled" },
+                  specialPrice: { ...variantCond, $gt: 0 },
+                },
+              },
+            },
+            {
+              ...noActiveLowerSpecialPrice,
+              variants: {
+                $elemMatch: {
+                  stock: { $gt: 0 },
+                  status: { $ne: "disabled" },
+                  price: variantCond,
+                  ...noVariantSpecialPrice,
                 },
               },
             },
             {
               allowBackorders: true,
-              $or: [
-                { "variants.specialPrice": { ...variantCond, $gt: 0 } },
-                { "variants.price": variantCond },
-              ],
+              variants: {
+                $elemMatch: {
+                  status: { $ne: "disabled" },
+                  specialPrice: { ...variantCond, $gt: 0 },
+                },
+              },
+            },
+            {
+              allowBackorders: true,
+              ...noActiveLowerSpecialPrice,
+              variants: {
+                $elemMatch: {
+                  status: { $ne: "disabled" },
+                  price: variantCond,
+                  ...noVariantSpecialPrice,
+                },
+              },
             },
           ]
         : [
@@ -289,7 +352,15 @@ export class ProductValidator {
 
       andConditions.push({
         $or: [
-          { specialPrice: { ...baseCond, $gt: 0 } },
+          {
+            specialPrice: { ...baseCond, $gt: 0 },
+            $or: [
+              { basePrice: { $exists: false } },
+              { basePrice: null },
+              { basePrice: { $lte: 0 } },
+              { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
+            ],
+          },
           { basePrice: { ...baseCond, $gt: 0 }, ...noActiveLowerSpecialPrice },
           ...variantBranches,
         ],
@@ -302,7 +373,7 @@ export class ProductValidator {
         $or: [
           { stockStatus: { $gt: 0 } },
           { allowBackorders: true },
-          { "variants.stock": { $gt: 0 } }
+          { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } }
         ]
       });
     }
@@ -364,7 +435,8 @@ export class ProductValidator {
                         { sku: { $in: skuSizeRegexes } },
                       ]
                     },
-                    { stock: { $gt: 0 } }
+                    { stock: { $gt: 0 } },
+                    { status: { $ne: "disabled" } }
                   ]
                 }
               }
@@ -386,7 +458,7 @@ export class ProductValidator {
       const sizes = size.split(',').map(s => s.trim()).filter(Boolean);
       const colours = colour.split(',').map(c => c.trim()).filter(Boolean);
       const sizeExact = sizes.map(s => new RegExp(`^${ProductValidator.escapeRegExp(s)}$`, "i"));
-      const colourExact = colours.map(c => new RegExp(`^${ProductValidator.escapeRegExp(c)}$`, "i"));
+      const colourExact = colours.map(c => ProductValidator.buildColorMatchRegex(c));
 
       const sizeMatchConditions = [
         { "attributes.size": { $in: sizeExact } },
@@ -407,7 +479,7 @@ export class ProductValidator {
                 $and: [
                   { $or: sizeMatchConditions },
                   { $or: colourMatchConditions },
-                  ...(!isAdmin ? [{ stock: { $gt: 0 } }] : [])
+                  ...(!isAdmin ? [{ stock: { $gt: 0 } }, { status: { $ne: "disabled" } }] : [])
                 ]
               }
             }
@@ -438,10 +510,10 @@ export class ProductValidator {
     }
     if (colour) {
       const colours = colour.split(',').map(c => c.trim()).filter(Boolean);
-      // Match "color=X" inside configurableVariations string precisely
-      const configVarRegexes = colours.map(c => new RegExp(`color=${ProductValidator.escapeRegExp(c)}(\\||,|$)`, "i"));
-      // Match exact value in structured variants.attributes
-      const exactRegexes = colours.map(c => new RegExp(`^${ProductValidator.escapeRegExp(c)}$`, "i"));
+      // Match "color=X" inside configurableVariations string precisely (separator-tolerant)
+      const configVarRegexes = colours.map(c => new RegExp(`color=\\s*${ProductValidator.buildColorRegexPattern(c)}\\s*(?:\\||,|$)`, "i"));
+      // Match exact value in structured variants.attributes (separator-tolerant)
+      const exactRegexes = colours.map(c => ProductValidator.buildColorMatchRegex(c));
       const exactStrings = colours.flatMap(c => [
         c,
         c.toLowerCase(),
@@ -449,7 +521,7 @@ export class ProductValidator {
         c.charAt(0).toUpperCase() + c.slice(1).toLowerCase()
       ]);
       const colourExactMatch = [...new Set([...exactStrings, ...exactRegexes])];
-      const nameColorRegexes = colours.map(c => new RegExp(`\\b${ProductValidator.escapeRegExp(c)}\\b`, "i"));
+      const nameColorRegexes = colours.map(c => new RegExp(`\\b${ProductValidator.buildColorRegexPattern(c)}\\b`, "i"));
       const skuColorRegexes = colours.map(c => new RegExp(`[-_]${ProductValidator.escapeRegExp(c)}[-_]`, "i"));
       
       // Also check colorImages keys
@@ -457,11 +529,21 @@ export class ProductValidator {
         const lower = c.toLowerCase();
         const upper = c.toUpperCase();
         const title = lower.charAt(0).toUpperCase() + lower.slice(1);
-        return [
+        const baseKeys = [
           { [`colorImages.${c}`]: { $exists: true } },
           { [`colorImages.${lower}`]: { $exists: true } },
           { [`colorImages.${upper}`]: { $exists: true } },
-          { [`colorImages.${title}`]: { $exists: true } }
+          { [`colorImages.${title}`]: { $exists: true } },
+        ];
+        if (!c.includes("/")) return baseKeys;
+        const spaced = c.replace(/\s*\/\s*/g, " / ");
+        const spacedLower = lower.replace(/\s*\/\s*/g, " / ");
+        const titleWords = c.replace(/\b\w/g, (ch) => ch.toUpperCase());
+        return [
+          ...baseKeys,
+          { [`colorImages.${spaced}`]: { $exists: true } },
+          { [`colorImages.${spacedLower}`]: { $exists: true } },
+          { [`colorImages.${titleWords}`]: { $exists: true } },
         ];
       });
 
@@ -500,7 +582,8 @@ export class ProductValidator {
                         { sku: { $in: skuColorRegexes } }
                       ]
                     },
-                    { stock: { $gt: 0 } }
+                    { stock: { $gt: 0 } },
+                    { status: { $ne: "disabled" } }
                   ]
                 }
               }
@@ -514,7 +597,7 @@ export class ProductValidator {
             },
             {
               $and: [
-                { "variants.stock": { $gt: 0 } },
+                { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } },
                 { stockStatus: { $ne: 0 } },
                 {
                   variants: {
@@ -570,7 +653,8 @@ export class ProductValidator {
                         { "attributes.bike_compatibility": { $in: wordRegexes } }
                       ]
                     },
-                    { stock: { $gt: 0 } }
+                    { stock: { $gt: 0 } },
+                    { status: { $ne: "disabled" } }
                   ]
                 }
               }
@@ -585,7 +669,7 @@ export class ProductValidator {
                     { "attributes.bike_compatibility": { $in: wordRegexes } }
                   ]
                 },
-                { "variants.stock": { $gt: 0 } }
+                { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } }
               ]
             },
             {

@@ -1,7 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   reactStrictMode: false,  // Disable double-render in dev — makes everything 2x faster
   output: 'standalone',    // Essential for lean Docker and VPS deployments
+  productionBrowserSourceMaps: false, // Never expose readable TypeScript/JSX source maps in production
   async redirects() {
     return [
       {
@@ -119,6 +121,26 @@ const nextConfig = {
           {
             key: 'Referrer-Policy',
             value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=()',
+          },
+          {
+            key: 'Content-Security-Policy-Report-Only',
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://checkout.razorpay.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              "img-src 'self' data: blob: https://d2zuvpvc0pfkya.cloudfront.net https://*.amazonaws.com https://*.google-analytics.com https://*.googletagmanager.com https://googleads.g.doubleclick.net https://www.google.com https://www.google.co.in https://www.facebook.com https://*.cdninstagram.com https://*.fbcdn.net https://*.payu.in https://*.payu.com",
+              "font-src 'self' data: https://fonts.gstatic.com",
+              "connect-src 'self' https://api.store4riders.com https://*.store4riders.com http://localhost:4000 https://*.amazonaws.com https://d2zuvpvc0pfkya.cloudfront.net https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://googleads.g.doubleclick.net https://www.google.com https://www.facebook.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.googletagmanager.com https://www.facebook.com https://googleads.g.doubleclick.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "form-action 'self' https://www.facebook.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "base-uri 'self'",
+              "object-src 'none'",
+              "frame-ancestors 'none'",
+            ].join('; '),
           },
         ],
       },

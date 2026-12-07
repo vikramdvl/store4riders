@@ -8,6 +8,37 @@ const isDev = process.env.NODE_ENV !== "production";
  */
 export const logger = pino({
   level: process.env.LOG_LEVEL || "info",
+  redact: {
+    paths: [
+      "password",
+      "currentPassword",
+      "newPassword",
+      "token",
+      "accessToken",
+      "refreshToken",
+      "secret",
+      "apiKey",
+      "otp",
+      "authorization",
+      "cookie",
+      "*.password",
+      "*.currentPassword",
+      "*.newPassword",
+      "*.token",
+      "*.accessToken",
+      "*.refreshToken",
+      "*.secret",
+      "*.apiKey",
+      "*.otp",
+      "*.authorization",
+      "*.cookie",
+      "req.headers.authorization",
+      "req.headers.cookie",
+      "headers.authorization",
+      "headers.cookie",
+    ],
+    censor: "[REDACTED]",
+  },
   transport: isDev
     ? {
         target: "pino-pretty",

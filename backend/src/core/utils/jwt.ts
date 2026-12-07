@@ -45,12 +45,12 @@ export const generateTokens = (userId: string, role?: string, tokenVersion = 0) 
   const accessToken = jwt.sign(
     { userId, scope, tokenType: "access" as const, tokenVersion, jti: randomUUID() },
     ACCESS_SECRET,
-    { expiresIn: "15m" }
+    { algorithm: "HS256", expiresIn: "15m" }
   );
   const refreshToken = jwt.sign(
     { userId, scope, tokenType: "refresh" as const, tokenVersion, jti: randomUUID() },
     REFRESH_SECRET,
-    { expiresIn: refreshExpiresIn }
+    { algorithm: "HS256", expiresIn: refreshExpiresIn }
   );
 
   return { accessToken, refreshToken };
@@ -63,7 +63,7 @@ export const generateTokens = (userId: string, role?: string, tokenVersion = 0) 
  */
 export const verifyToken = (token: string, isRefresh = false): AuthTokenPayload => {
   const secret = isRefresh ? REFRESH_SECRET : ACCESS_SECRET;
-  const decoded = jwt.verify(token, secret) as AuthTokenPayload;
+  const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] }) as AuthTokenPayload;
   if (!decoded || typeof decoded !== "object" || typeof decoded.userId !== "string" || !decoded.userId) {
     throw new Error("Invalid token payload");
   }

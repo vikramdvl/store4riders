@@ -3,6 +3,7 @@
 import React from "react";
 import { X } from "lucide-react";
 import { useParams, usePathname, useSearchParams } from "next/navigation";
+import { normalizeColorCompareKey } from "@store4riders/shared-utils";
 import {
   ActiveFilterPill,
   PRICE_RANGES,
@@ -43,7 +44,7 @@ export const ActiveFilterBar: React.FC<ActiveFilterBarProps> = ({
     currentCategory = slugArr[slugArr.length - 1];
   }
   const currentBrandParam = searchParams.get("brand") || "";
-  const isDedicatedBrandView = isBrandPage || (!currentCategory && !!currentBrandParam);
+  const isDedicatedBrandView = isBrandPage;
 
   const pills = React.useMemo<ActiveFilterPill[]>(() => {
     if (externalPills) return externalPills;
@@ -111,7 +112,11 @@ export const ActiveFilterBar: React.FC<ActiveFilterBarProps> = ({
         pill.param === "colour"
           ? next.get("colour") || next.get("color")
           : next.get(pill.param);
-      const updated = parseCsvParam(raw).filter((item) => item !== pill.value);
+      const updated = parseCsvParam(raw).filter((item) =>
+        pill.param === "colour"
+          ? normalizeColorCompareKey(item) !== normalizeColorCompareKey(pill.value)
+          : item !== pill.value
+      );
       if (pill.param === "colour") next.delete("color");
       if (updated.length > 0) next.set(pill.param, updated.join(","));
       else next.delete(pill.param);

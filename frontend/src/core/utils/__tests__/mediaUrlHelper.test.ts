@@ -378,6 +378,39 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       const url = getProductThumbnailUrl(productWithAdminPhotoFirst);
       expect(url).toBe("https://d2zuvpvc0pfkya.cloudfront.net/uploads/1793886456220-Axor%20X-Cross%20X1%20Off%20Road%20Helmet.webp?v=2");
     });
+
+    it("resolves exact multi-word/slash color (Black/Orange) without matching shorter Black key or spaced Black / Orange mismatch", () => {
+      const productWithShorterBlackFirst = {
+        name: "Rynox Stealth Evo 4S Riding Jacket",
+        colorImages: {
+          "Black": "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-grey-olive.jpg",
+          "Black / Orange": "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-black-orange.jpg",
+        },
+        images: [
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-grey-olive.jpg", altText: "Rynox Stealth Evo 4S" },
+        ],
+      };
+
+      expect(getProductThumbnailUrl(productWithShorterBlackFirst, "Black/Orange")).toBe(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-black-orange.jpg"
+      );
+
+      const productWithSkuVariant = {
+        name: "Rynox Stealth Evo 4S Riding Jacket",
+        variants: [
+          { sku: "RYN-STEALTH-BLK-M", stock: 2, attributes: { color: "Black" }, imageUrl: "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-grey.jpg" },
+          { sku: "RYN-STEALTH-BLKORG-S", stock: 2, attributes: { color: "Black/Orange" } },
+        ],
+        images: [
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/stealth-grey.jpg", altText: "Rynox Stealth Evo 4S" },
+          { url: "https://store4riders.s3.ap-south-2.amazonaws.com/ryn_stealth_blkorg_1.jpg", altText: "Rynox Stealth Evo 4S" },
+        ],
+      };
+
+      expect(getProductThumbnailUrl(productWithSkuVariant, "Black/Orange")).toBe(
+        "https://store4riders.s3.ap-south-2.amazonaws.com/ryn_stealth_blkorg_1.jpg"
+      );
+    });
   });
 
   describe("isUtilityOrInfographicImage - Anti-Leak Protection", () => {

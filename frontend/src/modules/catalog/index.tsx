@@ -154,8 +154,8 @@ const CatalogContent: React.FC<{
     categoryParam = slugArr[slugArr.length - 1];
   }
   const sortParam = searchParams.get("sort") || "";
-  let brandParam = searchParams.get("brand") || "";
-  if (!brandParam && params?.brandSlug) {
+  let brandParam = "";
+  if (params?.brandSlug) {
     const slugArr = Array.isArray(params.brandSlug) ? params.brandSlug : [params.brandSlug];
     const rawBrandSlug = slugArr[slugArr.length - 1] || "";
     try {

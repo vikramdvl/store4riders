@@ -158,4 +158,22 @@ describe("ProductGallery — Swipe, Thumbnails & Cross-Device Zoom", () => {
     const blackThumbBtn = screen.getAllByAltText("Black Angle 1").at(-1)!.closest("button")!;
     expect(blackThumbBtn.className).toContain("border-neutral-900");
   });
+
+  it("falls back broken gallery thumbnails cleanly to /no-image.svg without looping", () => {
+    const brokenImages: ProductImage[] = [
+      { url: "https://cdn.example.com/test-black.webp", altText: "Test Edge - Black" },
+      { url: "https://cdn.example.com/test-red.webp", altText: "Test Edge - Red" },
+    ];
+
+    render(<ProductGallery images={brokenImages} productTitle="Test Edge Jacket Multi-Row" />);
+
+    const blackThumbImg = screen.getAllByAltText("Test Edge - Black").at(-1) as HTMLImageElement;
+    const redThumbImg = screen.getByAltText("Test Edge - Red") as HTMLImageElement;
+
+    fireEvent.error(blackThumbImg);
+    fireEvent.error(redThumbImg);
+
+    expect(blackThumbImg.getAttribute("src")).toBe("/no-image.svg");
+    expect(redThumbImg.getAttribute("src")).toBe("/no-image.svg");
+  });
 });

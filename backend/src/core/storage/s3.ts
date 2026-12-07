@@ -34,9 +34,10 @@ export const getPresignedUrl = async (fileName: string, fileType: string): Promi
     throw new AppError("AWS S3 credentials are not configured", 500);
   }
 
+  const cleanName = path.basename(fileName).replace(/[^a-zA-Z0-9._-]/g, "_").replace(/^\.+/, "") || "file";
   const command = new PutObjectCommand({
     Bucket: BUCKET,
-    Key: `uploads/${Date.now()}-${fileName}`,
+    Key: `uploads/${Date.now()}-${cleanName}`,
     ContentType: fileType,
     CacheControl: "public, max-age=31536000, immutable",
   });

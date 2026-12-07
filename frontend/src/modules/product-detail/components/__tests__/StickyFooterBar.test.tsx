@@ -53,7 +53,11 @@ vi.mock("../DetailAndReviews", () => ({ DetailAndReviews: () => null, CustomerRe
 vi.mock("../UpSellProducts", () => ({ UpSellProducts: () => null }));
 
 import { StickyFooterBar } from "../StickyFooterBar";
-import { resolveProductInitialSize, resolveProductInitialColor } from "../../index";
+import {
+  resolveProductInitialSize,
+  resolveProductInitialColor,
+  getDisabledColorsForSize,
+} from "../../index";
 import { inferRichColorFromUrl } from "../ProductDetailPageModule";
 
 describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
@@ -381,6 +385,54 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       const addButtons = screen.getAllByRole("button", { name: /add to cart/i });
       fireEvent.click(addButtons[0]);
       expect(onAddToCart).toHaveBeenCalledWith("", "", 3);
+    });
+
+    it("keeps price non-shrinking and renders long option lists in an overflow-safe container", () => {
+      render(
+        <StickyFooterBar
+          productName="Test Nov88 All-Column Touring Jacket"
+          priceFormatted="₹5,999"
+          unitPrice={5999}
+          colors={[{ name: "Yellow", background: "#EAB308" }, { name: "Blue", background: "#2563EB" }]}
+          sizes={["XS", "S", "M", "L", "XL", "2XL", "3XL", "4XL", "5XL"]}
+          selectedColor="Blue"
+          selectedSize=""
+          onAddToCart={vi.fn()}
+        />
+      );
+
+      const priceNodes = screen.getAllByText("₹5,999");
+      const desktopSummaryBox = priceNodes[priceNodes.length - 1].closest("div.shrink-0");
+      expect(desktopSummaryBox).toBeTruthy();
+
+      const sizeButton = screen.getByRole("button", { name: "5XL" });
+      expect(sizeButton.className).toContain("shrink-0");
+      expect(sizeButton.parentElement?.className).toContain("overflow-x-auto");
+    });
+
+    it("disables colors out of stock for a pre-selected size without locking out color switching once a color is picked", () => {
+      const jacketProduct = {
+        colors: [
+          { name: "Yellow", background: "#EAB308" },
+          { name: "Blue", background: "#2563EB" },
+        ],
+        rawVariants: [
+          { sku: "YL-M", stock: 7, attributes: { color: "Yellow", size: "M" } },
+          { sku: "YL-L", stock: 0, attributes: { color: "Yellow", size: "L" } },
+          { sku: "BL-M", stock: 4, attributes: { color: "Blue", size: "M" } },
+          { sku: "BL-L", stock: 3, attributes: { color: "Blue", size: "L" } },
+        ],
+        allowBackorders: false,
+      };
+
+      // 1. User picks Size L first (no color chosen yet) -> Yellow is disabled, Blue stays enabled
+      expect(getDisabledColorsForSize(jacketProduct, "", "L")).toEqual(["Yellow"]);
+
+      // 2. User picks Size M first -> both Yellow & Blue are available
+      expect(getDisabledColorsForSize(jacketProduct, "", "M")).toEqual([]);
+
+      // 3. Once a color (Blue) is selected with Size L, Yellow stays clickable so user is never trapped
+      expect(getDisabledColorsForSize(jacketProduct, "Blue", "L")).toEqual([]);
     });
   });
 });

@@ -103,6 +103,7 @@ import {
   fetchRelatedBlogPosts,
   fetchStaticBlogPostSlugs,
 } from "../utils/getPost";
+import { getVideoEmbedInfo } from "../utils/video";
 
 describe("Guides Storefront Live Blog Regression Suite", () => {
   beforeEach(() => {
@@ -476,5 +477,35 @@ describe("Guides Storefront Live Blog Regression Suite", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
 
     fetchSpy.mockRestore();
+  });
+
+  it("GuideDetailModule renders s4r-rich-content with 2-col media table and trusted YouTube embeds while stripping untrusted iframes", () => {
+    const richPost: IBlogPost = {
+      ...mockPosts[0],
+      slug: "rich-media-touring-guide",
+      content: [
+        '<table><tr><td><img src="https://example.com/visor.jpg" alt="Visor" /></td><td><h3>Pinlock Ready</h3><p>Clear winter rides.</p></td></tr></table>',
+        '<div class="aspect-video"><iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe></div>',
+        '<iframe src="https://evil.example/embed"></iframe>',
+      ].join(""),
+    };
+
+    const { container } = render(
+      <GuideDetailModule
+        slug="rich-media-touring-guide"
+        initialPost={richPost}
+        initialRelatedPosts={[]}
+      />
+    );
+
+    const articleBody = container.querySelector(".guide-article-body.s4r-rich-content");
+    expect(articleBody).not.toBeNull();
+    expect(articleBody?.querySelector("table.s4r-media-table")).not.toBeNull();
+    expect(articleBody?.querySelector("thead")).toBeNull();
+    expect(articleBody?.innerHTML).toContain("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ");
+    expect(articleBody?.innerHTML).not.toContain("evil.example");
+
+    const liveEmbed = getVideoEmbedInfo("https://www.youtube.com/live/LiveVideo99");
+    expect(liveEmbed?.embedUrl).toBe("https://www.youtube-nocookie.com/embed/LiveVideo99?rel=0&modestbranding=1");
   });
 });

@@ -13,11 +13,37 @@ import {
   checkForgotPasswordRateLimit,
 } from "../../core/middlewares/rateLimiter";
 import { getClientIp } from "../../core/utils/clientIp";
+import { ApiResponse } from "../../core/response/ApiResponse";
+import {
+  CSRF_COOKIE_NAME,
+  generateCsrfToken,
+  setCsrfCookie,
+  verifyCsrfToken,
+} from "../../core/middlewares/csrf";
 
+/**
+ * @swagger
+ * /api/v1/auth/csrf-token:
+ *   get:
+ *     summary: Issue a signed CSRF token for state-changing browser requests
+ *     tags: [Auth]
+ *     responses:
+ *       200:
+ *         description: CSRF token issued successfully
+ */
 export async function authRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
   const pathLen = routePath.length;
   const ip = getClientIp(req);
+
+  if (method === "GET" && pathLen === 1 && routePath[0] === "csrf-token") {
+    const existingCookie = req.cookies.get(CSRF_COOKIE_NAME)?.value;
+    const csrfToken = existingCookie && verifyCsrfToken(existingCookie)
+      ? existingCookie
+      : generateCsrfToken();
+    const res = ApiResponse.success({ csrfToken }, "CSRF token issued");
+    return setCsrfCookie(req, res, csrfToken);
+  }
 
   if (method === "POST" && pathLen === 1) {
     const action = routePath[0];

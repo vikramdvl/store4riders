@@ -115,7 +115,7 @@ export function revalidateStorefrontPaths(paths: Array<string | undefined | null
         .map((p) => p.trim())
         .filter((p) => p.startsWith("/") && !p.startsWith("//"))
     )
-  ).slice(0, MAX_REVALIDATE_PATHS);
+  );
 
   if (cleanPaths.length === 0) return;
 
@@ -128,12 +128,15 @@ export function revalidateStorefrontPaths(paths: Array<string | undefined | null
     headers.Authorization = `Bearer ${token}`;
   }
 
-  void fetch("/api/revalidate", {
-    method: "POST",
-    headers,
-    credentials: "include",
-    body: JSON.stringify({ paths: cleanPaths }),
-  }).catch(() => {
-    // Non-blocking: ISR TTL will still refresh within 1-5 minutes if offline
-  });
+  for (let i = 0; i < cleanPaths.length; i += MAX_REVALIDATE_PATHS) {
+    const chunk = cleanPaths.slice(i, i + MAX_REVALIDATE_PATHS);
+    void fetch("/api/revalidate", {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify({ paths: chunk }),
+    }).catch(() => {
+      // Non-blocking: ISR TTL will still refresh within 1-5 minutes if offline
+    });
+  }
 }

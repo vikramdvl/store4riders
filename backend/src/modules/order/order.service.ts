@@ -637,12 +637,15 @@ export class OrderService {
     const allFreeShipping = orderItems.length > 0 && orderItems.every((item: any) => item.isFreeShipping);
     const qualifiesForFreeShipping = allFreeShipping || (freeShippingThreshold > 0 && discountedSubtotal >= freeShippingThreshold);
 
-    // Calculate maximum heavy freight item surcharge if applicable
-    const maxItemShippingSurcharge = orderItems.reduce((max: number, item: any) => Math.max(max, item.shippingFee || 0), 0);
-    const applicableStandardShipping = Math.max(shippingCost, maxItemShippingSurcharge);
+    // Sum item-specific delivery surcharges across all order items (per-unit * quantity)
+    const totalItemShippingSurcharge = orderItems.reduce(
+      (sum: number, item: any) => sum + (item.shippingFee || 0) * Math.max(1, Number(item.quantity) || 1),
+      0
+    );
+    const applicableStandardShipping = Math.max(shippingCost, totalItemShippingSurcharge);
 
     const shipping = qualifiesForFreeShipping
-      ? (maxItemShippingSurcharge > 0 ? maxItemShippingSurcharge : 0)
+      ? (totalItemShippingSurcharge > 0 ? totalItemShippingSurcharge : 0)
       : (discountedSubtotal > 0 ? applicableStandardShipping : 0);
 
     // COD Cash Handling Charges (Tiered couriers fee configurable via Admin Settings)

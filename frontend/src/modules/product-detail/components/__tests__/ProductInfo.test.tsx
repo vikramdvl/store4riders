@@ -53,3 +53,42 @@ describe("ProductInfo — Shipping Charge Display", () => {
     expect(screen.queryByText(/Shipping:\s*₹/i)).not.toBeInTheDocument();
   });
 });
+
+describe("ProductInfo — Stock Status & Order Limit Display", () => {
+  it("shows low-stock / in-stock badge when selected variant has availableStock > 0 even if parent stockStatus is 0", () => {
+    render(
+      <ProductInfo
+        {...baseProps}
+        sku="TEST-NOV88-YLW-M"
+        availableStock={4}
+        stockStatus={0}
+        allowBackorders={false}
+      />
+    );
+
+    expect(screen.getByText(/Only 4 left in stock/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Out of Stock/i)).not.toBeInTheDocument();
+  });
+
+  it("shows Out of Stock when availableStock is 0", () => {
+    render(
+      <ProductInfo
+        {...baseProps}
+        sku="TEST-NOV88-OOS"
+        availableStock={0}
+        stockStatus={0}
+        allowBackorders={false}
+      />
+    );
+
+    expect(screen.getByText(/Out of Stock/i)).toBeInTheDocument();
+  });
+
+  it("does not display proactive Max/Min per-order limit pills on the product page", () => {
+    render(
+      <ProductInfo {...baseProps} sku="TEST-NOV88-PARENT" availableStock={7} minCartQty={2} maxCartQty={5} />
+    );
+
+    expect(screen.queryByText(/\/ order/i)).not.toBeInTheDocument();
+  });
+});

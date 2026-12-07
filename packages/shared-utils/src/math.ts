@@ -43,6 +43,7 @@ export const calculateInclusiveTax = (totalAmount: number, rate: number): { taxa
 
 export interface CheckoutPricingItemInput {
   lineTotal: number;
+  quantity?: number;
   taxClassName?: string;
   isFreeShipping?: boolean;
   shippingFee?: number;
@@ -97,7 +98,7 @@ export const calculateCheckoutPricing = (input: CheckoutPricingInput): CheckoutP
   const isInclusive = gstPricingMode !== "exclusive";
   let subtotal = 0;
   let totalTax = 0;
-  let maxItemShippingSurcharge = 0;
+  let totalItemShippingSurcharge = 0;
   const uniqueTaxRates = new Set<number>();
 
   for (const item of items) {
@@ -112,10 +113,9 @@ export const calculateCheckoutPricing = (input: CheckoutPricingInput): CheckoutP
       : calculateTax(lineTotal, itemTaxRate);
     totalTax += itemTax;
 
-    const itemShipCost = Math.max(0, Number(item.shippingFee) || 0);
-    if (itemShipCost > maxItemShippingSurcharge) {
-      maxItemShippingSurcharge = itemShipCost;
-    }
+    const itemQty = Math.max(1, Math.floor(Number(item.quantity) || 1));
+    const itemShipCost = Math.max(0, Number(item.shippingFee) || 0) * itemQty;
+    totalItemShippingSurcharge += itemShipCost;
   }
 
   const safeCouponDiscount = Math.min(subtotal, Math.max(0, Number(couponDiscount) || 0));
@@ -133,9 +133,9 @@ export const calculateCheckoutPricing = (input: CheckoutPricingInput): CheckoutP
   const qualifiesForFreeShipping =
     allFreeShipping || (freeShippingThreshold > 0 && discountedSubtotal >= freeShippingThreshold);
 
-  const applicableStandardFee = Math.max(baseShippingFee, maxItemShippingSurcharge);
+  const applicableStandardFee = Math.max(baseShippingFee, totalItemShippingSurcharge);
   const shippingCost = qualifiesForFreeShipping
-    ? (maxItemShippingSurcharge > 0 ? maxItemShippingSurcharge : 0)
+    ? (totalItemShippingSurcharge > 0 ? totalItemShippingSurcharge : 0)
     : (discountedSubtotal > 0 ? applicableStandardFee : 0);
 
   const codHandlingFeePreview = codHandlingFeeEnabled
@@ -162,7 +162,7 @@ export const calculateCheckoutPricing = (input: CheckoutPricingInput): CheckoutP
     subtotal,
     discountedSubtotal,
     qualifiesForFreeShipping,
-    hasHeavyItemSurcharge: maxItemShippingSurcharge > 0 && shippingCost === maxItemShippingSurcharge,
+    hasHeavyItemSurcharge: totalItemShippingSurcharge > 0 && shippingCost === totalItemShippingSurcharge,
     shippingCost,
     taxAmount,
     taxRateLabel,

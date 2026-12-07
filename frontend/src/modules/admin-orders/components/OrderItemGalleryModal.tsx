@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/core/api/client";
 import { formatPrice } from "@store4riders/shared-utils";
+import { cleanRichContent } from "@/core/utils/cleanRichContent";
 import { 
   XMarkIcon, 
   ArrowTopRightOnSquareIcon, 
@@ -269,14 +270,14 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
                 {product?.shortDescription && (
                   <div 
                     className="text-neutral-800 font-medium leading-relaxed bg-white p-2.5 rounded-lg border border-neutral-200/60 [&_ul]:list-disc [&_ul]:pl-4 [&_ol]:list-decimal [&_ol]:pl-4"
-                    dangerouslySetInnerHTML={{ __html: product.shortDescription }}
+                    dangerouslySetInnerHTML={{ __html: cleanRichContent(product.shortDescription, { preserveFaqs: true }) }}
                   />
                 )}
 
                 {product?.description ? (
                   <div 
-                    className="text-neutral-600 prose prose-xs max-w-none text-xs leading-relaxed max-h-56 overflow-y-auto overscroll-contain pr-1 custom-scrollbar border-t border-neutral-200/60 pt-2"
-                    dangerouslySetInnerHTML={{ __html: product.description }}
+                    className="s4r-rich-content text-neutral-600 prose prose-xs max-w-none text-xs leading-relaxed max-h-56 overflow-y-auto overscroll-contain pr-1 custom-scrollbar border-t border-neutral-200/60 pt-2"
+                    dangerouslySetInnerHTML={{ __html: cleanRichContent(product.description, { preserveFaqs: true }) }}
                   />
                 ) : !isLoading ? (
                   <p className="text-neutral-400 italic text-[11px]">No extended description available for this item.</p>

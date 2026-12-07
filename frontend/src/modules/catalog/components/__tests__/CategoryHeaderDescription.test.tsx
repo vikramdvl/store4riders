@@ -3,10 +3,14 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { CatalogModule } from "../../index";
 
+let mockSearchParams = new URLSearchParams();
+let mockParams: Record<string, any> = { categorySlug: ["riding-gear", "riding-pants", "knee-guards-bikers"] };
+let mockPathname = "/riding-gear/riding-pants/knee-guards-bikers";
+
 vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(),
-  useParams: () => ({ categorySlug: ["riding-gear", "riding-pants", "knee-guards-bikers"] }),
-  usePathname: () => "/riding-gear/riding-pants/knee-guards-bikers",
+  useSearchParams: () => mockSearchParams,
+  useParams: () => mockParams,
+  usePathname: () => mockPathname,
   useRouter: () => ({ push: vi.fn(), prefetch: vi.fn() }),
 }));
 
@@ -118,5 +122,36 @@ describe("Category Page — Mobile Tiles Banner, Title & Description", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Can I view the FAQ sizing chart\?/i }));
     expect(screen.getByText(/Measure circumference 1 inch above eyebrows\./i)).toBeInTheDocument();
+  });
+
+  it("keeps ALL PRODUCTS heading and PRODUCTS breadcrumb when filtering by ?brand= on /products, while keeping BRANDS view on /brands/[brandSlug]", () => {
+    try {
+      // 1. /products?brand=SMK+Helmets -> must remain ALL PRODUCTS
+      mockParams = {};
+      mockPathname = "/products";
+      mockSearchParams = new URLSearchParams("brand=SMK%20Helmets");
+      const { rerender } = render(<CatalogModule products={[]} totalCount={0} />);
+
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("ALL PRODUCTS");
+      expect(screen.queryByText("BRANDS")).toBeNull();
+
+      // 2. /brands/smk-helmets -> dedicated brand page heading & breadcrumb
+      mockParams = { brandSlug: "smk-helmets" };
+      mockPathname = "/brands/smk-helmets";
+      mockSearchParams = new URLSearchParams();
+      rerender(
+        <CatalogModule
+          products={[]}
+          totalCount={0}
+          categoryNode={{ name: "SMK Helmets", slug: "smk-helmets", description: "<p>SMK Helmets India</p>" }}
+        />
+      );
+      expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("SMK HELMETS");
+      expect(screen.getByText("BRANDS")).toBeInTheDocument();
+    } finally {
+      mockSearchParams = new URLSearchParams();
+      mockParams = { categorySlug: ["riding-gear", "riding-pants", "knee-guards-bikers"] };
+      mockPathname = "/riding-gear/riding-pants/knee-guards-bikers";
+    }
   });
 });

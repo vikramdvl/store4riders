@@ -55,6 +55,7 @@ describe("Regression: PolicyPageLayout Zero-Flash Skeleton", () => {
     );
 
     expect(screen.getByLabelText("Loading policy content")).toBeInTheDocument();
+    expect(screen.queryByText("Fallback Title")).not.toBeInTheDocument();
     expect(screen.queryByText("Fallback Body Content")).not.toBeInTheDocument();
     expect(screen.queryByText("Fallback Subtitle")).not.toBeInTheDocument();
   });

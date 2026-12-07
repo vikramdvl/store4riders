@@ -176,6 +176,124 @@ export class ProductService {
     }));
   }
 
+  /**
+   * Finds legacy configurable parent product IDs whose embedded `variants` array is empty,
+   * `allowBackorders` is false, and all child SKUs (or inline variation stocks) are out of stock.
+   * Mirrors `getProductBySlug` child-stock hydration so out-of-stock configurable parents
+   * never leak into storefront listings or aggregations.
+   */
+  static async getOutOfStockLegacyConfigurableIds(forceQuery = false): Promise<string[]> {
+    const cacheKey = "products_out_of_stock_legacy_cfg_ids_v1";
+    const cached = await getCache<string[]>(cacheKey);
+    if (Array.isArray(cached)) return cached;
+
+    try {
+      const mongoose = await import("mongoose");
+      const { ProductModel } = await import("./product.model");
+      const isConnected = mongoose.default.connection?.readyState === 1;
+      if ((!isConnected && !forceQuery) || typeof ProductModel?.find !== "function") {
+        return [];
+      }
+
+      const legacyParents = (await ProductModel.find({
+        status: { $nin: ["draft", "archived"] },
+        visibility: { $nin: ["1", "Not Visible Individually"] },
+        allowBackorders: { $ne: true },
+        "variants.0": { $exists: false },
+        configurableVariations: { $exists: true, $ne: "" },
+        stockStatus: { $ne: 0 },
+        qty: { $gt: 0 },
+      })
+        .select("_id sku configurableVariations")
+        .lean()
+        .exec()) as Array<{ _id?: unknown; sku?: string; configurableVariations?: string }>;
+
+      if (!Array.isArray(legacyParents) || legacyParents.length === 0) {
+        await setCache(cacheKey, [], PRODUCT_LIST_TTL);
+        return [];
+      }
+
+      const parentParsed = legacyParents.map((parent) => {
+        const entries = String(parent.configurableVariations || "")
+          .split("|")
+          .map((raw) => raw.trim())
+          .filter(Boolean);
+        const childSkus: string[] = [];
+        let hasInlineStock = false;
+        let anyInlineInStock = false;
+
+        for (const entry of entries) {
+          let sku = "";
+          let varStock: number | null = null;
+          for (const attr of entry.split(",")) {
+            const [k, v] = attr.split("=");
+            if (!k || v === undefined) continue;
+            const kl = k.trim().toLowerCase();
+            const vl = v.trim();
+            if (kl === "sku" && vl) sku = vl;
+            else if (kl === "qty" || kl === "quantity" || kl === "stock") {
+              const parsed = Number(vl);
+              if (Number.isFinite(parsed)) varStock = parsed;
+            }
+          }
+          if (sku) childSkus.push(sku);
+          if (varStock !== null) {
+            hasInlineStock = true;
+            if (varStock > 0) anyInlineInStock = true;
+          }
+        }
+
+        return {
+          id: String(parent._id),
+          childSkus,
+          hasInlineStock,
+          anyInlineInStock,
+        };
+      });
+
+      const allChildSkus = Array.from(
+        new Set(parentParsed.flatMap((p) => p.childSkus))
+      );
+
+      const childInStockMap = new Map<string, boolean>();
+      if (allChildSkus.length > 0) {
+        const childDocs = (await ProductModel.find({ sku: { $in: allChildSkus } })
+          .select("sku stockStatus qty status")
+          .lean()
+          .exec()) as Array<{ sku?: string; stockStatus?: number; qty?: number; status?: string }>;
+
+        for (const c of childDocs || []) {
+          if (!c?.sku) continue;
+          const isChildInStock =
+            c.status !== "archived" &&
+            c.stockStatus !== 0 &&
+            (typeof c.qty !== "number" || c.qty > 0);
+          childInStockMap.set(c.sku.toLowerCase(), isChildInStock);
+        }
+      }
+
+      const outOfStockIds: string[] = [];
+      for (const p of parentParsed) {
+        if (p.hasInlineStock && !p.anyInlineInStock) {
+          outOfStockIds.push(p.id);
+          continue;
+        }
+        const resolvedChildren = p.childSkus.filter((s) => childInStockMap.has(s.toLowerCase()));
+        if (resolvedChildren.length > 0) {
+          const anyChildInStock = resolvedChildren.some((s) => childInStockMap.get(s.toLowerCase()) === true);
+          if (!anyChildInStock) {
+            outOfStockIds.push(p.id);
+          }
+        }
+      }
+
+      await setCache(cacheKey, outOfStockIds, PRODUCT_LIST_TTL);
+      return outOfStockIds;
+    } catch {
+      return [];
+    }
+  }
+
   static async getProducts(
     filters: Record<string, unknown>, 
     page: number, 
@@ -213,6 +331,15 @@ export class ProductService {
       return { items, totalCount };
     }
 
+    const outOfStockLegacyIds = await this.getOutOfStockLegacyConfigurableIds();
+    if (outOfStockLegacyIds.length > 0) {
+      const existingAnd = Array.isArray((effectiveFilters as any).$and) ? (effectiveFilters as any).$and : [];
+      effectiveFilters = {
+        ...effectiveFilters,
+        $and: [...existingAnd, { _id: { $nin: outOfStockLegacyIds } }],
+      };
+    }
+
     // Deterministic serialization helper for cache key that preserves RegExp and nested objects
     const serializeFilter = (obj: any): string => {
       if (!obj || typeof obj !== "object") return String(obj);
@@ -225,7 +352,7 @@ export class ProductService {
     };
 
     const filterKey = serializeFilter(effectiveFilters);
-    const cacheKey = `products_v20_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
+    const cacheKey = `products_v22_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
     const cached = await getCache(cacheKey);
     if (cached) {
       return {
@@ -1054,15 +1181,17 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v37_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v42_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
     const { ProductModel } = await import("./product.model");
+    const outOfStockLegacyIds = await this.getOutOfStockLegacyConfigurableIds();
     
     const baseFilters: any = {
       status: { $nin: ["draft", "archived"] },
       visibility: { $nin: ["1", "Not Visible Individually"] },
+      ...(outOfStockLegacyIds.length > 0 ? { _id: { $nin: outOfStockLegacyIds } } : {}),
       $and: [
         {
           $or: [
@@ -1073,8 +1202,14 @@ export class ProductService {
         },
         {
           $or: [
-            { allowBackorders: true },
-            { "variants.stock": { $gt: 0 } },
+            {
+              allowBackorders: true,
+              $or: [
+                { "variants.0": { $exists: false } },
+                { "variants.status": { $ne: "disabled" } },
+              ],
+            },
+            { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } },
             {
               $and: [
                 { "variants.0": { $exists: false } },
@@ -1277,6 +1412,7 @@ export class ProductService {
       const allVariantSizes = new Set<string>();
 
       if (hasStructuredVariants) {
+        let hasAnyPurchasableVariant = false;
         p.variants.forEach((v: any) => {
           const vCol = extractVariantAttrValue(v.attributes, ['color', 'colour']);
           const vColLower = vCol ? normalizeColorCompareKey(vCol) : undefined;
@@ -1287,6 +1423,7 @@ export class ProductService {
           if (vSizLower && !isJunkVariantValue(vSiz)) allVariantSizes.add(vSizLower);
 
           if (isVariantInStock(p, v)) {
+            hasAnyPurchasableVariant = true;
             if (vColLower && !isJunkColorValue(vCol)) {
               availableColors.add(vColLower);
               inStockVariantColors.add(vColLower);
@@ -1301,8 +1438,11 @@ export class ProductService {
             }
           }
         });
+        if (!hasAnyPurchasableVariant) return;
       } else if (p.configurableVariations && isProductInStock) {
         const vars = p.configurableVariations.split("|");
+        let hasInlineStockInfo = false;
+        let hasAnyInStockVariation = false;
         for (const variant of vars) {
           let varColor: string | undefined;
           let varSize: string | undefined;
@@ -1321,11 +1461,16 @@ export class ProductService {
               if (Number.isFinite(parsed)) varStock = parsed;
             }
           }
+          if (varStock !== null) {
+            hasInlineStockInfo = true;
+            if (varStock > 0) hasAnyInStockVariation = true;
+          }
           if (!p.allowBackorders && varStock !== null && varStock <= 0) continue;
           if (varColor && !isJunkColorValue(varColor)) availableColors.add(normalizeColorCompareKey(varColor));
           if (varSize && !isJunkVariantValue(varSize)) availableSizes.add(varSize.toLowerCase());
           if (varModels) varModels.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
         }
+        if (!p.allowBackorders && hasInlineStockInfo && !hasAnyInStockVariation) return;
       }
 
       // A color explicitly present in variants with 0 stock across all its variants is out of stock
@@ -1339,6 +1484,9 @@ export class ProductService {
           if (isJunkColorValue(c)) return;
           const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
+            if (allVariantColors.size > 0 && !p.allowBackorders && !inStockVariantColors.has(cLower)) {
+              return;
+            }
             availableColors.add(cLower);
           }
         });
@@ -1348,6 +1496,22 @@ export class ProductService {
         const topMod = extractVariantAttrValue(p.attributes, MODEL_KEYWORDS);
         if (topMod) {
           topMod.split(',').forEach((s: string) => availableModels.add(s.trim().toLowerCase()));
+        }
+        if (isProductInStock) {
+          if (allVariantColors.size === 0) {
+            const rawTopCol = extractVariantAttrValue(p.attributes, ['color', 'colour']);
+            const topColKey = rawTopCol ? normalizeColorCompareKey(rawTopCol) : '';
+            if (topColKey && !isJunkColorValue(rawTopCol) && !isColorOutOfStockInVariants(topColKey)) {
+              availableColors.add(topColKey);
+            }
+          }
+          if (allVariantSizes.size === 0) {
+            const rawTopSiz = extractVariantAttrValue(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
+            const topSizKey = rawTopSiz ? rawTopSiz.trim().toLowerCase() : '';
+            if (topSizKey && !isJunkVariantValue(rawTopSiz) && !isSizeOutOfStockInVariants(topSizKey)) {
+              availableSizes.add(topSizKey);
+            }
+          }
         }
       }
 
@@ -1363,24 +1527,6 @@ export class ProductService {
 
       // Price matching (uses product effective price + in-stock variant selling prices)
       const matchesPrice = doesProductMatchPriceRange(p, activeMinPrice, activeMaxPrice);
-
-      if (displayBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesAllDynamic) {
-        brandsMap.set(displayBrand, (brandsMap.get(displayBrand) || 0) + 1);
-      }
-
-      if (p.magentoCategories && matchesBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesAllDynamic) {
-        const paths = p.magentoCategories.split(",");
-        for (const path of paths) {
-          const pathLower = path.toLowerCase();
-          if (pathLower.includes("between") || pathLower.includes("under ") || pathLower.includes("price") || pathLower.includes("rs.") || pathLower.includes("₹")) continue;
-          
-          const parts = path.split("/").map((part: string) => part.trim()).filter((part: string) => part && !part.toLowerCase().includes("root"));
-          if (parts.length > 0) {
-            const cleanPath = parts.join(" > ");
-            categoriesMap.set(cleanPath, (categoriesMap.get(cleanPath) || 0) + 1);
-          }
-        }
-      }
 
       const extractedVariants: any[] = [];
 
@@ -1431,7 +1577,15 @@ export class ProductService {
           if (isJunkColorValue(c)) return;
           const cLower = normalizeColorCompareKey(c);
           if (cLower && !isColorOutOfStockInVariants(cLower)) {
-            extractedVariants.push({ color: c, size: undefined });
+            if (allVariantColors.size > 0 && !p.allowBackorders && !inStockVariantColors.has(cLower)) {
+              return;
+            }
+            // Only push sizeless colorImages entries to extractedVariants when variants lack color data
+            // (otherwise p.variants already emitted the exact (color, size) pairs and a sizeless entry
+            // would falsely match active size filters like size=S for a color only available in size=L).
+            if (allVariantColors.size === 0 || (p.allowBackorders && !allVariantColors.has(cLower))) {
+              extractedVariants.push({ color: c, size: undefined });
+            }
           }
         });
       }
@@ -1439,10 +1593,52 @@ export class ProductService {
       if (p.attributes && typeof p.attributes === 'object' && isProductInStock) {
         const rawTopColor = extractVariantAttrValue(p.attributes, ['color', 'colour']);
         const rawTopSize = extractVariantAttrValue(p.attributes, ['size', 'eu_size', 'eu_size_for_boots']);
-        const topColor = rawTopColor && !isJunkColorValue(rawTopColor) && !isColorOutOfStockInVariants(normalizeColorCompareKey(rawTopColor)) ? rawTopColor : undefined;
-        const topSize = rawTopSize && !isJunkVariantValue(rawTopSize) && !isSizeOutOfStockInVariants(rawTopSize.toLowerCase()) ? rawTopSize : undefined;
+        const topColor =
+          allVariantColors.size === 0 &&
+          rawTopColor &&
+          !isJunkColorValue(rawTopColor) &&
+          !isColorOutOfStockInVariants(normalizeColorCompareKey(rawTopColor))
+            ? rawTopColor
+            : undefined;
+        const topSize =
+          allVariantSizes.size === 0 &&
+          rawTopSize &&
+          !isJunkVariantValue(rawTopSize) &&
+          !isSizeOutOfStockInVariants(rawTopSize.toLowerCase())
+            ? rawTopSize
+            : undefined;
         if (topColor || topSize) {
           extractedVariants.push({ color: topColor, size: topSize });
+        }
+      }
+
+      let matchesColorAndSize = matchesColor && matchesSize;
+      if (matchesColorAndSize && activeColors.length > 0 && activeSizes.length > 0) {
+        const pairedVariants = extractedVariants.filter((v: any) => v.color && v.size);
+        if (pairedVariants.length > 0) {
+          matchesColorAndSize = pairedVariants.some(
+            (v: any) =>
+              activeColors.includes(normalizeColorCompareKey(v.color)) &&
+              activeSizes.includes(String(v.size).trim().toLowerCase())
+          );
+        }
+      }
+
+      if (displayBrand && matchesColorAndSize && matchesModel && matchesPrice && matchesAllDynamic) {
+        brandsMap.set(displayBrand, (brandsMap.get(displayBrand) || 0) + 1);
+      }
+
+      if (p.magentoCategories && matchesBrand && matchesColorAndSize && matchesModel && matchesPrice && matchesAllDynamic) {
+        const paths = p.magentoCategories.split(",");
+        for (const path of paths) {
+          const pathLower = path.toLowerCase();
+          if (pathLower.includes("between") || pathLower.includes("under ") || pathLower.includes("price") || pathLower.includes("rs.") || pathLower.includes("₹")) continue;
+          
+          const parts = path.split("/").map((part: string) => part.trim()).filter((part: string) => part && !part.toLowerCase().includes("root"));
+          if (parts.length > 0) {
+            const cleanPath = parts.join(" > ");
+            categoriesMap.set(cleanPath, (categoriesMap.get(cleanPath) || 0) + 1);
+          }
         }
       }
 
@@ -1473,8 +1669,8 @@ export class ProductService {
 
       TRACKED_ATTRS.forEach(attrName => {
         const isEligible = attrName === 'motorcycle_model'
-          ? matchesBrand && matchesColor && matchesSize && matchesPrice && matchesAllDynamic
-          : matchesBrand && matchesColor && matchesSize && matchesModel && matchesPrice && matchesOtherDynamic(attrName);
+          ? matchesBrand && matchesColorAndSize && matchesPrice && matchesAllDynamic
+          : matchesBrand && matchesColorAndSize && matchesModel && matchesPrice && matchesOtherDynamic(attrName);
 
         if (isEligible) {
           const cleanVals: string[] = [];
@@ -1537,7 +1733,7 @@ export class ProductService {
         }
       });
 
-      if (matchesBrand && matchesColor && matchesSize && matchesModel && matchesAllDynamic) {
+      if (matchesBrand && matchesColorAndSize && matchesModel && matchesAllDynamic) {
         const priceCandidates = getProductInStockPriceCandidates(p);
         for (const price of priceCandidates) {
           if (price < overallMinPrice) overallMinPrice = price;
@@ -2510,15 +2706,15 @@ export class ProductService {
     // Map to Magento CSV Headers with image labels and swatches
     const baseHeaders = [
       "sku", "name", "description", "short_description", "custom_specs", "url_key", "price", "special_price",
-      "special_from_date", "special_to_date", "weight", "weight_unit", "length", "breadth", "height", "dimension_unit", "is_in_stock", "qty", "product_type",
-      "categories", "brand", "tax_class_name", "status", "visibility",
+      "special_from_date", "special_to_date", "weight", "weight_unit", "length", "breadth", "height", "dimension_unit", "is_in_stock", "qty", "min_cart_qty", "max_cart_qty", "product_type",
+      "categories", "brand", "tax_class_name", "hsn_code", "status", "visibility",
       "base_image", "base_image_label",
       "additional_images", "additional_image_labels",
       "swatch_image", "swatch_image_label",
       "color_swatches",
       "configurable_variations", "related_skus", "upsell_skus", "crosssell_skus", "size_chart", "gender",
       "country_of_manufacture", "attribute_set_code", "configurable_variation_labels", "free_shipping", "ship_cost",
-      "backorders", "meta_title", "meta_keyword", "meta_description"
+      "backorders", "video_url", "google_product_category", "tags", "is_featured", "show_featured_badge", "is_best_seller", "meta_title", "meta_keyword", "meta_description"
     ];
 
     const baseHeaderSet = new Set(baseHeaders);
@@ -2608,10 +2804,13 @@ export class ProductService {
       }
 
       const configurableVars = p.variants?.map((v: any) => {
-        const attrs = Object.entries(v.attributes || {}).map(([k, val]) => `${k}=${val}`).join(",");
+        const rawVarAttrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
+        const attrs = Object.entries(rawVarAttrs).map(([k, val]) => `${k}=${val}`).join(",");
+        const specialPart = v.specialPrice && Number(v.specialPrice) > 0 ? `,special_price=${v.specialPrice}` : "";
+        const statusPart = v.status === "disabled" ? ",status=0" : "";
         const imgPart = v.imageUrl ? `,image=${v.imageUrl}` : "";
         const altPart = (v.altText || v.images?.[0]?.altText) ? `,altText=${v.altText || v.images?.[0]?.altText}` : "";
-        return `sku=${v.sku},price=${v.price},qty=${v.stock}${attrs ? ',' + attrs : ''}${imgPart}${altPart}`;
+        return `sku=${v.sku},price=${v.price}${specialPart},qty=${v.stock}${statusPart}${attrs ? ',' + attrs : ''}${imgPart}${altPart}`;
       }).join("|") || p.configurableVariations || "";
 
       const cleanCustomSpecs = Array.isArray((p as any).customSpecs)
@@ -2653,11 +2852,14 @@ export class ProductService {
         (p as any).dimensionUnit || "cm",
         p.stockStatus,
         p.qty,
+        (p as any).minCartQty || "",
+        (p as any).maxCartQty || "",
         p.productType,
         p.magentoCategories || p.categorySlugs?.join(","),
         p.brand || "",
         p.taxClassName || "",
-        p.status === "published" ? "1" : "0",
+        (p as any).hsnCode || "",
+        p.status === "published" ? "1" : p.status === "archived" ? "archived" : "draft",
         p.visibility || "",
         baseImg,
         baseImgAlt,
@@ -2678,6 +2880,12 @@ export class ProductService {
         p.isFreeShipping ? "1" : "0",
         (p.attributes instanceof Map ? p.attributes.get("ship_cost") : p.attributes?.ship_cost) || "",
         p.allowBackorders ? "1" : "0",
+        p.videoUrl || "",
+        (p as any).googleProductCategory || "",
+        Array.isArray(p.tags) ? p.tags.join(",") : "",
+        p.isFeatured ? "1" : "0",
+        (p as any).showFeaturedBadge ? "1" : "0",
+        (p as any).isBestSeller ? "1" : "0",
         p.metaTitle || "",
         p.metaKeywords || "",
         p.metaDescription || "",
@@ -2717,10 +2925,13 @@ export class ProductService {
             (v as any).dimensionUnit || (p as any).dimensionUnit || "cm",
             (v.stock > 0 || p.allowBackorders) ? "1" : "0",
             v.stock ?? 0,
+            "", // min_cart_qty
+            "", // max_cart_qty
             "simple", // child product type
             p.magentoCategories || p.categorySlugs?.join(","),
             p.brand || "",
             p.taxClassName || "",
+            v.hsnCode || (p as any).hsnCode || "",
             v.status === "disabled" ? "0" : "1",
             "Not Visible Individually", // standard Magento child visibility
             vImg,
@@ -2742,6 +2953,12 @@ export class ProductService {
             p.isFreeShipping ? "1" : "0",
             "", // ship_cost (inherited from parent)
             p.allowBackorders ? "1" : "0",
+            "", // video_url
+            "", // google_product_category
+            "", // tags
+            "", // is_featured
+            "", // show_featured_badge
+            "", // is_best_seller
             vName,
             p.metaKeywords || "",
             p.metaDescription || "",

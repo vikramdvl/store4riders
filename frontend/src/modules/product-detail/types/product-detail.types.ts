@@ -67,6 +67,7 @@ export interface PDPData {
   colors: ColorOption[];
   sizes: string[];
   sizeLabel?: string;
+  configurableVariationLabels?: string;
   variantsByColor?: Record<string, string[]>;
   kitProducts: KitProduct[];
   storeReviews: ReviewData[];
@@ -80,6 +81,7 @@ export interface PDPData {
     price: number;
     specialPrice?: number;
     stock: number;
+    status?: "enabled" | "disabled";
     attributes?: Record<string, string>;
     imageUrl?: string;
   }>;

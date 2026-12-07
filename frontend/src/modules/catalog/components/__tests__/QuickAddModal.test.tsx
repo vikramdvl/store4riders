@@ -36,8 +36,13 @@ vi.mock("@/stores/useCartStore", () => ({
     }),
 }));
 
+const mockUseProductBySlug = vi.fn((_slug: string, initialData?: any, _options?: any) => ({
+  data: initialData,
+}));
+
 vi.mock("@/core/hooks/useProducts", () => ({
-  useProductBySlug: (_slug: string, initialData?: any) => ({ data: initialData }),
+  useProductBySlug: (slug: string, initialData?: any, options?: any) =>
+    mockUseProductBySlug(slug, initialData, options),
 }));
 
 vi.mock("@/modules/product-detail/components/ProductDetailPageModule", () => ({
@@ -114,5 +119,10 @@ describe("QuickAddModal Size Selection & Validation", () => {
     expect(mockAddItem).toHaveBeenCalledTimes(1);
     expect(mockAddItem.mock.calls[0][0].product.selectedColor).toBe("Black");
     expect(mockAddItem.mock.calls[0][0].product.selectedSize).toBe("M");
+    expect(mockUseProductBySlug).toHaveBeenCalledWith(
+      "axor-venomous",
+      catalogProduct.rawProduct,
+      { placeholderOnly: true }
+    );
   });
 });

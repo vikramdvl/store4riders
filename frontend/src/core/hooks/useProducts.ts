@@ -34,6 +34,7 @@ export interface IBackendProduct {
   magentoCategories?: string;  // e.g. "Root/Riding Gear/Boots"
   displayCategory?: string;
   configurableVariations?: string; // e.g. "sku=CL-FR-BL-7,color=Black|sku=CL-FR-BR-7,color=Brown"
+  configurableVariationLabels?: string; // e.g. "eu_size_for_boots=EU Size for boots,color=Color"
   brand?: string;
   brandSlug?: string;
   brandLogo?: string;
@@ -74,6 +75,7 @@ export interface IBackendProduct {
     price: number;
     specialPrice?: number;
     stock: number;
+    status?: "enabled" | "disabled";
     attributes?: Record<string, string>;
     imageUrl?: string;
   }>;
@@ -277,10 +279,16 @@ export function useAdminProducts(params?: UseProductsParams) {
   );
 }
 
-export function useProductBySlug(slug: string, initialData?: IBackendProduct) {
+export function useProductBySlug(
+  slug: string,
+  initialData?: IBackendProduct,
+  options?: { placeholderOnly?: boolean }
+) {
+  const usePlaceholderOnly = Boolean(options?.placeholderOnly && initialData);
   return useQuery({
     queryKey: ["product", slug],
-    initialData,
+    initialData: usePlaceholderOnly ? undefined : initialData,
+    placeholderData: usePlaceholderOnly ? initialData : undefined,
     queryFn: async () => {
       const response = await apiClient.get<{ data: IBackendProduct }>(`/products/${slug}`);
       return response.data.data;

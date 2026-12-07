@@ -153,19 +153,19 @@ textarea {
   max-width: 100%;
 }
 
-:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose) :is(p, li, blockquote) {
+:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .s4r-rich-content, .prose) :is(p, li, blockquote) {
   text-wrap: pretty;
   word-spacing: normal;
 }
 
-:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose)
+:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .s4r-rich-content, .prose)
   :is(p, li, blockquote, [style*="justify" i], [align="justify" i], .ql-align-justify, .text-justify):not(.text-center):not(.text-right):not([style*="text-align: center" i]):not([style*="text-align:center" i]):not([style*="text-align: right" i]):not([style*="text-align:right" i]) {
   text-align: left !important;
   word-spacing: normal;
 }
 
-:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose) a,
-:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .prose) code {
+:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .s4r-rich-content, .prose) a,
+:is(.magento-layout, .magento-layout-accordion, .policy-prose, .policy-content, .guide-article-body, .s4r-rich-content, .prose) code {
   overflow-wrap: anywhere;
 }
 
@@ -181,7 +181,7 @@ textarea {
   overflow-wrap: break-word;
 }
 
-.guide-article-body :is(img, video, iframe, svg, figure, picture, canvas) {
+.guide-article-body :is(img, video, svg, figure, picture, canvas) {
   max-width: 100% !important;
   height: auto;
 }
@@ -282,51 +282,109 @@ textarea {
   color: #0f172a;
 }
 
-/* Render legacy Magento tables & images properly with horizontal scroll protection */
-.magento-layout table,
-.magento-layout-accordion table {
+/* Render legacy Magento tables & rich editor layouts properly inside cleanRichContent's overflow-x-auto wrapper */
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-content, .s4r-rich-content) table,
+.policy-prose .overflow-x-auto > table,
+.policy-prose table.s4r-media-table {
   width: 100% !important;
   max-width: 100% !important;
   border-collapse: collapse;
-  margin: 1.5rem 0;
+  margin: 0 !important;
   font-size: 0.875rem;
-  display: block;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
+  display: table;
+  table-layout: auto;
   word-break: normal;
 }
 
-.magento-layout table td,
-.magento-layout table th,
-.magento-layout-accordion table td,
-.magento-layout-accordion table th {
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-content, .s4r-rich-content) table td,
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-content, .s4r-rich-content) table th,
+.policy-prose table.s4r-media-table td,
+.policy-prose .overflow-x-auto > table td,
+.policy-prose .overflow-x-auto > table th {
   border: 1px solid #e2e8f0;
   padding: 0.75rem;
   text-align: left;
 }
 
-.magento-layout table th,
-.magento-layout-accordion table th {
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-content, .s4r-rich-content) table th,
+.policy-prose .overflow-x-auto > table th {
   font-family: var(--font-poppins), system-ui, sans-serif;
-  font-weight: 500;
+  font-weight: 600;
   background-color: #f8fafc;
   color: #0f172a;
 }
 
-.magento-layout iframe,
-.magento-layout-accordion iframe {
+/* 2-Column Image / Video + Explanation Feature Tables & Side-by-Side Blocks */
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td {
+  vertical-align: middle;
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td img,
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td iframe,
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td .aspect-video {
+  margin: 0 auto !important;
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td img {
+  max-height: 320px;
+  object-fit: contain;
+}
+
+@media (min-width: 640px) {
+  :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td:first-child {
+    width: 42%;
+  }
+
+  :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td:first-child:has(img, iframe, video) {
+    background-color: #f8fafc;
+  }
+}
+
+@media (max-width: 639px) {
+  :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table tr,
+  :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) table.s4r-media-table td {
+    display: block;
+    width: 100% !important;
+  }
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) .s4r-feature-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-items: center;
+  margin: 1.5rem 0;
+}
+
+@media (min-width: 768px) {
+  :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) .s4r-feature-split {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: 1.75rem;
+  }
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) .s4r-feature-split img {
+  margin: 0 auto !important;
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) iframe {
   width: 100% !important;
   max-width: 100% !important;
   aspect-ratio: 16 / 9;
-  height: auto;
+  height: auto !important;
   border-radius: 0.5rem;
   margin: 1.25rem 0;
   border: 0;
   display: block;
 }
 
-.magento-layout img,
-.magento-layout-accordion img {
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .policy-prose, .policy-content, .s4r-rich-content) .aspect-video iframe {
+  margin: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content) img {
   max-width: 100% !important;
   height: auto !important;
   border-radius: 0.5rem;
@@ -411,20 +469,14 @@ textarea {
  * HYPERLINK STYLING — Descriptions, FAQs, Rich Text
  * Standard high-visibility blue for all internal & external content links
  * ==========================================*/
-.magento-layout a,
-.magento-layout-accordion a,
-.policy-prose a,
-.prose a {
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content, .policy-prose, .prose) a {
   color: #2563eb;
   text-decoration: underline;
   font-weight: 500;
   transition: color 0.15s ease-in-out;
 }
 
-.magento-layout a:hover,
-.magento-layout-accordion a:hover,
-.policy-prose a:hover,
-.prose a:hover {
+:is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content, .policy-prose, .prose) a:hover {
   color: #1e40af;
   text-decoration: underline;
 }

@@ -49,6 +49,7 @@ import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { usePincodeLookup } from "@/core/hooks/usePincodeLookup";
 import { PaymentMethodType, IUserAddress } from "@store4riders/shared-types";
 import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 import {
   getGatewayRedirectLabel,
   PAYMENT_VERIFY_RETRY_DELAYS_MS,
@@ -248,6 +249,7 @@ export const CheckoutPageModule = () => {
   const activeOrderIdParam = isUrlNoticeActive ? orderIdParam : null;
 
   const [isOrderCompleted, setIsOrderCompleted] = useState(false);
+  const [isItemsModalOpen, setIsItemsModalOpen] = useState(false);
 
   // Automatic verification & polling state when returning from PayU/CCAvenue/Snapmint in pending state
   const [verificationPhase, setVerificationPhase] = useState<
@@ -1249,6 +1251,7 @@ export const CheckoutPageModule = () => {
         (p.attributes instanceof Map ? p.attributes.get("ship_cost") : 0);
       return {
         lineTotal: itemPrice * item.quantity,
+        quantity: item.quantity,
         taxClassName: p.taxClassName,
         isFreeShipping: Boolean(p.isFreeShipping || (item as any).isFreeShipping),
         shippingFee: Number(rawCost) || 0,
@@ -2097,84 +2100,205 @@ export const CheckoutPageModule = () => {
         )}
       </div>
 
-      {/* Items Mini List */}
-      <div className="flex flex-col gap-2 mb-2.5 max-h-[165px] lg:max-h-[145px] overflow-y-auto pr-1.5 custom-scrollbar">
-        {items.map((item) => {
+      {/* Items Preview List + View All Modal Trigger */}
+      {(() => {
+        const getItemShipFee = (item: any) => {
+          const p = item?.product || {};
+          return (
+            Number((p as any).shippingFee) ||
+            Number((p as any).shippingCost) ||
+            Number((p as any).attributes?.ship_cost) ||
+            0
+          );
+        };
+        const surchargeItemCount = items.filter((item) => getItemShipFee(item) > 0).length;
+        const PREVIEW_ITEM_LIMIT = 2;
+        const visibleItems = items.slice(0, PREVIEW_ITEM_LIMIT);
+        const hiddenItemCount = Math.max(0, items.length - PREVIEW_ITEM_LIMIT);
+
+        const renderSummaryItemRow = (item: any, compact = true) => {
           const product = item.product || {};
           const name = product.name || "Riding Gear";
           const price = item.price ?? product.price ?? product.specialPrice ?? product.basePrice ?? 0;
-          const itemShipFee =
-            Number((product as any).shippingFee) ||
-            Number((product as any).shippingCost) ||
-            Number((product as any).attributes?.ship_cost) ||
-            0;
-          const rawImg = getCartItemImage(item, FALLBACK_IMAGE);
-
+          const itemShipFee = getItemShipFee(item);
           return (
-            <div key={`${item.productId}-${item.variantId}`} className="flex items-center gap-2.5 group py-0.5">
-              <div className="relative w-10 h-10 lg:w-9 lg:h-9 bg-slate-50 rounded-lg overflow-hidden shrink-0 border border-slate-200 group-hover:border-slate-300 transition-colors">
-                <Image
-                  src={rawImg}
+            <div
+              key={`${item.productId}-${item.variantId}`}
+              className={`flex items-start sm:items-center gap-2.5 group ${compact ? "py-1" : "py-3 first:pt-0 last:pb-0"}`}
+            >
+              <div
+                className={`relative ${
+                  compact ? "w-10 h-10 lg:w-9 lg:h-9" : "w-12 h-12 sm:w-14 sm:h-14"
+                } bg-slate-50 rounded-lg overflow-hidden shrink-0 border border-slate-200 group-hover:border-slate-300 transition-colors`}
+              >
+                <CartItemImage
+                  item={item}
                   alt={name}
-                  fill
                   className="object-contain p-0.5"
-                  sizes="40px"
+                  sizes={compact ? "40px" : "56px"}
                 />
               </div>
 
               <div className="flex flex-col flex-1 min-w-0">
-                <span className="font-bold text-[11px] text-slate-900 uppercase line-clamp-1 leading-snug">
+                <span
+                  className={`font-bold ${
+                    compact ? "text-[11px] line-clamp-1" : "text-xs sm:text-[13px] line-clamp-2"
+                  } text-slate-900 uppercase leading-snug`}
+                >
                   {name}
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                  <span className="text-[10px] text-slate-500 font-medium">
+                <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                  <span className={`${compact ? "text-[10px]" : "text-[11px]"} text-slate-500 font-medium`}>
                     Qty: {item.quantity}
                   </span>
                   {itemShipFee > 0 && (
-                    <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-amber-800 text-[9.5px] font-semibold leading-none">
-                      +{formatPrice(itemShipFee)} Shipping
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700 text-[9.5px] sm:text-[10px] font-semibold leading-none">
+                      <TruckIcon className="w-2.5 h-2.5 shrink-0 text-emerald-600" />
+                      {item.quantity > 1
+                        ? `+${formatPrice(itemShipFee)} × ${item.quantity} = ${formatPrice(itemShipFee * item.quantity)} Shipping`
+                        : `+${formatPrice(itemShipFee)} Shipping`}
                     </span>
                   )}
                 </div>
               </div>
-              
-              <div className="text-xs font-bold text-slate-900 shrink-0">
+
+              <div className={`${compact ? "text-xs" : "text-xs sm:text-sm"} font-bold text-slate-900 shrink-0`}>
                 {formatPrice(price * item.quantity)}
               </div>
             </div>
           );
-        })}
-      </div>
+        };
 
-      {/* Cost Breakdown */}
-      <div className="flex flex-col gap-1.5 p-3 bg-slate-50 border border-slate-200/80 rounded-lg">
-        <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
-          <span>Subtotal</span>
-          <span className="text-slate-900 font-semibold">{formatPrice(subtotal)}</span>
-        </div>
+        return (
+          <>
+            <div className="flex flex-col divide-y divide-slate-100 mb-2.5">
+              {visibleItems.map((item) => renderSummaryItemRow(item, true))}
+            </div>
 
-        {couponDiscount > 0 && appliedCoupon && (
-          <div className="flex items-center justify-between text-xs font-medium">
-            <span className="text-emerald-700 flex items-center gap-1">
-              Coupon ({appliedCoupon.code})
-            </span>
-            <span className="text-emerald-700 font-bold">-{formatPrice(couponDiscount)}</span>
-          </div>
-        )}
-
-        <div className="flex items-start justify-between text-xs font-medium text-slate-500 gap-2">
-          <div className="flex flex-col">
-            <span>Shipping</span>
-            {hasHeavyItemSurcharge && (
-              <span className="text-[10px] text-slate-400 font-normal leading-tight mt-0.5">
-                {qualifiesForFreeShipping ? "Standard shipping free • Item-specific delivery" : "Includes item-specific delivery"}
-              </span>
+            {hiddenItemCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setIsItemsModalOpen(true)}
+                className="w-full mb-3 py-2 px-3 rounded-lg border border-slate-200 bg-slate-50/90 hover:bg-slate-100 hover:border-slate-300 text-xs font-semibold text-slate-700 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+              >
+                <span className="truncate">
+                  +{hiddenItemCount} more {hiddenItemCount === 1 ? "item" : "items"}
+                </span>
+                <span className="text-emerald-700 font-bold shrink-0">
+                  View all ({items.length}) →
+                </span>
+              </button>
             )}
-          </div>
-          <span className={shippingCost === 0 ? 'text-emerald-700 font-bold uppercase shrink-0' : 'text-slate-900 font-semibold shrink-0'}>
-            {shippingCost === 0 ? "Free" : formatPrice(shippingCost)}
-          </span>
-        </div>
+
+            {/* Cost Breakdown */}
+            <div className="flex flex-col gap-1.5 p-3 bg-slate-50 border border-slate-200/80 rounded-lg">
+              <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                <span>Subtotal</span>
+                <span className="text-slate-900 font-semibold">{formatPrice(subtotal)}</span>
+              </div>
+
+              {couponDiscount > 0 && appliedCoupon && (
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-emerald-700 flex items-center gap-1">
+                    Coupon ({appliedCoupon.code})
+                  </span>
+                  <span className="text-emerald-700 font-bold">-{formatPrice(couponDiscount)}</span>
+                </div>
+              )}
+
+              <div className="flex items-start justify-between text-xs font-medium text-slate-500 gap-2">
+                <div className="flex flex-col">
+                  <span className="inline-flex items-center gap-1 text-slate-600">
+                    <TruckIcon className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span>Shipping</span>
+                  </span>
+                  {hasHeavyItemSurcharge && (
+                    <span className="text-[10px] font-normal leading-tight mt-0.5">
+                      {qualifiesForFreeShipping ? (
+                        <>
+                          <span className="text-emerald-700 font-medium">Standard shipping free</span>
+                          <span className="text-slate-400">
+                            {surchargeItemCount >= 2
+                              ? " • Total of item-specific delivery charges"
+                              : " • Item-specific delivery"}
+                          </span>
+                        </>
+                      ) : (
+                        <span className="text-emerald-700">
+                          {surchargeItemCount >= 2
+                            ? "Includes total item-specific delivery charges"
+                            : "Includes item-specific delivery"}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+                <span className={shippingCost === 0 ? "text-emerald-700 font-bold uppercase shrink-0" : "text-emerald-700 font-bold shrink-0"}>
+                  {shippingCost === 0 ? "Free" : formatPrice(shippingCost)}
+                </span>
+              </div>
+
+              {isItemsModalOpen && (
+                <div
+                  className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-0 sm:p-4"
+                  onClick={() => setIsItemsModalOpen(false)}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Order items breakdown"
+                >
+                  <div
+                    className="w-full sm:max-w-lg md:max-w-xl bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col max-h-[88vh] sm:max-h-[82vh] overflow-hidden"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between px-4 sm:px-5 py-3.5 border-b border-slate-200 bg-white shrink-0">
+                      <div>
+                        <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                          Order Items ({items.length})
+                        </h3>
+                        <p className="text-[11px] sm:text-xs text-slate-500">
+                          All items &amp; item-specific shipping charges
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsItemsModalOpen(false)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                        aria-label="Close items modal"
+                      >
+                        <XMarkIcon className="w-5 h-5" />
+                      </button>
+                    </div>
+
+                    <div className="overflow-y-auto px-4 sm:px-5 py-3 divide-y divide-slate-100 flex-1">
+                      {items.map((item) => renderSummaryItemRow(item, false))}
+                    </div>
+
+                    <div className="px-4 sm:px-5 py-3.5 bg-slate-50 border-t border-slate-200 shrink-0 space-y-2">
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>Subtotal</span>
+                        <span className="font-semibold text-slate-900">{formatPrice(subtotal)}</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs text-slate-600">
+                        <span>Shipping</span>
+                        <span className="font-bold text-emerald-700">
+                          {shippingCost === 0 ? "FREE" : formatPrice(shippingCost)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-sm font-bold text-slate-900 pt-1.5 border-t border-slate-200/80">
+                        <span>Total Payable</span>
+                        <span>{formatPrice(total)}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsItemsModalOpen(false)}
+                        className="w-full sm:hidden mt-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 transition-colors cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
         {paymentOption === "cod" && codHandlingFee > 0 && (
           <div className="flex items-center justify-between text-xs font-medium text-slate-700">
@@ -2194,6 +2318,9 @@ export const CheckoutPageModule = () => {
           </div>
         )}
       </div>
+          </>
+        );
+      })()}
 
       {/* Total */}
       <div className="flex items-center justify-between pt-2.5 mt-0.5">
@@ -2536,10 +2663,9 @@ export const CheckoutPageModule = () => {
                     <div key={it.id || idx} className="py-2.5 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="relative w-12 h-12 bg-slate-50 border border-slate-200 rounded-lg p-1 shrink-0 overflow-hidden">
-                          <Image
-                            src={it.image || "/no-image.svg"}
+                          <CartItemImage
+                            src={it.image}
                             alt={it.name}
-                            fill
                             sizes="48px"
                             className="object-contain"
                           />

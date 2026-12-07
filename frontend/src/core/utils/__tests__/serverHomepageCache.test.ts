@@ -90,4 +90,45 @@ describe("getCachedHomepageServerData", () => {
       vi.useRealTimers();
     }
   });
+
+  it("does not populate stale cache when invalidated while fetcher is in flight", async () => {
+    const stalePayload: HomepageServerPayload = {
+      backendProducts: [{ _id: "1", name: "Old Helmet" }],
+      browseGearProducts: [],
+      storeSettings: null,
+      homepageConfig: { hero: { title: "Old Hero" } },
+      storeReviews: [],
+    };
+    const freshPayload: HomepageServerPayload = {
+      backendProducts: [{ _id: "1", name: "Updated Helmet" }],
+      browseGearProducts: [],
+      storeSettings: null,
+      homepageConfig: { hero: { title: "Updated Hero" } },
+      storeReviews: [],
+    };
+
+    let resolveFirstFetch!: (payload: HomepageServerPayload) => void;
+    const firstFetchPromise = new Promise<HomepageServerPayload>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+
+    const fetcher = vi
+      .fn()
+      .mockReturnValueOnce(firstFetchPromise)
+      .mockResolvedValueOnce(freshPayload);
+
+    const pendingFirst = getCachedHomepageServerData(fetcher);
+
+    clearServerHomepageCache();
+
+    const freshResult = await getCachedHomepageServerData(fetcher);
+    expect(freshResult).toEqual(freshPayload);
+
+    resolveFirstFetch(stalePayload);
+    expect(await pendingFirst).toEqual(stalePayload);
+
+    const cachedAfterStaleSettled = await getCachedHomepageServerData(fetcher);
+    expect(cachedAfterStaleSettled).toEqual(freshPayload);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
 });

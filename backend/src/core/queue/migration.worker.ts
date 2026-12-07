@@ -10,7 +10,7 @@ import mongoose from "mongoose";
 import { CategoryModel } from "../../modules/category/category.model";
 import { BrandModel } from "../../modules/brand/brand.model";
 import { randomUUID } from "crypto";
-import { slugify } from "@store4riders/shared-utils";
+import { filterVariantOptionAttributes, parseAttributesString, slugify } from "@store4riders/shared-utils";
 import {
   buildDirectVariantUpdateSet,
   buildExistingProductUpdateDoc,
@@ -106,7 +106,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         const sku = (getCol(row, ["sku", "\ufeffsku", "ï»¿sku"]))?.trim();
         if (!sku || sku.toLowerCase() === "sku") return; // Skip empty rows or duplicate headers
 
-        const brand = getCol(row, ["brand"]);
+        let brand = getCol(row, ["brand"]);
+        if (!brand) {
+          const rawAdditional = getCol(row, ["additional_attributes", "additionalattributes"]);
+          if (rawAdditional) {
+            brand = parseAttributesString(rawAdditional)?.brand;
+          }
+        }
         if (brand) brandsToCreate.add(brand);
 
         const cats = getCol(row, ["categories"]);
@@ -167,7 +173,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     if (!catStr) continue;
     const paths = catStr.split(",");
     for (const singlePath of paths) {
-      const parts = singlePath.split("/").map(p => p.trim()).filter(Boolean);
+      const parts = singlePath.replace(/\\\//g, "/").split("/").map(p => p.trim()).filter(Boolean);
       let parentId: string | null = null;
       let currentSlug = "";
       for (const p of parts) {
@@ -222,9 +228,12 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   logger.info(`Job ${job.id}: Checking MongoDB for ${allCsvSkus.length} unique SKUs...`);
 
+  const rootSelectFields =
+    "sku name basePrice specialPrice specialPriceFromDate specialPriceToDate images variants colorImages status qty stockStatus description shortDescription customSpecs categoryId categorySlugs magentoCategories brand brandId slug attributes configurableVariationLabels configurableVariations weight weightUnit length breadth height dimensionUnit allowBackorders isFreeShipping minCartQty maxCartQty taxClassName hsnCode relatedSkus upsellSkus crosssellSkus metaTitle metaKeywords metaDescription sizeChart gender countryOfManufacture attributeSetCode videoUrl googleProductCategory tags isFeatured showFeaturedBadge isBestSeller";
+
   // 1. Existing root products in MongoDB (exact B-tree $in first, case-insensitive fallback for unmatched SKUs)
   const existingRoots = await ProductModel.find({ sku: { $in: allCsvSkus } })
-    .select("sku name basePrice specialPrice images variants status qty stockStatus description categoryId brand slug attributes")
+    .select(rootSelectFields)
     .lean()
     .exec();
   const rootSkuMap = new Map(existingRoots.map((p: any) => [p.sku, p]));
@@ -236,7 +245,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       (s) => new RegExp(`^${s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i")
     );
     const ciRoots = await ProductModel.find({ sku: { $in: ciRegexes } })
-      .select("sku name basePrice specialPrice images variants status qty stockStatus description categoryId brand slug attributes")
+      .select(rootSelectFields)
       .lean()
       .exec();
     for (const p of ciRoots as any[]) {
@@ -251,7 +260,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       ? allCsvSkus.map((s) => new RegExp(`^${s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i"))
       : allCsvSkus;
   const existingVariantParents = await ProductModel.find({ "variants.sku": { $in: ciAllVariantRegexes } })
-    .select("sku name basePrice specialPrice variants stockStatus qty allowBackorders")
+    .select("sku slug name basePrice specialPrice variants stockStatus qty allowBackorders configurableVariationLabels")
     .lean()
     .exec();
 
@@ -330,6 +339,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   // Track parent documents that need variant updates or stock recalculation
   const affectedParentSkus = new Set<string>();
+  const revalidatedPathSet = new Set<string>();
+  const addRevalidatedSlug = (rawSlug?: string | null) => {
+    const clean = typeof rawSlug === "string" ? rawSlug.trim().replace(/^\/+/, "") : "";
+    if (clean && revalidatedPathSet.size < 90) {
+      revalidatedPathSet.add(`/${clean}`);
+    }
+  };
   const errors: any[] = [];
   let updatedVariantsCount = 0;
   let skippedGarbageCount = 0;
@@ -358,6 +374,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
             { "variants.sku": canonicalVariantSku },
             { $set: updateVariantFields }
           );
+          addRevalidatedSlug(parentDoc?.slug);
           updatedVariantsCount++;
         } catch (err: any) {
           errors.push({ sku, error: `Failed to update variant: ${err.message}` });
@@ -367,7 +384,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       // Case B: Brand new child variant specifying parent_sku of an existing MongoDB parent
       const parentSku = getCol(row, ["parent_sku", "parentsku"]);
       const parentInDb: any = parentSku ? getExistingRootBySku(parentSku) : undefined;
-      if (parentSku && parentInDb && !configurables.has(parentSku)) {
+      if (parentSku && parentInDb && !canonicalConfSkuByLower.has(parentSku.toLowerCase())) {
         addChildSkuFlag(sku);
         affectedParentSkus.add(parentInDb.sku);
 
@@ -385,7 +402,10 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
                   price: childPrice,
                   specialPrice: childData.specialPrice,
                   stock: childData._present.hasQty ? childData.qty : childData.stockStatus,
-                  attributes: childData.attributes,
+                  attributes: filterVariantOptionAttributes(
+                    childData.attributes,
+                    parentInDb.configurableVariationLabels
+                  ),
                   imageUrl: childData.images[0]?.url,
                   weight: childData.weight,
                   weightUnit: childData.weightUnit,
@@ -417,6 +437,8 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     if (oldSkuForConf) (parentProd as any)._oldSku = oldSkuForConf;
     affectedParentSkus.add(sku);
 
+    const variationLabelsStr =
+      getCol(confRow, ["configurable_variation_labels"]) || parentProd.configurableVariationLabels || "";
     const variationsStr = getCol(confRow, ["configurable_variations"]) || "";
     const inlineParsedVariants = parseConfigurableVariationsString(variationsStr, parentProd.basePrice, formatImageUrl);
     const inlineVarBySku = new Map(inlineParsedVariants.map((v) => [String(v.sku).toLowerCase(), v]));
@@ -451,10 +473,15 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           childData.basePrice > 0
             ? childData.basePrice
             : (inlineVar?.price && inlineVar.price > 0 ? inlineVar.price : parentProd.basePrice);
-        const mergedChildAttributes = {
+        const rawMergedChildAttributes = {
           ...(inlineVar?.attributes || {}),
           ...(childData.attributes || {}),
         };
+        const mergedChildAttributes = filterVariantOptionAttributes(
+          rawMergedChildAttributes,
+          variationLabelsStr,
+          Object.keys(inlineVar?.attributes || {})
+        );
         const resolvedChildImage = childData.images[0]?.url || inlineVar?.imageUrl;
         const resolvedChildAlt = childData.images[0]?.altText || inlineVar?.altText;
 
@@ -479,7 +506,14 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           _present: childData._present,
         });
       } else if (inlineVar) {
-        parentProd.variants.push(inlineVar);
+        parentProd.variants.push({
+          ...inlineVar,
+          attributes: filterVariantOptionAttributes(
+            inlineVar.attributes,
+            variationLabelsStr,
+            Object.keys(inlineVar.attributes || {})
+          ),
+        });
       }
     }
 
@@ -587,7 +621,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       batch.flatMap((p) => [p.sku, (p as any)._oldSku].filter(Boolean))
     ));
 
-    const selectFields = "sku images variants colorImages status description shortDescription customSpecs basePrice specialPrice brand brandId categoryId slug attributes weight weightUnit length breadth height dimensionUnit";
+    const selectFields = rootSelectFields;
     const existingInDb = await ProductModel.find({ sku: { $in: batchSkus } })
       .select(selectFields)
       .lean()
@@ -655,6 +689,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           if (Object.keys(updateDoc).length === 0) {
             return null;
           }
+          addRevalidatedSlug(updateDoc.slug || existing.slug);
           return {
             updateOne: {
               filter: { _id: existing._id },
@@ -674,9 +709,16 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           }
           newDoc.slug = finalSlug;
           existingSlugsSet.add(finalSlug.toLowerCase());
+          addRevalidatedSlug(finalSlug);
 
           if (!newDoc.images || newDoc.images.length === 0) delete newDoc.images;
           if (!newDoc.customSpecs || newDoc.customSpecs.length === 0) delete newDoc.customSpecs;
+          if (!newDoc.videoUrl) delete newDoc.videoUrl;
+          if (!newDoc.googleProductCategory) delete newDoc.googleProductCategory;
+          if (!newDoc.tags || newDoc.tags.length === 0) delete newDoc.tags;
+          if (newDoc.isFeatured === undefined) delete newDoc.isFeatured;
+          if (newDoc.showFeaturedBadge === undefined) delete newDoc.showFeaturedBadge;
+          if (newDoc.isBestSeller === undefined) delete newDoc.isBestSeller;
           if (!newDoc.variants || newDoc.variants.length === 0) {
             delete newDoc.variants;
           } else {
@@ -759,7 +801,13 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     logger.info(`Job ${job.id}: Recalculating stock status and base price for ${affectedParentSkus.size} parent products...`);
     for (const parentSku of affectedParentSkus) {
       try {
-        const parentDoc: any = await ProductModel.findOne({ sku: parentSku });
+        let parentDoc: any = await ProductModel.findOne({ sku: parentSku });
+        if (!parentDoc) {
+          parentDoc = await ProductModel.findOne({
+            sku: new RegExp(`^${parentSku.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i"),
+          });
+        }
+        addRevalidatedSlug(parentDoc?.slug);
         if (parentDoc && parentDoc.variants && parentDoc.variants.length > 0) {
           const totalStock = parentDoc.variants.reduce((sum: number, v: any) => sum + (v.stock || 0), 0);
           const hasInStockVariant = parentDoc.variants.some((v: any) => (v.stock || 0) > 0 && v.status !== "disabled");
@@ -780,6 +828,21 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
               }
             }
           );
+
+          if (parentDoc.status === "published") {
+            try {
+              const { indexProduct } = await import("../../core/search/meilisearch");
+              const plainParent = typeof parentDoc.toObject === "function" ? parentDoc.toObject() : parentDoc;
+              await indexProduct({
+                ...plainParent,
+                qty: totalStock,
+                stockStatus: newStockStatus,
+                basePrice: newBasePrice,
+              });
+            } catch {
+              // Non-blocking search re-sync
+            }
+          }
         }
       } catch (parentSyncErr: any) {
         logger.warn(`Job ${job.id}: Failed to sync parent aggregate stock for SKU ${parentSku}: ${parentSyncErr.message}`);
@@ -811,6 +874,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     updatedVariantsCount,
     skippedGarbageCount,
     failCount,
+    revalidatedPaths: Array.from(revalidatedPathSet),
     errors
   };
 }

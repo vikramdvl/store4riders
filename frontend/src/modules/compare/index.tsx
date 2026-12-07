@@ -2,7 +2,6 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueries } from "@tanstack/react-query";
 import { Scale, X, Star, CheckCircle2, AlertCircle, ArrowLeft } from "lucide-react";
@@ -16,6 +15,7 @@ import {
   MAX_COMPARE_ITEMS,
 } from "@/stores/useCompareStore";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 
 interface ResolvedCompareProduct extends CompareProductItem {
   specifications: Array<{ key: string; label: string; value: string }>;
@@ -247,13 +247,11 @@ export function CompareModule() {
                         </button>
                         <Link href={`/${prod.slug}`} className="block group">
                           <div className="relative aspect-square w-24 sm:w-36 mx-auto mb-2.5 bg-neutral-50 rounded-xl overflow-hidden border border-neutral-100">
-                            <Image
-                              src={prod.imageUrl || "/no-image.svg"}
+                            <CartItemImage
+                              src={prod.imageUrl}
                               alt={prod.name}
-                              fill
                               sizes="(max-width: 640px) 96px, 144px"
                               className="object-contain p-2 group-hover:scale-105 transition-transform"
-                              unoptimized
                             />
                           </div>
                           <p className="text-[11px] sm:text-sm font-bold text-neutral-900 line-clamp-2 group-hover:text-brand transition-colors pr-4">

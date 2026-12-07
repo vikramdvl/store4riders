@@ -5,7 +5,6 @@ import Link from "next/link";
 import { StarIcon } from "@heroicons/react/24/solid";
 import { ColorOption } from "../types/product-detail.types";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
-import { formatOrderLimitLabel } from "@store4riders/shared-utils";
 
 interface ProductInfoProps {
   id: string;
@@ -73,8 +72,8 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
   availableStock = null,
   stockStatus = 1,
   allowBackorders = false,
-  minCartQty,
-  maxCartQty,
+  minCartQty: _minCartQty,
+  maxCartQty: _maxCartQty,
   onColorChange,
   onSizeChange,
   compareItem,
@@ -255,7 +254,7 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
                 SKU: <span className="text-neutral-800 font-semibold">{sku}</span>
               </span>
             )}
-            {!allowBackorders && (availableStock === 0 || stockStatus === 0) ? (
+            {!allowBackorders && (availableStock !== null ? availableStock === 0 : stockStatus === 0) ? (
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-50 border border-red-200 text-red-700 font-bold uppercase tracking-wide text-[10px]">
                 <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 Out of Stock
@@ -271,14 +270,6 @@ export const ProductInfo: React.FC<ProductInfoProps> = ({
                 In Stock
               </span>
             )}
-            {(() => {
-              const limitLabel = formatOrderLimitLabel(minCartQty, maxCartQty);
-              return limitLabel ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-neutral-100 border border-neutral-200 text-neutral-700 font-semibold text-[10.5px]">
-                  {limitLabel}
-                </span>
-              ) : null;
-            })()}
           </div>
         )}
 

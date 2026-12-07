@@ -4,6 +4,7 @@ import {
   doesProductMatchPriceRange,
   extractVariantAttrValue,
   getInStockProductColors,
+  resolveAllMatchingColorOptions,
   resolveMatchingColorOption,
   resolveProductPricingSummary,
 } from "@store4riders/shared-utils";
@@ -62,5 +63,71 @@ describe("Catalog Filter Shared Helpers (@store4riders/shared-utils)", () => {
     expect(
       extractVariantAttrValue({ size_unit: "EU", size: "42" }, ["size", "eu_size"])
     ).toBe("42");
+  });
+
+  it("uses active root specialPrice for variants lacking their own specialPrice in price-range matching", () => {
+    const discountedHelmet = {
+      basePrice: 3499,
+      specialPrice: 2624,
+      stockStatus: 1,
+      allowBackorders: false,
+      variants: [
+        { sku: "TVS-XPOD-M", price: 3499, stock: 5 },
+        { sku: "TVS-XPOD-L", price: 3499, stock: 3 },
+      ],
+    };
+
+    expect(doesProductMatchPriceRange(discountedHelmet, undefined, 3000)).toBe(true);
+    expect(doesProductMatchPriceRange(discountedHelmet, 3000, 6000)).toBe(false);
+
+    // Invalid specialPrice >= basePrice must NOT override basePrice
+    const nonDiscountedHelmet = {
+      basePrice: 2500,
+      specialPrice: 3500,
+      stockStatus: 1,
+      allowBackorders: false,
+      variants: [{ sku: "TEST-M", price: 2500, stock: 2 }],
+    };
+    expect(doesProductMatchPriceRange(nonDiscountedHelmet, undefined, 3000)).toBe(true);
+    expect(doesProductMatchPriceRange(nonDiscountedHelmet, 3000, 6000)).toBe(false);
+  });
+
+  it("prefers the most recently selected color when multiple color filters are active", () => {
+    // User selected Black/Red first, then added Black/Blue -> "Black/Red,Black/Blue"
+    const smkColors = ["Black/Red", "Black/Blue"];
+    const ls2Colors = ["Black/Red"];
+
+    expect(resolveMatchingColorOption(smkColors, "Black/Red,Black/Blue")).toBe("Black/Blue");
+    expect(resolveMatchingColorOption(ls2Colors, "Black/Red,Black/Blue")).toBe("Black/Red");
+
+    expect(resolveAllMatchingColorOptions(smkColors, "Black/Red,Black/Blue")).toEqual([
+      "Black/Red",
+      "Black/Blue",
+    ]);
+    expect(resolveAllMatchingColorOptions(ls2Colors, "Black/Red,Black/Blue")).toEqual(["Black/Red"]);
+  });
+
+  it("treats disabled variants as out of stock even when variant.stock > 0 or allowBackorders is true", () => {
+    const product = {
+      stockStatus: 1,
+      allowBackorders: false,
+      basePrice: 184,
+      variants: [
+        { sku: "L013CHCLEAN-200ML", price: 184, stock: 5, status: "disabled", attributes: { weight_in_ml: "200 ml" } },
+        { sku: "L013CHCLEAN-500ML", price: 299, stock: 0, status: "enabled", attributes: { weight_in_ml: "500 ml" } },
+      ],
+    };
+
+    const { colors } = getInStockProductColors(product);
+    expect(colors).toEqual([]);
+
+    const backorderProduct = {
+      ...product,
+      allowBackorders: true,
+      variants: [
+        { sku: "L013CHCLEAN-200ML", price: 184, stock: 5, status: "disabled", attributes: { color: "Blue" } },
+      ],
+    };
+    expect(getInStockProductColors(backorderProduct).colors).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import {
   convertToCm,
   extractProductDimensions,
   extractProductWeight,
+  filterVariantOptionAttributes,
   parseAttributesString,
   slugify,
 } from "@store4riders/shared-utils";
@@ -123,7 +124,9 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "categories",
   "base_image",
   "base_image_label",
+  "small_image",
   "small_image_label",
+  "thumbnail",
   "thumbnail_image",
   "thumbnail_image_label",
   "thumbnail_label",
@@ -182,6 +185,24 @@ export const KNOWN_MIGRATION_FIELDS = new Set([
   "oldsku",
   "new_sku",
   "newsku",
+  "video_url",
+  "videourl",
+  "google_product_category",
+  "googleproductcategory",
+  "tags",
+  "is_featured",
+  "isfeatured",
+  "featured",
+  "show_featured_badge",
+  "showfeaturedbadge",
+  "is_best_seller",
+  "isbestseller",
+  "best_seller",
+  "bestseller",
+  "ship_cost",
+  "shipping_fee",
+  "shippingfee",
+  "shipping_charge",
 ]);
 
 export const IGNORED_IMPORT_ATTRIBUTE_KEYS = new Set([
@@ -283,6 +304,12 @@ export interface ICsvFieldPresence {
   hasConfigurableVariations: boolean;
   hasConfigurableVariationLabels: boolean;
   hasCustomSpecs: boolean;
+  hasVideoUrl: boolean;
+  hasGoogleProductCategory: boolean;
+  hasTags: boolean;
+  hasIsFeatured: boolean;
+  hasShowFeaturedBadge: boolean;
+  hasIsBestSeller: boolean;
 }
 
 /**
@@ -297,10 +324,10 @@ export function classifyCsvHeaders(headers: string[]) {
     const clean = String(rawH || "").replace(/^\ufeff/, "").trim();
     if (!clean) continue;
     const lower = clean.toLowerCase();
-    if (IGNORED_IMPORT_ATTRIBUTE_KEYS.has(lower)) {
-      ignoredColumns.push(clean);
-    } else if (KNOWN_MIGRATION_FIELDS.has(lower)) {
+    if (KNOWN_MIGRATION_FIELDS.has(lower)) {
       standardFields.push(clean);
+    } else if (IGNORED_IMPORT_ATTRIBUTE_KEYS.has(lower)) {
+      ignoredColumns.push(clean);
     } else {
       attributeColumns.push(clean);
     }
@@ -421,6 +448,12 @@ export function parseConfigurableVariationsString(
         hasConfigurableVariations: false,
         hasConfigurableVariationLabels: false,
         hasCustomSpecs: false,
+        hasVideoUrl: false,
+        hasGoogleProductCategory: false,
+        hasTags: false,
+        hasIsFeatured: false,
+        hasShowFeaturedBadge: false,
+        hasIsBestSeller: false,
       } satisfies ICsvFieldPresence,
     };
 
@@ -473,15 +506,22 @@ export function parseCsvNumber(val: unknown): number | undefined {
 }
 
 /**
- * Safely parses a CSV integer (handling thousand separators like "1,200" and explicit "0").
+ * Safely parses a CSV integer (handling thousand separators like "1,200", explicit "0",
+ * and Magento 4-decimal integer exports like "7.0000" / "0.0000").
  * Returns undefined for blanks, #N/A, or non-integer strings.
  */
 export function parseCsvInt(val: unknown): number | undefined {
   if (val === undefined || val === null) return undefined;
   const cleaned = String(val).replace(/[,\s]/g, "").trim();
-  if (!cleaned || !/^-?\d+$/.test(cleaned)) return undefined;
-  const num = parseInt(cleaned, 10);
-  return Number.isFinite(num) ? num : undefined;
+  if (!cleaned || !/^-?\d+(?:\.0+)?$/.test(cleaned)) return undefined;
+  const num = Number(cleaned);
+  return Number.isSafeInteger(num) ? num : undefined;
+}
+
+function isTruthyCsvFlag(val?: string): boolean {
+  if (!val) return false;
+  const lower = val.trim().toLowerCase();
+  return lower === "1" || lower === "true" || lower === "yes" || parseCsvInt(lower) === 1;
 }
 
 /**
@@ -718,20 +758,38 @@ export function mapCsvRowToProductData(
     attributes["size_chart_01"] ||
     attributes["size_chart_02"] ||
     "";
-  const gender = getCsvColumnValue(row, ["gender", "gender_1"]) || "";
+  const gender = getCsvColumnValue(row, ["gender", "gender_1"]) || attributes["gender"] || "";
   const countryOfManufacture = getCsvColumnValue(row, ["country_of_manufacture", "country_of_origin"]) || "";
   const attributeSetCode = getCsvColumnValue(row, ["attribute_set_code", "attribute_set"]) || "";
   const configurableVariationLabels = getCsvColumnValue(row, ["configurable_variation_labels"]) || "";
   const configurableVariations = getCsvColumnValue(row, ["configurable_variations"]) || "";
   const rawBackorders = getCsvColumnValue(row, ["backorders", "allow_backorders", "allowBackorders"]);
-  const allowBackorders = rawBackorders === "1" || rawBackorders?.toLowerCase() === "true";
-  const rawFreeShipping = getCsvColumnValue(row, ["free_shipping"]);
-  const isFreeShipping = rawFreeShipping === "1" || rawFreeShipping?.toLowerCase() === "true";
+  const allowBackorders = isTruthyCsvFlag(rawBackorders);
+  const rawFreeShipping = getCsvColumnValue(row, ["free_shipping", "freeShipping"]);
+  const rawShipCost =
+    getCsvColumnValue(row, ["ship_cost", "shippingFee", "shipping_fee", "shipping_charge"]) ||
+    attributes["ship_cost"];
+  const parsedShipCost = parseCsvNumber(rawShipCost);
+  if (parsedShipCost !== undefined && parsedShipCost >= 0) {
+    attributes["ship_cost"] = String(parsedShipCost);
+    delete attributes["shippingFee"];
+    delete attributes["shipping_fee"];
+    delete attributes["shipping_charge"];
+  }
+  const hasExplicitShippingOverride = parsedShipCost !== undefined && parsedShipCost > 0 && rawFreeShipping === undefined;
+  const isFreeShipping = hasExplicitShippingOverride ? false : isTruthyCsvFlag(rawFreeShipping);
 
   const rawMinCartQty = parseCsvInt(getCsvColumnValue(row, ["min_cart_qty", "minCartQty", "min_sale_qty"]));
   const minCartQty = rawMinCartQty !== undefined && rawMinCartQty >= 1 ? rawMinCartQty : undefined;
+
   const rawMaxCartQty = parseCsvInt(getCsvColumnValue(row, ["max_cart_qty", "maxCartQty", "max_sale_qty"]));
-  const maxCartQty = rawMaxCartQty !== undefined && rawMaxCartQty >= 1 ? rawMaxCartQty : undefined;
+  const rawUseConfigMax = getCsvColumnValue(row, ["use_config_max_sale_qty"]);
+  const usesDefaultConfigMax = isTruthyCsvFlag(rawUseConfigMax);
+  // Ignore Magento's global default sentinel (10000 / use_config_max_sale_qty=1) so normal products stay uncapped.
+  const maxCartQty =
+    !usesDefaultConfigMax && rawMaxCartQty !== undefined && rawMaxCartQty >= 1 && rawMaxCartQty < 10000
+      ? rawMaxCartQty
+      : undefined;
   const parsedDims = extractProductDimensions(row, attributes);
 
   const rawRelated = getCsvColumnValue(row, ["related_skus"]);
@@ -770,7 +828,7 @@ export function mapCsvRowToProductData(
   const categories = getCsvColumnValue(row, ["categories"]) || "";
   const rawSlugs = (() => {
     if (!categories) return [];
-    const parts = categories.split(/[/,]/);
+    const parts = categories.replace(/\\\//g, "/").split(/[/,]/);
     const mapped = new Set<string>();
     parts.forEach((p: string) => {
       const s = p.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -808,6 +866,30 @@ export function mapCsvRowToProductData(
   const specialPriceToDate = parseCsvDate(
     getCsvColumnValue(row, ["special_to_date", "special_price_to_date", "specialPriceToDate"])
   );
+  const videoUrl = getCsvColumnValue(row, ["video_url", "videourl", "videoUrl"]) || "";
+  const googleProductCategory =
+    getCsvColumnValue(row, ["google_product_category", "googleproductcategory", "googleProductCategory"]) || "";
+  const rawTags = getCsvColumnValue(row, ["tags"]);
+  const tags = (rawTags || "")
+    .split(/[,|]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const rawIsFeatured = getCsvColumnValue(row, ["is_featured", "isfeatured", "featured", "isFeatured"]);
+  const isFeatured = isTruthyCsvFlag(rawIsFeatured);
+  const rawShowFeaturedBadge = getCsvColumnValue(row, [
+    "show_featured_badge",
+    "showfeaturedbadge",
+    "showFeaturedBadge",
+  ]);
+  const showFeaturedBadge = isTruthyCsvFlag(rawShowFeaturedBadge);
+  const rawIsBestSeller = getCsvColumnValue(row, [
+    "is_best_seller",
+    "isbestseller",
+    "best_seller",
+    "bestseller",
+    "isBestSeller",
+  ]);
+  const isBestSeller = isTruthyCsvFlag(rawIsBestSeller);
 
   const _present: ICsvFieldPresence = {
     hasName: hasValidName,
@@ -827,7 +909,7 @@ export function mapCsvRowToProductData(
     hasQty: parsedQty !== undefined,
     hasStockStatus: parsedStockStatus !== undefined,
     hasStatus: rawStatus !== undefined,
-    hasFreeShipping: rawFreeShipping !== undefined,
+    hasFreeShipping: rawFreeShipping !== undefined || hasExplicitShippingOverride,
     hasAllowBackorders: rawBackorders !== undefined,
     hasVisibility: visibility !== "",
     hasTaxClassName: taxClassName !== undefined,
@@ -849,6 +931,12 @@ export function mapCsvRowToProductData(
     hasConfigurableVariations: configurableVariations !== "",
     hasConfigurableVariationLabels: configurableVariationLabels !== "",
     hasCustomSpecs: Boolean(customSpecs && customSpecs.length > 0),
+    hasVideoUrl: videoUrl !== "",
+    hasGoogleProductCategory: googleProductCategory !== "",
+    hasTags: rawTags !== undefined && hasCsvColumnHeader(row, ["tags"]),
+    hasIsFeatured: rawIsFeatured !== undefined,
+    hasShowFeaturedBadge: rawShowFeaturedBadge !== undefined,
+    hasIsBestSeller: rawIsBestSeller !== undefined,
   };
 
   return {
@@ -897,6 +985,12 @@ export function mapCsvRowToProductData(
     relatedSkus,
     upsellSkus,
     crosssellSkus,
+    videoUrl: videoUrl || undefined,
+    googleProductCategory: googleProductCategory || undefined,
+    tags,
+    isFeatured: rawIsFeatured !== undefined ? isFeatured : undefined,
+    showFeaturedBadge: rawShowFeaturedBadge !== undefined ? showFeaturedBadge : undefined,
+    isBestSeller: rawIsBestSeller !== undefined ? isBestSeller : undefined,
     images,
     attributes,
     variants: [] as any[],
@@ -972,7 +1066,12 @@ export function buildExistingProductUpdateDoc(
         : existing.attributes && typeof existing.attributes === "object"
         ? { ...existing.attributes }
         : {};
-    updateDoc.attributes = { ...existingAttrs, ...p.attributes };
+    const cleanExistingAttrs = Object.fromEntries(
+      Object.entries(existingAttrs).filter(
+        ([k]) => !IGNORED_IMPORT_ATTRIBUTE_KEYS.has(k.trim().toLowerCase())
+      )
+    );
+    updateDoc.attributes = { ...cleanExistingAttrs, ...p.attributes };
   }
 
   if (present.hasQty) updateDoc.qty = p.qty;
@@ -1011,6 +1110,12 @@ export function buildExistingProductUpdateDoc(
   if (present.hasColorSwatches && p.colorSwatches) updateDoc.colorSwatches = p.colorSwatches;
   if (present.hasConfigurableVariations) updateDoc.configurableVariations = p.configurableVariations;
   if (present.hasConfigurableVariationLabels) updateDoc.configurableVariationLabels = p.configurableVariationLabels;
+  if (present.hasVideoUrl && p.videoUrl) updateDoc.videoUrl = p.videoUrl;
+  if (present.hasGoogleProductCategory && p.googleProductCategory) updateDoc.googleProductCategory = p.googleProductCategory;
+  if (present.hasTags) updateDoc.tags = p.tags;
+  if (present.hasIsFeatured && p.isFeatured !== undefined) updateDoc.isFeatured = p.isFeatured;
+  if (present.hasShowFeaturedBadge && p.showFeaturedBadge !== undefined) updateDoc.showFeaturedBadge = p.showFeaturedBadge;
+  if (present.hasIsBestSeller && p.isBestSeller !== undefined) updateDoc.isBestSeller = p.isBestSeller;
 
   // Photos protection: never overwrite existing photos with empty list, and preserve existing IDs/altText if URLs match
   if (
@@ -1050,6 +1155,13 @@ export function buildExistingProductUpdateDoc(
                 : {};
             const newAttrs =
               updatedVar.attributes && typeof updatedVar.attributes === "object" ? updatedVar.attributes : {};
+            const variationLabelsForMerge =
+              p.configurableVariationLabels || existing.configurableVariationLabels || "";
+            const sanitizedMergedVariantAttrs = filterVariantOptionAttributes(
+              { ...oldAttrs, ...newAttrs },
+              variationLabelsForMerge,
+              Object.keys(newAttrs)
+            );
 
             const oldVarDimUnit = oldVar.dimensionUnit === "in" || oldVar.dimensionUnit === "mm" ? oldVar.dimensionUnit : "cm";
             const dimensionUpdates: Record<string, any> = vPresent.hasDimensions
@@ -1085,7 +1197,9 @@ export function buildExistingProductUpdateDoc(
                 ? { weight: updatedVar.weight, weightUnit: updatedVar.weightUnit || oldVar.weightUnit || "kg" }
                 : {}),
               ...dimensionUpdates,
-              ...(Object.keys(newAttrs).length > 0 ? { attributes: { ...oldAttrs, ...newAttrs } } : {}),
+              ...(Object.keys(sanitizedMergedVariantAttrs).length > 0
+                ? { attributes: sanitizedMergedVariantAttrs }
+                : {}),
               images: updatedVar.images && updatedVar.images.length > 0 ? updatedVar.images : oldVar.images,
               imageUrl: updatedVar.imageUrl || oldVar.imageUrl,
               altText: updatedVar.altText || oldVar.altText,
@@ -1407,8 +1521,38 @@ export function buildCsvMigrationPreview(params: {
 
   const childSkusLower = new Set<string>();
   const configurablesSet = new Set<string>();
+  const childPricesBySkuLower = new Map<string, number>();
+  const childPricesByParentLower = new Map<string, number[]>();
+  const deduplicatedRows: Array<{ row: Record<string, any>; rowNumber: number }> = [];
+  const seenPreviewKeyIdx = new Map<string, number>();
 
-  for (const row of allRows) {
+  allRows.forEach((rawRow, index) => {
+    const rowNumber = index + 2;
+    const sku = getCsvColumnValue(rawRow, ["sku", "\ufeffsku"]);
+    if (!sku) {
+      deduplicatedRows.push({ row: rawRow, rowNumber });
+      return;
+    }
+    if (sku.toLowerCase() === "sku") return;
+
+    const productType = getCsvColumnValue(rawRow, ["product_type"])?.toLowerCase();
+    const dedupeKey = `${productType === "configurable" ? "conf" : "item"}:${sku.toLowerCase()}`;
+    const existingIdx = seenPreviewKeyIdx.get(dedupeKey);
+    if (existingIdx !== undefined) {
+      const mergedRow = { ...deduplicatedRows[existingIdx].row };
+      for (const [col, val] of Object.entries(rawRow)) {
+        if (val !== undefined && val !== null && String(val).trim() !== "") {
+          mergedRow[col] = val;
+        }
+      }
+      deduplicatedRows[existingIdx].row = mergedRow;
+    } else {
+      seenPreviewKeyIdx.set(dedupeKey, deduplicatedRows.length);
+      deduplicatedRows.push({ row: { ...rawRow }, rowNumber });
+    }
+  });
+
+  for (const { row } of deduplicatedRows) {
     const sku = getCsvColumnValue(row, ["sku", "\ufeffsku"]);
     if (!sku || sku.toLowerCase() === "sku") continue;
     const productType = getCsvColumnValue(row, ["product_type"])?.toLowerCase();
@@ -1424,6 +1568,16 @@ export function buildCsvMigrationPreview(params: {
     } else {
       const vis = getCsvColumnValue(row, ["visibility"])?.trim().toLowerCase();
       const parentSku = getCsvColumnValue(row, ["parent_sku", "parentsku"]);
+      const rowPrice = parseCsvNumber(getCsvColumnValue(row, ["price", "base_price", "basePrice"]));
+      if (rowPrice !== undefined && rowPrice > 0) {
+        childPricesBySkuLower.set(sku.toLowerCase(), rowPrice);
+        if (parentSku) {
+          const pk = parentSku.toLowerCase();
+          const list = childPricesByParentLower.get(pk) || [];
+          list.push(rowPrice);
+          childPricesByParentLower.set(pk, list);
+        }
+      }
       if (vis === "not visible individually" || vis === "1" || parentSku) {
         childSkusLower.add(sku.toLowerCase());
       }
@@ -1442,8 +1596,7 @@ export function buildCsvMigrationPreview(params: {
   const normalPreviewRows: ICsvPreviewRowResult[] = [];
   const skipPreviewRows: ICsvPreviewRowResult[] = [];
 
-  allRows.forEach((row, index) => {
-    const rowNumber = index + 2;
+  deduplicatedRows.forEach(({ row, rowNumber }) => {
     const sku = getCsvColumnValue(row, ["sku", "\ufeffsku"]);
     if (!sku) {
       summary.skipCount++;
@@ -1584,17 +1737,36 @@ export function buildCsvMigrationPreview(params: {
       }
       let effectiveBasePrice = p.basePrice;
       let inlineVariantCount = 0;
-      if (rowType === "configurable" && p.configurableVariations) {
-        const inlineVars = parseConfigurableVariationsString(p.configurableVariations, p.basePrice, formatImageUrl);
-        inlineVariantCount = inlineVars.length;
-        if (effectiveBasePrice <= 0) {
-          const validInlinePrices = inlineVars.map((v) => v.price).filter((pr) => pr > 0);
-          if (validInlinePrices.length > 0) {
-            effectiveBasePrice = Math.min(...validInlinePrices);
+      if (rowType === "configurable") {
+        const candidatePrices: number[] = [];
+        if (p.configurableVariations) {
+          const inlineVars = parseConfigurableVariationsString(p.configurableVariations, p.basePrice, formatImageUrl);
+          inlineVariantCount = inlineVars.length;
+          for (const v of inlineVars) {
+            if (v.price > 0) candidatePrices.push(v.price);
+            const linkedChildPrice = v?.sku ? childPricesBySkuLower.get(String(v.sku).toLowerCase()) : undefined;
+            if (linkedChildPrice && linkedChildPrice > 0) candidatePrices.push(linkedChildPrice);
+          }
+          if (inlineVariantCount === 0) {
+            p.configurableVariations
+              .split(",")
+              .map((s) => s.trim().toLowerCase())
+              .filter(Boolean)
+              .forEach((cSku) => {
+                const cp = childPricesBySkuLower.get(cSku);
+                if (cp && cp > 0) candidatePrices.push(cp);
+              });
           }
         }
+        const byParentPrices = childPricesByParentLower.get(skuLower) || [];
+        for (const bp of byParentPrices) {
+          if (bp > 0) candidatePrices.push(bp);
+        }
+        if (effectiveBasePrice <= 0 && candidatePrices.length > 0) {
+          effectiveBasePrice = Math.min(...candidatePrices);
+        }
       }
-      if (effectiveBasePrice <= 0 && rowType === "simple") {
+      if (effectiveBasePrice <= 0) {
         summary.skipCount++;
         skipPreviewRows.push({
           rowNumber,
@@ -1603,7 +1775,10 @@ export function buildCsvMigrationPreview(params: {
           rowType,
           action: "skip",
           changes: [],
-          reason: "New standalone product has zero/missing price",
+          reason:
+            rowType === "configurable"
+              ? "New configurable product has zero price and no priced variants"
+              : "New standalone product has zero/missing price",
         });
         return;
       }

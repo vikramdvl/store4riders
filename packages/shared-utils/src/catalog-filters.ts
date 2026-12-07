@@ -210,8 +210,9 @@ export function extractVariantAttrValue(
  * Returns true if a variant is purchasable on the storefront.
  */
 export function isVariantInStock(product: any, variant: any): boolean {
-  if (product?.allowBackorders) return true;
   if (!variant) return false;
+  if (variant.status === "disabled") return false;
+  if (product?.allowBackorders) return true;
   return (Number(variant.stock) || 0) > 0;
 }
 
@@ -305,12 +306,23 @@ export function getProductInStockPriceCandidates(product: any): number[] {
     candidates.add(summary.effectivePrice);
   }
 
+  const rootBase = Number(product?.basePrice) || 0;
+  const rootSpecial = Number(product?.specialPrice) > 0 ? Number(product.specialPrice) : 0;
+  const hasRootDiscount = rootSpecial > 0 && (rootBase <= 0 || rootSpecial < rootBase);
+
   const variants = Array.isArray(product?.variants) ? product.variants : [];
   for (const v of variants) {
     if (!v || typeof v !== "object" || !isVariantInStock(product, v)) continue;
     const vBase = Number(v.price) || 0;
     const vSpec = Number(v.specialPrice) || 0;
-    const vEff = vSpec > 0 && (vBase <= 0 || vSpec < vBase) ? vSpec : vBase;
+    let vEff: number;
+    if (vSpec > 0 && (vBase <= 0 || vSpec < vBase)) {
+      vEff = vSpec;
+    } else if (hasRootDiscount && (vBase <= 0 || rootSpecial < vBase)) {
+      vEff = rootSpecial;
+    } else {
+      vEff = vBase;
+    }
     if (vEff > 0) {
       candidates.add(vEff);
     }
@@ -479,7 +491,9 @@ export function resolveMatchingColorOption(
     ? requestedColors
     : String(requestedColors).split(",").map((c) => c.trim()).filter(Boolean);
 
-  for (const req of reqList) {
+  // Check most recently selected filter colors first so newly toggled colors
+  // (e.g. "Black/Red,Black/Blue") update multi-color product thumbnails immediately.
+  for (const req of [...reqList].reverse()) {
     const normReq = normalizeColorCompareKey(req);
     if (!normReq) continue;
 
@@ -503,6 +517,35 @@ export function resolveMatchingColorOption(
   }
 
   return undefined;
+}
+
+/**
+ * Resolves all distinct candidate colors that match any color in a comma-separated
+ * or array filter list, preserving filter order and deduplicating by normalized key.
+ */
+export function resolveAllMatchingColorOptions(
+  candidates: string[],
+  requestedColors?: string | string[] | null
+): string[] {
+  if (!candidates || candidates.length === 0 || !requestedColors) return [];
+  const reqList = Array.isArray(requestedColors)
+    ? requestedColors
+    : String(requestedColors).split(",").map((c) => c.trim()).filter(Boolean);
+
+  const matched: string[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const req of reqList) {
+    const match = resolveMatchingColorOption(candidates, req);
+    if (!match) continue;
+    const key = normalizeColorCompareKey(match);
+    if (key && !seenKeys.has(key)) {
+      seenKeys.add(key);
+      matched.push(match);
+    }
+  }
+
+  return matched;
 }
 
 /**

@@ -58,4 +58,38 @@ describe("getCachedServerCategoryTree", () => {
     expect(concurrentB).toEqual(sampleTree);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
+
+  it("does not populate stale cache when invalidated while an upstream fetch is in flight", async () => {
+    const staleTree = [{ _id: "1", slug: "jackets", name: "Old Jackets" }];
+    const freshTree = [{ _id: "1", slug: "jackets", name: "Updated Jackets" }];
+
+    let resolveFirstFetch!: (res: Response) => void;
+    const firstFetchPromise = new Promise<Response>((resolve) => {
+      resolveFirstFetch = resolve;
+    });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockReturnValueOnce(firstFetchPromise)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: freshTree }), { status: 200 })
+      );
+
+    const pendingFirst = getCachedServerCategoryTree(apiBase);
+
+    // Admin updates a category and triggers cache invalidation before the in-flight request resolves
+    clearServerCategoryTreeCache();
+
+    const freshResult = await getCachedServerCategoryTree(apiBase);
+    expect(freshResult).toEqual(freshTree);
+
+    resolveFirstFetch(
+      new Response(JSON.stringify({ success: true, data: staleTree }), { status: 200 })
+    );
+    expect(await pendingFirst).toEqual(staleTree);
+
+    const cachedAfterStaleSettled = await getCachedServerCategoryTree(apiBase);
+    expect(cachedAfterStaleSettled).toEqual(freshTree);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
 });

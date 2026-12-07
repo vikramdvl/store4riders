@@ -1,6 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  productionBrowserSourceMaps: false,
   typescript: {
     // Avoid failing production builds due to devDependency type declarations (vitest, etc.)
     ignoreBuildErrors: true,

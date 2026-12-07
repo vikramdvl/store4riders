@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { UploadService } from "./upload.service";
-import { UploadValidator } from "./upload.validator";
+import { assertSafeExternalUrl, UploadService } from "./upload.service";
+import {
+  hasValidUploadMagicBytes,
+  MAX_DIRECT_UPLOAD_BYTES,
+  resolveUploadMimeType,
+  sanitizeUploadFileName,
+  UploadValidator,
+} from "./upload.validator";
 import { ApiResponse } from "../../core/response/ApiResponse";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 import { checkPermission } from "../../core/middlewares/permission";
@@ -9,28 +15,6 @@ import { UserService } from "../user/user.service";
 
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-
-/**
- * SSRF Host Protection: Blocks access to internal IPs, metadata endpoints, and localhost
- */
-const isSafeExternalHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === "localhost" ||
-    lower === "127.0.0.1" ||
-    lower === "::1" ||
-    lower === "0.0.0.0" ||
-    lower === "169.254.169.254" || // AWS / Cloud metadata endpoint
-    lower.endsWith(".internal") ||
-    lower.endsWith(".local") ||
-    lower.startsWith("10.") ||
-    lower.startsWith("192.168.") ||
-    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(lower)
-  ) {
-    return false;
-  }
-  return true;
-};
 
 /**
  * @class UploadController
@@ -55,9 +39,22 @@ export class UploadController {
       return ApiResponse.error("No file provided in form data", 400);
     }
 
+    if (file.size <= 0 || file.size > MAX_DIRECT_UPLOAD_BYTES) {
+      return ApiResponse.error("File size must be between 1 byte and 50 MB", 400);
+    }
+
+    const mimeType = resolveUploadMimeType(file.type, file.name);
+    if (!mimeType) {
+      return ApiResponse.error("Unsupported file type. Allowed: JPEG, PNG, WebP, AVIF, MP4, WebM, MOV", 400);
+    }
+
+    const safeFileName = sanitizeUploadFileName(file.name);
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
-    const url = await UploadService.directUpload(buffer, file.name, file.type || "image/webp");
+    if (!hasValidUploadMagicBytes(buffer, mimeType)) {
+      return ApiResponse.error("File contents do not match the declared image or video format", 400);
+    }
+    const url = await UploadService.directUpload(buffer, safeFileName, mimeType);
     return ApiResponse.success({ url }, "File uploaded successfully");
   }
 
@@ -65,10 +62,7 @@ export class UploadController {
     const userId = extractAdminFromAuth(req);
     await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     const { url } = await UploadValidator.validateScrapeUrl(req);
-    const parsed = new URL(url);
-    if (!isSafeExternalHost(parsed.hostname)) {
-      return ApiResponse.error("Access to internal or private hosts is prohibited", 403);
-    }
+    await assertSafeExternalUrl(url);
 
     const result = await UploadService.scrapeImagesFromUrl(url);
     return ApiResponse.success(result, `Discovered ${result.images.length} images from URL`);
@@ -78,13 +72,9 @@ export class UploadController {
     const userId = extractAdminFromAuth(req);
     await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     const { items, maxDimension, quality } = await UploadValidator.validateImportFromUrl(req);
-    
-    // Validate each URL is safe external host
+
     for (const item of items) {
-      const parsed = new URL(item.url);
-      if (!isSafeExternalHost(parsed.hostname)) {
-        return ApiResponse.error(`Access to internal or private host (${parsed.hostname}) is prohibited`, 403);
-      }
+      await assertSafeExternalUrl(item.url);
     }
 
     const result = await UploadService.importAndUploadImages(items, maxDimension, quality);
@@ -111,14 +101,7 @@ export class UploadController {
     }
 
     try {
-      const parsed = new URL(targetUrl);
-      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-        return new NextResponse("Invalid protocol", { status: 400 });
-      }
-
-      if (!isSafeExternalHost(parsed.hostname)) {
-        return new NextResponse("Forbidden: Target host is blocked", { status: 403 });
-      }
+      const parsed = await assertSafeExternalUrl(targetUrl);
 
       let res = await fetch(targetUrl, {
         headers: {

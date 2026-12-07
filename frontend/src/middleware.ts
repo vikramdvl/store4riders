@@ -26,6 +26,7 @@ export async function middleware(request: NextRequest) {
     lowerPath.endsWith(".php") ||
     lowerPath.endsWith(".env") ||
     lowerPath.endsWith(".git") ||
+    lowerPath.endsWith(".map") ||
     lowerPath.endsWith(".asp") ||
     lowerPath.endsWith(".aspx") ||
     lowerPath.endsWith(".sql") ||
@@ -60,9 +61,8 @@ export async function middleware(request: NextRequest) {
 
   const secretPath = process.env.ADMIN_SECRET_PATH || process.env.NEXT_PUBLIC_ADMIN_SECRET_PATH || "rider-staff-gate";
 
-  // Check environment: local development & Vercel previews allow testing without domain restrictions
+  // Check environment: local development allows testing without domain restrictions
   const isLocalhost = host.startsWith("localhost") || host.startsWith("127.0.0.1") || host.includes(".local");
-  const isVercelPreview = host.endsWith(".vercel.app");
 
   // Helper to attach development SEO headers (X-Robots-Tag: noindex, nofollow)
   const applySeoHeaders = (res: NextResponse) => {
@@ -88,7 +88,7 @@ export async function middleware(request: NextRequest) {
 
   // 2. If accessing via the public storefront on IP 1 (store4riders.com / www)
   // Block any public attempt to access /admin or any admin subpath
-  if (!isLocalhost && !isVercelPreview) {
+  if (!isLocalhost) {
     if (pathname.startsWith("/admin")) {
       return new NextResponse("Not Found", { status: 404 });
     }

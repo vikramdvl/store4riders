@@ -40,14 +40,33 @@ export const isOriginAllowed = (rawOrigin: string): boolean => {
     origin === "https://store4riders.com" ||
     origin.endsWith(".store4riders.com");
 
-  const isVercelPreview = origin.endsWith(".vercel.app");
-
   return (
     allowedSet.has(origin) ||
     isStore4RidersDomain ||
-    isLocalDev ||
-    isVercelPreview
+    isLocalDev
   );
+};
+
+export const ALLOWED_CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+export const ALLOWED_CORS_HEADERS =
+  "Content-Type, Authorization, x-auth-scope, X-Auth-Scope, x-csrf-token, X-CSRF-Token, x-request-id, idempotency-key, Idempotency-Key, Accept, Cache-Control, X-Requested-With, Pragma";
+
+export const resolveAllowedCorsOrigin = (rawOrigin: string): string => {
+  const origin = normalizeOrigin(rawOrigin);
+  const envOrigins = [
+    ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(",") : []),
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : []),
+  ]
+    .map(normalizeOrigin)
+    .filter(Boolean);
+
+  if (origin && isOriginAllowed(origin)) {
+    return origin;
+  }
+  if (envOrigins.length > 0) {
+    return envOrigins[0];
+  }
+  return "https://www.store4riders.com";
 };
 
 /**
@@ -56,35 +75,15 @@ export const isOriginAllowed = (rawOrigin: string): boolean => {
  * - Production: store4riders.com & any subdomain (*.store4riders.com)
  * - Environment: FRONTEND_URL & ALLOWED_ORIGINS (supports comma-separated origins for VPS / Hostinger / AWS)
  * - Local Development: localhost & 127.0.0.1 on any port
- * - Testing: *.vercel.app preview branches
  */
 export const applyCors = (req: NextRequest, res: NextResponse): NextResponse => {
   const rawOrigin = req.headers.get("origin") || "";
-  const origin = normalizeOrigin(rawOrigin);
-
-  const envOrigins = [
-    ...(process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(",") : []),
-    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(",") : []),
-  ]
-    .map(normalizeOrigin)
-    .filter(Boolean);
-
-  const isAllowed = isOriginAllowed(origin);
+  const allowedOrigin = resolveAllowedCorsOrigin(rawOrigin);
 
   // Echo matching origin so credentialed requests (cookies/auth) succeed
-  if (origin && isAllowed) {
-    res.headers.set("Access-Control-Allow-Origin", origin);
-  } else if (envOrigins.length > 0) {
-    res.headers.set("Access-Control-Allow-Origin", envOrigins[0]);
-  } else {
-    res.headers.set("Access-Control-Allow-Origin", "https://www.store4riders.com");
-  }
-
-  res.headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
-  res.headers.set(
-    "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, x-auth-scope, X-Auth-Scope, x-request-id, idempotency-key, Idempotency-Key, Accept, Cache-Control, X-Requested-With, Pragma"
-  );
+  res.headers.set("Access-Control-Allow-Origin", allowedOrigin);
+  res.headers.set("Access-Control-Allow-Methods", ALLOWED_CORS_METHODS);
+  res.headers.set("Access-Control-Allow-Headers", ALLOWED_CORS_HEADERS);
   res.headers.set("Access-Control-Allow-Credentials", "true");
   res.headers.set("Access-Control-Max-Age", "86400"); // Cache preflight for 24 hours
   return res;

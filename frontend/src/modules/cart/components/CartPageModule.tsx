@@ -7,7 +7,7 @@ import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
-import { formatPrice, resolveOrderQuantityBounds, formatOrderLimitLabel, resolveCartItemUnitPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
+import { formatPrice, resolveOrderQuantityBounds, resolveCartItemUnitPrice, buildCouponItemsPayload, formatCouponScopeLabel, checkCouponCartScopeEligibility } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -17,7 +17,7 @@ import { ShoppingBag, Tag } from "lucide-react";
 import { usePublicCoupons, useValidateCoupon } from "@/core/hooks/useCoupons";
 import { ICoupon } from "@store4riders/shared-types";
 import { toast } from "sonner";
-import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
+import { CartItemImage } from "@/components/ui/CartItemImage";
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -345,7 +345,6 @@ export const CartPageModule = () => {
                   ? Math.round(((originalPrice - price) / originalPrice) * 100)
                   : 0;
 
-                const rawImg = getCartItemImage(item, FALLBACK_IMAGE);
                 const isRealOption = (v?: string) =>
                   Boolean(v && !["standard", "default", "none", "n/a", "na", "-", "--"].includes(v.trim().toLowerCase()));
                 const selectedColor = isRealOption(product.selectedColor) ? product.selectedColor : "";
@@ -371,10 +370,9 @@ export const CartPageModule = () => {
                           href={product.slug ? `/${product.slug}` : "/products"}
                           className="relative w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 bg-neutral-100 rounded-sm overflow-hidden shrink-0 border border-neutral-200"
                         >
-                          <Image
-                            src={rawImg}
+                          <CartItemImage
+                            item={item}
                             alt={name}
-                            fill
                             className="object-contain p-2 hover:scale-105 transition-transform duration-500"
                             sizes="(max-width: 640px) 96px, 128px"
                           />
@@ -467,14 +465,6 @@ export const CartPageModule = () => {
                                 <PlusIcon className="w-3 h-3 stroke-[2]" />
                               </button>
                             </div>
-                            {(() => {
-                              const limitLabel = formatOrderLimitLabel(bounds.minQty, bounds.configuredMaxQty);
-                              return limitLabel ? (
-                                <span className="text-[11px] font-semibold text-neutral-500">
-                                  {limitLabel}
-                                </span>
-                              ) : null;
-                            })()}
                           </div>
                         </div>
                       </div>

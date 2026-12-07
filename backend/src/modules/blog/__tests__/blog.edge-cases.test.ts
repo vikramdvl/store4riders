@@ -236,7 +236,8 @@ describe("Blog Module Edge Cases & Stress Tests", () => {
         "current-helmet-guide",
         "helmets",
         ["safety", "touring"],
-        4
+        4,
+        undefined
       );
       expect(related.length).toBe(2);
       expect(related.every((r) => r.slug !== "current-helmet-guide")).toBe(true);

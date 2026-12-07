@@ -255,6 +255,7 @@ export function parseAttributesString(attrStr: string): Record<string, string> {
   // Split on commas, semicolons, pipes, or newlines (not inside quotes)
   const delimiterRegex = /[,;|\n](?=(?:[^"]*"[^"]*")*[^"]*$)/;
   const pairs = trimmed.split(delimiterRegex);
+  let lastKey = "";
 
   for (const pair of pairs) {
     if (!pair.trim()) continue;
@@ -268,6 +269,15 @@ export function parseAttributesString(attrStr: string): Record<string, string> {
       const v = pair.substring(eqIdx + 1).trim().replace(/^["']|["']$/g, "").trim();
       if (k && v) {
         result[k] = v;
+        lastKey = k;
+      } else {
+        lastKey = "";
+      }
+    } else if (lastKey) {
+      // Handle Magento piped multi-value attributes like gender="Male"|"Female"|"Unisex"
+      const continuation = pair.trim().replace(/^["']|["']$/g, "").trim();
+      if (continuation && !/[<>{}]/.test(continuation)) {
+        result[lastKey] = `${result[lastKey]}, ${continuation}`;
       }
     }
   }

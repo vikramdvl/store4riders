@@ -263,5 +263,14 @@ describe("dimension-parser", () => {
       material: "Kevlar",
       certification: "ECE 22.06",
     });
+
+    expect(
+      parseAttributesString('condition="New",gender="Male"|"Female"|"Unisex",brand="SMK Helmets",ship_cost="150.000000"')
+    ).toEqual({
+      condition: "New",
+      gender: "Male, Female, Unisex",
+      brand: "SMK Helmets",
+      ship_cost: "150.000000",
+    });
   });
 });

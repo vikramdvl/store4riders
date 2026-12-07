@@ -10,6 +10,7 @@
     "format": "prettier --write \"**/*.{ts,tsx,md}\"",
     "test": "turbo run test",
     "test:e2e": "playwright test",
+    "test:e2e:safe": "playwright test --config=e2e/playwright.rich-content.config.ts",
     "prepare": "node -e \"if (!process.env.CI && process.env.NODE_ENV !== 'production') { try { (await import('husky')).default() } catch {} }\""
   },
   "devDependencies": {

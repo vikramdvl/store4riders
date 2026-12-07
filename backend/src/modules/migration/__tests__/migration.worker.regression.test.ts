@@ -223,6 +223,8 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     expect(result.updatedVariantsCount).toBe(2); // VAR-CHILD-BLK-M update + NEW-CHILD-RED-L push
     expect(result.skippedGarbageCount).toBe(2); // BAD-ZERO, BAD-NA
     expect(result.failCount).toBe(0);
+    expect(result.revalidatedPaths).toContain("/same-riding-glove");
+    expect(result.revalidatedPaths).toContain("/axor-apex-new-axor");
 
     // Verify bulkWrite operations
     expect(mockBulkWrite).toHaveBeenCalledTimes(1);
@@ -268,6 +270,12 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     expect(confOp.updateOne.update.$set.basePrice).toBe(8500);
     expect(confOp.updateOne.update.$set.variants).toHaveLength(2);
     expect(confOp.updateOne.update.$set.countryOfManufacture).toBe("India");
+    // Child non-option specs (brand, material) must never pollute variants[].attributes
+    for (const variantDoc of confOp.updateOne.update.$set.variants) {
+      expect(variantDoc.attributes).not.toHaveProperty("brand");
+      expect(variantDoc.attributes).not.toHaveProperty("material");
+      expect(variantDoc.attributes).not.toHaveProperty("product_websites");
+    }
 
     // 6. Child-only direct variant update converted inches -> cm for omitted axes
     const directVarCall = mockProductUpdateOne.mock.calls.find(
@@ -383,5 +391,59 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
       "variants.$.attributes.color": "Stealth Grey",
       "variants.$.attributes.size": "XL",
     });
+  });
+
+  it("extracts brand from Magento additional_attributes in Pass 1 and syncs Pass 4 recalculated parent to Meilisearch", async () => {
+    const csvContent = [
+      "sku,name,product_type,price,qty,visibility,additional_attributes,configurable_variations",
+      'MAG-BLK-M,"Jacket Black M",simple,4999,6,"Not Visible Individually","color=""Black"",size=""M""",',
+      'MAG-CONF,"Touring Jacket",configurable,0,0,"Catalog, Search","brand=""Rynox Gear""","sku=MAG-BLK-M,color=Black,size=M"',
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(({ sku }: any) => {
+      if (sku === "MAG-CONF") {
+        return makeQueryMock({
+          _id: "db_mag_conf",
+          sku: "MAG-CONF",
+          slug: "touring-jacket",
+          name: "Touring Jacket",
+          status: "published",
+          basePrice: 4999,
+          variants: [{ id: "v1", sku: "MAG-BLK-M", price: 4999, stock: 6, status: "enabled" }],
+        });
+      }
+      return makeQueryMock(null);
+    });
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-reg-3",
+      data: { s3Key: "migrations/magento-brand.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(1);
+    expect(mockBrandFindOneAndUpdate).toHaveBeenCalledWith(
+      { slug: "rynox-gear" },
+      { $set: { name: "Rynox Gear", slug: "rynox-gear", isActive: true } },
+      { upsert: true, new: true }
+    );
+    const bulkOp = mockBulkWrite.mock.calls[0][0][0];
+    expect(bulkOp.updateOne.update.$set.brand).toBe("Rynox Gear");
+    expect(bulkOp.updateOne.update.$set.brandId).toBe("brand_rynox-gear");
+    expect(mockIndexProduct).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sku: "MAG-CONF",
+        qty: 6,
+        stockStatus: 1,
+        basePrice: 4999,
+      })
+    );
   });
 });

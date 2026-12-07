@@ -318,4 +318,154 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(sizeNames).toContain("43");
     expect(sizeNames).toContain("44");
   });
+
+  it("does not count stray colorImages keys when product has structured color variants and allowBackorders is false", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-stray-ci-1",
+        name: "SMK Titan Carbon Fiber Nero Gloss Helmet",
+        brand: "SMK Helmets",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 15000,
+        variants: [
+          { attributes: { color: "Black/Blue", size: "L" }, stock: 3 },
+        ],
+        colorImages: {
+          "Black/Blue": "https://example.com/black-blue.jpg",
+          "Black/Red": "https://example.com/black-red.jpg",
+        },
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "full-face-helmets", {});
+    expect(aggs.colors).toEqual([{ name: "Black/Blue", count: 1 }]);
+  });
+
+  it("does not count a color under an active size filter when that color is only in stock in a different size", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-size-color-1",
+        name: "Multi-Variant Helmet",
+        brand: "SMK Helmets",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 12000,
+        variants: [
+          { attributes: { color: "Black/Red", size: "S" }, stock: 2 },
+          { attributes: { color: "Black/Grey", size: "L" }, stock: 3 },
+        ],
+        colorImages: {
+          "Black/Red": "https://example.com/black-red.jpg",
+          "Black/Grey": "https://example.com/black-grey.jpg",
+        },
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "full-face-helmets", {
+      size: ["S"],
+    });
+
+    // Only Black/Red is available in size S; Black/Grey is only in size L and must NOT appear as (1)
+    expect(aggs.colors).toEqual([{ name: "Black/Red", count: 1 }]);
+  });
+
+  it("enforces same-variant (color + size) match for brands, priceCounts, and gender when both color and size are active, and reads top-level attributes fallback", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-mismatch-pair",
+        name: "Mismatched Color-Size Jacket",
+        brand: "Rynox",
+        gender: "Men",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 12000,
+        variants: [
+          { attributes: { color: "Black/Red", size: "S" }, stock: 2 },
+          { attributes: { color: "Black/Orange", size: "L" }, stock: 2 },
+        ],
+      },
+      {
+        _id: "prod-simple-attr",
+        name: "Simple Attribute Jacket",
+        brand: "Viaterra",
+        gender: "Men",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 14000,
+        attributes: { size: "44", color: "Black/Orange" },
+        variants: [],
+      },
+    ]);
+
+    const mismatchAggs = await ProductService.getAggregations({}, "riding-jackets", {
+      size: ["S"],
+      colour: ["Black/Orange"],
+    });
+    // prod-mismatch-pair has S only in Black/Red and Black/Orange only in L -> must NOT count
+    expect(mismatchAggs.brands).toEqual([]);
+    expect(mismatchAggs.priceCounts["above-10k"]).toBe(0);
+
+    const simpleAttrAggs = await ProductService.getAggregations({}, "riding-jackets", {
+      size: ["44"],
+      gender: ["Men"],
+    });
+    expect(simpleAttrAggs.brands).toEqual([{ name: "Viaterra", count: 1 }]);
+    expect(simpleAttrAggs.priceCounts["above-10k"]).toBe(1);
+  });
+
+  it("excludes disabled-only variant products and all-zero configurableVariations products from aggregations", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-disabled-vars",
+        name: "Disabled Variants Chain Clean",
+        brand: "Rolon",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 184,
+        variants: [
+          { sku: "L013-200ML", stock: 5, status: "disabled", attributes: { size: "200 ml" } },
+          { sku: "L013-500ML", stock: 0, status: "enabled", attributes: { size: "500 ml" } },
+        ],
+      },
+      {
+        _id: "prod-legacy-oos",
+        name: "Legacy Zero Qty Chain Clean",
+        brand: "Rolon",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 184,
+        configurableVariations: "sku=L013-200,size=200 ml,qty=0|sku=L013-500,size=500 ml,qty=0",
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "chain-care", {});
+    expect(aggs.brands).toEqual([]);
+    expect(aggs.sizes).toEqual([]);
+    expect(aggs.priceCounts["under-3k"]).toBe(0);
+  });
+
+  it("detects legacy configurableVariations parents whose child products are all out of stock", async () => {
+    mockExec
+      .mockResolvedValueOnce([
+        {
+          _id: "legacy-parent-oos",
+          sku: "L013CHCLEAN",
+          configurableVariations: "sku=L013-200ML,weight_in_ml=200 ml|sku=L013-500ML,weight_in_ml=500 ml",
+        },
+        {
+          _id: "legacy-parent-instock",
+          sku: "L014CHCLEAN",
+          configurableVariations: "sku=L014-200ML,weight_in_ml=200 ml",
+        },
+      ])
+      .mockResolvedValueOnce([
+        { sku: "L013-200ML", stockStatus: 0, qty: 0, status: "draft" },
+        { sku: "L013-500ML", stockStatus: 1, qty: 0, status: "draft" },
+        { sku: "L014-200ML", stockStatus: 1, qty: 6, status: "draft" },
+      ]);
+
+    const oosIds = await ProductService.getOutOfStockLegacyConfigurableIds(true);
+    expect(oosIds).toEqual(["legacy-parent-oos"]);
+  });
 });

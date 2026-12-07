@@ -264,22 +264,23 @@ describe("Mongoose SettingRepository save test", () => {
     const { CategoryModel } = await import("../../category/category.model");
     const { CategoryRepository } = await import("../../category/category.repository");
 
+    const catId = "507f1f77bcf86cd799439011";
     const findSpy = vi.spyOn(CategoryRepository, "findById").mockResolvedValue({
-      _id: "cat_1",
+      _id: catId,
       slug: "luggage",
       name: "Luggage",
       parentId: "cat_parent",
     } as any);
     const updateSpy = vi.spyOn(CategoryModel, "findByIdAndUpdate").mockReturnValue({
       lean: vi.fn().mockReturnValue({
-        exec: vi.fn().mockResolvedValue({ _id: "cat_1", slug: "luggage", name: "Luggage" }),
+        exec: vi.fn().mockResolvedValue({ _id: catId, slug: "luggage", name: "Luggage" }),
       }),
     } as any);
 
-    await CategoryRepository.update("cat_1", { name: "Luggage", parentId: "" });
+    await CategoryRepository.update(catId, { name: "Luggage", parentId: "" });
 
     expect(updateSpy).toHaveBeenCalledWith(
-      "cat_1",
+      catId,
       {
         $set: { name: "Luggage" },
         $unset: { parentId: 1 },
