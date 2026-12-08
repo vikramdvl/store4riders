@@ -180,7 +180,12 @@ export class FeedService {
       if (!primaryImage) continue;
 
       const enabledVariants = Array.isArray(product.variants)
-        ? product.variants.filter((v: any) => v && v.status !== "disabled" && v.sku)
+        ? product.variants.filter(
+            (v: any) =>
+              v &&
+              v.sku &&
+              (v.status !== "disabled" || Number(v.stock) > 0 || product.allowBackorders === true)
+          )
         : [];
 
       if (enabledVariants.length > 0) {

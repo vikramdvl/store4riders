@@ -45,12 +45,12 @@ const extractSizeFromAttrs = (
 const extractColorFromAttrs = (attrs: Record<string, any>): string =>
   extractVariantColorFromAttributes(attrs);
 
-const isVariantPurchasable = (variant: any): boolean => variant?.status !== "disabled";
+const isVariantPurchasable = (variant: any): boolean => Boolean(variant);
 
 const effectiveVariantStock = (variant: any): number =>
-  isVariantPurchasable(variant) ? Math.max(0, Number(variant?.stock) || 0) : 0;
+  Math.max(0, Number(variant?.stock) || 0);
 
-const getDisabledSizesForColor = (product: any, color: string): string[] => {
+export const getDisabledSizesForColor = (product: any, color: string): string[] => {
   if (!product?.rawVariants || product.rawVariants.length === 0) return [];
   if (product.allowBackorders) return [];
   const validSizesForColor = new Set<string>();

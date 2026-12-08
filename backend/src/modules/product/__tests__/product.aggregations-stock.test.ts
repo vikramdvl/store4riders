@@ -414,18 +414,29 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(simpleAttrAggs.priceCounts["above-10k"]).toBe(1);
   });
 
-  it("excludes disabled-only variant products and all-zero configurableVariations products from aggregations", async () => {
+  it("includes products with in-stock variants (even legacy disabled status) and excludes all-zero stock products from aggregations", async () => {
     mockExec.mockResolvedValue([
       {
-        _id: "prod-disabled-vars",
-        name: "Disabled Variants Chain Clean",
+        _id: "prod-legacy-variant-instock",
+        name: "Legacy Variant Helmet",
+        brand: "Axor",
+        stockStatus: 1,
+        allowBackorders: false,
+        basePrice: 4999,
+        variants: [
+          { sku: "AX-BLK-M", stock: 5, status: "disabled", attributes: { size: "M" } },
+          { sku: "AX-BLK-L", stock: 0, status: "disabled", attributes: { size: "L" } },
+        ],
+      },
+      {
+        _id: "prod-all-zero-vars",
+        name: "Zero Stock Chain Clean",
         brand: "Rolon",
         stockStatus: 1,
         allowBackorders: false,
         basePrice: 184,
         variants: [
-          { sku: "L013-200ML", stock: 5, status: "disabled", attributes: { size: "200 ml" } },
-          { sku: "L013-500ML", stock: 0, status: "enabled", attributes: { size: "500 ml" } },
+          { sku: "L013-200ML", stock: 0, status: "enabled", attributes: { size: "200 ml" } },
         ],
       },
       {
@@ -439,9 +450,10 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
       },
     ]);
 
-    const aggs = await ProductService.getAggregations({}, "chain-care", {});
-    expect(aggs.brands).toEqual([]);
-    expect(aggs.sizes).toEqual([]);
+    const aggs = await ProductService.getAggregations({}, "motorcycle-helmets", {});
+    expect(aggs.brands).toEqual([{ name: "Axor", count: 1 }]);
+    expect(aggs.sizes).toEqual([{ name: "M", count: 1 }]);
+    expect(aggs.priceCounts["3k-6k"]).toBe(1);
     expect(aggs.priceCounts["under-3k"]).toBe(0);
   });
 
@@ -467,5 +479,30 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
 
     const oosIds = await ProductService.getOutOfStockLegacyConfigurableIds(true);
     expect(oosIds).toEqual(["legacy-parent-oos"]);
+  });
+
+  it("retains colorImages and attributes when at least one variant has stock even if parent stockStatus is 0", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "prod-parent-zero-variant-instock",
+        name: "Axor Agera Rush Full Face Helmet",
+        brand: "Axor",
+        stockStatus: 0,
+        allowBackorders: false,
+        basePrice: 9251,
+        colorImages: {
+          "White/Red": "https://cdn.example.com/agera-wr.jpg",
+        },
+        variants: [
+          { sku: "AARFFH-S-WR", stock: 0, status: "disabled", attributes: { color: "White/Red", size: "S" } },
+          { sku: "AARFFH-M-WR", stock: 50, status: "disabled", attributes: { color: "White/Red", size: "M" } },
+        ],
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, "motorcycle-helmets", {});
+    expect(aggs.brands).toEqual([{ name: "Axor", count: 1 }]);
+    expect(aggs.colors.map((c: any) => c.name)).toEqual(["White/Red"]);
+    expect(aggs.sizes.map((s: any) => s.name)).toEqual(["M"]);
   });
 });

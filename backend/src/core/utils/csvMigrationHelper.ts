@@ -1273,10 +1273,15 @@ export function buildDirectVariantUpdateSet(
 
   const rawStatus = getCsvColumnValue(row, ["status", "product_online"]);
   if (rawStatus !== undefined) {
-    updateVariantFields["variants.$.status"] =
-      rawStatus === "1" || rawStatus.toLowerCase() === "enabled" || rawStatus.toLowerCase() === "published"
-        ? "enabled"
-        : "disabled";
+    const normStatus = rawStatus.trim().toLowerCase();
+    const isEnabled = rawStatus === "1" || normStatus === "enabled" || normStatus === "published";
+    const isExplicitDisabled =
+      normStatus === "disabled" || normStatus === "draft" || normStatus === "unpublished" || normStatus === "archived";
+    if (isEnabled) {
+      updateVariantFields["variants.$.status"] = "enabled";
+    } else if (isExplicitDisabled || existingVariant?.status === "disabled") {
+      updateVariantFields["variants.$.status"] = "disabled";
+    }
   }
 
   const childAttributes: Record<string, string> = {};

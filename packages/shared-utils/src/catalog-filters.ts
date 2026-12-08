@@ -210,9 +210,8 @@ export function extractVariantAttrValue(
  * Returns true if a variant is purchasable on the storefront.
  */
 export function isVariantInStock(product: any, variant: any): boolean {
-  if (!variant) return false;
-  if (variant.status === "disabled") return false;
   if (product?.allowBackorders) return true;
+  if (!variant) return false;
   return (Number(variant.stock) || 0) > 0;
 }
 

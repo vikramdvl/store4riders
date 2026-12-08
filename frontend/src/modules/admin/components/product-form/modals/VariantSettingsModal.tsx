@@ -273,17 +273,21 @@ export function VariantSettingsModal() {
           return [...prev, newImg];
         }
 
-        // Update alt text in parent gallery and update isBase flag
-        return prev.map((img) => {
-          if (img.url === imageUrl) {
-            return {
-              ...img,
-              altText: finalParentAlt,
-              ...(isCoverImage ? { isBase: true } : {}),
-            };
-          }
-          return isCoverImage ? { ...img, isBase: false } : img;
-        });
+        // Update alt text in parent gallery and move cover image to index 0 when isCoverImage is checked
+        if (isCoverImage) {
+          const existing = prev.find((img) => img.url === imageUrl);
+          const coverImg = existing
+            ? { ...existing, altText: finalParentAlt, isBase: true }
+            : { id: crypto.randomUUID(), url: imageUrl, altText: finalParentAlt, isBase: true };
+          return [
+            coverImg,
+            ...prev.filter((img) => img.url !== imageUrl).map((img) => ({ ...img, isBase: false })),
+          ];
+        }
+
+        return prev.map((img) =>
+          img.url === imageUrl ? { ...img, altText: finalParentAlt } : img
+        );
       });
     }
 

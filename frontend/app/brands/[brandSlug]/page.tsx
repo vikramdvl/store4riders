@@ -54,7 +54,7 @@ const getBrandInitialProducts = cache(async (slug: string) => {
     const cleanSlug = normalizeBrandSlug(slug);
     const prodUrl = `${API_BASE}/products?brand=${encodeURIComponent(cleanSlug)}&limit=12`;
     const prodRes = await fetch(prodUrl, {
-      next: { revalidate: 3600 },
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(5000),
     });
     if (!prodRes.ok) return undefined;

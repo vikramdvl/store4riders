@@ -7,7 +7,7 @@ import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCach
 import { findCategoryNodeInTree } from "@/core/utils/navCategories";
 import { slimCatalogProductsPayload } from "@/modules/catalog/utils/catalogPayload";
 
-export const revalidate = 300;
+export const revalidate = 60;
 
 const rawApiBase = (
   process.env.API_URL ||
@@ -28,7 +28,7 @@ const getProductsPageInitialData = cache(async (category?: string) => {
     q.append("limit", "12");
 
     const res = await fetch(`${API_BASE}/products?${q.toString()}`, {
-      next: { revalidate: 300 },
+      next: { revalidate: 60 },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return undefined;

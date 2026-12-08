@@ -260,17 +260,14 @@ export function ProductVariantsTab() {
     if (!photoUrl) return;
     setImages((prev) => {
       const cleanAlt = altText || (name ? `${name} - ${colorName}` : colorName);
-      const exists = prev.some((img) => img.url === photoUrl);
-      if (!exists) {
-        return [
-          { id: crypto.randomUUID(), url: photoUrl, altText: cleanAlt, isBase: true },
-          ...prev.map((img) => ({ ...img, isBase: false })),
-        ];
-      }
-      return prev.map((img) => ({
-        ...img,
-        isBase: img.url === photoUrl,
-      }));
+      const existing = prev.find((img) => img.url === photoUrl);
+      const coverImg = existing
+        ? { ...existing, isBase: true }
+        : { id: crypto.randomUUID(), url: photoUrl, altText: cleanAlt, isBase: true };
+      return [
+        coverImg,
+        ...prev.filter((img) => img.url !== photoUrl).map((img) => ({ ...img, isBase: false })),
+      ];
     });
     toast.success(`⭐ "${colorName}" photo set as Main Storefront Thumbnail!`);
   };

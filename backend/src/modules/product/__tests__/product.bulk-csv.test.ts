@@ -148,4 +148,38 @@ describe("ProductService.bulkUpdateFromCsv - Partial CSV Protection", () => {
       null
     );
   });
+
+  it("marks legacy numeric product_online=0 to preserve existing enabled variants, unlike explicit status=disabled", async () => {
+    const csv = [
+      "sku,product_online,qty",
+      "CHILD-LEGACY-M,0,5",
+      "CHILD-EXPLICIT-L,disabled,0",
+    ].join("\n");
+
+    const report = await ProductService.bulkUpdateFromCsv(csv);
+
+    expect(report.successCount).toBe(2);
+    expect(report.errorRows).toEqual([]);
+    expect(mockUpdateBySku).toHaveBeenNthCalledWith(
+      1,
+      "CHILD-LEGACY-M",
+      {
+        qty: 5,
+        stockStatus: 1,
+        status: "draft",
+        _preserveEnabledVariantOnLegacyZero: true,
+      },
+      null
+    );
+    expect(mockUpdateBySku).toHaveBeenNthCalledWith(
+      2,
+      "CHILD-EXPLICIT-L",
+      {
+        qty: 0,
+        stockStatus: 0,
+        status: "draft",
+      },
+      null
+    );
+  });
 });

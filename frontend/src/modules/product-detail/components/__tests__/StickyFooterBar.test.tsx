@@ -57,6 +57,7 @@ import {
   resolveProductInitialSize,
   resolveProductInitialColor,
   getDisabledColorsForSize,
+  getDisabledSizesForColor,
 } from "../../index";
 import { inferRichColorFromUrl } from "../ProductDetailPageModule";
 
@@ -433,6 +434,25 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
 
       // 3. Once a color (Blue) is selected with Size L, Yellow stays clickable so user is never trapped
       expect(getDisabledColorsForSize(jacketProduct, "Blue", "L")).toEqual([]);
+    });
+
+    it("keeps legacy Magento variants (status='disabled') with stock > 0 purchasable on PDP while disabling 0-stock sizes", () => {
+      const legacyHelmet = {
+        colors: [{ name: "White/Red", background: "#FFFFFF" }],
+        sizes: ["S", "M", "L"],
+        rawVariants: [
+          { sku: "AARFFH-S", stock: 0, status: "disabled", attributes: { color: "White/Red", size: "S" } },
+          { sku: "AARFFH-M", stock: 50, status: "disabled", attributes: { color: "White/Red", size: "M" } },
+          { sku: "AARFFH-L", stock: 50, status: "disabled", attributes: { color: "White/Red", size: "L" } },
+        ],
+        allowBackorders: false,
+      };
+
+      expect(getDisabledSizesForColor(legacyHelmet, "White/Red")).toEqual(["S"]);
+      expect(getDisabledColorsForSize(legacyHelmet, "", "M")).toEqual([]);
+      expect(resolveProductInitialSize(legacyHelmet, "White/Red", "M")).toBe("M");
+      expect(resolveProductInitialSize(legacyHelmet, "White/Red", "S")).toBe("");
+      expect(resolveProductInitialColor(legacyHelmet, "White/Red")).toBe("White/Red");
     });
   });
 });

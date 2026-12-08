@@ -292,7 +292,7 @@ describe('ProductValidator', () => {
     expect(regex.test('Black/Grey/Red')).toBe(false);
   });
 
-  it('should exclude disabled variants (status="disabled") from storefront stock and attribute filters', () => {
+  it('should include products with at least one in-stock variant (including legacy Magento child variants) and simple in-stock products', () => {
     const req = createMockReq('http://localhost/api/products?brand=Rolon');
     const result = ProductValidator.validateListQuery(req);
     const andConditions = (result.filters as any).$and as any[];
@@ -300,15 +300,32 @@ describe('ProductValidator', () => {
     const baseStockCond = andConditions.find(
       (cond: any) =>
         Array.isArray(cond?.$or) &&
-        cond.$or.some((branch: any) => branch?.variants?.$elemMatch?.status?.$ne === 'disabled')
+        cond.$or.some((branch: any) => branch?.['variants.stock']?.$gt === 0)
     );
     expect(baseStockCond).toBeDefined();
-    expect(
-      baseStockCond.$or.some(
-        (branch: any) =>
-          branch?.variants?.$elemMatch?.stock?.$gt === 0 &&
-          branch?.variants?.$elemMatch?.status?.$ne === 'disabled'
-      )
-    ).toBe(true);
+    expect(baseStockCond.$or).toEqual(
+      expect.arrayContaining([
+        { allowBackorders: true },
+        { 'variants.stock': { $gt: 0 } },
+        {
+          $and: [
+            { 'variants.0': { $exists: false } },
+            { stockStatus: { $ne: 0 } },
+            { qty: { $gt: 0 } },
+          ],
+        },
+      ])
+    );
+  });
+
+  it('should not inject status!="disabled" into storefront price, size, colour, inStock, or motorcycle_model variant filters', () => {
+    const req = createMockReq(
+      'http://localhost/api/products?minPrice=2000&maxPrice=9000&size=M&colour=Black&inStock=true&motorcycle_model=Himalayan'
+    );
+    const result = ProductValidator.validateListQuery(req);
+    const serialized = JSON.stringify(result.filters);
+
+    expect(serialized).not.toContain('"disabled"');
+    expect(serialized).toContain('"variants.stock"');
   });
 });

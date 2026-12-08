@@ -93,24 +93,12 @@ export class ProductValidator {
       });
 
       // Hide out-of-stock products completely on storefront:
-      // Strictly allow only products that have active stock (non-disabled variants) or allowBackorders: true
+      // Show product if backorders are enabled, any child variant has stock > 0,
+      // or it is a simple product with stockStatus !== 0 and qty > 0.
       andConditions.push({
         $or: [
-          {
-            allowBackorders: true,
-            $or: [
-              { "variants.0": { $exists: false } },
-              { "variants.status": { $ne: "disabled" } },
-            ],
-          },
-          {
-            variants: {
-              $elemMatch: {
-                stock: { $gt: 0 },
-                status: { $ne: "disabled" },
-              },
-            },
-          },
+          { allowBackorders: true },
+          { "variants.stock": { $gt: 0 } },
           {
             $and: [
               { "variants.0": { $exists: false } },
@@ -308,7 +296,6 @@ export class ProductValidator {
               variants: {
                 $elemMatch: {
                   stock: { $gt: 0 },
-                  status: { $ne: "disabled" },
                   specialPrice: { ...variantCond, $gt: 0 },
                 },
               },
@@ -318,7 +305,6 @@ export class ProductValidator {
               variants: {
                 $elemMatch: {
                   stock: { $gt: 0 },
-                  status: { $ne: "disabled" },
                   price: variantCond,
                   ...noVariantSpecialPrice,
                 },
@@ -328,7 +314,6 @@ export class ProductValidator {
               allowBackorders: true,
               variants: {
                 $elemMatch: {
-                  status: { $ne: "disabled" },
                   specialPrice: { ...variantCond, $gt: 0 },
                 },
               },
@@ -338,7 +323,6 @@ export class ProductValidator {
               ...noActiveLowerSpecialPrice,
               variants: {
                 $elemMatch: {
-                  status: { $ne: "disabled" },
                   price: variantCond,
                   ...noVariantSpecialPrice,
                 },
@@ -373,7 +357,7 @@ export class ProductValidator {
         $or: [
           { stockStatus: { $gt: 0 } },
           { allowBackorders: true },
-          { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } }
+          { "variants.stock": { $gt: 0 } }
         ]
       });
     }
@@ -435,8 +419,7 @@ export class ProductValidator {
                         { sku: { $in: skuSizeRegexes } },
                       ]
                     },
-                    { stock: { $gt: 0 } },
-                    { status: { $ne: "disabled" } }
+                    { stock: { $gt: 0 } }
                   ]
                 }
               }
@@ -479,7 +462,7 @@ export class ProductValidator {
                 $and: [
                   { $or: sizeMatchConditions },
                   { $or: colourMatchConditions },
-                  ...(!isAdmin ? [{ stock: { $gt: 0 } }, { status: { $ne: "disabled" } }] : [])
+                  ...(!isAdmin ? [{ stock: { $gt: 0 } }] : [])
                 ]
               }
             }
@@ -582,8 +565,7 @@ export class ProductValidator {
                         { sku: { $in: skuColorRegexes } }
                       ]
                     },
-                    { stock: { $gt: 0 } },
-                    { status: { $ne: "disabled" } }
+                    { stock: { $gt: 0 } }
                   ]
                 }
               }
@@ -597,7 +579,7 @@ export class ProductValidator {
             },
             {
               $and: [
-                { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } },
+                { "variants.stock": { $gt: 0 } },
                 { stockStatus: { $ne: 0 } },
                 {
                   variants: {
@@ -653,8 +635,7 @@ export class ProductValidator {
                         { "attributes.bike_compatibility": { $in: wordRegexes } }
                       ]
                     },
-                    { stock: { $gt: 0 } },
-                    { status: { $ne: "disabled" } }
+                    { stock: { $gt: 0 } }
                   ]
                 }
               }
@@ -669,7 +650,7 @@ export class ProductValidator {
                     { "attributes.bike_compatibility": { $in: wordRegexes } }
                   ]
                 },
-                { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } }
+                { "variants.stock": { $gt: 0 } }
               ]
             },
             {

@@ -273,7 +273,11 @@ export class ProductRepository {
     const cleanSku = sku.trim();
     if (!cleanSku) return null;
 
-    const { newSku: _ignoredNewSku, ...rawUpdateFields } = data || {};
+    const {
+      newSku: _ignoredNewSku,
+      _preserveEnabledVariantOnLegacyZero: _ignoredLegacyFlag,
+      ...rawUpdateFields
+    } = data || {};
     const updatePayload = Object.keys(rawUpdateFields).length > 0 ? { $set: rawUpdateFields } : {};
 
     // 1. Try finding and updating as a parent product
@@ -358,7 +362,13 @@ export class ProductRepository {
           v.hsnCode = String(data.hsnCode).trim();
         }
         if (data.status !== undefined) {
-          v.status = (data.status === "published" || data.status === "enabled" || data.status === "1") ? "enabled" : "disabled";
+          const isEnableStatus =
+            data.status === "published" || data.status === "enabled" || data.status === "1";
+          if (isEnableStatus) {
+            v.status = "enabled";
+          } else if (!(data._preserveEnabledVariantOnLegacyZero && v.status === "enabled")) {
+            v.status = "disabled";
+          }
         }
         // SKU Rename support for variant
         if (data.newSku && String(data.newSku).trim()) {

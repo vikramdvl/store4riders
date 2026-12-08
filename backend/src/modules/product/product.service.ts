@@ -352,7 +352,7 @@ export class ProductService {
     };
 
     const filterKey = serializeFilter(effectiveFilters);
-    const cacheKey = `products_v22_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
+    const cacheKey = `products_v23_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
     const cached = await getCache(cacheKey);
     if (cached) {
       return {
@@ -362,7 +362,7 @@ export class ProductService {
     }
 
     const skip = (page - 1) * limit;
-    const countCacheKey = `products_count_v2_${filterKey}`;
+    const countCacheKey = `products_count_v3_${filterKey}`;
     const cachedCount = await getCache(countCacheKey);
 
     let items: IProduct[];
@@ -1181,7 +1181,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v42_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v43_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1202,14 +1202,8 @@ export class ProductService {
         },
         {
           $or: [
-            {
-              allowBackorders: true,
-              $or: [
-                { "variants.0": { $exists: false } },
-                { "variants.status": { $ne: "disabled" } },
-              ],
-            },
-            { variants: { $elemMatch: { stock: { $gt: 0 }, status: { $ne: "disabled" } } } },
+            { allowBackorders: true },
+            { "variants.stock": { $gt: 0 } },
             {
               $and: [
                 { "variants.0": { $exists: false } },
@@ -1405,7 +1399,7 @@ export class ProductService {
       const availableModels = new Set<string>();
 
       const hasStructuredVariants = Array.isArray(p.variants) && p.variants.length > 0;
-      const isProductInStock = p.stockStatus !== 0 || Boolean(p.allowBackorders);
+      let isProductInStock = p.stockStatus !== 0 || Boolean(p.allowBackorders);
       const inStockVariantColors = new Set<string>();
       const allVariantColors = new Set<string>();
       const inStockVariantSizes = new Set<string>();
@@ -1439,6 +1433,7 @@ export class ProductService {
           }
         });
         if (!hasAnyPurchasableVariant) return;
+        isProductInStock = true;
       } else if (p.configurableVariations && isProductInStock) {
         const vars = p.configurableVariations.split("|");
         let hasInlineStockInfo = false;
@@ -2573,12 +2568,15 @@ export class ProductService {
               const rawStatus = getCol(["status", "product_online"]);
               if (rawStatus !== undefined) {
                 const normStatus = rawStatus.trim().toLowerCase();
-                if (rawStatus === "1" || normStatus === "published" || normStatus === "enabled") {
+                if (normStatus === "1" || normStatus === "published" || normStatus === "enabled") {
                   updateData.status = "published";
                 } else if (normStatus === "archived") {
                   updateData.status = "archived";
                 } else {
                   updateData.status = "draft";
+                  if (normStatus === "0" || normStatus === "false") {
+                    updateData._preserveEnabledVariantOnLegacyZero = true;
+                  }
                 }
               }
 

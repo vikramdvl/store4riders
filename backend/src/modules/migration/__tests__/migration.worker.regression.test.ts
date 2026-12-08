@@ -446,4 +446,58 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
       })
     );
   });
+
+  it("keeps parent stockStatus=1 in Pass 4 when at least one child variant has stock > 0 even with legacy status=disabled", async () => {
+    const csvContent = [
+      "sku,qty",
+      "MAG-LEGACY-M,12",
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    const parentDoc = {
+      _id: "db_legacy_par",
+      sku: "MAG-LEGACY",
+      slug: "legacy-helmet",
+      name: "Legacy Helmet",
+      status: "published",
+      allowBackorders: false,
+      basePrice: 4500,
+      variants: [
+        { id: "v1", sku: "MAG-LEGACY-S", price: 4500, stock: 0, status: "disabled" },
+        { id: "v2", sku: "MAG-LEGACY-M", price: 4500, stock: 12, status: "disabled" },
+      ],
+    };
+
+    mockProductFind.mockImplementation((query: any) => {
+      if (query?.["variants.sku"]?.$in) {
+        return makeQueryMock([parentDoc]);
+      }
+      return makeQueryMock([]);
+    });
+
+    mockProductFindOne.mockImplementation(({ sku }: any) => {
+      if (sku === "MAG-LEGACY") {
+        return makeQueryMock(parentDoc);
+      }
+      return makeQueryMock(null);
+    });
+
+    const result = await processMigrationJob({
+      id: "job-reg-legacy-pass4",
+      data: { s3Key: "migrations/legacy-variant-qty.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.updatedVariantsCount).toBe(1);
+    expect(mockProductUpdateOne).toHaveBeenCalledWith(
+      { _id: "db_legacy_par" },
+      {
+        $set: {
+          qty: 12,
+          stockStatus: 1,
+          basePrice: 4500,
+        },
+      }
+    );
+  });
 });

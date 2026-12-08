@@ -220,19 +220,20 @@ export function isUtilityOrInfographicImage(
   const text = `${url} ${alt}`.toLowerCase();
 
   const utilityPatterns = [
-    /\bsafety\b/,
-    /\bcertif(?:ied|ication|icate)?\b/,
-    /\bece[-_\s]?(?:22[-_\.]?0[56])?\b/,
-    /\b(?:dot|snell|isi)[-_\s]?(?:certified|mark|approved)?\b/,
-    /\bce[-_\s]?level\b/,
-    /\bimpact[-_\s]?protection\b/,
+    /\bsafety[-_\s]+(?:cert|certification|certificate|badge|mark|standard|info|graphic|banner)\b/,
+    /\bsafety[-_\s]?cert\b/,
+    /\bcertif(?:ication|icate)\b/,
+    /\bece[-_\s]?22[-_\.]?0[56]\b/,
+    /\b(?:dot|snell|isi)[-_\s]+(?:certified|cert|mark|approved|badge|standard)\b/,
+    /\b(?:dot|isi)[-_\s]?mark\b/,
     /\bwarranty\b/,
     /\bguarantee\b/,
     /\bsize[-_\s]?(?:chart|guide)\b/,
-    /\bsizing\b/,
+    /\bsizing[-_\s]?(?:chart|guide|info)\b/,
     /\bdimension(?:s)?\b/,
-    /\bspec(?:ification|s)?\b/,
-    /\bfeature(?:s)?\b/,
+    /\bspec(?:s|ifications?)\b/,
+    /\bspec[-_\s]?sheet\b/,
+    /\bfeature(?:s)?[-_\s]+(?:diagram|chart|overview|guide)\b/,
     /\binfographic\b/,
     /\banatomy\b/,
     /\bdiagram\b/,
@@ -258,12 +259,6 @@ export function isLifestyleOrBannerImage(
 
   // Keyword check
   if (/\b(lifestyle|action[-_]?shot|action[-_]?photo|banner|in[-_]?use|promotional|riding[-_]?photo|outdoor)\b/i.test(text)) {
-    return true;
-  }
-
-  // Uploaded banners often have paths like /uploads/<timestamp>-<name> without angle indicators
-  const filename = url.split("?")[0].split("/").pop() || "";
-  if (url.includes("/uploads/") && /^\d+[-_]/.test(filename) && !/(?:[-_])\d+(?:_\d+|_)?(?:\.[a-z0-9]+|$)/i.test(filename)) {
     return true;
   }
 
@@ -639,11 +634,18 @@ export function getPreferredInStockColor(product: any, preferredSize?: string): 
   // Check which color the primary thumbnail or image represents
   const knownColors = Array.from(colorStockMap.keys());
   const images = Array.isArray(product.images) ? product.images : [];
-  const primaryImg = (
-    (product.thumbnail && !isUtilityOrInfographicImage(product.thumbnail) ? product.thumbnail : null) ||
+  const rawThumbUrl =
+    product.thumbnail && typeof product.thumbnail === "string" && !isUtilityOrInfographicImage(product.thumbnail)
+      ? product.thumbnail
+      : null;
+  const matchingGalleryThumb = rawThumbUrl
+    ? images.find((img: any) => (typeof img === "string" ? img : img?.url) === rawThumbUrl)
+    : null;
+  const primaryImg =
+    matchingGalleryThumb ||
+    rawThumbUrl ||
     images.find((img: any) => !isUtilityOrInfographicImage(img)) ||
-    images[0]
-  );
+    images[0];
   const primaryImgObj = typeof primaryImg === "string" ? { url: primaryImg } : primaryImg;
   const primaryColor = primaryImgObj ? detectImageColor(primaryImgObj, knownColors) : null;
 
@@ -664,6 +666,13 @@ export function getPreferredInStockColor(product: any, preferredSize?: string): 
   // If primary color has stock > 0, keep it (preserves alignment with product card thumbnail)
   if (primaryColor && (colorStockMap.get(primaryColor) || 0) > 0) {
     return primaryColor;
+  }
+
+  // If no size filter is active and the product already has an explicit non-utility primary cover
+  // whose color isn't tied to any specific variant (e.g. an Admin-uploaded front cover photo),
+  // return null so getProductThumbnailUrl preserves that chosen cover instead of overriding it.
+  if (!normPreferredSize && !primaryColor && primaryImgObj) {
+    return null;
   }
 
   // Otherwise, find the first color with actual stock > 0

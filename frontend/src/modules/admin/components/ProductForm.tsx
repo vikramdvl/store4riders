@@ -844,12 +844,14 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   };
 
   const setPrimaryImage = (index: number) => {
-    setImages((prev) =>
-      prev.map((img, i) => ({
-        ...img,
-        isBase: i === index,
-      }))
-    );
+    setImages((prev) => {
+      const target = prev[index];
+      if (!target) return prev;
+      return [
+        { ...target, isBase: true },
+        ...prev.filter((_, i) => i !== index).map((img) => ({ ...img, isBase: false })),
+      ];
+    });
   };
 
   const handleDragStart = (idx: number) => setDraggedImgIdx(idx);

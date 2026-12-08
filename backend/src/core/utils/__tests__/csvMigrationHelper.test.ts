@@ -1143,4 +1143,28 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
     });
     expect(patch).toEqual({ basePrice: 11999 });
   });
+
+  it("protects existing enabled variant status against legacy numeric 0 in buildDirectVariantUpdateSet while allowing explicit disabled", () => {
+    const legacyZeroPatch = buildDirectVariantUpdateSet(
+      { sku: "AXOR-M", product_online: "0", qty: "10" },
+      noopFormatImg,
+      { sku: "AXOR-M", status: "enabled" }
+    );
+    expect(legacyZeroPatch).toEqual({ "variants.$.stock": 10 });
+    expect(legacyZeroPatch).not.toHaveProperty("variants.$.status");
+
+    const explicitDisabledPatch = buildDirectVariantUpdateSet(
+      { sku: "AXOR-M", status: "disabled" },
+      noopFormatImg,
+      { sku: "AXOR-M", status: "enabled" }
+    );
+    expect(explicitDisabledPatch).toEqual({ "variants.$.status": "disabled" });
+
+    const reEnablePatch = buildDirectVariantUpdateSet(
+      { sku: "AXOR-M", status: "1" },
+      noopFormatImg,
+      { sku: "AXOR-M", status: "disabled" }
+    );
+    expect(reEnablePatch).toEqual({ "variants.$.status": "enabled" });
+  });
 });

@@ -413,7 +413,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
                   breadth: childData.breadth,
                   height: childData.height,
                   dimensionUnit: childData.dimensionUnit,
-                  status: childData.status === "published" ? "enabled" : "disabled",
+                  status: (childData as any)._explicitUnpublish ? "disabled" : "enabled",
                   visibility: childData.visibility || "Not Visible Individually",
                   images: childData.images || []
                 }
@@ -500,7 +500,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           breadth: childData.breadth,
           height: childData.height,
           dimensionUnit: childData.dimensionUnit,
-          status: childData.status === "published" ? "enabled" : "disabled",
+          status: (childData as any)._explicitUnpublish ? "disabled" : "enabled",
           visibility: childData.visibility || "Not Visible Individually",
           images: childData.images?.length > 0 ? childData.images : (inlineVar?.images || []),
           _present: childData._present,
@@ -810,7 +810,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         addRevalidatedSlug(parentDoc?.slug);
         if (parentDoc && parentDoc.variants && parentDoc.variants.length > 0) {
           const totalStock = parentDoc.variants.reduce((sum: number, v: any) => sum + (v.stock || 0), 0);
-          const hasInStockVariant = parentDoc.variants.some((v: any) => (v.stock || 0) > 0 && v.status !== "disabled");
+          const hasInStockVariant = parentDoc.variants.some((v: any) => (v.stock || 0) > 0);
           const newStockStatus = hasInStockVariant || parentDoc.allowBackorders ? 1 : 0;
 
           const validVariantPrices = parentDoc.variants.map((v: any) => v.price).filter((p: number) => p && p > 0);

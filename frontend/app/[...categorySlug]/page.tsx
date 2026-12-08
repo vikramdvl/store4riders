@@ -167,7 +167,7 @@ const getCategoryNode = cache(async (categorySlug: string) => {
 const getCategoryInitialProducts = cache(async (category: string) => {
   const prodData = await fetchJsonWithFreshFallback(
     `${API_BASE}/products?category=${encodeURIComponent(category)}&limit=12`,
-    3600,
+    60,
     6000
   );
   const raw = prodData?.data;

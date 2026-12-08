@@ -11,6 +11,7 @@ import {
   resolveMagentoMediaUrls,
   S3_MEDIA_BASE,
   isUtilityOrInfographicImage,
+  isLifestyleOrBannerImage,
   getPreferredInStockColor,
   toCatalogCdnWebpUrl,
   preloadImageUrls,
@@ -427,6 +428,26 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       expect(isUtilityOrInfographicImage({ url: "/catalog/product/axor-apex-hunter-black-red_1.jpg", altText: "Axor Apex Hunter - Black/Red" })).toBe(false);
       expect(isUtilityOrInfographicImage({ url: "/catalog/product/rynox-stealth-evo-3-jacket-black.jpg", altText: "Rynox Stealth Evo 3 Jacket" })).toBe(false);
       expect(isUtilityOrInfographicImage({ url: "/catalog/product/bobo-bm4-jaw-grip.jpg", altText: "BOBO BM4 Pro Jaw-Grip Motorcycle Mobile Mount" })).toBe(false);
+      expect(isUtilityOrInfographicImage({ url: "/uploads/1796210458476-Rynox_Outlander_Pro_Jacket_-_CE_Certified_Class_AA.webp", altText: "Rynox Outlander Pro Jacket - CE Certified Class AA" })).toBe(false);
+      expect(isUtilityOrInfographicImage({ url: "/catalog/product/t/r/travel-pant---black-dark-grey---ce-class-aa-certified-_1_.jpg", altText: "LS2 Travel Pants" })).toBe(false);
+      expect(isUtilityOrInfographicImage({ url: "/catalog/product/a/m/amaroq-asphalt-riding-cargo-_1_.jpg", altText: "Amaroq Asphalt Riding Cargo with CE level 2 Armour" })).toBe(false);
+      expect(isUtilityOrInfographicImage({ url: "/catalog/product/b/b/bbg-snell-retro-gloves-brown.jpg", altText: "Snell Retro by Biking Brotherhood Riding Gloves" })).toBe(false);
+      expect(isUtilityOrInfographicImage({ url: "/catalog/product/w/a/waterbottleholder.jpg", altText: "Pro-Spec Easy Tag Base Mount with Bottle Holder" })).toBe(false);
+    });
+
+    it("does not misclassify Admin S3 /uploads/ product photos as lifestyle banners", () => {
+      expect(
+        isLifestyleOrBannerImage({
+          url: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1795409565305-Axor_Agera_Rush_Full_Face_Helmet.webp",
+          altText: "Axor Agera Rush Full Face Helmet",
+        })
+      ).toBe(false);
+      expect(
+        isLifestyleOrBannerImage({
+          url: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/179500-action-shot-banner.webp",
+          altText: "Lifestyle Banner",
+        })
+      ).toBe(true);
     });
 
     it("prevents safety images from being detected as color variants even if text mentions color", () => {
@@ -532,6 +553,33 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       };
       // Should detect Matt Blue because URL contains blue, and NOT falsely detect Matt Black just because alt text says 'Matt'
       expect(detectImageColor(blueImg, helmetColors)).toBe("Matt Blue");
+    });
+
+    it("preserves neutral Admin-uploaded images[0] cover thumbnail instead of overriding with an arbitrary variant color", () => {
+      const product = {
+        name: "Axor Agera Rush Full Face Helmet",
+        images: [
+          {
+            url: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1795409565305-Axor_Agera_Rush_Full_Face_Helmet.webp?v=2",
+            altText: "Axor Agera Rush Full Face Helmet",
+          },
+          {
+            url: "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/a/x/axor-agera-rush-white-red.webp?v=2",
+            altText: "Axor Agera Rush - White/Red",
+          },
+        ],
+        colorImages: {
+          "White/Red": "https://store4riders.s3.ap-south-2.amazonaws.com/white-red.jpg",
+        },
+        variants: [
+          { sku: "AARFFH-S-WR", stock: 0, attributes: { color: "White/Red", size: "S" } },
+          { sku: "AARFFH-M-WR", stock: 50, attributes: { color: "White/Red", size: "M" } },
+        ],
+      };
+      expect(getPreferredInStockColor(product)).toBeNull();
+      expect(getProductThumbnailUrl(product)).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1795409565305-Axor_Agera_Rush_Full_Face_Helmet.webp?v=2"
+      );
     });
   });
 

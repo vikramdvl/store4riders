@@ -107,27 +107,27 @@ describe("Catalog Filter Shared Helpers (@store4riders/shared-utils)", () => {
     expect(resolveAllMatchingColorOptions(ls2Colors, "Black/Red,Black/Blue")).toEqual(["Black/Red"]);
   });
 
-  it("treats disabled variants as out of stock even when variant.stock > 0 or allowBackorders is true", () => {
+  it("treats variants with positive stock or allowBackorders as in stock even when legacy variant status is disabled", () => {
     const product = {
       stockStatus: 1,
       allowBackorders: false,
       basePrice: 184,
       variants: [
-        { sku: "L013CHCLEAN-200ML", price: 184, stock: 5, status: "disabled", attributes: { weight_in_ml: "200 ml" } },
-        { sku: "L013CHCLEAN-500ML", price: 299, stock: 0, status: "enabled", attributes: { weight_in_ml: "500 ml" } },
+        { sku: "L013CHCLEAN-200ML", price: 184, stock: 5, status: "disabled", attributes: { color: "Blue", weight_in_ml: "200 ml" } },
+        { sku: "L013CHCLEAN-500ML", price: 299, stock: 0, status: "enabled", attributes: { color: "Red", weight_in_ml: "500 ml" } },
       ],
     };
 
     const { colors } = getInStockProductColors(product);
-    expect(colors).toEqual([]);
+    expect(colors).toEqual(["Blue"]);
 
     const backorderProduct = {
       ...product,
       allowBackorders: true,
       variants: [
-        { sku: "L013CHCLEAN-200ML", price: 184, stock: 5, status: "disabled", attributes: { color: "Blue" } },
+        { sku: "L013CHCLEAN-200ML", price: 184, stock: 0, status: "disabled", attributes: { color: "Blue" } },
       ],
     };
-    expect(getInStockProductColors(backorderProduct).colors).toEqual([]);
+    expect(getInStockProductColors(backorderProduct).colors).toEqual(["Blue"]);
   });
 });
