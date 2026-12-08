@@ -5,6 +5,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound, useRouter } from "next/navigation";
 import { IBlogPost, IGuidePost } from "@store4riders/shared-types";
+import { slugify } from "@store4riders/shared-utils";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
 import { apiClient } from "@/core/api/client";
 import { toast } from "sonner";
@@ -192,6 +193,8 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
     : "";
 
   const authorName = post.author?.name || "Store4Riders Editorial";
+  const authorSlug = slugify(post.author?.name || "store4riders-team");
+  const authorHref = `/guides/author/${authorSlug}`;
   const authorAvatar = normalizeExternalImageUrl(post.author?.avatar);
   const authorInitials =
     authorName
@@ -280,7 +283,11 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
           {/* Metadata Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-neutral-100 text-xs text-neutral-600">
             {/* Author info */}
-            <div className="flex items-center gap-2.5">
+            <Link
+              href={authorHref}
+              className="flex items-center gap-2.5 group"
+              title={`View all guides by ${authorName}`}
+            >
               {authorAvatar ? (
                 <div className="relative w-8 h-8 rounded-full overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
                   <Image
@@ -297,14 +304,14 @@ export const GuideDetailModule: React.FC<GuideDetailModuleProps> = ({
                 </div>
               )}
               <div>
-                <p className="font-semibold text-neutral-900 leading-tight text-xs sm:text-[13px]">
+                <p className="font-semibold text-neutral-900 group-hover:text-brand group-hover:underline underline-offset-2 transition-colors leading-tight text-xs sm:text-[13px]">
                   {authorName}
                 </p>
                 <p className="text-[11px] text-brand font-medium">
                   {post.author?.jobTitle || "Motorcycle Gear Specialist"}
                 </p>
               </div>
-            </div>
+            </Link>
 
             {/* Date and Reading Time */}
             <div className="flex items-center gap-3.5 text-[11px] sm:text-xs font-medium text-neutral-500">

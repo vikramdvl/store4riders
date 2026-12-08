@@ -54,7 +54,7 @@ const KNOWN_LABELS: Record<string, string> = {
 export const Breadcrumb: React.FC<BreadcrumbProps> = ({ 
   items, 
   customLastTitle,
-  enableSchemaJsonLd = true,
+  enableSchemaJsonLd = false,
   className,
   containerClassName,
 }) => {
@@ -134,38 +134,26 @@ export const Breadcrumb: React.FC<BreadcrumbProps> = ({
         className={`w-full ${className || "bg-white border-b border-neutral-100"}`}
       >
         <div className={`${containerClassName || "max-w-[1400px]"} mx-auto px-4 sm:px-6 lg:px-8 py-2.5`}>
-          <ol 
-            itemScope 
-            itemType="https://schema.org/BreadcrumbList"
-            className="block text-xs font-medium text-neutral-500 leading-relaxed"
-          >
+          <ol className="block text-xs font-medium text-neutral-500 leading-relaxed">
             {breadcrumbItems.map((item, index) => {
               const isLast = index === breadcrumbItems.length - 1;
 
               return (
                 <li
                   key={index}
-                  itemProp="itemListElement"
-                  itemScope
-                  itemType="https://schema.org/ListItem"
                   className="inline"
                 >
-                  {/* Position metadata for SEO microdata */}
-                  <meta itemProp="position" content={String(index + 1)} />
-
                   {item.href && !isLast ? (
                     <Link
                       href={item.href}
-                      itemProp="item"
                       className="hover:text-brand transition-colors text-neutral-500 font-medium"
                     >
-                      <span itemProp="name">
+                      <span>
                         {item.label}
                       </span>
                     </Link>
                   ) : (
                     <span
-                      itemProp="name"
                       aria-current={isLast ? "page" : undefined}
                       className={isLast ? "text-neutral-800 font-semibold break-words" : "text-neutral-500"}
                     >

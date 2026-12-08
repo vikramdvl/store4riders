@@ -34,7 +34,7 @@ export class BlogService {
     const isPublicQuery = query.status === "published";
 
     const cacheKey = isPublicQuery
-      ? `blog_posts_v1_${page}_${limit}_${(query.categorySlug || "").toLowerCase()}_${query.categoryId || ""}_${(query.tag || "").trim().toLowerCase()}_${(query.search || "").trim().toLowerCase()}_${sortBy}_${sortOrder}`
+      ? `blog_posts_v1_${page}_${limit}_${(query.categorySlug || "").toLowerCase()}_${query.categoryId || ""}_${(query.authorSlug || "").trim().toLowerCase()}_${(query.tag || "").trim().toLowerCase()}_${(query.search || "").trim().toLowerCase()}_${sortBy}_${sortOrder}`
       : "";
 
     if (cacheKey) {
@@ -54,6 +54,27 @@ export class BlogService {
       filter.categorySlug = query.categorySlug.toLowerCase();
     } else if (query.categoryId) {
       filter.categoryId = query.categoryId;
+    }
+
+    // Author filter (matches author.name slugified or author.url ending with /<authorSlug>)
+    if (query.authorSlug && query.authorSlug.trim()) {
+      const cleanAuthorSlug = query.authorSlug.trim().toLowerCase();
+      const tokens = cleanAuthorSlug.split(/[-_]+/).filter(Boolean);
+      const authorUrlRegex = new RegExp(`/${escapeRegex(cleanAuthorSlug)}/?$`, "i");
+      const authorOrConditions: FilterQuery<IBlogPost>[] = [
+        { "author.url": authorUrlRegex },
+      ];
+      if (tokens.length > 0) {
+        const authorNameRegex = new RegExp(
+          `^\\s*${tokens.map(escapeRegex).join("[\\s\\-_.,&]+")}\\s*$`,
+          "i"
+        );
+        authorOrConditions.push({ "author.name": authorNameRegex });
+      }
+      if (cleanAuthorSlug === "store4riders-team") {
+        authorOrConditions.push({ "author.name": { $in: [null, ""] } });
+      }
+      filter.$and = [...(filter.$and || []), { $or: authorOrConditions }];
     }
 
     // Tag filter (case-insensitive exact match)

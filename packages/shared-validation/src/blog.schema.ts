@@ -53,6 +53,7 @@ export const blogQuerySchema = z.object({
   status: z.enum(["all", "draft", "published"]).optional().default("published"),
   categoryId: z.string().optional(),
   categorySlug: z.string().optional(),
+  authorSlug: z.string().max(150).optional(),
   search: z.string().optional(),
   tag: z.string().optional(),
   sortBy: z.enum(["publishedAt", "createdAt", "views", "title"]).optional().default("publishedAt"),

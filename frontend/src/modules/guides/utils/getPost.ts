@@ -153,12 +153,14 @@ export const fetchPublicBlogPosts = cache(
     limit = 18,
     categorySlug = "",
     tag = "",
-    search = ""
+    search = "",
+    authorSlug = ""
   ): Promise<PaginatedBlogResult> => {
     const query = new URLSearchParams();
     query.set("page", String(page));
     query.set("limit", String(limit));
     if (categorySlug) query.set("categorySlug", categorySlug);
+    if (authorSlug) query.set("authorSlug", authorSlug);
     if (tag) query.set("tag", tag);
     if (search) query.set("search", search);
 

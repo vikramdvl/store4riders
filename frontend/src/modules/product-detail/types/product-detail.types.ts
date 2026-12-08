@@ -104,4 +104,6 @@ export interface PDPData {
 
 export interface ProductDetailProps {
   product: PDPData;
+  initialColorQuery?: string;
+  initialSizeQuery?: string;
 }

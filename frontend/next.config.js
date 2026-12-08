@@ -62,11 +62,6 @@ const nextConfig = {
         permanent: true,
       },
       {
-        source: '/guides/author/:slug*',
-        destination: '/guides',
-        permanent: true,
-      },
-      {
         source: '/products/ls2-ff320-stream-ii',
         destination: '/products?category=ls2-ff320-stream-ii-daily-rider-range',
         permanent: true,

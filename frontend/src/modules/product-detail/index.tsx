@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { Suspense, useState, useEffect } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
@@ -18,6 +18,7 @@ import { ProductGallery } from "./components/ProductGallery";
 import { normalizeColorKey } from "./components/ProductDetailPageModule";
 import { detectImageColor, getPreferredInStockColor, getProductThumbnailUrl, isUtilityOrInfographicImage } from "@/core/utils/mediaUrlHelper";
 import { ProductInfo } from "./components/ProductInfo";
+import { DetailAndReviews, CustomerReviews } from "./components/DetailAndReviews";
 import { StickyFooterBar } from "./components/StickyFooterBar";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import {
@@ -28,11 +29,9 @@ import {
 } from "@store4riders/shared-utils";
 import { resolveActiveProductPricing } from "./utils/variantPricing";
 
-// Lazy-load below-fold components — don't block initial page render
+// Lazy-load secondary below-fold/optional components — keep DetailAndReviews & CustomerReviews SSR-rendered for SEO
 const CompleteKitSlider = dynamic(() => import("./components/CompleteKitSlider").then(m => ({ default: m.CompleteKitSlider })), { ssr: false });
 const StoreReviews = dynamic(() => import("./components/StoreReviews").then(m => ({ default: m.StoreReviews })), { ssr: false });
-const DetailAndReviews = dynamic(() => import("./components/DetailAndReviews").then(m => ({ default: m.DetailAndReviews })), { ssr: false });
-const CustomerReviews = dynamic(() => import("./components/DetailAndReviews").then(m => ({ default: m.CustomerReviews })), { ssr: false });
 const UpSellProducts = dynamic(() => import("./components/UpSellProducts").then(m => ({ default: m.UpSellProducts })), { ssr: false });
 
 const isStandardAttrVal = (val?: string) => !isMeaningfulVariantValue(val);
@@ -279,12 +278,15 @@ export const resolveProductInitialSize = (product: any, color: string, sizeQuery
   return "";
 };
 
-export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) => {
+export const ProductDetailModule: React.FC<ProductDetailProps> = ({
+  product,
+  initialColorQuery,
+  initialSizeQuery,
+}) => {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { data: publicSettings } = usePublicSettings();
-  const colorQuery = searchParams.get("color");
-  const sizeQuery = searchParams.get("size");
+  const colorQuery = initialColorQuery ?? null;
+  const sizeQuery = initialSizeQuery ?? null;
   const [selectedColor, setSelectedColor] = useState<string>(() => resolveProductInitialColor(product, colorQuery, sizeQuery));
   const [selectedSize, setSelectedSize] = useState<string>(() => {
     const initialColor = resolveProductInitialColor(product, colorQuery, sizeQuery);
@@ -668,13 +670,17 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
             {/* Complete Kit - Displays right under short description in its own box when available */}
             {product.kitProducts && product.kitProducts.length > 0 && (
               <div className="mt-3 md:mt-4">
-                <CompleteKitSlider products={product.kitProducts} />
+                <Suspense fallback={null}>
+                  <CompleteKitSlider products={product.kitProducts} />
+                </Suspense>
               </div>
             )}
             
             {/* Store Reviews (Desktop only, hidden on mobile as requested) */}
             <div className="mt-3 hidden md:block">
-              <StoreReviews reviews={product.storeReviews} />
+              <Suspense fallback={null}>
+                <StoreReviews reviews={product.storeReviews} />
+              </Suspense>
             </div>
           </div>
         </div>
@@ -698,24 +704,28 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({ product }) =
         
         {/* Up-Sell: You May Also Like */}
         {product.upSellProducts && product.upSellProducts.length > 0 && (
-          <UpSellProducts products={product.upSellProducts} title="You May Also Like" />
+          <Suspense fallback={null}>
+            <UpSellProducts products={product.upSellProducts} title="You May Also Like" />
+          </Suspense>
         )}
 
         
 
         {recentViews.length > 0 && (
           <div className="mt-4 md:mt-8">
-            <UpSellProducts 
-              products={recentViews.filter(p => p.id !== product.id).slice(0, 8).map(p => ({
-                id: p.id,
-                name: p.name,
-                category: p.category,
-                priceFormatted: p.priceFormatted,
-                imageUrl: p.imageUrl,
-                productUrl: p.productUrl
-              }))} 
-              title="Recently Viewed" 
-            />
+            <Suspense fallback={null}>
+              <UpSellProducts 
+                products={recentViews.filter(p => p.id !== product.id).slice(0, 8).map(p => ({
+                  id: p.id,
+                  name: p.name,
+                  category: p.category,
+                  priceFormatted: p.priceFormatted,
+                  imageUrl: p.imageUrl,
+                  productUrl: p.productUrl
+                }))} 
+                title="Recently Viewed" 
+              />
+            </Suspense>
           </div>
         )}
 

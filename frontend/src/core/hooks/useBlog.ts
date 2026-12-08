@@ -29,6 +29,7 @@ export function usePublicBlogPosts(
       if (params.page) query.set("page", params.page.toString());
       if (params.limit) query.set("limit", params.limit.toString());
       if (params.categorySlug) query.set("categorySlug", params.categorySlug);
+      if (params.authorSlug) query.set("authorSlug", params.authorSlug);
       if (params.search) query.set("search", params.search);
       if (params.tag) query.set("tag", params.tag);
       if (params.sortBy) query.set("sortBy", params.sortBy);
@@ -102,6 +103,7 @@ export function useAdminBlogPosts(params: IBlogPostQuery = {}) {
       if (params.limit) query.set("limit", params.limit.toString());
       if (params.status) query.set("status", params.status);
       if (params.categorySlug) query.set("categorySlug", params.categorySlug);
+      if (params.authorSlug) query.set("authorSlug", params.authorSlug);
       if (params.search) query.set("search", params.search);
       if (params.sortBy) query.set("sortBy", params.sortBy);
       if (params.sortOrder) query.set("sortOrder", params.sortOrder);

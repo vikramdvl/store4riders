@@ -1,5 +1,6 @@
 export { GuidesHubModule } from "./components/GuidesHubModule";
 export { GuidesCategoryModule } from "./components/GuidesCategoryModule";
+export { GuidesAuthorModule } from "./components/GuidesAuthorModule";
 export { GuideDetailModule } from "./components/GuideDetailModule";
 export { GuideCard } from "./components/GuideCard";
 export { GuideAuthorCard } from "./components/GuideAuthorCard";

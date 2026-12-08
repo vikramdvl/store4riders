@@ -558,6 +558,9 @@ export const AdminCategories = () => {
       setIsSlugManuallyEdited(true);
       if (category.specDefinitions && category.specDefinitions.length > 0) {
         setSpecDefinitions(category.specDefinitions.map((s) => ({ ...s, presets: [...(s.presets || [])] })));
+      } else if (category.parentId) {
+        // Leave child categories empty so they inherit their parent category's specDefinitions
+        setSpecDefinitions([]);
       } else {
         const code =
           (category as any).attributeSetCode ||
@@ -1587,13 +1590,62 @@ export const AdminCategories = () => {
 
             {/* List of Defined Specification Fields */}
             {specDefinitions.length === 0 ? (
-              <div className="text-center py-6 px-4 bg-white rounded-xl border border-dashed border-slate-300 space-y-2">
-                <Sliders size={24} className="mx-auto text-slate-300" />
-                <p className="text-xs font-semibold text-slate-600">No specifications defined for this category template.</p>
-                <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
-                  Click <strong>+ Add Spec Field</strong> to define custom attributes or click <strong>Reset Defaults</strong> to load standard blueprints.
-                </p>
-              </div>
+              (() => {
+                const startParentId = String(watch("parentId") || editingCategory?.parentId || "").trim();
+                const ancestorChain: any[] = [];
+                const seenIds = new Set<string>();
+                let currParentId = startParentId;
+                while (currParentId && !seenIds.has(currParentId)) {
+                  seenIds.add(currParentId);
+                  const parentNode = getCategoryByIdOrSlug(currParentId);
+                  if (!parentNode) break;
+                  ancestorChain.push(parentNode);
+                  currParentId = String(parentNode.parentId || "").trim();
+                }
+                const specOwner = ancestorChain.find(
+                  (a) => Array.isArray(a.specDefinitions) && a.specDefinitions.length > 0
+                ) || ancestorChain[ancestorChain.length - 1];
+
+                if (specOwner) {
+                  const inheritedSpecs = Array.isArray(specOwner.specDefinitions) ? specOwner.specDefinitions : [];
+                  return (
+                    <div className="py-5 px-4 bg-emerald-50/60 rounded-xl border border-dashed border-emerald-300 space-y-2.5 text-center">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                        <Layers size={12} />
+                        <span>
+                          Inheriting specs from parent: {specOwner.name}
+                          {inheritedSpecs.length > 0 ? ` (${inheritedSpecs.length} specs)` : ""}
+                        </span>
+                      </div>
+                      {inheritedSpecs.length > 0 && (
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                          {inheritedSpecs.map((s: any, idx: number) => (
+                            <span
+                              key={s.key || idx}
+                              className="px-2 py-0.5 bg-white border border-emerald-200 text-slate-700 rounded-md text-[11px] font-medium"
+                            >
+                              {s.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                        Products in this category automatically inherit the parent template. Click <strong>+ Add Spec Field</strong> only if you want to override it for this category.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="text-center py-6 px-4 bg-white rounded-xl border border-dashed border-slate-300 space-y-2">
+                    <Sliders size={24} className="mx-auto text-slate-300" />
+                    <p className="text-xs font-semibold text-slate-600">No specifications defined for this category template.</p>
+                    <p className="text-[11px] text-slate-400 max-w-sm mx-auto">
+                      Click <strong>+ Add Spec Field</strong> to define custom attributes or click <strong>Reset Defaults</strong> to load standard blueprints.
+                    </p>
+                  </div>
+                );
+              })()
             ) : (
               <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-1">
                 {specDefinitions.map((field, fIdx) => (
@@ -1634,20 +1686,18 @@ export const AdminCategories = () => {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                       <div>
-                        <input
-                          type="text"
-                          value={field.placeholder || ""}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSpecDefinitions((prev) =>
-                              prev.map((item, i) => (i === fIdx ? { ...item, placeholder: val } : item))
-                            );
-                          }}
-                          placeholder="Placeholder (e.g. e.g. ECE 22.06)"
-                          className="w-full px-2.5 py-1 border border-slate-200 rounded-lg text-[11px] text-slate-600 focus:outline-none focus:ring-1 focus:ring-brand bg-slate-50/50"
-                        />
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Example Hint (Edit Product)
+                        </label>
+                        <span className="block w-full px-2.5 py-1 border border-slate-200/80 rounded-lg text-[11px] text-slate-500 bg-slate-50 select-none truncate">
+                          {field.placeholder || "No hint set"}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div>
+                        <label className="block text-[10px] font-semibold text-slate-400 mb-1">
+                          Quick-Pick Presets
+                        </label>
+                        <div className="flex items-center gap-1.5">
                         <input
                           type="text"
                           value={chipInputMap[fIdx] || ""}
@@ -1668,6 +1718,7 @@ export const AdminCategories = () => {
                         >
                           Add
                         </button>
+                        </div>
                       </div>
                     </div>
 

@@ -87,6 +87,7 @@ export interface IBlogPostQuery {
   status?: "all" | "draft" | "published";
   categoryId?: string;
   categorySlug?: string;
+  authorSlug?: string;
   search?: string;
   tag?: string;
   sortBy?: "publishedAt" | "createdAt" | "views" | "title";

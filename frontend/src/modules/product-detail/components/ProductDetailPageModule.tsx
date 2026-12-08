@@ -703,6 +703,8 @@ interface ProductDetailPageModuleProps {
   initialProduct?: IBackendProduct | null;
   initialKitProducts?: IBackendProduct[] | null;
   initialUpsellProducts?: IBackendProduct[] | null;
+  initialColorQuery?: string;
+  initialSizeQuery?: string;
 }
 
 export const ProductDetailPageModule = ({
@@ -710,6 +712,8 @@ export const ProductDetailPageModule = ({
   initialProduct,
   initialKitProducts,
   initialUpsellProducts,
+  initialColorQuery,
+  initialSizeQuery,
 }: ProductDetailPageModuleProps = {}) => {
   const params = useParams();
   const rawCatSlug = params?.categorySlug;
@@ -894,5 +898,11 @@ export const ProductDetailPageModule = ({
     return <div className="text-center py-32 text-red-500 font-bold">Product not found</div>;
   }
 
-    return <ProductDetailModule product={mappedProduct} />;
+    return (
+      <ProductDetailModule
+        product={mappedProduct}
+        initialColorQuery={initialColorQuery}
+        initialSizeQuery={initialSizeQuery}
+      />
+    );
 };

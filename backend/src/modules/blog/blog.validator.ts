@@ -50,6 +50,9 @@ export class BlogValidator {
     const categorySlug = url.searchParams.get("categorySlug");
     if (categorySlug) queryParams.categorySlug = categorySlug;
 
+    const authorSlug = url.searchParams.get("authorSlug");
+    if (authorSlug) queryParams.authorSlug = authorSlug;
+
     const search = url.searchParams.get("search");
     if (search) queryParams.search = search;
 

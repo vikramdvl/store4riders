@@ -1,20 +1,24 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import Image from "next/image";
 import { IGuideAuthor } from "@store4riders/shared-types";
+import { slugify } from "@store4riders/shared-utils";
 import { Instagram, Facebook, Youtube, ExternalLink, PenTool, Award, Shield } from "lucide-react";
 
 interface GuideAuthorCardProps {
   author: IGuideAuthor;
   publishedDate?: string;
   readingTimeMinutes?: number;
+  disableProfileLink?: boolean;
 }
 
 export const GuideAuthorCard: React.FC<GuideAuthorCardProps> = ({
   author,
   publishedDate,
   readingTimeMinutes,
+  disableProfileLink = false,
 }) => {
   const formattedDate = publishedDate
     ? new Date(publishedDate).toLocaleDateString("en-IN", {
@@ -47,6 +51,7 @@ export const GuideAuthorCard: React.FC<GuideAuthorCardProps> = ({
 
   const jobTitle = author?.jobTitle || (isTeam ? "Editorial & Technical Gear Desk" : "Motorcycle Gear Specialist");
   const socialLinks = Array.isArray(author?.sameAs) ? author.sameAs.filter(Boolean) : [];
+  const authorHref = `/guides/author/${slugify(author?.name || "store4riders-team")}`;
 
   return (
     <div className="bg-white rounded-2xl p-6 sm:p-8 border border-slate-200/90 shadow-2xs transition-all hover:shadow-xs">
@@ -94,7 +99,13 @@ export const GuideAuthorCard: React.FC<GuideAuthorCardProps> = ({
 
           {/* Author Name */}
           <h3 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-            {author?.name || "Store4Riders Editorial Team"}
+            {disableProfileLink ? (
+              author?.name || "Store4Riders Editorial Team"
+            ) : (
+              <Link href={authorHref} className="hover:text-brand hover:underline underline-offset-2 transition-colors">
+                {author?.name || "Store4Riders Editorial Team"}
+              </Link>
+            )}
           </h3>
 
           {/* Author Job Title */}

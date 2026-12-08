@@ -127,6 +127,7 @@ export default async function RootLayout({
           process.env.NEXT_PUBLIC_STORE_PHONE ||
           "+91 - 7263007788",
         email: storeSettings?.supportEmail || "contact@store4riders.com",
+        streetAddress: storeSettings?.footer?.contactAddress?.trim() || undefined,
         returnWindowDays: returnDays,
       }),
     ],

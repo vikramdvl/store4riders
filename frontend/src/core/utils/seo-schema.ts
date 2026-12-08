@@ -135,7 +135,7 @@ export function buildOrganizationSchema(params?: {
     ],
     address: {
       "@type": "PostalAddress",
-      streetAddress: params?.streetAddress || "Plot 14, Commercial Lane, Near Highway Bypass",
+      ...(params?.streetAddress?.trim() ? { streetAddress: params.streetAddress.trim() } : {}),
       addressLocality: params?.locality || "Pune",
       addressRegion: params?.region || "Maharashtra",
       postalCode: params?.postalCode || "411001",

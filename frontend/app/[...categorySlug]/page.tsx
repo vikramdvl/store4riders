@@ -383,6 +383,10 @@ async function renderProductPage(
 
   const breadcrumbSchema = buildBreadcrumbSchema(schemaBreadcrumbItems, siteUrl);
   const faqSchema = buildFAQSchema(product.faqs);
+  const rawColor = resolvedSearchParams?.color;
+  const initialColorQuery = Array.isArray(rawColor) ? rawColor[0] : rawColor;
+  const rawSize = resolvedSearchParams?.size;
+  const initialSizeQuery = Array.isArray(rawSize) ? rawSize[0] : rawSize;
 
   return (
     <>
@@ -408,6 +412,8 @@ async function renderProductPage(
           initialKitProducts={initialKitProducts}
           initialUpsellProducts={initialUpsellProducts}
           slug={candidateSlug}
+          initialColorQuery={initialColorQuery}
+          initialSizeQuery={initialSizeQuery}
         />
       </Suspense>
     </>

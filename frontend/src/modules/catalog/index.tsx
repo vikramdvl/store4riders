@@ -459,7 +459,6 @@ const CatalogContent: React.FC<{
               </h2>
               <CategorySEOAccordion 
                 categoryName={pageTitle} 
-                enableFaqSchema={true}
                 items={visibleFaqs.map((f: any, i: number) => ({ id: 'faq-'+i, title: f.question, content: f.answer }))}
               />
         </div>
