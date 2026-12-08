@@ -248,4 +248,21 @@ describe('Rich HTML emptiness helpers', () => {
     expect((secondPass.match(/overflow-x-auto/g) || []).length).toBe(1);
     expect(secondPass).toContain('https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ');
   });
+
+  it('normalizes edge-case .html links (hashes, trailing slashes, spaced href, protocol-less) without corrupting external .html URLs', () => {
+    const html = `
+      <p>
+        <a href="https://www.store4riders.com/axor-apex-helmet.html#specs">Hash</a>
+        <a href = "https://store4riders.com/riding-jackets.html/?color=red">Spaced & Trailing</a>
+        <a href="www.store4riders.com/motorcycle-helmets.html">Protocol-less</a>
+        <a href="https://example.com/safety-manual.html">External HTML</a>
+      </p>
+    `;
+    const cleaned = cleanRichContent(html);
+
+    expect(cleaned).toContain('href="/axor-apex-helmet#specs"');
+    expect(cleaned).toContain('href="/riding-jackets?color=red"');
+    expect(cleaned).toContain('href="/motorcycle-helmets"');
+    expect(cleaned).toContain('href="https://example.com/safety-manual.html" target="_blank" rel="nofollow noopener noreferrer"');
+  });
 });

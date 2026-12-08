@@ -69,28 +69,45 @@ const LEGACY_HOMEPAGE_CATEGORY_LINKS: Record<string, string> = {
 };
 
 const STOREFRONT_INTERNAL_ORIGIN_REGEX =
-  /^(?:https?:)?\/\/(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io|(?:localhost|127\.0\.0\.1))(?::\d+)?(?=\/|$|\?|#)/i;
+  /^(?:(?:https?:)?\/\/)?(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io|(?:localhost|127\.0\.0\.1))(?::\d+)?(?=\/|$|\?|#)/i;
+
+const INTERNAL_STOREFRONT_HOST_REGEX =
+  /^(?:(?!api\.|cdn\.|server\.)(?:[a-z0-9-]+\.)*store4riders\.com|(?:[a-z0-9-]+\.)*(?:sslip|nip)\.io|localhost|127\.0\.0\.1)$/i;
 
 /**
- * Normalizes a configured homepage destination link to a valid canonical storefront path.
- * Preserves external links and query/hash parameters while resolving internal/staging origins
- * and legacy category paths.
+ * Returns true if a hostname belongs to the Store4Riders storefront (prod, staging, or local),
+ * excluding backend/CDN subdomains such as api., cdn., and server..
  */
-export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: string): string {
+export function isInternalStorefrontHost(hostname?: string | null): boolean {
+  const cleanHost = (hostname || "").toLowerCase().trim();
+  return Boolean(cleanHost && INTERNAL_STOREFRONT_HOST_REGEX.test(cleanHost));
+}
+
+/**
+ * Normalizes any storefront link (absolute store4riders.com/staging/local URL, protocol-less
+ * store4riders.com URL, or relative .html path) into a clean internal Next.js path while
+ * preserving query strings, hash fragments, mailto/tel links, and external URLs untouched.
+ */
+export function normalizeStorefrontHref(rawUrl?: string | null): string {
   const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
-  if (!trimmed || trimmed === "#") {
-    return fallbackUrl || "";
+  if (!trimmed) return "";
+
+  if (
+    trimmed.startsWith("#") ||
+    /^(?:mailto|tel|sms|data|javascript|vbscript):/i.test(trimmed)
+  ) {
+    return trimmed;
   }
 
-  // Strip own domain or staging/local origin if admin pasted an absolute Store4Riders URL
+  // Strip own domain, protocol-less store4riders.com, or staging/local origin
   const isInternalOrigin = STOREFRONT_INTERNAL_ORIGIN_REGEX.test(trimmed);
   let normalized = trimmed.replace(STOREFRONT_INTERNAL_ORIGIN_REGEX, "");
   if (isInternalOrigin && (!normalized || normalized.startsWith("?") || normalized.startsWith("#"))) {
     normalized = `/${normalized}`;
   }
 
-  // Keep external URLs (Instagram, YouTube, etc.) untouched
-  if (/^https?:\/\//i.test(normalized) || /^\/\/[^/]/i.test(normalized) || /^mailto:/i.test(normalized) || /^tel:/i.test(normalized)) {
+  // Keep external URLs (YouTube, Instagram, third-party .html pages, etc.) untouched
+  if (/^[a-z][a-z0-9+.-]*:/i.test(normalized) || /^\/\/[^/]/i.test(normalized)) {
     return normalized;
   }
 
@@ -103,7 +120,32 @@ export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: s
   if (!cleanPath.startsWith("/")) {
     cleanPath = `/${cleanPath}`;
   }
-  cleanPath = cleanPath.replace(/\.html$/i, "") || "/";
+  cleanPath = cleanPath.replace(/\.html\/*$/i, "") || "/";
+
+  return `${cleanPath}${suffix}`;
+}
+
+/**
+ * Normalizes a configured homepage destination link to a valid canonical storefront path.
+ * Preserves external links and query/hash parameters while resolving internal/staging origins
+ * and legacy category paths.
+ */
+export function normalizeHomepageLinkUrl(rawUrl?: string | null, fallbackUrl?: string): string {
+  const trimmed = typeof rawUrl === "string" ? rawUrl.trim() : "";
+  if (!trimmed || trimmed === "#") {
+    return fallbackUrl || "";
+  }
+
+  const normalized = normalizeStorefrontHref(trimmed);
+
+  // Keep external URLs (Instagram, YouTube, etc.) untouched
+  if (/^https?:\/\//i.test(normalized) || /^\/\/[^/]/i.test(normalized) || /^mailto:/i.test(normalized) || /^tel:/i.test(normalized)) {
+    return normalized;
+  }
+
+  const suffixStart = normalized.search(/[?#]/);
+  const cleanPath = suffixStart >= 0 ? normalized.slice(0, suffixStart) : normalized;
+  const suffix = suffixStart >= 0 ? normalized.slice(suffixStart) : "";
 
   // Strip accidental /category prefix for lookup
   const lookupPath = cleanPath

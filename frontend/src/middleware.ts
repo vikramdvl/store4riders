@@ -39,9 +39,9 @@ export async function middleware(request: NextRequest) {
     return new NextResponse("Not Found", { status: 404 });
   }
 
-  // 301 Permanent Redirect: Strip legacy .html extension from old Magento/HTML URLs
-  if (pathname.endsWith(".html") || lowerPath.endsWith(".html")) {
-    const cleanPath = pathname.replace(/\.html$/i, "") || "/";
+  // 301 Permanent Redirect: Strip legacy .html (or .html/) extension from old Magento/HTML URLs
+  if (/\.html\/*$/i.test(pathname)) {
+    const cleanPath = pathname.replace(/\.html\/*$/i, "") || "/";
     const destinationUrl = new URL(`${cleanPath}${request.nextUrl.search}`, request.url);
     return NextResponse.redirect(destinationUrl, 301);
   }
