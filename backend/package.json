@@ -9,6 +9,7 @@
     "start": "next start -p 4000",
     "worker": "tsx src/worker.ts",
     "seed:reviews": "node src/scripts/seed-helmet-reviews.cjs",
+    "audit:html-links": "tsx src/scripts/audit-html-links.ts",
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
