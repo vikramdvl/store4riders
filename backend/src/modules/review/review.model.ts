@@ -11,6 +11,9 @@ const reviewSchema = new Schema<IReview>(
     rating: { type: Number, required: true, min: 1, max: 5 },
     title: { type: String },
     comment: { type: String, required: true },
+    motorcycleModel: { type: String, trim: true },
+    helpfulVotes: { type: Number, default: 0, min: 0 },
+    helpfulVoterIds: { type: [String], default: [], select: false },
     isVerified: { type: Boolean, default: false },
     status: {
       type: String,

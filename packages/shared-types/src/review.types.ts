@@ -13,6 +13,9 @@ export interface IReview {
   rating: number;
   title?: string;
   comment: string;
+  motorcycleModel?: string;
+  helpfulVotes?: number;
+  helpfulVoterIds?: string[];
   isVerified?: boolean;
   status?: ReviewStatus;
   adminReply?: string;

@@ -70,41 +70,25 @@ export class ReviewValidator {
       throw new ValidationError("Automated bot submission detected.");
     }
 
-    let userId: string | null = null;
+    let userId: string;
     let userName = data.userName?.trim();
     let city = data.city?.trim();
 
-    try {
-      userId = extractUserFromAuth(req);
-    } catch {
-      // User is not authenticated via cookie/bearer token
-    }
+    userId = extractUserFromAuth(req);
 
-    if (userId) {
-      if (!userName || !city) {
-        const { UserModel } = await import("../user/user.model");
-        const user = await UserModel.findById(userId).select("firstName lastName email addresses").lean().exec() as any;
-        if (user) {
-          if (!userName) {
-            userName = `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email?.split("@")[0] || "Verified Customer";
-          }
-          if (!city && user.addresses?.[0]?.city) {
-            city = user.addresses[0].city;
-          }
-          if (!data.userEmail && user.email) {
-            data.userEmail = user.email;
-          }
+    if (!userName || !city) {
+      const { UserModel } = await import("../user/user.model");
+      const user = await UserModel.findById(userId).select("firstName lastName email addresses").lean().exec() as any;
+      if (user) {
+        if (!userName) {
+          userName = `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email?.split("@")[0] || "Verified Customer";
         }
-      }
-    } else {
-      if (!userName) {
-        throw new ValidationError("Please provide your Name to leave a review.");
-      }
-      
-      if (data.userEmail && data.userEmail.trim()) {
-        userId = `guest:${data.userEmail.toLowerCase().trim()}`;
-      } else {
-        userId = `guest:${randomUUID()}`;
+        if (!city && user.addresses?.[0]?.city) {
+          city = user.addresses[0].city;
+        }
+        if (!data.userEmail && user.email) {
+          data.userEmail = user.email;
+        }
       }
     }
 

@@ -29,16 +29,22 @@ export const AllReviewsModal: React.FC<AllReviewsModalProps> = ({
     setMounted(true);
   }, []);
 
-  // Lock background body scroll when modal is open
+  // Lock background html + body scroll when modal is open
   useEffect(() => {
-    if (isOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
+    if (!isOpen) {
       setSelectedFilter(null);
+      return;
     }
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
     return () => {
-      document.body.style.overflow = "";
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
     };
   }, [isOpen]);
 
@@ -76,7 +82,7 @@ export const AllReviewsModal: React.FC<AllReviewsModalProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xs transition-opacity duration-200"
+      className="fixed inset-0 z-[9998] flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-xs transition-opacity duration-200 overscroll-contain"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -176,7 +182,7 @@ export const AllReviewsModal: React.FC<AllReviewsModalProps> = ({
         </div>
 
         {/* Scrollable Reviews List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3.5 divide-y divide-neutral-100">
+        <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-3.5 divide-y divide-neutral-100">
           {filteredReviews.length > 0 ? (
             filteredReviews.map((review, idx) => (
               <div
@@ -220,6 +226,12 @@ export const AllReviewsModal: React.FC<AllReviewsModalProps> = ({
                           Verified Buyer
                         </span>
                       )}
+
+                      {review.motorcycleModel && (
+                        <span className="text-[10px] font-medium text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded-sm border border-neutral-200">
+                          {review.motorcycleModel}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-1.5 mt-0.5">
@@ -251,6 +263,14 @@ export const AllReviewsModal: React.FC<AllReviewsModalProps> = ({
                 <p className="text-neutral-600 text-xs sm:text-sm leading-relaxed pl-12 break-words">
                   {review.text}
                 </p>
+
+                {typeof review.helpfulVotes === "number" && review.helpfulVotes > 0 && (
+                  <div className="pl-12 mt-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-neutral-600 bg-neutral-50 border border-neutral-200 px-2 py-0.5 rounded-full">
+                      Helpful ({review.helpfulVotes})
+                    </span>
+                  </div>
+                )}
               </div>
             ))
           ) : (

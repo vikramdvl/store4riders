@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ReviewController } from "./review.controller";
 import { checkReviewRateLimit, resolveRateLimitKey } from "../../core/middlewares/rateLimiter";
-import { extractAdminFromAuth } from "../../core/middlewares/auth";
+import { extractAdminFromAuth, extractUserFromAuth } from "../../core/middlewares/auth";
 import { checkAdmin } from "../../core/middlewares/admin";
 import { UserService } from "../user/user.service";
 import { getClientIp } from "../../core/utils/clientIp";
@@ -74,6 +74,19 @@ import { getClientIp } from "../../core/utils/clientIp";
  *     responses:
  *       200:
  *         description: Review deleted
+ *
+ * /api/v1/reviews/{id}/helpful:
+ *   post:
+ *     summary: Increment helpful votes for an approved product review
+ *     tags: [Reviews]
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Helpful vote recorded
  */
 export async function reviewRouter(req: NextRequest, routePath: string[]): Promise<NextResponse | null> {
   const method = req.method;
@@ -87,6 +100,13 @@ export async function reviewRouter(req: NextRequest, routePath: string[]): Promi
 
   if (method === "GET" && pathLen === 2 && routePath[0] === "product") {
     return await ReviewController.getByProduct(req, routePath[1]);
+  }
+
+  if (method === "POST" && pathLen === 2 && routePath[0] && routePath[1] === "helpful") {
+    const ip = getClientIp(req);
+    await checkReviewRateLimit(resolveRateLimitKey(req, ip));
+    const userId = extractUserFromAuth(req);
+    return await ReviewController.markHelpful(routePath[0], userId);
   }
 
   if (method === "GET" && pathLen === 2 && routePath[0] === "store" && routePath[1] === "account") {

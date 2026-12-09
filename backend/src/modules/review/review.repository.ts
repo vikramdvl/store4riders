@@ -145,6 +145,23 @@ export class ReviewRepository {
     return ReviewModel.findByIdAndDelete(id).lean().exec() as unknown as IReview | null;
   }
 
+  static async incrementHelpfulVotes(id: string, userId: string): Promise<{ review: IReview | null; alreadyVoted: boolean }> {
+    if (!Types.ObjectId.isValid(id)) return { review: null, alreadyVoted: false };
+    const updated = await ReviewModel.findOneAndUpdate(
+      { _id: id, status: { $nin: ["pending", "rejected"] }, helpfulVoterIds: { $ne: userId } },
+      { $inc: { helpfulVotes: 1 }, $addToSet: { helpfulVoterIds: userId } },
+      { new: true }
+    )
+      .select("-userEmail")
+      .lean()
+      .exec() as unknown as IReview | null;
+
+    if (updated) return { review: updated, alreadyVoted: false };
+
+    const exists = await ReviewModel.exists({ _id: id, status: { $nin: ["pending", "rejected"] } });
+    return { review: null, alreadyVoted: Boolean(exists) };
+  }
+
   static async calculateRatingStats(
     productId: string
   ): Promise<{ avgRating: number; reviewCount: number }> {

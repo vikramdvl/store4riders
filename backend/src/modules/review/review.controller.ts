@@ -76,4 +76,9 @@ export class ReviewController {
     return ApiResponse.success(result, "Review deleted successfully");
   }
 
+  static async markHelpful(id: string, userId: string) {
+    const updated = await ReviewService.markHelpful(id, userId);
+    return ApiResponse.success(updated, "Helpful vote recorded");
+  }
+
 }

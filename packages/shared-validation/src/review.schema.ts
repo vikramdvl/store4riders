@@ -8,6 +8,7 @@ export const createReviewSchema = z.object({
   userEmail: z.string().email("Invalid email address").optional().or(z.literal("")),
   city: z.string().min(2, "City is required (minimum 2 characters)").max(80, "City cannot exceed 80 characters"),
   title: z.string().max(150, "Title cannot exceed 150 characters").optional(),
+  motorcycleModel: z.string().trim().max(100, "Motorcycle model cannot exceed 100 characters").optional().or(z.literal("")),
   website: z.string().max(0, "Bot detected").optional().or(z.literal("")),
 });
 

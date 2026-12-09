@@ -26,6 +26,8 @@ export interface ReviewData {
   date: string;
   text: string;
   title?: string;
+  motorcycleModel?: string;
+  helpfulVotes?: number;
   link?: string;
   isVerified?: boolean;
   adminReply?: string;

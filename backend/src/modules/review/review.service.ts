@@ -87,6 +87,18 @@ export class ReviewService {
     return { deleted: true, id };
   }
 
+  static async markHelpful(id: string, userId: string): Promise<IReview> {
+    const { review, alreadyVoted } = await ReviewRepository.incrementHelpfulVotes(id, userId);
+    if (alreadyVoted) {
+      throw new ConflictError("You have already marked this review as helpful");
+    }
+    if (!review) {
+      throw new NotFoundError("Review");
+    }
+    await deleteCache(`reviews_product_v1_${review.productId}`);
+    return review;
+  }
+
   static async getProductReviews(productId: string): Promise<IReview[]> {
     const cacheKey = `reviews_product_v1_${productId}`;
     const cached = await getCache(cacheKey);

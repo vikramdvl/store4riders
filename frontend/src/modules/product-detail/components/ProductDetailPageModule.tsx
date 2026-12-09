@@ -861,6 +861,8 @@ export const ProductDetailPageModule = ({
       title: r.title,
       date: r.createdAt ? new Date(r.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Recently",
       text: r.comment,
+      motorcycleModel: r.motorcycleModel,
+      helpfulVotes: typeof r.helpfulVotes === "number" ? r.helpfulVotes : 0,
       isVerified: Boolean(r.isVerified === true),
       adminReply: r.adminReply,
       repliedAt: r.repliedAt,

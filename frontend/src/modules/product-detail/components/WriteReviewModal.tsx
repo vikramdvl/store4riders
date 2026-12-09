@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { createPortal } from "react-dom";
 import { StarIcon, XMarkIcon, CheckBadgeIcon } from "@heroicons/react/24/solid";
 import { StarIcon as StarOutlineIcon } from "@heroicons/react/24/outline";
@@ -157,6 +158,35 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
         </div>
 
         {/* Form Body */}
+        {!isAuthenticated ? (
+          <div className="px-6 py-8 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-orange-50 border border-orange-200 text-[#d9480f] flex items-center justify-center mx-auto">
+              <CheckBadgeIcon className="w-6 h-6" />
+            </div>
+            <div className="space-y-1">
+              <h4 className="text-base font-bold text-neutral-900">Sign in to Write a Review</h4>
+              <p className="text-xs text-neutral-500 max-w-xs mx-auto">
+                Only signed-in riders can submit product reviews to keep feedback genuine and spam-free.
+              </p>
+            </div>
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2 text-xs font-bold uppercase tracking-wider text-neutral-600 border border-neutral-200 rounded-lg hover:bg-neutral-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <Link
+                href="/login"
+                onClick={onClose}
+                className="px-5 py-2 text-xs font-bold uppercase tracking-wider text-white bg-[#d9480f] hover:bg-[#b83b0a] rounded-lg no-underline"
+              >
+                Sign In
+              </Link>
+            </div>
+          </div>
+        ) : (
         <form noValidate onSubmit={handleSubmit} className="px-6 py-5 overflow-y-auto space-y-4">
           
           {/* Interactive Rating Selector Card */}
@@ -342,6 +372,7 @@ export const WriteReviewModal: React.FC<WriteReviewModalProps> = ({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>,
     document.body

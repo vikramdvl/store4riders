@@ -4,6 +4,9 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { cleanRichContent, handleRichTextClick } from "@/core/utils/cleanRichContent";
+import { apiClient } from "@/core/api/client";
+import { toast } from "sonner";
+import { useAuthStore } from "@/stores/useAuthStore";
 import { ISpecFieldDefinition, IProductSpecification, ICustomSpec } from "@store4riders/shared-types";
 import { buildSpecificationsFromTemplate, isJunkSpecValue } from "@store4riders/shared-utils";
 import { ReviewData } from "../types/product-detail.types";
@@ -326,6 +329,13 @@ const ReviewItemCard: React.FC<{
 }> = ({ review, isExpanded, onToggleExpand }) => {
   const textRef = React.useRef<HTMLParagraphElement>(null);
   const [isOverflowing, setIsOverflowing] = React.useState(false);
+  const [helpfulCount, setHelpfulCount] = React.useState<number>(review.helpfulVotes ?? 0);
+  const [hasVoted, setHasVoted] = React.useState(false);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+
+  React.useEffect(() => {
+    setHelpfulCount(review.helpfulVotes ?? 0);
+  }, [review.helpfulVotes]);
 
   React.useEffect(() => {
     const el = textRef.current;
@@ -345,9 +355,32 @@ const ReviewItemCard: React.FC<{
     }
   }, [review.text, isExpanded]);
 
+  const handleHelpfulClick = async () => {
+    if (!isAuthenticated) {
+      toast.info("Please sign in to mark a review as helpful");
+      return;
+    }
+    const id = String(review.id || review._id || "").trim();
+    if (!id || hasVoted) return;
+    setHasVoted(true);
+    setHelpfulCount((c) => c + 1);
+    try {
+      await apiClient.post(`/reviews/${encodeURIComponent(id)}/helpful`);
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        setHelpfulCount((c) => Math.max(0, c - 1));
+        toast.info("You have already marked this review as helpful");
+        return;
+      }
+      setHasVoted(false);
+      setHelpfulCount((c) => Math.max(0, c - 1));
+      toast.error(err?.response?.data?.error || "Could not record helpful vote");
+    }
+  };
+
   return (
-    <div className="border border-neutral-200 rounded-xl p-3 hover:shadow-xs transition-shadow bg-white">
-      <div className="flex items-start gap-2.5 mb-1.5">
+    <div className="border border-neutral-200 rounded-xl p-2.5 hover:shadow-xs transition-shadow bg-white">
+      <div className="flex items-start gap-2.5 mb-1">
         <div className="w-7 h-7 rounded-full bg-[#ab1509] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
           {(review.author || "R").charAt(0).toUpperCase()}
         </div>
@@ -366,6 +399,11 @@ const ReviewItemCard: React.FC<{
             {review.isVerified === true && (
               <span className="text-[8px] font-bold uppercase tracking-wider text-green-700 bg-green-50 px-1 py-0.5 rounded-xs border border-green-200">
                 Verified
+              </span>
+            )}
+            {review.motorcycleModel && (
+              <span className="text-[9px] font-medium text-neutral-600 bg-neutral-100 px-1.5 py-0.5 rounded-xs border border-neutral-200">
+                {review.motorcycleModel}
               </span>
             )}
           </div>
@@ -393,16 +431,36 @@ const ReviewItemCard: React.FC<{
       >
         {review.text}
       </p>
-      {(isOverflowing || isExpanded) && (
-        <button
-          type="button"
-          aria-expanded={isExpanded}
-          onClick={onToggleExpand}
-          className="mt-1 pl-9.5 text-[11px] font-bold text-[#ab1509] hover:underline cursor-pointer"
-        >
-          {isExpanded ? "Show less" : "Read more"}
-        </button>
-      )}
+      <div className="mt-1 pl-9.5 flex items-center justify-between gap-2">
+        {(isOverflowing || isExpanded) ? (
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            onClick={onToggleExpand}
+            className="text-[11px] font-bold text-[#ab1509] hover:underline cursor-pointer"
+          >
+            {isExpanded ? "Show less" : "Read more"}
+          </button>
+        ) : <span />}
+        {(helpfulCount > 0 || review.id || review._id) && (
+          <button
+            type="button"
+            onClick={handleHelpfulClick}
+            disabled={hasVoted}
+            aria-pressed={hasVoted}
+            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border transition-colors cursor-pointer ${
+              hasVoted
+                ? "bg-orange-50 text-[#d9480f] border-orange-200"
+                : "bg-neutral-50 text-neutral-600 border-neutral-200 hover:border-neutral-300"
+            }`}
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"/>
+            </svg>
+            <span>Helpful{helpfulCount > 0 ? ` (${helpfulCount})` : ""}</span>
+          </button>
+        )}
+      </div>
       {review.adminReply && (
         <div className="mt-2 ml-9.5 bg-neutral-50 border-l-2 border-brand rounded-r-md px-2.5 py-1.5 text-[11px] text-neutral-700">
           <span className="font-bold text-neutral-900">Store4Riders: </span>
@@ -443,7 +501,7 @@ export const CustomerReviews: React.FC<{
   }, [reviews]);
 
   return (
-    <div id="customer-reviews" className="flex flex-col gap-2.5 scroll-mt-20">
+    <div id="customer-reviews" className="flex flex-col gap-2 scroll-mt-20">
       {/* Rating Summary Card */}
       <div className="bg-white border border-neutral-200 rounded-xl p-3 sm:p-3.5 shadow-2xs">
         <div className="flex items-center gap-3">
@@ -481,7 +539,7 @@ export const CustomerReviews: React.FC<{
       {/* Reviews List */}
       {reviews && reviews.length > 0 ? (
         <>
-          {reviews.slice(0, 3).map((review, idx) => {
+          {reviews.slice(0, 2).map((review, idx) => {
             const reviewKey = String(review.id || review._id || idx);
             return (
               <ReviewItemCard
@@ -493,15 +551,15 @@ export const CustomerReviews: React.FC<{
             );
           })}
 
-          {/* Action Buttons: Compact layout fitting directly in the viewport frame */}
-          <div className="flex flex-col gap-2 pt-0.5">
-            {reviews.length > 3 && (
+          {/* Action Buttons: Side-by-side on desktop/tablet so both fit cleanly */}
+          <div className={`grid gap-2 pt-0.5 ${reviews.length > 2 ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-1"}`}>
+            {reviews.length > 2 && (
               <button
                 type="button"
                 onClick={() => setIsAllReviewsModalOpen(true)}
                 className="w-full py-2 px-3 text-xs font-bold text-[#ab1509] hover:text-white bg-red-50 hover:bg-[#ab1509] border border-red-200 rounded-lg transition-all duration-150 flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs active:scale-98"
               >
-                <span>See all product reviews ({reviews.length})</span>
+                <span>See all reviews ({reviews.length})</span>
                 <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="m9 18 6-6-6-6"/>
                 </svg>
