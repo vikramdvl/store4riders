@@ -1,7 +1,6 @@
 import type { Config } from "tailwindcss";
 
-const DESKTOP_OR_LANDSCAPE_TABLET =
-  "(min-width: 1024px) and (orientation: landscape), (min-width: 1280px)";
+const DESKTOP_BREAKPOINT = "1280px";
 
 const config: Config = {
   content: [
@@ -11,11 +10,11 @@ const config: Config = {
   ],
   theme: {
     screens: {
-      // Portrait tablets (< 1280px) & smaller viewports always render the exact mobile layout;
-      // Landscape tablets (1024px+) & desktop (1280px+) render the desktop layout.
-      sm: { raw: DESKTOP_OR_LANDSCAPE_TABLET },
-      md: { raw: DESKTOP_OR_LANDSCAPE_TABLET },
-      lg: { raw: DESKTOP_OR_LANDSCAPE_TABLET },
+      // All tablets (< 1280px, both portrait and landscape) & mobile viewports render the mobile layout;
+      // Desktop (1280px+) renders the desktop layout.
+      sm: DESKTOP_BREAKPOINT,
+      md: DESKTOP_BREAKPOINT,
+      lg: DESKTOP_BREAKPOINT,
       xl: "1440px",
       "2xl": "1536px",
     },
