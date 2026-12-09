@@ -4,7 +4,7 @@
  */
 export default function ProductDetailLoading() {
   return (
-    <div className="w-full min-h-screen bg-[#faf8f5]">
+    <div className="w-full min-h-screen bg-[#f5f1ea]">
       {/* Top Banner Placeholder */}
       <div className="h-10 bg-neutral-50 animate-pulse border-b border-neutral-100" />
       <div className="h-14 bg-white border-b border-neutral-200" />

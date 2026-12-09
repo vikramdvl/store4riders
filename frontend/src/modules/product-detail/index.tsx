@@ -575,7 +575,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   };
 
   return (
-    <div className="w-full min-h-screen flex flex-col font-sans bg-[#faf8f5] text-neutral-900 relative">
+    <div className="w-full min-h-screen flex flex-col font-sans bg-[#f5f1ea] text-neutral-900 relative">
       
       {/* 1. Header Global Area */}
       <TopBanner
@@ -590,7 +590,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
 
       {/* Authoritative breadcrumbs matching storefront category taxonomy strictly */}
       <Breadcrumb 
-        className="bg-[#faf8f5] border-b border-[#f1eee9]"
+        className="bg-[#f5f1ea] border-b border-[#e6e1da]"
         items={resolveProductBreadcrumbs(product)} 
       />
 

@@ -319,6 +319,100 @@ export const DetailAndReviews: React.FC<{
   );
 };
 
+const ReviewItemCard: React.FC<{
+  review: ReviewData;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+}> = ({ review, isExpanded, onToggleExpand }) => {
+  const textRef = React.useRef<HTMLParagraphElement>(null);
+  const [isOverflowing, setIsOverflowing] = React.useState(false);
+
+  React.useEffect(() => {
+    const el = textRef.current;
+    if (!el || isExpanded) return;
+    const check = () => {
+      if (el.clientHeight === 0 && el.scrollHeight === 0) {
+        setIsOverflowing((review.text || "").trim().length > 110);
+      } else {
+        setIsOverflowing(el.scrollHeight > el.clientHeight + 1);
+      }
+    };
+    check();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(check);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [review.text, isExpanded]);
+
+  return (
+    <div className="border border-neutral-200 rounded-xl p-3 hover:shadow-xs transition-shadow bg-white">
+      <div className="flex items-start gap-2.5 mb-1.5">
+        <div className="w-7 h-7 rounded-full bg-[#ab1509] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
+          {(review.author || "R").charAt(0).toUpperCase()}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center flex-wrap gap-1.5">
+            <p className="font-semibold text-neutral-900 text-xs truncate">{review.author}</p>
+            {review.city && (
+              <span className="text-[10px] text-neutral-500 flex items-center gap-0.5">
+                <svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#FF5429]">
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
+                  <circle cx="12" cy="10" r="3"/>
+                </svg>
+                {review.city}
+              </span>
+            )}
+            {review.isVerified === true && (
+              <span className="text-[8px] font-bold uppercase tracking-wider text-green-700 bg-green-50 px-1 py-0.5 rounded-xs border border-green-200">
+                Verified
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 mt-0.5">
+            <div className="flex text-amber-400">
+              {[...Array(5)].map((_, i) => (
+                <svg key={i} xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24"
+                  fill={i < Math.round(review.rating) ? "currentColor" : "none"}
+                  stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+                ><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
+              ))}
+            </div>
+            <span className="text-[10px] text-neutral-400 ml-1">{review.date}</span>
+          </div>
+        </div>
+      </div>
+      {review.title && (
+        <p className="text-neutral-900 font-semibold text-xs pl-9.5 mb-0.5 break-words">
+          {review.title}
+        </p>
+      )}
+      <p
+        ref={textRef}
+        className={`text-neutral-600 text-xs leading-relaxed pl-9.5 break-words ${isExpanded ? "" : "line-clamp-2"}`}
+      >
+        {review.text}
+      </p>
+      {(isOverflowing || isExpanded) && (
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          onClick={onToggleExpand}
+          className="mt-1 pl-9.5 text-[11px] font-bold text-[#ab1509] hover:underline cursor-pointer"
+        >
+          {isExpanded ? "Show less" : "Read more"}
+        </button>
+      )}
+      {review.adminReply && (
+        <div className="mt-2 ml-9.5 bg-neutral-50 border-l-2 border-brand rounded-r-md px-2.5 py-1.5 text-[11px] text-neutral-700">
+          <span className="font-bold text-neutral-900">Store4Riders: </span>
+          {review.adminReply}
+        </div>
+      )}
+    </div>
+  );
+};
+
 /**
  * CustomerReviews Component
  * Rendered side-by-side on desktop, or below Recently Viewed on mobile.
@@ -389,65 +483,13 @@ export const CustomerReviews: React.FC<{
         <>
           {reviews.slice(0, 3).map((review, idx) => {
             const reviewKey = String(review.id || review._id || idx);
-            const isExpanded = Boolean(expandedReviewIds[reviewKey]);
-            const isLongReview = (review.text || "").trim().length > 110;
             return (
-            <div key={reviewKey} className="border border-neutral-200 rounded-xl p-3 hover:shadow-xs transition-shadow bg-white">
-              <div className="flex items-start gap-2.5 mb-1.5">
-                <div className="w-7 h-7 rounded-full bg-[#ab1509] text-white flex items-center justify-center font-bold text-[11px] shrink-0">
-                  {(review.author || "R").charAt(0).toUpperCase()}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center flex-wrap gap-1.5">
-                    <p className="font-semibold text-neutral-900 text-xs truncate">{review.author}</p>
-                    {review.city && (
-                      <span className="text-[10px] text-neutral-500 flex items-center gap-0.5">
-                        <svg xmlns="http://www.w3.org/2000/svg" width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-[#FF5429]">
-                          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
-                          <circle cx="12" cy="10" r="3"/>
-                        </svg>
-                        {review.city}
-                      </span>
-                    )}
-                    {review.isVerified === true && (
-                      <span className="text-[8px] font-bold uppercase tracking-wider text-green-700 bg-green-50 px-1 py-0.5 rounded-xs border border-green-200">
-                        Verified
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 mt-0.5">
-                    <div className="flex text-amber-400">
-                      {[...Array(5)].map((_, i) => (
-                        <svg key={i} xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 24 24"
-                          fill={i < Math.round(review.rating) ? "currentColor" : "none"}
-                          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                        ><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" /></svg>
-                      ))}
-                    </div>
-                    <span className="text-[10px] text-neutral-400 ml-1">{review.date}</span>
-                  </div>
-                </div>
-              </div>
-              <p className={`text-neutral-600 text-xs leading-relaxed pl-9.5 break-words ${isExpanded ? "" : "line-clamp-2"}`}>
-                {review.text}
-              </p>
-              {isLongReview && (
-                <button
-                  type="button"
-                  aria-expanded={isExpanded}
-                  onClick={() => toggleReviewExpand(reviewKey)}
-                  className="mt-1 pl-9.5 text-[11px] font-bold text-[#ab1509] hover:underline cursor-pointer"
-                >
-                  {isExpanded ? "Show less" : "Read more"}
-                </button>
-              )}
-              {review.adminReply && (
-                <div className="mt-2 ml-9.5 bg-neutral-50 border-l-2 border-brand rounded-r-md px-2.5 py-1.5 text-[11px] text-neutral-700">
-                  <span className="font-bold text-neutral-900">Store4Riders: </span>
-                  {review.adminReply}
-                </div>
-              )}
-            </div>
+              <ReviewItemCard
+                key={reviewKey}
+                review={review}
+                isExpanded={Boolean(expandedReviewIds[reviewKey])}
+                onToggleExpand={() => toggleReviewExpand(reviewKey)}
+              />
             );
           })}
 

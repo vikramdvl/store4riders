@@ -14,7 +14,7 @@ const ReviewCard: React.FC<{ review: ReviewData }> = ({ review }) => {
     <a 
       href={review.link || "#"} 
       target={review.link ? "_blank" : "_self"} 
-      className="group shrink-0 w-full md:w-[170px] border border-neutral-200/70 p-2.5 rounded-lg flex flex-col justify-between bg-white h-auto min-h-[90px] hover:border-neutral-300 relative cursor-pointer block no-underline hover:no-underline"
+      className="group shrink-0 w-full md:w-[170px] border border-neutral-200/70 p-2.5 rounded-lg flex flex-col justify-between bg-white min-h-[120px] md:min-h-[136px] hover:border-neutral-300 relative cursor-pointer no-underline hover:no-underline"
       style={{ textDecoration: "none" }}
     >
       <div className="no-underline" style={{ textDecoration: "none" }}>
@@ -180,7 +180,7 @@ export const StoreReviews: React.FC<{ reviews?: ReviewData[]; hideHeader?: boole
         {/* Scroll Container */}
         <div 
           ref={sliderRef}
-          className="flex flex-col md:flex-row gap-3 md:overflow-x-auto scrollbar-none py-1 md:items-start"
+          className="flex flex-col md:flex-row gap-3 md:overflow-x-auto scrollbar-none py-1 md:items-stretch"
         >
           {reviews.map((review, index) => (
             <ReviewCard key={review._id || review.id || `review-${index}`} review={review} />
