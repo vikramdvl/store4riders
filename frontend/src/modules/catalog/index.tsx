@@ -16,24 +16,7 @@ const FloatingCatalogBar = dynamic(
   () => import("./components/FloatingCatalogBar")
 );
 import { CatalogProps } from "./types/catalog.types";
-const SidebarSkeleton = () => (
-  <div className="w-full flex flex-col gap-3 animate-pulse" aria-hidden="true">
-    <div className="h-6 w-24 bg-neutral-200 rounded" />
-    <div className="border-t-2 border-neutral-200 w-10 mb-1" />
-    <div className="h-4 w-32 bg-neutral-200 rounded mb-2" />
-    {[1, 2, 3, 4].map((i) => (
-      <div key={i} className="border-b border-neutral-200 py-3 flex items-center justify-between">
-        <div className="h-3.5 w-20 bg-neutral-200 rounded" />
-        <div className="h-3.5 w-3.5 bg-neutral-200 rounded" />
-      </div>
-    ))}
-  </div>
-);
-
-const SidebarFilters = dynamic(
-  () => import("./components/SidebarFilters").then((mod) => mod.SidebarFilters),
-  { loading: () => <SidebarSkeleton /> }
-);
+import { SidebarFilters } from "./components/SidebarFilters";
 import { CatalogGrid } from "./components/CatalogGrid";
 import { ActiveFilterBar } from "./components/ActiveFilterBar";
 const StoreReviews = dynamic(
@@ -67,6 +50,7 @@ const CatalogContent: React.FC<{
   isLoading?: boolean;
   isFetching?: boolean;
   categoryNode?: any;
+  initialAggregations?: any;
   onPrefetchPage?: (page: number) => void;
 }> = ({ 
   products, 
@@ -74,6 +58,7 @@ const CatalogContent: React.FC<{
   isLoading,
   isFetching,
   categoryNode,
+  initialAggregations,
   onPrefetchPage
 }) => {
   const searchParams = useSearchParams();
@@ -392,15 +377,12 @@ const CatalogContent: React.FC<{
           
           {/* Left Sidebar Filters — Desktop only (On mobile/tablet, accessed via bottom floating bar) */}
           <aside className="hidden lg:block w-64 xl:w-[272px] shrink-0 lg:sticky lg:top-24 self-start max-h-[calc(100vh-112px)] overflow-y-auto scrollbar-thin pr-2">
-            {isDesktop ? (
-              <SidebarFilters 
-                isFetching={isFetching} 
-                sizeChart={activeSizeChart} 
-                onOpenSizeChart={() => setShowSizeChart(true)} 
-              />
-            ) : (
-              <SidebarSkeleton />
-            )}
+            <SidebarFilters 
+              isFetching={isFetching} 
+              sizeChart={activeSizeChart} 
+              onOpenSizeChart={() => setShowSizeChart(true)} 
+              initialAggregations={initialAggregations}
+            />
           </aside>
 
           {/* Right Product Grid (2 columns on mobile with dark gradient name & price overlay) */}
@@ -495,7 +477,7 @@ const CatalogContent: React.FC<{
  * 
  * Semantic, SEO-friendly layout for the Product Listing Page.
  */
-export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, isLoading, isFetching, categoryNode, onPrefetchPage }) => {
+export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, isLoading, isFetching, categoryNode, initialAggregations, onPrefetchPage }) => {
   return (
     <div className="w-full flex flex-col font-sans bg-white relative min-h-screen">
       
@@ -517,6 +499,7 @@ export const CatalogModule: React.FC<CatalogProps> = ({ products, totalCount, is
           isLoading={isLoading}
           isFetching={isFetching}
           categoryNode={categoryNode}
+          initialAggregations={initialAggregations}
           onPrefetchPage={onPrefetchPage}
         />
       </div>

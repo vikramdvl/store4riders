@@ -280,6 +280,7 @@ export const resolveProductInitialSize = (product: any, color: string, sizeQuery
 
 export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   product,
+  serverFullDescription,
   initialColorQuery,
   initialSizeQuery,
 }) => {
@@ -689,6 +690,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
         <div className="mt-3 md:mt-6 w-full">
           <DetailAndReviews 
             fullDescription={product.fullDescription}
+            serverFullDescription={serverFullDescription}
             brand={product.brand}
             brandSlug={product.brandSlug}
             brandLogo={product.brandLogo} 

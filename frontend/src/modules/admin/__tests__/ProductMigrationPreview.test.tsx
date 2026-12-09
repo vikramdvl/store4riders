@@ -189,6 +189,29 @@ describe("CsvValidationPreviewModal & ProductMigration workflow", () => {
     expect(screen.getByText(/No updates or creations detected in this CSV/i)).toBeDefined();
   });
 
+  it("displays detected newBrandsToCreate and newCategoriesToCreate hidden-from-submenu warning in preview modal", () => {
+    const entityCreationReport: CsvMigrationPreviewReport = {
+      ...SAMPLE_REPORT,
+      newBrandsToCreate: ["RevZilla Exclusive"],
+      newCategoriesToCreate: ["Fresh CSV Category"],
+    };
+
+    render(
+      <CsvValidationPreviewModal
+        isOpen={true}
+        fileName="new-entities.csv"
+        report={entityCreationReport}
+        isConfirming={false}
+        onCancel={vi.fn()}
+        onConfirm={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/Hidden from Navbar Submenu by Default/i)).toBeDefined();
+    expect(screen.getByText("RevZilla Exclusive")).toBeDefined();
+    expect(screen.getByText("Fresh CSV Category")).toBeDefined();
+  });
+
   it("validates file extension, calls dry-run preview before queueing upload, and shows final completion counters", async () => {
     mockApiPost.mockImplementation(async (url: string) => {
       if (url === "/migration/preview") {

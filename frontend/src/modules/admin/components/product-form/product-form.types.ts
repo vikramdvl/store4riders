@@ -24,6 +24,8 @@ export interface ProductVariant {
   sku: string;
   color: string;
   size: string;
+  motorcycleModel?: string;
+  extraAttributes?: Record<string, string>;
   price: number | "";
   specialPrice?: number | "";
   stock: number | "";

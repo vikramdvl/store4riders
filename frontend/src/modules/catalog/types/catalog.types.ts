@@ -25,5 +25,6 @@ export interface CatalogProps {
   isLoading?: boolean;
   isFetching?: boolean;
   categoryNode?: any;
+  initialAggregations?: any;
   onPrefetchPage?: (page: number) => void;
 }

@@ -41,7 +41,7 @@ const categoryFormSchema = z.object({
   metaKeywords: z.string().max(1000).optional().or(z.literal("")),
   googleProductCategory: z.string().max(300).optional().or(z.literal("")),
   videoUrl: z.string().optional().or(z.literal("")),
-  includeInMenu: z.boolean().default(true),
+  includeInMenu: z.boolean().default(false),
   menuGroup: z.string().optional().or(z.literal("")),
   menuLabel: z.string().optional().or(z.literal("")),
   menuNavSection: z.string().optional().or(z.literal("")),
@@ -67,6 +67,22 @@ const createFaqUid = (): string => {
 };
 
 type CategoryFormValues = z.infer<typeof categoryFormSchema>;
+
+const isAdminCategoryMenuVisible = (cat: {
+  includeInMenu?: unknown;
+  isDeleted?: boolean;
+  isTemplate?: boolean;
+  slug?: string;
+}): boolean => {
+  if (cat.isDeleted === true) return false;
+  if (cat.includeInMenu === false || String(cat.includeInMenu).toLowerCase() === "false") {
+    return false;
+  }
+  if (cat.includeInMenu === true || String(cat.includeInMenu).toLowerCase() === "true") {
+    return true;
+  }
+  return Boolean(cat.isTemplate) && !isLegacyNonMenuCategory(cat.slug || "");
+};
 
 export const AdminCategories = () => {
   const { data: tree = [], isLoading } = useCategoryTree();
@@ -102,9 +118,7 @@ export const AdminCategories = () => {
     const catId = cat._id ? String(cat._id) : cat.id ? String(cat.id) : cat.slug;
     if (!catId) return;
 
-    const currentVisible =
-      cat.includeInMenu === true ||
-      (cat.includeInMenu !== false && !isLegacyNonMenuCategory(cat.slug || ""));
+    const currentVisible = isAdminCategoryMenuVisible(cat);
     const nextState = !currentVisible;
 
     setIsTogglingMenuId(catId);
@@ -607,9 +621,7 @@ export const AdminCategories = () => {
         metaKeywords: category.metaKeywords || "",
         googleProductCategory: category.googleProductCategory || "",
         videoUrl: category.videoUrl || "",
-        includeInMenu:
-          category.includeInMenu === true ||
-          (category.includeInMenu !== false && !isLegacyNonMenuCategory(category.slug || "")),
+        includeInMenu: isAdminCategoryMenuVisible(category as any),
         menuGroup: category.menuGroup || "",
         menuLabel: (category as any).menuLabel || "",
         menuNavSection: (category as any).menuNavSection || "",
@@ -653,10 +665,10 @@ export const AdminCategories = () => {
         metaKeywords: "",
         googleProductCategory: "",
         videoUrl: "",
-        includeInMenu: true,
+        includeInMenu: false,
         menuGroup: parentCategory.menuGroup || "",
         menuLabel: "",
-        menuNavSection: (parentCategory as any).menuNavSection || "",
+        menuNavSection: "",
         badge: "",
         badgeColor: "",
         attributeSetCode: (parentCategory as any).attributeSetCode || "",
@@ -689,7 +701,7 @@ export const AdminCategories = () => {
         metaKeywords: "",
         googleProductCategory: "",
         videoUrl: "",
-        includeInMenu: true,
+        includeInMenu: false,
         menuGroup: "",
         menuLabel: "",
         menuNavSection: "",
@@ -751,7 +763,7 @@ export const AdminCategories = () => {
     const payload = {
       ...data,
       description: normalizedDescription,
-      includeInMenu: data.includeInMenu !== false,
+      includeInMenu: data.includeInMenu === true,
       heroCategoryIds: selectedHeroCategoryIds,
       faqs: sanitizedFaqs,
       specDefinitions: specDefinitions.filter((s) => s.label.trim() && s.key.trim()),
@@ -1010,9 +1022,7 @@ export const AdminCategories = () => {
           {/* Column 4: Storefront Menu Status */}
           <div className="hidden sm:block sm:col-span-3 lg:col-span-2">
             {(() => {
-              const isMenuVisible =
-                category.includeInMenu === true ||
-                (category.includeInMenu !== false && !isLegacyNonMenuCategory(category.slug || ""));
+              const isMenuVisible = isAdminCategoryMenuVisible(category as any);
               const catKey = String(category._id || (category as any).id || category.slug);
               const isToggling = isTogglingMenuId === catKey;
 

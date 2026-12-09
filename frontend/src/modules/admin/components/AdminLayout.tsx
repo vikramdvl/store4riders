@@ -15,6 +15,7 @@ const KNOWN_DASHBOARD_ROUTES = [
   "/admin/blog",
   "/admin/brands",
   "/admin/categories",
+  "/admin/motorcycle-models",
   "/admin/coupons",
   "/admin/homepage",
   "/admin/inquiries",

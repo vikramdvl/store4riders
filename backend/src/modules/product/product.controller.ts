@@ -23,9 +23,10 @@ export class ProductController {
       const userId = extractAdminFromAuth(req);
       await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     }
-    const { filters, page, limit, sort, search } = ProductValidator.validateListQuery(req);
+    const { filters, page, limit, sort, search, seoPrioritySlug } = ProductValidator.validateListQuery(req);
     const { items, totalCount } = await ProductService.getProducts(filters, page, limit, sort, {
       bypassCache: isAdmin,
+      seoPrioritySlug: !isAdmin ? seoPrioritySlug : undefined,
       searchQuery: !isAdmin ? search : undefined,
       buildSearchFilters: !isAdmin
         ? (relaxed) => ProductValidator.validateListQuery(req, relaxed).filters

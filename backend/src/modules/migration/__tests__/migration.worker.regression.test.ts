@@ -6,22 +6,28 @@ const {
   mockProductUpdateOne,
   mockProductFind,
   mockProductFindOne,
+  mockBrandFind,
   mockBrandFindOneAndUpdate,
   mockCategoryFindOne,
   mockCategoryFindOneAndUpdate,
   mockIndexProduct,
   mockClearProductCaches,
+  mockClearBrandCaches,
+  mockCategoryInvalidateCache,
   mockGetS3Stream,
 } = vi.hoisted(() => ({
   mockBulkWrite: vi.fn(),
   mockProductUpdateOne: vi.fn(),
   mockProductFind: vi.fn(),
   mockProductFindOne: vi.fn(),
+  mockBrandFind: vi.fn(),
   mockBrandFindOneAndUpdate: vi.fn(),
   mockCategoryFindOne: vi.fn(),
   mockCategoryFindOneAndUpdate: vi.fn(),
   mockIndexProduct: vi.fn(),
   mockClearProductCaches: vi.fn(),
+  mockClearBrandCaches: vi.fn(),
+  mockCategoryInvalidateCache: vi.fn(),
   mockGetS3Stream: vi.fn(),
 }));
 
@@ -50,10 +56,18 @@ vi.mock("../../../core/search/meilisearch", () => ({
 
 vi.mock("../../../core/cache/redis", () => ({
   clearProductCaches: mockClearProductCaches,
+  clearBrandCaches: mockClearBrandCaches,
+}));
+
+vi.mock("../../category/category.service", () => ({
+  CategoryService: {
+    invalidateCache: mockCategoryInvalidateCache,
+  },
 }));
 
 vi.mock("../../brand/brand.model", () => ({
   BrandModel: {
+    find: mockBrandFind,
     findOneAndUpdate: mockBrandFindOneAndUpdate,
   },
 }));
@@ -92,14 +106,19 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     vi.clearAllMocks();
     mockIndexProduct.mockResolvedValue(undefined);
     mockClearProductCaches.mockResolvedValue(undefined);
+    mockClearBrandCaches.mockResolvedValue(undefined);
+    mockCategoryInvalidateCache.mockResolvedValue(undefined);
     mockProductUpdateOne.mockResolvedValue({ modifiedCount: 1 });
+    mockBrandFind.mockImplementation(() => makeQueryMock([]));
     mockCategoryFindOne.mockImplementation(() => makeQueryMock(null));
-    mockCategoryFindOneAndUpdate.mockImplementation(({ $setOnInsert }: any) =>
-      makeQueryMock({ _id: `cat_${$setOnInsert.slug}`, slug: $setOnInsert.slug })
-    );
-    mockBrandFindOneAndUpdate.mockImplementation(({ slug }: any, { $set }: any) =>
-      makeQueryMock({ _id: `brand_${slug}`, slug, name: $set.name })
-    );
+    mockCategoryFindOneAndUpdate.mockImplementation((filter: any, update: any) => {
+      const slug = update?.$setOnInsert?.slug || filter?.slug;
+      return makeQueryMock({ _id: `cat_${slug}`, slug });
+    });
+    mockBrandFindOneAndUpdate.mockImplementation(({ slug }: any, update: any) => {
+      const data = update?.$setOnInsert || update?.$set || {};
+      return makeQueryMock({ _id: `brand_${slug}`, slug, name: data.name });
+    });
   });
 
   it("handles duplicate CSV rows, DB partial patches, old_sku renames, slug collisions, variants, and Pass 4 parent sync safely", async () => {
@@ -431,7 +450,18 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
     expect(result.createdProductsCount).toBe(1);
     expect(mockBrandFindOneAndUpdate).toHaveBeenCalledWith(
       { slug: "rynox-gear" },
-      { $set: { name: "Rynox Gear", slug: "rynox-gear", isActive: true } },
+      {
+        $setOnInsert: {
+          name: "Rynox Gear",
+          slug: "rynox-gear",
+          aliases: [],
+          isActive: true,
+          isDeleted: false,
+          showInMenu: false,
+          menuGroup: "",
+          menuGroups: [],
+        },
+      },
       { upsert: true, new: true }
     );
     const bulkOp = mockBulkWrite.mock.calls[0][0][0];
@@ -499,5 +529,108 @@ describe("processMigrationJob - Full End-to-End CSV Worker Regression", () => {
         },
       }
     );
+  });
+
+  it("links CSV alias brand to existing DB brand without duplication, inserts genuinely new brand/category hidden from menu, and blocks tombstones", async () => {
+    const csvContent = [
+      "sku,name,product_type,price,qty,brand,categories,status",
+      'AX-CSV-1,"Axor Apex Solid",simple,4999,5,Axor,"Default Category/Motorcycle Helmets/Fresh CSV Category",1',
+      'NEW-CSV-2,"RevZilla Jacket",simple,9999,2,RevZilla Exclusive,"Default Category/Deleted Subcat",1',
+      'DEL-CSV-3,"Deleted Brand Helmet",simple,2999,1,Old Deleted Brand,,1',
+    ].join("\n");
+
+    mockGetS3Stream.mockResolvedValue(Readable.from(Buffer.from(csvContent, "utf-8")));
+    mockProductFind.mockImplementation(() => makeQueryMock([]));
+    mockProductFindOne.mockImplementation(() => makeQueryMock(null));
+    mockBrandFind.mockImplementation(() =>
+      makeQueryMock([
+        {
+          _id: "db_axor_helmet",
+          name: "Axor Helmets",
+          slug: "axor-helmet",
+          aliases: ["axor", "axor-helmets"],
+          isDeleted: false,
+        },
+        {
+          _id: "db_deleted_brand",
+          name: "Old Deleted Brand",
+          slug: "old-deleted-brand",
+          aliases: [],
+          isDeleted: true,
+        },
+      ])
+    );
+    mockCategoryFindOne.mockImplementation((query: any) => {
+      const slugs: string[] = query?.slug?.$in || [];
+      if (slugs.includes("motorcycle-helmets")) {
+        return makeQueryMock({ _id: "cat_helmets", slug: "motorcycle-helmets", isDeleted: false });
+      }
+      if (slugs.includes("deleted-subcat")) {
+        return makeQueryMock({ _id: "cat_deleted", slug: "deleted-subcat", isDeleted: true });
+      }
+      return makeQueryMock(null);
+    });
+    mockBulkWrite.mockImplementation(async (ops: any[]) => ({
+      upsertedCount: ops.length,
+      modifiedCount: 0,
+      matchedCount: 0,
+    }));
+
+    const result = await processMigrationJob({
+      id: "job-reg-alias-safe",
+      data: { s3Key: "migrations/alias-and-opt-in.csv", adminId: "admin_1" },
+      updateProgress: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    expect(result.createdProductsCount).toBe(3);
+
+    // Must ONLY upsert the genuinely new brand, NEVER "axor" / "axor-helmet" or deleted tombstone
+    expect(mockBrandFindOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(mockBrandFindOneAndUpdate).toHaveBeenCalledWith(
+      { slug: "revzilla-exclusive" },
+      {
+        $setOnInsert: {
+          name: "RevZilla Exclusive",
+          slug: "revzilla-exclusive",
+          aliases: [],
+          isActive: true,
+          isDeleted: false,
+          showInMenu: false,
+          menuGroup: "",
+          menuGroups: [],
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    // Must ONLY upsert genuinely new non-deleted category with includeInMenu: false
+    expect(mockCategoryFindOneAndUpdate).toHaveBeenCalledTimes(1);
+    expect(mockCategoryFindOneAndUpdate).toHaveBeenCalledWith(
+      { slug: "fresh-csv-category" },
+      {
+        $setOnInsert: {
+          name: "Fresh CSV Category",
+          slug: "fresh-csv-category",
+          parentId: "cat_helmets",
+          includeInMenu: false,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    // Verify product 1 resolved to existing DB "db_axor_helmet" and deleted brand had no brandId attached
+    const ops = mockBulkWrite.mock.calls[0][0];
+    const axorOp = ops.find((op: any) => op.updateOne.filter.sku === "AX-CSV-1");
+    const newBrandOp = ops.find((op: any) => op.updateOne.filter.sku === "NEW-CSV-2");
+    const deletedBrandOp = ops.find((op: any) => op.updateOne.filter.sku === "DEL-CSV-3");
+
+    expect(axorOp.updateOne.update.$set.brandId).toBe("db_axor_helmet");
+    expect(newBrandOp.updateOne.update.$set.brandId).toBe("brand_revzilla-exclusive");
+    expect(deletedBrandOp.updateOne.update.$set.brandId).toBeUndefined();
+
+    // Verify all 3 caches were invalidated on worker completion
+    expect(mockClearProductCaches).toHaveBeenCalled();
+    expect(mockClearBrandCaches).toHaveBeenCalled();
+    expect(mockCategoryInvalidateCache).toHaveBeenCalled();
   });
 });

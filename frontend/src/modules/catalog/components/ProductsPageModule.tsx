@@ -24,11 +24,13 @@ import {
 interface ProductsPageModuleProps {
   initialCategoryNode?: any;
   initialProductsData?: any;
+  initialAggregations?: any;
 }
 
 export const ProductsPageModule = ({ 
   initialCategoryNode, 
-  initialProductsData 
+  initialProductsData,
+  initialAggregations,
 }: ProductsPageModuleProps) => {
   const searchParams = useSearchParams();
   const params = useParams();
@@ -464,6 +466,7 @@ export const ProductsPageModule = ({
       isLoading={isLoading && !data}
       isFetching={isFetching}
       categoryNode={finalCategoryNode}
+      initialAggregations={!hasFilterParams ? initialAggregations : undefined}
       onPrefetchPage={handlePrefetchPage}
     />
   );

@@ -349,4 +349,202 @@ describe("ProductValidator Category Query Isolation & Rally Tower Alias", () => 
     expect(jeansSlugs).toContain("riding-pants");
     expect(jeansSlugs).toContain("motorcycle-riding-jeans");
   });
+
+  it("blocks non-gear items from riding-gear while allowing touring-tagged products in touring-gear, saddlebags in luggage, and MX goggles in off-road-motocross", () => {
+    const blockedProducts = [
+      {
+        name: "Cramster Colt Lite Saddlebags 54L",
+        categoryId: "saddle-bags-bikes",
+        categorySlugs: ["motorcycle-bags-bike-luggage", "saddle-bags-bikes", "touring-gear"],
+      },
+      {
+        name: "Cramster Stallion Saddlebags 60L",
+        categoryId: "saddle-bags-bikes",
+        categorySlugs: ["motorcycle-bags-bike-luggage", "saddle-bags-bikes", "touring-gear"],
+      },
+      {
+        name: "Raida Compass Thigh Bag",
+        categoryId: "thigh-bags",
+        categorySlugs: ["motorcycle-bags-bike-luggage", "thigh-bags", "touring-gear"],
+      },
+      {
+        name: "SHAD Left Side Case Terra 36 Black",
+        categoryId: "saddle-bags-bikes",
+        categorySlugs: ["saddle-bags-bikes", "touring-gear"],
+      },
+      {
+        name: "BOBO BM4 Jaw-Grip Motorcycle Mobile Mount",
+        categoryId: "bike-phone-holders",
+        categorySlugs: ["bike-phone-holders", "touring-gear"],
+      },
+      {
+        name: "Raida SeasonPro Bike Rain Cover",
+        categoryId: "bike-covers",
+        categorySlugs: ["bike-covers", "monsoon-gear-for-riders"],
+      },
+      {
+        name: "BBG WOW 2 in 1 Seat",
+        categoryId: "motorcycle-accessories-online",
+        categorySlugs: ["motorcycle-accessories-online", "touring-gear"],
+      },
+      {
+        name: "Raida TrailCraft Goggles",
+        categoryId: "helmet-accessories",
+        categorySlugs: [
+          "helmet-accessories",
+          "motorcycle-helmets",
+          "off-road-motocross-riding-gear",
+          "riding-gear",
+        ],
+      },
+    ];
+
+    const allowedGearProducts = [
+      {
+        name: "Rynox Tornado Pro 4 Touring Jacket",
+        categoryId: "riding-jackets",
+        categorySlugs: ["riding-jackets", "touring-gear", "riding-gear"],
+      },
+      {
+        name: "Royal Enfield Wanderer Waterproof Riding Boots",
+        categoryId: "motorcycle-riding-boots",
+        categorySlugs: ["motorcycle-riding-boots", "touring-gear", "riding-gear"],
+      },
+      {
+        name: "MotoTech Hurricane Rain Overtrousers",
+        categoryId: "riding-pants",
+        categorySlugs: ["riding-pants", "monsoon-gear-for-riders", "touring-gear"],
+      },
+      {
+        name: "Waterproof Rain boot Cover for Daily Wear Shoes",
+        categoryId: "monsoon-gear-for-riders",
+        categorySlugs: ["motorcycle-riding-boots", "monsoon-gear-for-riders", "touring-gear"],
+      },
+    ];
+
+    const matchesFilterDoc = (
+      andConditions: any[],
+      doc: { name: string; categoryId: string; categorySlugs: string[] }
+    ) => {
+      const catMatch = andConditions.find(
+        (c) => c.$or && c.$or.some((sub: any) => sub.categorySlugs?.$in || sub.categoryId?.$in)
+      );
+      if (catMatch) {
+        const matchedCat = catMatch.$or.some((sub: any) => {
+          if (sub.categorySlugs?.$in) {
+            return doc.categorySlugs.some((s) => sub.categorySlugs.$in.includes(s));
+          }
+          if (sub.categoryId?.$in) {
+            return sub.categoryId.$in.includes(doc.categoryId);
+          }
+          return false;
+        });
+        if (!matchedCat) return false;
+      }
+
+      const nameExcludes = andConditions.filter((c) => c.name?.$not);
+      const slugExcludes = andConditions.filter((c) => c.categorySlugs?.$nin);
+      const idExcludes = andConditions.filter((c) => c.categoryId?.$nin);
+
+      const blockedByName = nameExcludes.some((c) => c.name.$not.test(doc.name));
+      const blockedBySlug = slugExcludes.some((c) =>
+        doc.categorySlugs.some((s) => c.categorySlugs.$nin.includes(s))
+      );
+      const blockedById = idExcludes.some((c) => c.categoryId.$nin.includes(doc.categoryId));
+
+      return !(blockedByName || blockedBySlug || blockedById);
+    };
+
+    // Parent /riding-gear stays strictly riding gear only
+    const ridingGearReq = createMockReq("http://localhost/api/products?category=riding-gear");
+    const ridingGearAnd = (ProductValidator.validateListQuery(ridingGearReq).filters as any).$and;
+    for (const prod of blockedProducts) {
+      expect(matchesFilterDoc(ridingGearAnd, prod)).toBe(false);
+    }
+    for (const gear of allowedGearProducts) {
+      expect(matchesFilterDoc(ridingGearAnd, gear)).toBe(true);
+    }
+
+    // /riding-gear/touring-gear honors whatever Admin/DB explicitly tagged with touring-gear
+    const touringReq = createMockReq("http://localhost/api/products?category=touring-gear");
+    const touringAnd = (ProductValidator.validateListQuery(touringReq).filters as any).$and;
+    expect(matchesFilterDoc(touringAnd, blockedProducts[0])).toBe(true); // Cramster Colt Lite Saddlebags 54L
+    expect(matchesFilterDoc(touringAnd, blockedProducts[1])).toBe(true); // Cramster Stallion Saddlebags 60L
+    expect(matchesFilterDoc(touringAnd, blockedProducts[2])).toBe(true); // Raida Compass Thigh Bag
+    expect(matchesFilterDoc(touringAnd, blockedProducts[3])).toBe(true); // SHAD Left Side Case Terra 36 Black
+    expect(matchesFilterDoc(touringAnd, blockedProducts[4])).toBe(true); // BOBO BM4 Jaw-Grip Motorcycle Mobile Mount
+    expect(matchesFilterDoc(touringAnd, blockedProducts[6])).toBe(true); // BBG WOW 2 in 1 Seat
+    expect(matchesFilterDoc(touringAnd, blockedProducts[5])).toBe(false); // Raida SeasonPro Bike Rain Cover (not tagged touring-gear)
+    expect(matchesFilterDoc(touringAnd, blockedProducts[7])).toBe(false); // Raida TrailCraft Goggles (not tagged touring-gear)
+    for (const gear of allowedGearProducts) {
+      expect(matchesFilterDoc(touringAnd, gear)).toBe(true);
+    }
+
+    // /riding-gear/monsoon-gear-for-riders keeps bike covers blocked while allowing monsoon apparel
+    const monsoonReq = createMockReq("http://localhost/api/products?category=monsoon-gear-for-riders");
+    const monsoonAnd = (ProductValidator.validateListQuery(monsoonReq).filters as any).$and;
+    expect(matchesFilterDoc(monsoonAnd, blockedProducts[5])).toBe(false); // Raida SeasonPro Bike Rain Cover
+    expect(matchesFilterDoc(monsoonAnd, allowedGearProducts[2])).toBe(true); // MotoTech Hurricane Rain Overtrousers
+    expect(matchesFilterDoc(monsoonAnd, allowedGearProducts[3])).toBe(true); // Waterproof Rain boot Cover
+
+    // Saddlebags & Side Cases must still remain visible under Saddle Bags & Luggage categories
+    for (const luggageSlug of ["saddle-bags-bikes", "motorcycle-bags-bike-luggage"]) {
+      const req = createMockReq(`http://localhost/api/products?category=${luggageSlug}`);
+      const andConditions = (ProductValidator.validateListQuery(req).filters as any).$and;
+
+      expect(matchesFilterDoc(andConditions, blockedProducts[0])).toBe(true); // Cramster Colt Lite Saddlebags 54L
+      expect(matchesFilterDoc(andConditions, blockedProducts[1])).toBe(true); // Cramster Stallion Saddlebags 60L
+      expect(matchesFilterDoc(andConditions, blockedProducts[3])).toBe(true); // SHAD Left Side Case Terra 36 Black
+    }
+
+    // Dedicated MX goggles remain allowed on Off-Road / Motocross Riding Gear while helmets/luggage stay blocked
+    const mxReq = createMockReq("http://localhost/api/products?category=off-road-motocross-riding-gear");
+    const mxAnd = (ProductValidator.validateListQuery(mxReq).filters as any).$and;
+    expect(matchesFilterDoc(mxAnd, blockedProducts[7])).toBe(true); // Raida TrailCraft Goggles
+    expect(matchesFilterDoc(mxAnd, blockedProducts[0])).toBe(false); // Cramster Colt Lite Saddlebags 54L
+  });
+
+  it("honors per-product hiddenCategorySlugs on storefront queries without leaking into sibling categories or hiding from admin", async () => {
+    const touringReq = createMockReq("http://localhost/api/products?category=touring-gear");
+    const touringAnd = (ProductValidator.validateListQuery(touringReq).filters as any).$and;
+    const touringHiddenCond = touringAnd.find((c: any) => c.hiddenCategorySlugs?.$nin);
+    expect(touringHiddenCond).toBeDefined();
+    expect(touringHiddenCond.hiddenCategorySlugs.$nin).toContain("touring-gear");
+    expect(touringHiddenCond.hiddenCategorySlugs.$nin).toContain("motorcycle-touring-gear");
+
+    // Admin view bypasses storefront hiddenCategorySlugs filtering so hidden items remain manageable
+    const adminTouringReq = createMockReq("http://localhost/api/products?category=touring-gear&scope=admin");
+    const adminTouringAnd = (ProductValidator.validateListQuery(adminTouringReq).filters as any).$and;
+    expect(adminTouringAnd.some((c: any) => c.hiddenCategorySlugs?.$nin)).toBe(false);
+
+    // Parent/child category isolation: hiding from bike-phone-holders does not hide from gadgets, and vice versa
+    const gadgetsReq = createMockReq("http://localhost/api/products?category=gadgets");
+    const gadgetsAnd = (ProductValidator.validateListQuery(gadgetsReq).filters as any).$and;
+    const gadgetsHiddenCond = gadgetsAnd.find((c: any) => c.hiddenCategorySlugs?.$nin);
+    expect(gadgetsHiddenCond.hiddenCategorySlugs.$nin).toContain("gadgets");
+    expect(gadgetsHiddenCond.hiddenCategorySlugs.$nin).not.toContain("bike-phone-holders");
+
+    // Partial update without hiddenCategorySlugs never overwrites existing overrides
+    findByIdMock.mockResolvedValue({
+      _id: "6b2222222222222222222222",
+      name: "Cramster Colt Lite Saddlebags 54L",
+      sku: "CR-SB-COLT2",
+      slug: "cramster-colt-lite-saddlebags-54l",
+      categorySlugs: ["saddle-bags-bikes", "touring-gear"],
+      hiddenCategorySlugs: ["touring-gear"],
+    });
+    await ProductService.updateProduct("6b2222222222222222222222", { basePrice: 4800 });
+    expect(updateMock.mock.calls[0][1].hiddenCategorySlugs).toBeUndefined();
+
+    // Create/Update normalizes slugs & resolves 24-hex Category IDs in hiddenCategorySlugs
+    const TOURING_ID = "6af1852d8ce2a255f3ce7999";
+    categoryFindMock.mockReturnValue(makeExecChain([{ _id: TOURING_ID, slug: "touring-gear" }]));
+    await ProductService.updateProduct("6b2222222222222222222222", {
+      hiddenCategorySlugs: [TOURING_ID, " Riding-Gear.html ", "touring-gear"],
+    });
+    expect(updateMock.mock.calls[1][1].hiddenCategorySlugs).toEqual([
+      "touring-gear",
+      "riding-gear",
+    ]);
+  });
 });

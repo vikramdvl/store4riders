@@ -42,6 +42,10 @@ vi.mock("../CatalogGrid", () => ({
   CatalogGrid: () => <div data-testid="catalog-grid" />,
 }));
 
+vi.mock("../SidebarFilters", () => ({
+  SidebarFilters: () => <div data-testid="sidebar-filters" />,
+}));
+
 vi.mock("../FloatingCatalogBar", () => ({
   default: () => <div data-testid="floating-catalog-bar" />,
 }));

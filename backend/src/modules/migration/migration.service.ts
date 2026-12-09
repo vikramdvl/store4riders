@@ -69,8 +69,15 @@ export class MigrationService {
     if (state === "completed" && !MigrationService.clearedCompletedJobs.has(String(job.id))) {
       MigrationService.clearedCompletedJobs.add(String(job.id));
       try {
-        const { clearProductCaches } = await import("../../core/cache/redis");
-        await clearProductCaches();
+        const redisCache = await import("../../core/cache/redis");
+        await redisCache.clearProductCaches();
+        if (typeof redisCache.clearBrandCaches === "function") {
+          await redisCache.clearBrandCaches();
+        }
+        const { CategoryService } = await import("../category/category.service");
+        if (typeof CategoryService?.invalidateCache === "function") {
+          await CategoryService.invalidateCache();
+        }
       } catch {
         // Non-blocking cache eviction in API process
       }
@@ -253,11 +260,30 @@ export class MigrationService {
     const { existingRoots, existingVariantParents } =
       await ProductRepository.findMigrationPreviewCandidates(Array.from(candidateSkus));
 
+    let existingBrands: Array<{ _id?: unknown; name?: string; slug?: string; aliases?: string[]; isDeleted?: boolean }> | undefined;
+    let existingCategories: Array<{ slug?: string; name?: string; isDeleted?: boolean }> | undefined;
+    try {
+      const [{ BrandModel }, { CategoryModel }] = await Promise.all([
+        import("../brand/brand.model"),
+        import("../category/category.model"),
+      ]);
+      if (typeof BrandModel?.find === "function") {
+        existingBrands = (await BrandModel.find({}).select("_id name slug aliases isDeleted").lean().exec()) as any[];
+      }
+      if (typeof CategoryModel?.find === "function") {
+        existingCategories = (await CategoryModel.find({}).select("slug name isDeleted").lean().exec()) as any[];
+      }
+    } catch {
+      // Non-blocking in isolated unit tests
+    }
+
     return buildCsvMigrationPreview({
       allRows,
       headers: detectedHeaders,
       existingRoots,
       existingVariantParents,
+      existingBrands,
+      existingCategories,
       formatImageUrl: createCsvImageUrlFormatter(),
     });
   }

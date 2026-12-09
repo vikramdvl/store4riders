@@ -331,6 +331,52 @@ export function AdminIntegrationsSettings() {
           </div>
         </div>
 
+        {/* Facebook / Meta Commerce Manager Product Feed */}
+        <div className="bg-white border border-neutral-200 rounded-xl overflow-hidden shadow-sm">
+          <div className="bg-neutral-50 px-6 py-4 border-b border-neutral-200">
+            <h2 className="text-lg font-black text-neutral-900 uppercase">Facebook / Meta Catalog Feed</h2>
+            <p className="text-xs text-neutral-500">
+              Live CSV product &amp; variant feed for Meta Commerce Manager, Facebook Shops &amp; Instagram Shopping.
+            </p>
+          </div>
+          <div className="p-6 flex flex-col sm:flex-row sm:items-center gap-3">
+            <input
+              type="text"
+              readOnly
+              value={
+                typeof window !== "undefined"
+                  ? `${window.location.origin}/feed/facebook.csv`
+                  : "/feed/facebook.csv"
+              }
+              className="flex-1 px-3 py-2 bg-neutral-50 border border-neutral-300 rounded text-xs font-mono text-neutral-700"
+            />
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const url =
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/feed/facebook.csv`
+                      : "/feed/facebook.csv";
+                  navigator.clipboard?.writeText(url);
+                  toast.success("Meta feed URL copied!");
+                }}
+                className="px-4 py-2 border border-neutral-300 rounded text-xs font-bold text-neutral-700 hover:bg-neutral-100 transition-colors"
+              >
+                Copy Feed URL
+              </button>
+              <a
+                href="/feed/facebook.csv"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2 bg-neutral-900 text-white rounded text-xs font-bold hover:bg-neutral-800 transition-colors"
+              >
+                Download CSV
+              </a>
+            </div>
+          </div>
+        </div>
+
         <div className="flex justify-end">
           <button type="submit" disabled={updateMutation.isPending} className="bg-brand text-white px-8 py-3 rounded text-sm font-black uppercase tracking-wider hover:bg-brand/90 transition-colors disabled:opacity-50 shadow-md">
             {updateMutation.isPending ? "Encrypting & Saving..." : "Save Integrations"}

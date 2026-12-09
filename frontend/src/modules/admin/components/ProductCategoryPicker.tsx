@@ -138,7 +138,7 @@ export function ProductCategoryPicker({
         name: newCatName.trim(),
         slug: newCatSlug.trim() || undefined,
         parentId: newCatParentId || undefined,
-        includeInMenu: true,
+        includeInMenu: false,
         menuGroup: "admin-custom",
       });
 

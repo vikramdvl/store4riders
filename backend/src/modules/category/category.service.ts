@@ -50,10 +50,20 @@ export class CategoryService {
           const revived = await CategoryRepository.update(String(existing._id), {
             ...data,
             slug,
+            includeInMenu: data.includeInMenu === true,
             isDeleted: false,
           });
           await this.invalidateCache();
-          return revived || ({ ...existing, ...data, slug, isDeleted: false } as ICategory);
+          return (
+            revived ||
+            ({
+              ...existing,
+              ...data,
+              slug,
+              includeInMenu: data.includeInMenu === true,
+              isDeleted: false,
+            } as ICategory)
+          );
         }
         throw new ConflictError(
           `Category with slug '${slug}' already exists ("${existing.name}"). Please choose a unique name or slug.`
@@ -61,7 +71,11 @@ export class CategoryService {
       }
     }
 
-    const category = await CategoryRepository.create({ ...data, slug });
+    const category = await CategoryRepository.create({
+      ...data,
+      slug,
+      includeInMenu: data.includeInMenu === true,
+    });
     await this.invalidateCache();
     return category;
   }

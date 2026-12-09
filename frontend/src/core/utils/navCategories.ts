@@ -242,6 +242,18 @@ export const LEGACY_NON_MENU_SLUGS = new Set<string>([
   "tank-bags",
   "rynox-tail-bags",
   "rynox-tank-bags",
+  "bike-riding-jackets-below-6000",
+  "riding-jackets-between-rs-6000-8000",
+  "bike-jackets-between-8000-10000",
+  "best-riding-jackets-between-10000-20000",
+  "riding-gloves-below-rs-3000",
+  "riding-gloves-between-rs-3000-4000",
+  "riding-gloves-between-rs-4000-5000",
+  "gauntlet-gloves-between-rs-5000-8000",
+  "riding-pants-below-rs-7000",
+  "riding-pants-between-rs-7000-15000",
+  "riding-boots-below-rs-8000",
+  "riding-boots-between-rs-8000-13000",
   "helmet-accessories-helmet-visors",
   "full-face-helmet",
   "off-road-helmets-motocross-helmet",
@@ -261,7 +273,18 @@ export const LEGACY_NON_MENU_SLUGS = new Set<string>([
   "smk-hybrid-evo-helmet",
   "royal-enfield-himalayan-accessories",
   "smk-titan-carbon-fibre-helmets",
+  "smk-titan-helmets",
   "axor-apex-helmet-sport-touring-performance",
+  "axor-apex-dual-visor-full-face-helmets",
+  "axor-apex-helmets",
+  "premium-helmets",
+  "premium-full-face-helmets",
+  "helmets-between-rs-6000-10000",
+  "helmets-between-rs-5000-6000",
+  "helmets-below-rs-4000",
+  "smk-stellar-helmet",
+  "smk-stellar-helmets",
+  "buy-smk-stellar-helmets-online",
   "certified-safety",
   "axor-stealth-motorcycle-helmet",
   "axor-retro-helmets",
@@ -271,12 +294,19 @@ export const LEGACY_NON_MENU_SLUGS = new Set<string>([
   "performance-air-filters-for-bikes",
   "smk-gullwing-helmets",
   "smk-typhoon-helmets",
+  "smk-typhoon-full-face-touring-helmets",
+  "ls2-ff800-storm-ii",
   "ls2-ff800-storm-ii-helmets-touring-range",
+  "ls2-ff320-stream-ii",
   "ls2-ff320-stream-ii-daily-rider-range",
   "axor-brutale-dual-spoiler-helmet",
+  "smk-agnar-helmets",
+  "smk-agnar-helmet",
   "smk-agnar-helmet-full-face-protection-with-race-ready-styling",
   "smk-nova-helmets",
+  "smk-nova-helmet",
   "axor-agera-full-face-helmets",
+  "axor-agera-helmets",
   "best-helmets-under-rs5000",
   "best-helmets-under-rs-5000",
   "bike-exhausts",
@@ -294,9 +324,13 @@ export const LEGACY_NON_MENU_SLUGS = new Set<string>([
   "test-category",
 ]);
 
+const LEGACY_PRICE_RANGE_SLUG_REGEX =
+  /(?:^|-)(?:below|under|above|between)-rs?-?\d+|-(?:below|under|above|between)-\d+(?:-\d+)?$/i;
+
 export function isLegacyNonMenuCategory(slug?: string): boolean {
   if (!slug) return false;
-  return LEGACY_NON_MENU_SLUGS.has(slug.toLowerCase().trim());
+  const clean = slug.toLowerCase().trim();
+  return LEGACY_NON_MENU_SLUGS.has(clean) || LEGACY_PRICE_RANGE_SLUG_REGEX.test(clean);
 }
 
 export function isCanonicalMenuAlias(slug?: string): boolean {
@@ -310,6 +344,30 @@ export function isCanonicalMenuAlias(slug?: string): boolean {
   return false;
 }
 
+const ALIAS_EQUIVALENCE_MAP: Map<string, Set<string>> = (() => {
+  const map = new Map<string, Set<string>>();
+  const addLink = (left: string, right: string) => {
+    let set = map.get(left);
+    if (!set) {
+      set = new Set<string>();
+      map.set(left, set);
+    }
+    set.add(right);
+  };
+
+  for (const [canonical, aliases] of Object.entries(CATEGORY_SLUG_ALIASES)) {
+    const group = [canonical, ...aliases]
+      .map((s) => s.toLowerCase().trim())
+      .filter(Boolean);
+    for (const item of group) {
+      for (const peer of group) {
+        addLink(item, peer);
+      }
+    }
+  }
+  return map;
+})();
+
 /**
  * Checks whether two category slugs represent the same canonical category via alias mapping.
  */
@@ -319,19 +377,18 @@ export function areCategorySlugsEquivalent(slugA?: string, slugB?: string): bool
   if (!a || !b) return false;
   if (a === b) return true;
 
-  const aliasesA = CATEGORY_SLUG_ALIASES[a]?.map((s) => s.toLowerCase().trim()) || [];
-  const aliasesB = CATEGORY_SLUG_ALIASES[b]?.map((s) => s.toLowerCase().trim()) || [];
-  if (aliasesA.includes(b) || aliasesB.includes(a)) return true;
+  return Boolean(ALIAS_EQUIVALENCE_MAP.get(a)?.has(b));
+}
 
-  for (const [canonical, aliases] of Object.entries(CATEGORY_SLUG_ALIASES)) {
-    const normalizedCanonical = canonical.toLowerCase().trim();
-    const normalizedAliases = aliases.map((s) => s.toLowerCase().trim());
-    const hasA = normalizedCanonical === a || normalizedAliases.includes(a);
-    const hasB = normalizedCanonical === b || normalizedAliases.includes(b);
-    if (hasA && hasB) return true;
-  }
-
-  return false;
+/**
+ * Returns canonical + alias slugs known to be equivalent to the supplied slug.
+ */
+export function getEquivalentCategorySlugs(slug?: string): string[] {
+  const clean = (slug || "").toLowerCase().trim();
+  if (!clean) return [];
+  const peers = ALIAS_EQUIVALENCE_MAP.get(clean);
+  if (!peers) return [clean];
+  return Array.from(new Set([clean, ...peers]));
 }
 
 /**
@@ -497,7 +554,14 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
           bannerImage: hc.bannerImage || dbMatch?.bannerImage || "",
         };
       }),
-      includeInMenu: dbDoc?.includeInMenu === true || (dbDoc?.includeInMenu !== false && !isLegacyNonMenuCategory(node.slug || dbDoc?.slug)),
+      includeInMenu: node.isTemplate
+        ? dbDoc?.includeInMenu === true ||
+          String(dbDoc?.includeInMenu).toLowerCase() === "true" ||
+          (dbDoc?.includeInMenu !== false &&
+            String(dbDoc?.includeInMenu).toLowerCase() !== "false" &&
+            !isLegacyNonMenuCategory(node.slug || dbDoc?.slug))
+        : dbDoc?.includeInMenu === true ||
+          String(dbDoc?.includeInMenu).toLowerCase() === "true",
       isDeleted: Boolean(dbDoc?.isDeleted),
       menuGroup: dbDoc?.menuGroup || node.groupName || "",
       menuLabel: dbDoc?.menuLabel || "",

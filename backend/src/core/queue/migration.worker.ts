@@ -14,12 +14,15 @@ import { filterVariantOptionAttributes, parseAttributesString, slugify } from "@
 import {
   buildDirectVariantUpdateSet,
   buildExistingProductUpdateDoc,
+  CSV_BRAND_ALIAS_MAP,
   createCsvImageUrlFormatter,
   getCsvColumnValue,
   mapCsvRowToProductData,
   parseConfigurableVariationsString,
   parseCsvNumber,
+  resolveCsvBrandTarget,
 } from "../utils/csvMigrationHelper";
+import { BrandMatchCandidate } from "../utils/brandQuery";
 import {
   buildSearchSlugs,
   MAGENTO_PATH_TO_NAVBAR_SLUG,
@@ -136,33 +139,70 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
       });
   });
 
-  // AUTO-GENERATE CATEGORIES AND BRANDS (Preserving existing logic)
+  // Resolve Brands via existing DB + canonical aliases first; only insert genuinely new brands as Hidden from menu ($setOnInsert)
   logger.info(`Extracting Brands & Categories... Found ${brandsToCreate.size} raw brands and ${categoriesToCreate.size} raw category strings.`);
-  
-  const INVALID_BRAND_SLUGS = new Set(["honda", "dominar", "radiator", "yamaha", "suzuki", "ktm", "bajaj"]);
-  const BRAND_MAP: Record<string, string> = {
-    honda: "Moto Fusion",
-    dominar: "Motospunk",
-    radiator: "Moto Fusion",
-  };
 
-  const brandSlugToIdMap = new Map<string, string>();
-  for (let b of brandsToCreate) {
-    if (!b) continue;
-    const lower = b.trim().toLowerCase();
-    if (BRAND_MAP[lower]) {
-      b = BRAND_MAP[lower];
-    } else if (INVALID_BRAND_SLUGS.has(lower)) {
+  let existingDbBrands: Array<BrandMatchCandidate & { _id?: any; slug: string }> = [];
+  if (typeof BrandModel.find === "function") {
+    try {
+      existingDbBrands = (await BrandModel.find({})
+        .select("_id name slug aliases isDeleted")
+        .lean()
+        .exec()) as unknown as Array<BrandMatchCandidate & { _id?: any; slug: string }>;
+    } catch {
+      existingDbBrands = [];
+    }
+  }
+
+  const brandSlugToResolved = new Map<string, { id: string; slug: string }>();
+  for (const rawBrand of brandsToCreate) {
+    if (!rawBrand) continue;
+    const rawKey = slugify(CSV_BRAND_ALIAS_MAP[rawBrand.trim().toLowerCase()] || rawBrand);
+    const resolution = resolveCsvBrandTarget(rawBrand, existingDbBrands);
+
+    if (resolution.status === "ignored" || resolution.status === "deleted") {
       continue;
     }
-    const slug = slugify(b);
+
+    if (resolution.status === "existing") {
+      const resolvedId = resolution.brand._id ? String(resolution.brand._id) : "";
+      const resolvedSlug = String(resolution.brand.slug || rawKey).toLowerCase().trim();
+      if (resolvedId) {
+        const entry = { id: resolvedId, slug: resolvedSlug };
+        if (rawKey) brandSlugToResolved.set(rawKey, entry);
+        if (resolvedSlug) brandSlugToResolved.set(resolvedSlug, entry);
+      }
+      continue;
+    }
+
     const bDoc: any = await BrandModel.findOneAndUpdate(
-      { slug },
-      { $set: { name: b, slug, isActive: true } },
+      { slug: resolution.slug },
+      {
+        $setOnInsert: {
+          name: resolution.name,
+          slug: resolution.slug,
+          aliases: [],
+          isActive: true,
+          isDeleted: false,
+          showInMenu: false,
+          menuGroup: "",
+          menuGroups: [],
+        },
+      },
       { upsert: true, new: true }
     ).lean();
     if (bDoc?._id) {
-      brandSlugToIdMap.set(slug, String(bDoc._id));
+      const resolvedSlug = String(bDoc.slug || resolution.slug).toLowerCase().trim();
+      const entry = { id: String(bDoc._id), slug: resolvedSlug };
+      if (rawKey) brandSlugToResolved.set(rawKey, entry);
+      if (resolvedSlug) brandSlugToResolved.set(resolvedSlug, entry);
+      existingDbBrands.push({
+        _id: bDoc._id,
+        name: bDoc.name || resolution.name,
+        slug: resolvedSlug,
+        aliases: bDoc.aliases || [],
+        isDeleted: Boolean(bDoc.isDeleted),
+      });
     }
   }
 
@@ -191,6 +231,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
         const existingCat: any = await CategoryModel.findOne({ slug: { $in: lookupSlugs } }).lean();
         if (existingCat && existingCat._id) {
+          if (existingCat.isDeleted) break;
           parentId = existingCat._id.toString();
           currentSlug = existingCat.slug;
           continue;
@@ -199,7 +240,14 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         const targetSlug = mappedSegmentSlug || leafSlug;
         const cat: any = await CategoryModel.findOneAndUpdate(
           { slug: targetSlug },
-          { $setOnInsert: { name: p, slug: targetSlug, parentId: parentId || null } },
+          {
+            $setOnInsert: {
+              name: p,
+              slug: targetSlug,
+              parentId: parentId || null,
+              includeInMenu: false,
+            },
+          },
           { upsert: true, new: true }
         );
         if (cat && cat._id) {
@@ -294,12 +342,14 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
   const mapRowToProduct = (row: any) => {
     const mapped = mapCsvRowToProductData(row, formatImageUrl);
     if (mapped.brand) {
-      const normalizedBrand = BRAND_MAP[mapped.brand.trim().toLowerCase()] || mapped.brand;
+      const normalizedBrand = CSV_BRAND_ALIAS_MAP[mapped.brand.trim().toLowerCase()] || mapped.brand;
       const bSlug = slugify(normalizedBrand);
-      (mapped as any).brandSlug = bSlug;
-      const bId = brandSlugToIdMap.get(bSlug);
-      if (bId) {
-        (mapped as any).brandId = bId;
+      const resolved = brandSlugToResolved.get(bSlug);
+      if (resolved) {
+        (mapped as any).brandSlug = resolved.slug;
+        (mapped as any).brandId = resolved.id;
+      } else {
+        (mapped as any).brandSlug = bSlug;
       }
     }
     return mapped;
@@ -852,9 +902,16 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   // Final Cache Invalidation
   try {
-    const { clearProductCaches } = await import("../../core/cache/redis");
-    await clearProductCaches();
-    logger.info(`[Job ${job.id}] Nuked all product caches after bulk upload.`);
+    const redisCache = await import("../../core/cache/redis");
+    await redisCache.clearProductCaches();
+    if (typeof redisCache.clearBrandCaches === "function") {
+      await redisCache.clearBrandCaches();
+    }
+    const { CategoryService } = await import("../../modules/category/category.service");
+    if (typeof CategoryService?.invalidateCache === "function") {
+      await CategoryService.invalidateCache();
+    }
+    logger.info(`[Job ${job.id}] Cleared product, brand, and category caches after bulk upload.`);
   } catch (err: any) {
     logger.warn(`[Job ${job.id}] Failed to clear cache: ${err.message}`);
   }

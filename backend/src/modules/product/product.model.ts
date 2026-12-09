@@ -43,6 +43,7 @@ const productSchema = new Schema<IProduct>(
     hsnCode: { type: String },
     magentoCategories: { type: String },
     categorySlugs: [{ type: String, index: true }],
+    hiddenCategorySlugs: [{ type: String, index: true }],
     configurableVariations: { type: String },
     shortDescription: { type: String },
     metaTitle: { type: String },
@@ -156,7 +157,8 @@ productSchema.index({ "variants.attributes.size": 1, "variants.stock": 1 });
 // Prevent Mongoose from re-compiling the model during Next.js hot reloads (unless schema gained new paths)
 if (
   mongoose.models.Product &&
-  !mongoose.models.Product.schema.path("googleProductCategory")
+  (!mongoose.models.Product.schema.path("googleProductCategory") ||
+    !mongoose.models.Product.schema.path("hiddenCategorySlugs"))
 ) {
   delete (mongoose.models as any).Product;
 }

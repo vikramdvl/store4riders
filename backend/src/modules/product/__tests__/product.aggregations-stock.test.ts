@@ -505,4 +505,16 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(aggs.colors.map((c: any) => c.name)).toEqual(["White/Red"]);
     expect(aggs.sizes.map((s: any) => s.name)).toEqual(["M"]);
   });
+
+  it("includes hiddenCategorySlugs $nin condition in facet aggregation queries", async () => {
+    mockExec.mockResolvedValue([]);
+
+    await ProductService.getAggregations({}, "touring-gear", { category: "touring-gear" });
+
+    const queryArg = mockFind.mock.calls[0][0] as { $and: any[] };
+    const hiddenCond = queryArg.$and.find((c: any) => c.hiddenCategorySlugs?.$nin);
+    expect(hiddenCond).toBeDefined();
+    expect(hiddenCond.hiddenCategorySlugs.$nin).toContain("touring-gear");
+    expect(hiddenCond.hiddenCategorySlugs.$nin).toContain("motorcycle-touring-gear");
+  });
 });

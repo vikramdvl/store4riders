@@ -428,10 +428,14 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
       } else {
         msg += `• Payment: Paid in Full Online (Prepaid)\n`;
       }
-      const activeReturnDays = publicSettings?.returnWindowDays ?? 7;
-      const policyStr = activeReturnDays > 0
-        ? `*Exchange Policy:* Store4Riders offers a ${activeReturnDays}-day size & gear exchange only. No monetary returns/refunds.\n\n`
-        : `*Exchange Policy:* All items are final sale. Size and fit exchanges are not applicable.\n\n`;
+      const activeReturnDays =
+        typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
+      const policyStr =
+        typeof activeReturnDays === "number" && activeReturnDays > 0
+          ? `*Exchange Policy:* Store4Riders offers a ${activeReturnDays}-day size & gear exchange only. No monetary returns/refunds.\n\n`
+          : typeof activeReturnDays === "number" && activeReturnDays === 0
+            ? `*Exchange Policy:* All items are final sale. Size and fit exchanges are not applicable.\n\n`
+            : `*Exchange Policy:* Store4Riders offers a size & gear exchange only. No monetary returns/refunds.\n\n`;
       msg += `\n📄 *Download Tax Invoice PDF:*\n${invoiceUrl}\n\n`;
       msg += policyStr;
       msg += `Need help? Contact support@store4riders.com`;

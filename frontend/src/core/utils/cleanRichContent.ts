@@ -93,11 +93,155 @@ export function buildMediaFeatureTableHtml(options?: {
 
 export interface CleanRichContentOptions {
   preserveFaqs?: boolean;
+  demoteH1ToH2?: boolean;
+}
+
+export interface ExtractedFaqItem {
+  question: string;
+  answer: string;
+}
+
+const FAQ_SECTION_MARKER_RE =
+  /(?:<(?:h[1-6]|p|div)[^>]*>(?:\s*<[^>]+>)*\s*(?:Frequently\s*asked\s*questions|faqs?(?:\s*\([^)]*\))?)\s*(?:<\/[^>]+>\s*)*<\/(?:h[1-6]|p|div)>|<(?:h[1-6]|p)[^>]*>(?:<[^>]+>)*\s*(?:Frequently\s*asked\s*questions|faqs?)\b|<(?:p|div|h[1-6])[^>]*>(?:<[^>]+>)*\s*(?:Question|Q\d*)[\s:.]|\bFrequently\s+Asked\s+Questions\b)/i;
+
+/**
+ * Extracts embedded FAQ items from legacy product/CMS description HTML and returns
+ * the remaining description HTML without the trailing FAQ block.
+ * Preserves existing structured FAQs when already populated.
+ */
+export function extractDescriptionAndFaqs(
+  rawHtml: string,
+  existingFaqs?: ExtractedFaqItem[] | null
+): { descriptionHtml: string; faqs: ExtractedFaqItem[] } {
+  const validExisting = Array.isArray(existingFaqs)
+    ? existingFaqs
+        .filter((f) => f && typeof f.question === "string" && typeof f.answer === "string")
+        .map((f) => ({ question: f.question.trim(), answer: f.answer.trim() }))
+        .filter((f) => f.question.length > 0 && f.answer.length > 0)
+    : [];
+
+  if (!rawHtml || !rawHtml.trim()) {
+    return { descriptionHtml: "", faqs: validExisting };
+  }
+
+  let normalizedHtml = rawHtml;
+  if (/&lt;[a-z\/][\s\S]*?&gt;/i.test(normalizedHtml)) {
+    normalizedHtml = normalizedHtml
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&amp;/g, "&");
+  }
+
+  const markerMatch = FAQ_SECTION_MARKER_RE.exec(normalizedHtml);
+  if (!markerMatch || markerMatch.index === undefined) {
+    return { descriptionHtml: normalizedHtml, faqs: validExisting };
+  }
+
+  const descriptionHtml = normalizedHtml.slice(0, markerMatch.index).trim();
+  if (validExisting.length > 0) {
+    return { descriptionHtml, faqs: validExisting };
+  }
+
+  const faqHtml = normalizedHtml.slice(markerMatch.index);
+  const extracted: ExtractedFaqItem[] = [];
+  const seenQuestions = new Set<string>();
+
+  const pushFaq = (rawQuestion: string, rawAnswer: string) => {
+    const question = stripHtml(rawQuestion)
+      .replace(/^(?:Q\d*|Question\s*\d*)\s*[:.]\s*/i, "")
+      .trim();
+    const cleanedAnswer = stripUnsafeRichHtml(rawAnswer)
+      .replace(/^\s*(?:<strong>\s*)?(?:A\d*|Answer\s*\d*)\s*[:.]\s*(?:<\/strong>\s*)?/i, "")
+      .trim();
+    const answerText = stripHtml(cleanedAnswer);
+    if (!question || !answerText) return;
+    const key = question.toLowerCase();
+    if (seenQuestions.has(key)) return;
+    seenQuestions.add(key);
+    extracted.push({ question, answer: cleanedAnswer });
+  };
+
+  // 1. Structured .s4r-faq-item blocks
+  const itemBlockRe = /<div\b[^>]*class=["'][^"']*\bs4r-faq-item\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi;
+  let itemMatch: RegExpExecArray | null;
+  while ((itemMatch = itemBlockRe.exec(faqHtml)) !== null) {
+    const block = itemMatch[1];
+    const qMatch = block.match(/<(?:h[2-6]|strong|b)[^>]*>([\s\S]*?)<\/(?:h[2-6]|strong|b)>/i);
+    const aMatch = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
+    if (qMatch && aMatch) {
+      pushFaq(qMatch[1], aMatch[1]);
+    }
+  }
+
+  // 2. <p><strong>Q...</strong><br/>Answer</p> or <p><strong>Q...</strong></p><p>Answer</p>
+  if (extracted.length === 0) {
+    const pBlockRe = /<p[^>]*>([\s\S]*?)<\/p>/gi;
+    let pMatch: RegExpExecArray | null;
+    let pendingQuestion: string | null = null;
+
+    while ((pMatch = pBlockRe.exec(faqHtml)) !== null) {
+      const inner = pMatch[1].trim();
+      const qBlock = inner.match(/^<(?:strong|b)[^>]*>([\s\S]*?)<\/(?:strong|b)>\s*(?:<br\s*\/?>\s*([\s\S]*))?$/i);
+      if (qBlock) {
+        const qPlain = stripHtml(qBlock[1]);
+        if (/^(?:Frequently\s*asked\s*questions|faqs?)\b/i.test(qPlain)) {
+          pendingQuestion = null;
+          continue;
+        }
+        if (/^(?:Q\d*|Question\s*\d*)[:.]/i.test(qPlain) || qPlain.endsWith("?")) {
+          const inlineAns = (qBlock[2] || "").trim();
+          if (inlineAns) {
+            pushFaq(qBlock[1], inlineAns);
+            pendingQuestion = null;
+          } else {
+            pendingQuestion = qBlock[1];
+          }
+          continue;
+        }
+      }
+
+      if (pendingQuestion) {
+        pushFaq(pendingQuestion, inner);
+        pendingQuestion = null;
+      }
+    }
+  }
+
+  // 3. Heading-based FAQs: <h2..h6>Question</h2..h6><p>Answer</p>
+  if (extracted.length === 0) {
+    const hPairRe = /<h([2-6])[^>]*>([\s\S]*?)<\/h\1>\s*(?:<p[^>]*>([\s\S]*?)<\/p>)/gi;
+    let hMatch: RegExpExecArray | null;
+    while ((hMatch = hPairRe.exec(faqHtml)) !== null) {
+      const qPlain = stripHtml(hMatch[2]);
+      if (/^(?:Frequently\s*asked\s*questions|faqs?)\b/i.test(qPlain)) continue;
+      pushFaq(hMatch[2], hMatch[3]);
+    }
+  }
+
+  // 4. Plain-text Q:/A: fallback
+  if (extracted.length === 0) {
+    const plain = stripHtml(faqHtml);
+    const qaRe = /(?:Q\d*|Question\s*\d*)[:.]\s*(.+?)\s*(?:A\d*|Answer\s*\d*)[:.]\s*([\s\S]+?)(?=(?:Q\d*|Question\s*\d*)[:.]|$)/gi;
+    let qaMatch: RegExpExecArray | null;
+    while ((qaMatch = qaRe.exec(plain)) !== null) {
+      pushFaq(qaMatch[1], qaMatch[2]);
+    }
+  }
+
+  return {
+    descriptionHtml: extracted.length > 0 ? descriptionHtml : normalizedHtml,
+    faqs: extracted,
+  };
 }
 
 export function cleanRichContent(rawHtml: string, options: CleanRichContentOptions = {}): string {
   if (!rawHtml) return "";
-  let clean = rawHtml;
+  let clean = rawHtml
+    // Normalize corrupted UTF-8 replacement characters (e.g. 170050 gms -> 1700 ± 50 gms) from legacy CSV imports
+    .replace(/(\d)\s*\uFFFD{1,3}\s*(\d)/g, "$1 ± $2")
+    .replace(/\uFFFD+/g, " ");
 
   // 0a. Decode escaped HTML entities if content contains escaped tags (e.g. &lt;p&gt; from CSV export)
   if (/&lt;[a-z\/][\s\S]*?&gt;/i.test(clean)) {
@@ -111,6 +255,11 @@ export function cleanRichContent(rawHtml: string, options: CleanRichContentOptio
 
   // 0. Security: Preserve only trusted YouTube/Vimeo video iframes and strip all dangerous executable tags/handlers
   clean = stripUnsafeRichHtml(clean);
+
+  // 0b. Demote embedded <h1> tags to <h2> when requested (e.g. product descriptions where title is already <h1>)
+  if (options.demoteH1ToH2) {
+    clean = clean.replace(/<h1(\b[^>]*)>/gi, "<h2$1>").replace(/<\/h1>/gi, "</h2>");
+  }
 
   // 1. Strip FAQs if accidentally embedded inside category or brand description (skip when rendering full blog articles)
   if (!options.preserveFaqs) {

@@ -26,6 +26,9 @@ interface NavMobileDrawerProps {
   mounted: boolean;
   isAuthenticated: boolean;
   user: { name?: string; email?: string } | null;
+  isNavSyncing?: boolean;
+  isBrandsSyncing?: boolean;
+  isCategoriesSyncing?: boolean;
   onLogout: () => void;
 }
 
@@ -40,6 +43,9 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
   mounted,
   isAuthenticated,
   user,
+  isNavSyncing = false,
+  isBrandsSyncing,
+  isCategoriesSyncing,
   onLogout,
 }) => {
   const router = useRouter();
@@ -217,7 +223,16 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                     ) : null}
 
                                     <ul className="flex flex-col gap-0.5 w-full">
-                                      {visibleItems.map((link, lIdx) => (
+                                      {(item.id !== "guides" &&
+                                        (item.id === "shop-by-brand"
+                                          ? (isBrandsSyncing ?? isNavSyncing)
+                                          : (isCategoriesSyncing ?? isNavSyncing)))
+                                        ? Array.from({ length: Math.min(Math.max(visibleItems.length, 2), 5) }).map((_, skIdx) => (
+                                            <li key={`m-sk-${skIdx}`} className="w-full px-2.5 py-2">
+                                              <div className="h-3.5 w-3/4 rounded bg-neutral-100 animate-pulse" />
+                                            </li>
+                                          ))
+                                        : visibleItems.map((link, lIdx) => (
                                         <li key={lIdx} className="w-full">
                                           <Link
                                             href={link.href}

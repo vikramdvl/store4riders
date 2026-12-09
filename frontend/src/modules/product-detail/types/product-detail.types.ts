@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ISpecFieldDefinition, IProductSpecification, IFaq, ICustomSpec } from "@store4riders/shared-types";
 
 export interface ProductImage {
@@ -104,6 +105,7 @@ export interface PDPData {
 
 export interface ProductDetailProps {
   product: PDPData;
+  serverFullDescription?: ReactNode;
   initialColorQuery?: string;
   initialSizeQuery?: string;
 }

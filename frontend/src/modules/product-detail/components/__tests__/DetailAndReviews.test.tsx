@@ -257,4 +257,30 @@ describe("DetailAndReviews Component — Category Specifications & Attributes Te
     expect(screen.getByText(/Frequently Asked Questions/i)).toBeInTheDocument();
     expect(screen.getByText(/Yes, 100% stormproof seams\./i)).toBeInTheDocument();
   });
+
+  it("renders serverFullDescription directly and demotes description H1 to H2", () => {
+    const serverNode = <div data-testid="server-full-desc">Server rendered Bluetooth intercom specs</div>;
+
+    const { container, rerender } = render(
+      <DetailAndReviews
+        fullDescription="Server rendered Bluetooth intercom specs"
+        serverFullDescription={serverNode}
+        reviews={[]}
+        productName="BluArmor C10"
+      />
+    );
+
+    expect(screen.getByTestId("server-full-desc")).toBeInTheDocument();
+
+    rerender(
+      <DetailAndReviews
+        fullDescription="<h1>BluArmor C10</h1><p>Intercom details</p>"
+        reviews={[]}
+        productName="BluArmor C10"
+      />
+    );
+
+    expect(container.querySelectorAll("h1")).toHaveLength(0);
+    expect(container.querySelector(".magento-layout h2")?.textContent).toBe("BluArmor C10");
+  });
 });

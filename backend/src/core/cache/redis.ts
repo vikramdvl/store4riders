@@ -211,6 +211,7 @@ export const clearProductCaches = async (preserveProductDetails: boolean = false
       key.startsWith('aggs_') ||
       key.startsWith('cat_slug_') ||
       key.startsWith('google_merchant_feed_') ||
+      key.startsWith('facebook_catalog_feed_') ||
       (!preserveProductDetails && key.startsWith('product_'))
     ) {
       keysToDelete.push(key);
@@ -225,7 +226,8 @@ export const clearProductCaches = async (preserveProductDetails: boolean = false
       const aggsKeys = await redisClient.keys('aggs_*');
       const catKeys = await redisClient.keys('cat_slug_*');
       const feedKeys = await redisClient.keys('google_merchant_feed_*');
-      const allKeys = [...keys, ...slugKeys, ...aggsKeys, ...catKeys, ...feedKeys];
+      const fbFeedKeys = await redisClient.keys('facebook_catalog_feed_*');
+      const allKeys = [...keys, ...slugKeys, ...aggsKeys, ...catKeys, ...feedKeys, ...fbFeedKeys];
       if (allKeys.length > 0) {
         await redisClient.del(...allKeys);
       }

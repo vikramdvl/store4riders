@@ -609,5 +609,119 @@ describe("Navbar & Submenu Navigation Integrity Suite", () => {
       const encodedKn = generatedBrands.find((b) => b.label === "K&N");
       expect(encodedKn?.href).toBe("/products?brand=k%26n");
     });
+
+    it("keeps screenshot SEO/model helmet categories and unexplicit categories out of Helmet TYPES while keeping explicit opt-in categories", () => {
+      const helmetsRootId = "cat-helmets-root";
+      const fullFaceId = "cat-full-face-root";
+      const dbCategories = [
+        { _id: helmetsRootId, name: "Motorcycle Helmets", slug: "motorcycle-helmets", includeInMenu: true },
+        { _id: fullFaceId, name: "Full Face Helmets", slug: "full-face-helmets", parentId: helmetsRootId, includeInMenu: true },
+        // Screenshot items — hidden or missing explicit includeInMenu
+        { _id: "cat-1", name: "Premium Full Face Helmets", slug: "premium-full-face-helmets", parentId: fullFaceId, includeInMenu: false },
+        { _id: "cat-2", name: "Axor Apex Dual Visor Full Face Helmets", slug: "axor-apex-dual-visor-full-face-helmets", parentId: fullFaceId, menuNavSection: "helmets:Types" },
+        { _id: "cat-3", name: "Buy SMK Stellar Helmets Online", slug: "buy-smk-stellar-helmets-online", parentId: fullFaceId, includeInMenu: false },
+        { _id: "cat-4", name: "SMK Titan helmets", slug: "smk-titan-helmets", parentId: fullFaceId, menuGroup: "Types" },
+        { _id: "cat-5", name: "SMK Typhoon Full Face Touring Helmets", slug: "smk-typhoon-full-face-touring-helmets", parentId: fullFaceId, includeInMenu: false },
+        { _id: "cat-5b", name: "SMK Agnar Helmet: Full-Face Protection with Race-Ready Styling", slug: "smk-agnar-helmets", parentId: fullFaceId, includeInMenu: true },
+        // Unexplicit new custom category
+        { _id: "cat-6", name: "New CSV Imported Helmet Cat", slug: "new-csv-imported-helmet-cat", parentId: helmetsRootId, menuNavSection: "helmets:Types" },
+        // Admin explicitly ticked Show in Menu = true
+        { _id: "cat-7", name: "Explicit Admin Helmet Cat", slug: "explicit-admin-helmet-cat", parentId: helmetsRootId, includeInMenu: true, menuNavSection: "helmets:Types" },
+      ];
+
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [], dbCategories as any);
+      const helmetMenu = resolved.find((i) => i.id === "helmets");
+      const typesGroup = helmetMenu?.megaMenuItems?.find((g) => /Types/i.test(g.group));
+      expect(typesGroup).toBeDefined();
+
+      const labelsAndHrefs = (typesGroup?.items || []).map((it) => `${it.label} ${it.href}`.toLowerCase()).join(" | ");
+      expect(labelsAndHrefs).toContain("full face helmets");
+      expect(labelsAndHrefs).toContain("explicit-admin-helmet-cat");
+      expect(labelsAndHrefs).not.toContain("premium-full-face-helmets");
+      expect(labelsAndHrefs).not.toContain("axor-apex-dual-visor-full-face-helmets");
+      expect(labelsAndHrefs).not.toContain("buy-smk-stellar-helmets-online");
+      expect(labelsAndHrefs).not.toContain("smk-titan-helmets");
+      expect(labelsAndHrefs).not.toContain("smk-typhoon-full-face-touring-helmets");
+      expect(labelsAndHrefs).not.toContain("smk-agnar-helmets");
+      expect(labelsAndHrefs).not.toContain("new-csv-imported-helmet-cat");
+    });
+
+    it("preserves explicit custom opt-in categories like Motorcycle Base Layers and hides dbBrands=[] or hidden Axor brands", () => {
+      const dbCategories = [
+        { _id: "c-bl", name: "Motorcycle Base Layers", slug: "motorcycle-base-layers", includeInMenu: true, menuNavSection: "riding-gear:Specialized Gear" },
+        { _id: "c-unopted", name: "Hidden CSV Category", slug: "hidden-csv-category", menuNavSection: "riding-gear:Specialized Gear" },
+      ];
+
+      // Empty dbBrands [] must yield NO brands instead of falling back to 32 static template brands
+      const withEmptyBrands = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [] as any, dbCategories as any);
+      const gearGroup = withEmptyBrands
+        .find((i) => i.id === "riding-gear")
+        ?.megaMenuItems?.flatMap((g) => g.items) || [];
+      expect(gearGroup.some((it) => it.href.includes("motorcycle-base-layers"))).toBe(true);
+      expect(gearGroup.some((it) => it.href.includes("hidden-csv-category"))).toBe(false);
+
+      const emptyShopByBrandItems = withEmptyBrands
+        .find((i) => i.id === "shop-by-brand")
+        ?.megaMenuItems?.flatMap((g) => g.items) || [];
+      expect(emptyShopByBrandItems).toHaveLength(0);
+
+      // Hidden DB axor-helmet suppresses Axor Helmets template entry
+      const dbWithHiddenAxor = [
+        { _id: "b-axor", name: "Axor Helmets", slug: "axor-helmet", aliases: ["axor", "axor-helmets"], showInMenu: false, menuGroup: "" },
+        { _id: "b-smk", name: "SMK Helmets", slug: "smk-helmets", showInMenu: true, menuGroup: "Helmet Brands" },
+      ];
+      const withHiddenAxor = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, dbWithHiddenAxor as any, [] as any);
+      const brandItems = withHiddenAxor
+        .find((i) => i.id === "shop-by-brand")
+        ?.megaMenuItems?.flatMap((g) => g.items) || [];
+      expect(brandItems.some((it) => it.label === "SMK Helmets")).toBe(true);
+      expect(brandItems.some((it) => /axor/i.test(`${it.label} ${it.href}`))).toBe(false);
+    });
+
+    it("locks down Riding Gear, Luggage, Bike Accessories, Spares, and Gadgets submenus against legacy price/brand SEO categories", () => {
+      const dbCategories = [
+        { _id: "rg", name: "Riding Gear", slug: "riding-gear", includeInMenu: true },
+        { _id: "rg-j", name: "Riding Jackets", slug: "riding-jackets", parentId: "rg", includeInMenu: true },
+        { _id: "rg-g", name: "Riding Gloves", slug: "riding-gloves", parentId: "rg", includeInMenu: true },
+        { _id: "rg-b", name: "Riding Boots", slug: "motorcycle-riding-boots", parentId: "rg", includeInMenu: true },
+        { _id: "lug", name: "Luggage", slug: "motorcycle-bags-bike-luggage", includeInMenu: true },
+        { _id: "acc", name: "Bike Accessories", slug: "motorcycle-accessories-online", includeInMenu: true },
+        { _id: "gad", name: "Gadgets", slug: "gadgets", includeInMenu: true },
+        // Legacy SEO / price-range / sub-guard items even if old DB stored includeInMenu: true
+        { _id: "s-1", name: "Bike Riding Jackets Below Rs.6000", slug: "bike-riding-jackets-below-6000", parentId: "rg-j", includeInMenu: true },
+        { _id: "s-2", name: "LS2 Riding Jackets", slug: "ls2-jackets", parentId: "rg-j", includeInMenu: true },
+        { _id: "s-3", name: "Riding Gloves Between Rs.3000-4000", slug: "riding-gloves-between-rs-3000-4000", parentId: "rg-g", includeInMenu: true },
+        { _id: "s-4", name: "Riding Boots Below Rs.8000", slug: "riding-boots-below-rs-8000", parentId: "rg-b", includeInMenu: true },
+        { _id: "s-5", name: "Rynox Saddle bags | Tank bags", slug: "rynox-bags", parentId: "lug", includeInMenu: true },
+        { _id: "s-6", name: "Radiator Guard", slug: "radiator-guard", parentId: "acc", includeInMenu: true },
+        { _id: "s-7", name: "Swingarm Spools", slug: "swingarm-spools", parentId: "acc", includeInMenu: true },
+        // Explicit opt-in custom categories & Action Cameras explicitly enabled should appear
+        { _id: "ok-1", name: "Motorcycle Base Layers", slug: "motorcycle-base-layers", parentId: "rg", includeInMenu: true },
+        { _id: "ok-2", name: "Paddocks", slug: "motorcycle-stand", parentId: "acc", includeInMenu: true },
+        { _id: "ok-3", name: "Action Cameras", slug: "action-cameras", parentId: "gad", includeInMenu: true },
+        // Deleted template category must stay hidden
+        { _id: "del-1", name: "Helmet Cleaners", slug: "helmet-cleaners", isDeleted: true },
+      ];
+
+      const resolved = resolveStorefrontNavItems(DEFAULT_NAV_ITEMS, [] as any, dbCategories as any);
+      const gearText = JSON.stringify(resolved.find((i) => i.id === "riding-gear")?.megaMenuItems || []).toLowerCase();
+      const luggageText = JSON.stringify(resolved.find((i) => i.id === "luggage")?.megaMenuItems || []).toLowerCase();
+      const accText = JSON.stringify(resolved.find((i) => i.id === "accessories")?.megaMenuItems || []).toLowerCase();
+      const gadText = JSON.stringify(resolved.find((i) => i.id === "gadgets")?.megaMenuItems || []).toLowerCase();
+      const helmetsText = JSON.stringify(resolved.find((i) => i.id === "helmets")?.megaMenuItems || []).toLowerCase();
+
+      expect(gearText).not.toContain("bike-riding-jackets-below-6000");
+      expect(gearText).not.toContain("ls2-jackets");
+      expect(gearText).not.toContain("riding-gloves-between-rs-3000-4000");
+      expect(gearText).not.toContain("riding-boots-below-rs-8000");
+      expect(gearText).toContain("motorcycle-base-layers");
+
+      expect(luggageText).not.toContain("rynox-bags");
+      expect(accText).not.toContain("radiator-guard");
+      expect(accText).not.toContain("swingarm-spools");
+      expect(accText).toContain("motorcycle-stand");
+      expect(gadText).toContain("action-cameras");
+      expect(helmetsText).not.toContain("helmet-cleaners");
+    });
   });
 });

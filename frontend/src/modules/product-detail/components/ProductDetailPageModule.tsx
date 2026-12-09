@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { Suspense, useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo, type ReactNode } from "react";
 import { useProductBySlug, useProductKit, useProductUpsell, useProductCrossSell, useProductReviews, IBackendProduct } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
 import { CATEGORY_SLUG_ALIASES } from "@/core/utils/navCategories";
@@ -14,6 +14,7 @@ import {
   sortSizes,
 } from "@store4riders/shared-utils";
 import { ProductDetailModule } from "@/modules/product-detail";
+import { extractDescriptionAndFaqs } from "@/core/utils/cleanRichContent";
 import { normalizeExternalImageUrl, deduplicateProductImages, getProductThumbnailUrl, getPreferredInStockColor, isUtilityOrInfographicImage } from "@/core/utils/mediaUrlHelper";
 import { PDPData, KitProduct } from "@/modules/product-detail/types/product-detail.types";
 import { useRecentViewsStore } from "@/stores/useRecentViewsStore";
@@ -68,7 +69,12 @@ const extractCategoryInfo = (
   product: IBackendProduct
 ): { categoryName: string; categorySlug: string; subCategoryName?: string; subCategorySlug?: string } => {
   if (product.category) {
-    return {
+    const { faqs: resolvedFaqs } = extractDescriptionAndFaqs(
+    product.description || "",
+    product.faqs
+  );
+
+  return {
       categoryName: product.category,
       categorySlug: product.categorySlug || product.category.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
       subCategoryName: product.subCategory,
@@ -124,6 +130,11 @@ const extractCategoryInfo = (
   if (!categorySlug && categoryName) {
     categorySlug = categoryName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
   }
+
+  const { faqs: resolvedFaqs } = extractDescriptionAndFaqs(
+    product.description || "",
+    product.faqs
+  );
 
   return { categoryName, categorySlug, subCategoryName, subCategorySlug };
 };
@@ -560,7 +571,12 @@ export const mapProductToPDP = (
           }
         }
         const finalBg = (swatchBg && isValidCssSwatch(swatchBg)) ? swatchBg : parseColorToBackground(name);
-        return {
+        const { faqs: resolvedFaqs } = extractDescriptionAndFaqs(
+    product.description || "",
+    product.faqs
+  );
+
+  return {
           name,
           background: finalBg,
           imageUrl: imgUrl,
@@ -630,6 +646,11 @@ export const mapProductToPDP = (
   const subCategorySlug = (product as any).subCategorySlug || catInfo.subCategorySlug || undefined;
   const categoryHierarchy = (product as any).categoryHierarchy || [];
 
+  const { faqs: resolvedFaqs } = extractDescriptionAndFaqs(
+    product.description || "",
+    product.faqs
+  );
+
   return {
     id: product._id,
     slug: product.slug,
@@ -693,7 +714,7 @@ export const mapProductToPDP = (
     attributes: product.attributes instanceof Map ? Object.fromEntries(product.attributes) : (product.attributes || {}),
     categorySpecTemplate: product.categorySpecTemplate,
     specifications: product.specifications,
-    faqs: Array.isArray(product.faqs) ? product.faqs : [],
+    faqs: resolvedFaqs,
     customSpecs: Array.isArray((product as any).customSpecs) ? (product as any).customSpecs : [],
   };
 };
@@ -703,6 +724,7 @@ interface ProductDetailPageModuleProps {
   initialProduct?: IBackendProduct | null;
   initialKitProducts?: IBackendProduct[] | null;
   initialUpsellProducts?: IBackendProduct[] | null;
+  serverFullDescription?: ReactNode;
   initialColorQuery?: string;
   initialSizeQuery?: string;
 }
@@ -712,6 +734,7 @@ export const ProductDetailPageModule = ({
   initialProduct,
   initialKitProducts,
   initialUpsellProducts,
+  serverFullDescription,
   initialColorQuery,
   initialSizeQuery,
 }: ProductDetailPageModuleProps = {}) => {
@@ -901,6 +924,7 @@ export const ProductDetailPageModule = ({
     return (
       <ProductDetailModule
         product={mappedProduct}
+        serverFullDescription={serverFullDescription}
         initialColorQuery={initialColorQuery}
         initialSizeQuery={initialSizeQuery}
       />

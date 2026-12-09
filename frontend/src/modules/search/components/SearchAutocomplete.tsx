@@ -724,6 +724,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
                 ? "text-neutral-900 placeholder:text-neutral-400" 
                 : "text-white placeholder:text-white/60"
             }`}
+            aria-label="Search motorcycle riding gear and helmets"
           />
 
           {/* Clear Button */}

@@ -13,6 +13,7 @@
    *       - **Server-Side Pagination:** The database NEVER returns all products at once. It returns exactly what the frontend asks for (e.g., `limit=20, page=1`), keeping memory usage extremely low.
    *       - **Lean Queries:** We use Mongoose `.lean()` which skips hydrating heavy Mongoose Document objects, returning plain lightweight JSON directly from MongoDB.
    *       - **Index Optimization:** Database searches are strictly performed on indexed fields like `category` and `slug`, ensuring ultra-fast lookups even with 10,000+ products.
+   *       - **Per-Category Visibility Override:** Storefront queries honor `hiddenCategorySlugs` on non-admin requests (`scope !== "admin"`) so admins can hide specific products from individual category pages.
    *     tags: [Products]
    *     parameters:
    *       - in: query
@@ -66,6 +67,11 @@
    *                 type: string
    *                 maxLength: 5000
    *                 description: "HTML or plain text product description"
+   *               hiddenCategorySlugs:
+   *                 type: array
+   *                 items:
+   *                   type: string
+   *                 description: "Optional category slugs where this product should remain hidden on the storefront"
    *     responses:
    *       201:
    *         description: Product created successfully
@@ -139,6 +145,12 @@
      *         application/json:
      *           schema:
      *             type: object
+     *             properties:
+     *               hiddenCategorySlugs:
+     *                 type: array
+     *                 items:
+     *                   type: string
+     *                 description: "Optional category slugs where this product should remain hidden on the storefront"
      *     responses:
      *       200:
      *         description: Product updated

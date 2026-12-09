@@ -43,6 +43,10 @@ export interface ProductFormContextType {
   setCategoryId: (v: string) => void;
   categorySlugs: string[];
   setCategorySlugs: Dispatch<SetStateAction<string[]>>;
+  hiddenCategorySlugs: string[];
+  setHiddenCategorySlugs: Dispatch<SetStateAction<string[]>>;
+  updateHiddenCategorySlugs?: (nextSlugs: string[], feedbackText?: string) => Promise<void>;
+  isSavingCategoryVisibility?: boolean;
   applyCategoryBlueprint: (catIdOrSlug: string) => void;
   activeBlueprint?: any;
   categoryTree: any[];

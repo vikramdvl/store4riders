@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useMemo } from "react";
-import { ChevronDown, Search, Check, Folder, FolderTree, X } from "lucide-react";
+import React, { useState, useRef, useEffect, useMemo, useDeferredValue } from "react";
+import { ChevronDown, Search, Check, FolderTree, X } from "lucide-react";
 import {
   areCategorySlugsEquivalent,
+  getEquivalentCategorySlugs,
   getStoreNavbarCategoryTree,
 } from "@/core/utils/navCategories";
 
@@ -12,7 +13,16 @@ export interface CategoryOption {
   name: string;
   slug: string;
   group: string;
+  linkUrl?: string;
 }
+
+interface IndexedCategoryCatalog {
+  options: CategoryOption[];
+  optionById: Map<string, CategoryOption>;
+  optionBySlug: Map<string, CategoryOption>;
+}
+
+const CATALOG_CACHE = new WeakMap<any[], IndexedCategoryCatalog>();
 
 function isTestCategory(slug?: string, name?: string): boolean {
   const s = (slug || "").toLowerCase().trim();
@@ -26,19 +36,16 @@ function normalizeCategoryName(name?: string): string {
   return (name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function matchesCategoryValue(cat: CategoryOption, val?: string): boolean {
-  if (!val) return false;
-  const trimmed = val.trim();
-  if (!trimmed) return false;
-  if (cat.id === trimmed || cat.slug.toLowerCase() === trimmed.toLowerCase()) {
-    return true;
+function getIndexedCategoryCatalog(dbCategories: any[] = []): IndexedCategoryCatalog {
+  if (Array.isArray(dbCategories)) {
+    const cached = CATALOG_CACHE.get(dbCategories);
+    if (cached) return cached;
   }
-  return areCategorySlugsEquivalent(cat.slug, trimmed);
-}
 
-function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] {
-  const list: CategoryOption[] = [];
-  const seenSlugs: string[] = [];
+  const options: CategoryOption[] = [];
+  const optionById = new Map<string, CategoryOption>();
+  const optionBySlug = new Map<string, CategoryOption>();
+  const seenSlugs = new Set<string>();
   const seenNormNames = new Set<string>();
   const dbBySlug = new Map<string, any>();
 
@@ -54,42 +61,67 @@ function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] 
       }
     }
   };
-  indexDbNodes(dbCategories);
+  indexDbNodes(Array.isArray(dbCategories) ? dbCategories : []);
 
   const findDbMatch = (slug: string) => {
     const lower = slug.toLowerCase().trim();
     if (dbBySlug.has(lower)) return dbBySlug.get(lower);
-    for (const [dbSlug, dbNode] of dbBySlug.entries()) {
-      if (areCategorySlugsEquivalent(lower, dbSlug)) {
-        return dbNode;
-      }
+    for (const eq of getEquivalentCategorySlugs(lower)) {
+      const hit = dbBySlug.get(eq);
+      if (hit) return hit;
     }
     return null;
   };
 
-  const tryAddOption = (rawId: string, rawSlug: string, rawName: string, group: string) => {
+  const registerOptionAliases = (option: CategoryOption, idVal: string, slugVal: string) => {
+    if (idVal && !optionById.has(idVal)) optionById.set(idVal, option);
+    const cleanSlug = slugVal.toLowerCase().trim();
+    if (cleanSlug && !optionBySlug.has(cleanSlug)) {
+      optionBySlug.set(cleanSlug, option);
+    }
+    for (const eq of getEquivalentCategorySlugs(cleanSlug)) {
+      if (!optionBySlug.has(eq)) optionBySlug.set(eq, option);
+    }
+  };
+
+  const tryAddOption = (
+    rawId: string,
+    rawSlug: string,
+    rawName: string,
+    group: string,
+    linkUrl?: string
+  ) => {
     const cleanName = (rawName || "").trim();
     const cleanSlug = (rawSlug || "").toLowerCase().trim();
     if (!cleanName || !cleanSlug || cleanSlug.includes("?")) return;
     if (isTestCategory(cleanSlug, cleanName)) return;
 
-    const alreadyHasSlug = seenSlugs.some(
-      (existing) => existing === cleanSlug || areCategorySlugsEquivalent(existing, cleanSlug)
-    );
+    const eqSlugs = getEquivalentCategorySlugs(cleanSlug);
+    const alreadyHasSlug = eqSlugs.some((s) => seenSlugs.has(s));
     const normName = normalizeCategoryName(cleanName);
     if (alreadyHasSlug || (normName && seenNormNames.has(normName))) {
+      // Link skipped duplicate IDs/slugs back to the canonical option for fast metadata lookup
+      const canonical =
+        eqSlugs.map((s) => optionBySlug.get(s)).find(Boolean) ||
+        options.find((o) => normalizeCategoryName(o.name) === normName);
+      if (canonical) {
+        registerOptionAliases(canonical, rawId, cleanSlug);
+      }
       return;
     }
 
-    seenSlugs.push(cleanSlug);
+    for (const eq of eqSlugs) seenSlugs.add(eq);
     if (normName) seenNormNames.add(normName);
 
-    list.push({
+    const option: CategoryOption = {
       id: rawId || cleanSlug,
       slug: cleanSlug,
       name: cleanName,
       group,
-    });
+      ...(linkUrl ? { linkUrl } : {}),
+    };
+    options.push(option);
+    registerOptionAliases(option, option.id, cleanSlug);
   };
 
   // 1. Authoritative storefront menu hierarchy enriched with database IDs & canonical slugs
@@ -105,7 +137,7 @@ function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] 
         parentNames.length > 0 ? parentNames.join(" > ") : resolvedName || "Storefront Menu";
 
       if (resolvedSlug && resolvedName) {
-        tryAddOption(resolvedId, resolvedSlug, resolvedName, groupLabel);
+        tryAddOption(resolvedId, resolvedSlug, resolvedName, groupLabel, node.linkUrl);
       }
 
       if (Array.isArray(node.children) && node.children.length > 0) {
@@ -132,7 +164,7 @@ function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] 
             : "Custom Categories";
 
       if (name && slug) {
-        tryAddOption(String(n._id || slug), slug, name, groupLabel);
+        tryAddOption(String(n._id || slug), slug, name, groupLabel, n.linkUrl);
       }
 
       if (Array.isArray(n.children) && n.children.length > 0) {
@@ -140,14 +172,136 @@ function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] 
       }
     }
   };
-  traverseRemainingDb(dbCategories);
+  traverseRemainingDb(Array.isArray(dbCategories) ? dbCategories : []);
 
-  return list;
+  const result: IndexedCategoryCatalog = { options, optionById, optionBySlug };
+  if (Array.isArray(dbCategories)) {
+    CATALOG_CACHE.set(dbCategories, result);
+  }
+  return result;
 }
 
-function groupCategoryOptions(options: CategoryOption[]): Record<string, CategoryOption[]> {
+export function buildSelectCategoryOptions(dbCategories: any[] = []): CategoryOption[] {
+  return getIndexedCategoryCatalog(dbCategories).options;
+}
+
+function resolveCatalogOption(catalog: IndexedCategoryCatalog, rawVal?: string): CategoryOption | undefined {
+  const trimmed = (rawVal || "").trim();
+  if (!trimmed) return undefined;
+  return catalog.optionById.get(trimmed) || catalog.optionBySlug.get(trimmed.toLowerCase());
+}
+
+function matchesCategoryValue(
+  cat: CategoryOption,
+  val?: string,
+  catalog?: IndexedCategoryCatalog
+): boolean {
+  if (!val) return false;
+  const trimmed = val.trim();
+  if (!trimmed) return false;
+  if (cat.id === trimmed || cat.slug.toLowerCase() === trimmed.toLowerCase()) {
+    return true;
+  }
+  if (catalog) {
+    const resolved = resolveCatalogOption(catalog, trimmed);
+    if (resolved && (resolved === cat || resolved.slug === cat.slug || resolved.id === cat.id)) {
+      return true;
+    }
+  }
+  return areCategorySlugsEquivalent(cat.slug, trimmed);
+}
+
+export interface DeduplicatedCategoryChip {
+  key: string;
+  meta: CategoryOption;
+  rawValues: string[];
+  isPrimary: boolean;
+}
+
+/**
+ * Collapses duplicate alias/ObjectId category entries into clean canonical chips
+ * so PRIMARY appears once and secondary category counts match what the admin sees.
+ */
+export function deduplicateCategoryEntries(
+  values: string[],
+  dbCategories: any[] = [],
+  primaryCategory?: string
+): DeduplicatedCategoryChip[] {
+  const catalog = getIndexedCategoryCatalog(dbCategories);
+  const primaryMeta = primaryCategory ? resolveCatalogOption(catalog, primaryCategory) : undefined;
+  const grouped = new Map<string, DeduplicatedCategoryChip>();
+
+  for (const val of values) {
+    const trimmed = typeof val === "string" ? val.trim() : "";
+    if (!trimmed) continue;
+
+    const resolved = resolveCatalogOption(catalog, trimmed);
+    const meta: CategoryOption = resolved || {
+      id: trimmed,
+      slug: trimmed.toLowerCase(),
+      name: trimmed,
+      group: "Category",
+    };
+
+    const isPrimary = Boolean(
+      primaryCategory &&
+        (trimmed === primaryCategory.trim() ||
+          (primaryMeta
+            ? matchesCategoryValue(primaryMeta, trimmed, catalog)
+            : matchesCategoryValue(meta, primaryCategory, catalog)))
+    );
+
+    const key = isPrimary
+      ? "__primary__"
+      : resolved
+        ? `cat:${resolved.slug}:${resolved.id}`
+        : `raw:${trimmed.toLowerCase()}`;
+
+    const existing = grouped.get(key);
+    if (existing) {
+      if (!existing.rawValues.includes(trimmed)) {
+        existing.rawValues.push(trimmed);
+      }
+      continue;
+    }
+
+    grouped.set(key, {
+      key,
+      meta: isPrimary && primaryMeta ? primaryMeta : meta,
+      rawValues: [trimmed],
+      isPrimary,
+    });
+  }
+
+  return Array.from(grouped.values());
+}
+
+export function countAdditionalCategories(
+  values: string[],
+  dbCategories: any[] = [],
+  primaryCategory?: string
+): number {
+  return deduplicateCategoryEntries(values, dbCategories, primaryCategory).filter(
+    (entry) => !entry.isPrimary
+  ).length;
+}
+
+function filterAndGroupCategories(
+  options: CategoryOption[],
+  searchQuery: string
+): Record<string, CategoryOption[]> {
+  const q = searchQuery.trim().toLowerCase();
+  const filtered = q
+    ? options.filter(
+        (c) =>
+          c.name.toLowerCase().includes(q) ||
+          c.group.toLowerCase().includes(q) ||
+          c.slug.toLowerCase().includes(q)
+      )
+    : options;
+
   const groups: Record<string, CategoryOption[]> = {};
-  for (const c of options) {
+  for (const c of filtered) {
     if (!groups[c.group]) groups[c.group] = [];
     groups[c.group].push(c);
   }
@@ -167,6 +321,7 @@ export function ModernCategorySelect({
 }: ModernCategorySelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Close on outside click
@@ -180,26 +335,13 @@ export function ModernCategorySelect({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const allCategories = useMemo(() => buildSelectCategoryOptions(dbCategories), [dbCategories]);
-
-  // Filter categories by search input
-  const filteredCategories = useMemo(() => {
-    if (!search.trim()) return allCategories;
-    const q = search.toLowerCase();
-    return allCategories.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q) ||
-        c.slug.toLowerCase().includes(q)
-    );
-  }, [allCategories, search]);
+  const catalog = useMemo(() => getIndexedCategoryCatalog(dbCategories), [dbCategories]);
+  const selectedCategory = useMemo(() => resolveCatalogOption(catalog, value), [catalog, value]);
 
   const groupedCategories = useMemo(
-    () => groupCategoryOptions(filteredCategories),
-    [filteredCategories]
+    () => (isOpen ? filterAndGroupCategories(catalog.options, deferredSearch) : {}),
+    [catalog.options, deferredSearch, isOpen]
   );
-
-  const selectedCategory = allCategories.find((c) => matchesCategoryValue(c, value));
 
   return (
     <div ref={dropdownRef} className="relative w-full">
@@ -263,7 +405,9 @@ export function ModernCategorySelect({
                     {groupName}
                   </div>
                   {items.map((cat) => {
-                    const isSelected = matchesCategoryValue(cat, value);
+                    const isSelected = selectedCategory
+                      ? selectedCategory === cat || selectedCategory.slug === cat.slug
+                      : matchesCategoryValue(cat, value, catalog);
                     return (
                       <button
                         key={`${groupName}::${cat.id}::${cat.slug}`}
@@ -301,6 +445,8 @@ export interface MultiCategorySelectProps {
   dbCategories?: any[];
   primaryCategory?: string;
   placeholder?: string;
+  emptyText?: string;
+  chipTone?: "default" | "danger";
 }
 
 export function MultiCategorySelect({
@@ -309,9 +455,12 @@ export function MultiCategorySelect({
   dbCategories = [],
   primaryCategory,
   placeholder = "Search and attach additional categories...",
+  emptyText = "No secondary categories attached. This product will only be listed under its primary category.",
+  chipTone = "default",
 }: MultiCategorySelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -324,28 +473,35 @@ export function MultiCategorySelect({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const allCategories = useMemo(() => buildSelectCategoryOptions(dbCategories), [dbCategories]);
+  const catalog = useMemo(() => getIndexedCategoryCatalog(dbCategories), [dbCategories]);
 
-  const filteredCategories = useMemo(() => {
-    if (!search.trim()) return allCategories;
-    const q = search.toLowerCase();
-    return allCategories.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        c.group.toLowerCase().includes(q) ||
-        c.slug.toLowerCase().includes(q)
-    );
-  }, [allCategories, search]);
+  const deduplicatedChips = useMemo(
+    () => deduplicateCategoryEntries(values, dbCategories, primaryCategory),
+    [values, dbCategories, primaryCategory]
+  );
+
+  const selectedSlugSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const val of values) {
+      const resolved = resolveCatalogOption(catalog, val);
+      if (resolved) {
+        set.add(resolved.slug);
+      } else if (typeof val === "string" && val.trim()) {
+        for (const eq of getEquivalentCategorySlugs(val)) set.add(eq);
+      }
+    }
+    return set;
+  }, [values, catalog]);
 
   const groupedCategories = useMemo(
-    () => groupCategoryOptions(filteredCategories),
-    [filteredCategories]
+    () => (isOpen ? filterAndGroupCategories(catalog.options, deferredSearch) : {}),
+    [catalog.options, deferredSearch, isOpen]
   );
 
   const toggleCategory = (cat: CategoryOption) => {
     const targetValue = cat.slug || cat.id;
-    const alreadySelected = values.some((v) => matchesCategoryValue(cat, v));
-    const remaining = values.filter((v) => !matchesCategoryValue(cat, v));
+    const alreadySelected = selectedSlugSet.has(cat.slug);
+    const remaining = values.filter((v) => !matchesCategoryValue(cat, v, catalog));
     if (alreadySelected) {
       onChange(remaining);
     } else {
@@ -353,23 +509,12 @@ export function MultiCategorySelect({
     }
   };
 
-  const removeCategory = (slugOrId: string) => {
-    const meta = allCategories.find((c) => matchesCategoryValue(c, slugOrId));
+  const removeCategoryChip = (chip: DeduplicatedCategoryChip) => {
+    const rawSet = new Set(chip.rawValues);
     onChange(
-      values.filter((v) =>
-        meta ? !matchesCategoryValue(meta, v) : v.toLowerCase() !== slugOrId.toLowerCase()
+      values.filter(
+        (v) => !rawSet.has(v.trim()) && !matchesCategoryValue(chip.meta, v, catalog)
       )
-    );
-  };
-
-  const getCategoryMeta = (slugOrId: string) => {
-    return (
-      allCategories.find((c) => matchesCategoryValue(c, slugOrId)) || {
-        id: slugOrId,
-        slug: slugOrId,
-        name: slugOrId,
-        group: "Category",
-      }
     );
   };
 
@@ -377,23 +522,20 @@ export function MultiCategorySelect({
     <div ref={dropdownRef} className="space-y-2">
       {/* Attached Category Badges */}
       <div className="flex flex-wrap items-center gap-1.5 min-h-[36px] p-2 bg-slate-50 border border-slate-200 rounded-lg">
-        {values.length === 0 ? (
-          <span className="text-xs text-slate-400 italic">
-            No secondary categories attached. This product will only be listed under its primary category.
-          </span>
+        {deduplicatedChips.length === 0 ? (
+          <span className="text-xs text-slate-400 italic">{emptyText}</span>
         ) : (
-          values.map((val) => {
-            const meta = getCategoryMeta(val);
-            const isPrimary =
-              Boolean(primaryCategory) &&
-              (val === primaryCategory || matchesCategoryValue(meta, primaryCategory));
+          deduplicatedChips.map((chip) => {
+            const { meta, isPrimary } = chip;
             return (
               <span
-                key={val}
+                key={chip.key}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                   isPrimary
                     ? "bg-brand/10 text-brand border-brand/30 font-bold"
-                    : "bg-white text-slate-800 border-slate-200 shadow-2xs"
+                    : chipTone === "danger"
+                      ? "bg-red-50 text-red-700 border-red-200"
+                      : "bg-white text-slate-800 border-slate-200 shadow-2xs"
                 }`}
               >
                 <span>{meta.name}</span>
@@ -405,9 +547,9 @@ export function MultiCategorySelect({
                 {!isPrimary && (
                   <button
                     type="button"
-                    onClick={() => removeCategory(val)}
+                    onClick={() => removeCategoryChip(chip)}
                     className="text-slate-400 hover:text-red-500 transition-colors p-0.5 rounded cursor-pointer"
-                    title={`Remove from ${meta.name}`}
+                    title={`Remove ${meta.name}`}
                   >
                     <X size={12} />
                   </button>
@@ -467,7 +609,7 @@ export function MultiCategorySelect({
                       {groupName}
                     </div>
                     {items.map((cat) => {
-                      const isChecked = values.some((val) => matchesCategoryValue(cat, val));
+                      const isChecked = selectedSlugSet.has(cat.slug);
                       return (
                         <button
                           key={`${groupName}::${cat.id}::${cat.slug}`}

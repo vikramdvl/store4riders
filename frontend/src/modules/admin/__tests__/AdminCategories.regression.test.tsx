@@ -260,6 +260,7 @@ describe("AdminCategories — CRUD, Mapping & Template Deletion Regression Suite
           name: "Adventure Touring Gear",
           slug: "adventure-touring-gear",
           menuGroup: "admin-custom",
+          includeInMenu: false,
         }),
         expect.any(Object)
       );
@@ -301,6 +302,8 @@ describe("AdminCategories — CRUD, Mapping & Template Deletion Regression Suite
           name: "Dual Sport Helmets",
           slug: "dual-sport-helmets",
           parentId: fullFaceId,
+          includeInMenu: false,
+          menuNavSection: "",
         }),
         expect.any(Object)
       );
@@ -542,5 +545,36 @@ describe("AdminCategories — CRUD, Mapping & Template Deletion Regression Suite
     expect(paths).toContain("/carbon-series-ff");
     expect(paths).toContain("/old-carbon-series");
     expect(paths).toContain("/motorcycle-helmets/full-face-helmets/carbon-series-ff");
+  });
+
+  it("defaults Show in Navigation Submenu / Megamenu checkbox OFF for new categories and honors explicit check", async () => {
+    render(<AdminCategories />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Add Category/i }));
+    const dialog = screen.getByRole("dialog", { name: /Add New Category/i });
+
+    const menuCheckbox = within(dialog).getByLabelText(
+      /Show in Navigation Submenu \/ Megamenu/i
+    ) as HTMLInputElement;
+    expect(menuCheckbox.checked).toBe(false);
+
+    fireEvent.change(within(dialog).getByPlaceholderText("e.g., Full Face Helmet"), {
+      target: { value: "Explicit Nav Touring Gear" },
+    });
+    fireEvent.click(menuCheckbox);
+    expect(menuCheckbox.checked).toBe(true);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: /Create Category/i }));
+
+    await waitFor(() => {
+      expect(createMutateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: "Explicit Nav Touring Gear",
+          slug: "explicit-nav-touring-gear",
+          includeInMenu: true,
+        }),
+        expect.any(Object)
+      );
+    });
   });
 });

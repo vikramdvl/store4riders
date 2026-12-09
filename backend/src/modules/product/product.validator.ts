@@ -12,7 +12,13 @@ import {
   buildSearchTermConditions,
 } from "../../core/utils/fuzzySearch";
 import { buildBrandFilterCondition } from "../../core/utils/brandQuery";
-import { buildCategoryExclusionConditions, buildSearchSlugs } from "./product.category-constants";
+import {
+  buildCategoryExclusionConditions,
+  buildHiddenCategoryCondition,
+  buildPriceRangeFilterCondition,
+  buildSearchSlugs,
+  parsePriceSeoCategory,
+} from "./product.category-constants";
 
 /**
  * ProductValidator
@@ -207,37 +213,90 @@ export class ProductValidator {
     }
 
     // Accurate category matching for Magento paths and product names with word boundaries
+    let seoPrioritySlug: string | undefined;
     if (category) {
-      let cleanSlug = category.toLowerCase().trim();
-      if (cleanSlug.includes('/')) {
-        cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
-      }
-      
-      // Smart category matcher:
-      // Smart category matcher using shared alias constants (product.category-constants.ts)
-      const searchSlugs = buildSearchSlugs(cleanSlug);
+      const rawSlugs = category.split(",").map((s) => s.trim()).filter(Boolean);
+      const buildCatLeafCondition = (slugStr: string, rawInput: string) => {
+        const searchSlugs = buildSearchSlugs(slugStr);
+        const isHexId = /^[0-9a-fA-F]{24}$/.test(rawInput);
+        const categoryMatchCondition: any = isHexId
+          ? { categoryId: rawInput }
+          : {
+              $or: [
+                { categorySlugs: { $in: searchSlugs } },
+                { categoryId: { $in: searchSlugs } },
+              ],
+            };
+        const excludeConditions = isAdmin ? [] : buildCategoryExclusionConditions(slugStr);
+        const hiddenCategoryCondition = isAdmin ? null : buildHiddenCategoryCondition(slugStr);
+        const parts: any[] = [categoryMatchCondition, ...excludeConditions];
+        if (hiddenCategoryCondition) parts.push(hiddenCategoryCondition);
+        return parts.length === 1 ? parts[0] : { $and: parts };
+      };
 
-      // Match ANY of the possible variations in the DB (Category Match)
-      // Match ANY of the possible variations in the DB (Category Match - slugs or direct categoryId)
-      const isHexId = /^[0-9a-fA-F]{24}$/.test(category.trim());
-      const categoryMatchCondition: any = isHexId
-        ? { categoryId: category.trim() }
-        : {
+      const buildSingleCatCondition = (rawCat: string) => {
+        let cleanSlug = rawCat.toLowerCase().trim();
+        if (cleanSlug.includes('/')) {
+          cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
+        }
+        const priceSeo = parsePriceSeoCategory(cleanSlug);
+        if (!priceSeo) {
+          return buildCatLeafCondition(cleanSlug, rawCat);
+        }
+        if (rawSlugs.length === 1) {
+          seoPrioritySlug = cleanSlug;
+        }
+        const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
+        const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
+        return {
+          $or: [
+            { categorySlugs: cleanSlug },
+            { categoryId: cleanSlug },
+            { $and: [parentCond, priceCond] },
+          ],
+        };
+      };
+
+      if (rawSlugs.length === 1) {
+        let cleanSlug = rawSlugs[0].toLowerCase().trim();
+        if (cleanSlug.includes('/')) {
+          cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
+        }
+        const priceSeo = parsePriceSeoCategory(cleanSlug);
+        if (priceSeo) {
+          seoPrioritySlug = cleanSlug;
+          const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
+          const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
+          andConditions.push({
             $or: [
-              { categorySlugs: { $in: searchSlugs } },
-              { categoryId: { $in: searchSlugs } },
+              { categorySlugs: cleanSlug },
+              { categoryId: cleanSlug },
+              { $and: [parentCond, priceCond] },
             ],
-          };
-
-      // Exclude cross-category contamination using the shared boundary rules
-      const excludeConditions = isAdmin ? [] : buildCategoryExclusionConditions(cleanSlug);
-
-      // Strict category condition matching database-indexed categorySlugs
-      andConditions.push(categoryMatchCondition);
-      
-      // Push exclude conditions if any (defensive boundary check)
-      if (excludeConditions.length > 0) {
-        andConditions.push(...excludeConditions);
+          });
+        } else {
+          const searchSlugs = buildSearchSlugs(cleanSlug);
+          const isHexId = /^[0-9a-fA-F]{24}$/.test(rawSlugs[0]);
+          const categoryMatchCondition: any = isHexId
+            ? { categoryId: rawSlugs[0] }
+            : {
+                $or: [
+                  { categorySlugs: { $in: searchSlugs } },
+                  { categoryId: { $in: searchSlugs } },
+                ],
+              };
+          const excludeConditions = isAdmin ? [] : buildCategoryExclusionConditions(cleanSlug);
+          const hiddenCategoryCondition = isAdmin ? null : buildHiddenCategoryCondition(cleanSlug);
+          andConditions.push(categoryMatchCondition);
+          if (excludeConditions.length > 0) {
+            andConditions.push(...excludeConditions);
+          }
+          if (hiddenCategoryCondition) {
+            andConditions.push(hiddenCategoryCondition);
+          }
+        }
+      } else if (rawSlugs.length > 1) {
+        andConditions.push({ $or: rawSlugs.map(buildSingleCatCondition) });
       }
     }
 
@@ -257,98 +316,13 @@ export class ProductValidator {
     const hasMinPrice = Number.isFinite(parsedMinPrice);
     const hasMaxPrice = Number.isFinite(parsedMaxPrice);
     if (hasMinPrice || hasMaxPrice) {
-      const baseCond: Record<string, number> = {};
-      const variantCond: Record<string, number> = {};
-      if (hasMinPrice) {
-        baseCond.$gte = parsedMinPrice;
-        variantCond.$gte = parsedMinPrice;
-      }
-      if (hasMaxPrice) {
-        baseCond.$lte = parsedMaxPrice;
-        variantCond.$lte = parsedMaxPrice;
-      }
-
-      const noActiveLowerSpecialPrice = {
-        $or: [
-          { specialPrice: { $exists: false } },
-          { specialPrice: null },
-          { specialPrice: { $lte: 0 } },
-          {
-            $and: [
-              { basePrice: { $gt: 0 } },
-              { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
-            ],
-          },
-        ],
-      };
-
-      const noVariantSpecialPrice = {
-        $or: [
-          { specialPrice: { $exists: false } },
-          { specialPrice: null },
-          { specialPrice: { $lte: 0 } },
-        ],
-      };
-
-      const variantBranches: any[] = !isAdmin
-        ? [
-            {
-              variants: {
-                $elemMatch: {
-                  stock: { $gt: 0 },
-                  specialPrice: { ...variantCond, $gt: 0 },
-                },
-              },
-            },
-            {
-              ...noActiveLowerSpecialPrice,
-              variants: {
-                $elemMatch: {
-                  stock: { $gt: 0 },
-                  price: variantCond,
-                  ...noVariantSpecialPrice,
-                },
-              },
-            },
-            {
-              allowBackorders: true,
-              variants: {
-                $elemMatch: {
-                  specialPrice: { ...variantCond, $gt: 0 },
-                },
-              },
-            },
-            {
-              allowBackorders: true,
-              ...noActiveLowerSpecialPrice,
-              variants: {
-                $elemMatch: {
-                  price: variantCond,
-                  ...noVariantSpecialPrice,
-                },
-              },
-            },
-          ]
-        : [
-            { "variants.price": variantCond },
-            { "variants.specialPrice": { ...variantCond, $gt: 0 } },
-          ];
-
-      andConditions.push({
-        $or: [
-          {
-            specialPrice: { ...baseCond, $gt: 0 },
-            $or: [
-              { basePrice: { $exists: false } },
-              { basePrice: null },
-              { basePrice: { $lte: 0 } },
-              { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
-            ],
-          },
-          { basePrice: { ...baseCond, $gt: 0 }, ...noActiveLowerSpecialPrice },
-          ...variantBranches,
-        ],
-      });
+      andConditions.push(
+        buildPriceRangeFilterCondition(
+          hasMinPrice ? parsedMinPrice : undefined,
+          hasMaxPrice ? parsedMaxPrice : undefined,
+          isAdmin
+        )
+      );
     }
 
     const inStock = searchParams.get("inStock");
@@ -774,7 +748,7 @@ export class ProductValidator {
       sort = { isFeatured: -1, createdAt: -1, _id: -1 };
     }
 
-    return { filters, page, limit, sort, category, search };
+    return { filters, page, limit, sort, category, search, seoPrioritySlug };
   }
 
   /**

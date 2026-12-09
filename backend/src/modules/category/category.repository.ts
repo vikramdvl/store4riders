@@ -202,7 +202,7 @@ export class CategoryRepository {
       ...data,
       name: cleanName,
       slug: cleanSlug,
-      includeInMenu: data.includeInMenu !== false,
+      includeInMenu: data.includeInMenu === true,
       parentId: data.parentId === "" || data.parentId === "null" ? undefined : data.parentId,
     });
 

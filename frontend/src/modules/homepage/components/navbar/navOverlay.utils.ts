@@ -230,11 +230,59 @@ function resolveSectionKeyFromParent(
   return "";
 }
 
+function isBrandHiddenFromMenu(b: Partial<IBrand>): boolean {
+  return (
+    b.isDeleted === true ||
+    b.isActive === false ||
+    b.showInMenu === false ||
+    String(b.showInMenu).toLowerCase() === "false"
+  );
+}
+
+function isBrandExplicitlyShownInMenu(b: Partial<IBrand>): boolean {
+  return (
+    !b.isDeleted &&
+    b.isActive !== false &&
+    (b.showInMenu === true || String(b.showInMenu).toLowerCase() === "true")
+  );
+}
+
+const LEGACY_AUTO_ROUTE_SUPPRESSED_SLUGS = new Set<string>([
+  "rynox-gloves",
+  "rynox-bags",
+  "rynox-tank-bag",
+  "ls2-jackets",
+  "ls2-gloves",
+  "touring-jackets",
+  "touring-gloves",
+  "touring-boots",
+  "sports-pants",
+  "leather-jacket",
+  "motorcycle-racing-suits",
+  "premium-mesh-riding-jackets",
+  "premium-short-gloves",
+  "premium-riding-pants",
+  "swingarm-spools",
+  "tail-tidy",
+  "protectors",
+  "engine-guard",
+  "frame-sliders",
+  "fork-sliders",
+  "crash-guards-leg-guards-saddle-stays",
+]);
+
 function isCategoryHiddenFromMenu(c: any): boolean {
   return (
     c?.includeInMenu === false ||
     String(c?.includeInMenu).toLowerCase() === "false" ||
     c?.isDeleted === true
+  );
+}
+
+function isCategoryExplicitlyIncludedInMenu(c: any): boolean {
+  return (
+    !isCategoryHiddenFromMenu(c) &&
+    (c?.includeInMenu === true || String(c?.includeInMenu).toLowerCase() === "true")
   );
 }
 
@@ -300,12 +348,14 @@ export function resolveStorefrontNavItems(
   const customBySection = new Map<string, any[]>();
   flatDbCategories.forEach((c) => {
     if (isEffectiveHiddenCategory(c)) return;
+    // Strict opt-in: non-template categories only enter submenu sections when explicitly enabled
+    if (!isCategoryExplicitlyIncludedInMenu(c)) return;
 
     const catSlug = String(c.slug || "").trim().toLowerCase();
     const explicitSection = typeof c.menuNavSection === "string" ? c.menuNavSection.trim() : "";
 
-    // Keep legacy non-menu categories out unless explicitly placed into a menu section
-    if (isLegacyNonMenuCategory(catSlug) && !explicitSection) return;
+    // Keep legacy non-menu / unplaced sub-categories out unless explicitly placed into a menu section
+    if ((isLegacyNonMenuCategory(catSlug) || LEGACY_AUTO_ROUTE_SUPPRESSED_SLUGS.has(catSlug)) && !explicitSection) return;
 
     const secKey = explicitSection
       ? normalizeExplicitSectionKey(explicitSection, baseItems)
@@ -364,17 +414,13 @@ export function resolveStorefrontNavItems(
         const leaf = extractLeafSlug(subItem.href);
         if (hiddenSlugs.has(leaf)) return false;
 
-        if (isBrandNav && Array.isArray(dbBrands) && dbBrands.length > 0) {
-          const matchedDbBrand = dbBrands.find((b) => isMatchingBrand(subItem, b));
-          if (!matchedDbBrand) {
+        if (isBrandNav && Array.isArray(dbBrands)) {
+          const matchingBrands = dbBrands.filter((b) => isMatchingBrand(subItem, b));
+          if (matchingBrands.length === 0) {
             return false;
           }
-          const isHidden =
-            matchedDbBrand.isDeleted === true ||
-            matchedDbBrand.showInMenu === false ||
-            (matchedDbBrand.showInMenu as any) === "false" ||
-            matchedDbBrand.isActive === false;
-          if (isHidden) {
+          const matchedDbBrand = matchingBrands.find((b) => isBrandExplicitlyShownInMenu(b));
+          if (!matchedDbBrand) {
             return false;
           }
 
@@ -397,7 +443,9 @@ export function resolveStorefrontNavItems(
 
       if (isBrandNav && Array.isArray(dbBrands)) {
         visibleItems = visibleItems.map((subItem) => {
-          const matchedDbBrand = dbBrands.find((b) => isMatchingBrand(subItem, b));
+          const matchedDbBrand = dbBrands.find(
+            (b) => isMatchingBrand(subItem, b) && isBrandExplicitlyShownInMenu(b)
+          );
           const isPopular = popularBrandsList.some((pb) => isMatchingBrand(subItem, pb));
 
           return {
@@ -411,8 +459,8 @@ export function resolveStorefrontNavItems(
         });
 
         dbBrands.forEach((b) => {
-          const isInMenu = b.showInMenu === true || (b.showInMenu as any) === "true";
-          if (b.isActive === false || !isInMenu) return;
+          if (!isBrandExplicitlyShownInMenu(b)) return;
+          if (dbBrands.some((other) => other.slug === b.slug && isBrandHiddenFromMenu(other))) return;
 
           const brandGroups = (
             Array.isArray(b.menuGroups) && b.menuGroups.length > 0

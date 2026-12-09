@@ -14,4 +14,18 @@ export class FeedController {
       },
     });
   }
+
+  static async getFacebookCatalogFeed(req: NextRequest) {
+    const originParam = req.nextUrl?.searchParams?.get("origin")?.trim();
+    const csv = await FeedService.generateFacebookCatalogCsv(originParam || undefined);
+
+    return new NextResponse(csv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'inline; filename="facebook-catalog.csv"',
+        "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=3600",
+      },
+    });
+  }
 }

@@ -1468,13 +1468,13 @@ Once PayU + COD are production-solid:
 - [ ] **12.4** Build Meta Conversion API (server-side)
   - Backend sends server events for: Purchase, AddToCart
   - Deduplication with client-side Pixel events via `eventID`
-- [ ] **12.5** Build Google Merchant product feed
-  - `GET /feed/google.xml` â€” XML feed with Google Shopping attributes
-  - Fields: id, title, description, link, image_link, price, availability, brand, gtin, google_product_category
-  - Daily auto-generation via cron
-- [ ] **12.6** Build Facebook Catalogue feed
-  - `GET /feed/facebook.csv` â€” CSV with Facebook Commerce attributes
-  - Daily auto-generation via cron
+- [x] **12.5** Build Google Merchant product feed
+  - `GET /feed/google-merchant.xml` — XML feed with Google Shopping attributes
+  - Fields: id, title, description, link, image_link, price, availability, brand, mpn, google_product_category
+  - Cached in Redis (30-min TTL, auto-invalidated on product updates)
+- [x] **12.6** Build Facebook Catalogue feed
+  - `GET /feed/facebook.csv` — CSV with Facebook / Meta Commerce Manager attributes
+  - Cached in Redis (30-min TTL, auto-invalidated on product updates)
 
 ### Verification
 

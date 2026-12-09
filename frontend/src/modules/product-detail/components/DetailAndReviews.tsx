@@ -17,7 +17,7 @@ const LayersIcon = () => (
 
 const cleanHtml = (html: string): string => {
   if (!html) return "";
-  return cleanRichContent(html, { preserveFaqs: true });
+  return cleanRichContent(html, { preserveFaqs: true, demoteH1ToH2: true });
 };
 
 /**
@@ -29,6 +29,7 @@ const cleanHtml = (html: string): string => {
  */
 export const DetailAndReviews: React.FC<{
   fullDescription: string;
+  serverFullDescription?: React.ReactNode;
   reviews: ReviewData[];
   productId?: string;
   productName?: string;
@@ -41,6 +42,7 @@ export const DetailAndReviews: React.FC<{
   customSpecs?: ICustomSpec[];
 }> = ({
   fullDescription,
+  serverFullDescription,
   reviews,
   productId,
   productName,
@@ -53,8 +55,12 @@ export const DetailAndReviews: React.FC<{
   customSpecs,
 }) => {
   const router = useRouter();
-  const parsedDescription = React.useMemo(() => cleanHtml(fullDescription), [fullDescription]);
+  const parsedDescription = React.useMemo(
+    () => (serverFullDescription ? "" : cleanHtml(fullDescription)),
+    [serverFullDescription, fullDescription]
+  );
   const [isMobileDescExpanded, setIsMobileDescExpanded] = React.useState(false);
+  const hasLongDescription = (fullDescription || "").length > 300 || parsedDescription.length > 300;
 
   // Strictly driven by the Category Specifications & Attributes Template (with customSpecs first)
   const displayableSpecs = React.useMemo(() => {
@@ -158,22 +164,27 @@ export const DetailAndReviews: React.FC<{
               </div>
             )}
 
-            {/* Render legacy Magento HTML exactly as it is without accordions */}
+            {/* Render server-rendered HTML (with client fallback) without accordions */}
             <div
               onClick={(e) => handleRichTextClick(e, router)}
               className="magento-layout text-neutral-700 text-[15px] sm:text-[16px] leading-[1.65]"
             >
                 <div
-                  className={!isMobileDescExpanded ? "max-h-[280px] sm:max-h-[380px] lg:max-h-none overflow-hidden lg:overflow-visible relative" : ""}
-                  dangerouslySetInnerHTML={{
-                    __html:
-                      parsedDescription ||
-                      "<p class='text-neutral-400 italic'>Detailed specifications will be updated shortly.</p>",
-                  }}
-                />
+                  className={!isMobileDescExpanded ? "max-h-[280px] sm:max-h-[380px] md:max-h-none overflow-hidden md:overflow-visible relative" : ""}
+                >
+                  {serverFullDescription ?? (
+                    <div
+                      dangerouslySetInnerHTML={{
+                        __html:
+                          parsedDescription ||
+                          "<p class='text-neutral-400 italic'>Detailed specifications will be updated shortly.</p>",
+                      }}
+                    />
+                  )}
+                </div>
                 
-                {!isMobileDescExpanded && parsedDescription.length > 300 && (
-                  <div className="relative mt-2 lg:hidden">
+                {!isMobileDescExpanded && hasLongDescription && (
+                  <div className="relative mt-2 md:hidden">
                     <div className="absolute bottom-full left-0 right-0 h-24 bg-gradient-to-t from-white to-transparent pointer-events-none" />
                     <div className="flex justify-center pt-2">
                       <button
@@ -189,8 +200,8 @@ export const DetailAndReviews: React.FC<{
                   </div>
                 )}
                 
-                {isMobileDescExpanded && parsedDescription.length > 300 && (
-                  <div className="flex justify-center mt-6 pt-4 border-t border-neutral-100 lg:hidden">
+                {isMobileDescExpanded && hasLongDescription && (
+                  <div className="flex justify-center mt-6 pt-4 border-t border-neutral-100 md:hidden">
                     <button
                       type="button"
                       aria-expanded={true}

@@ -180,10 +180,12 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
     expect(priceToggle).toHaveAttribute("aria-expanded", "false");
     unmount();
 
-    // 2. Desktop sidebar mode: Price stays open after selection
+    // 2. Desktop sidebar mode: Price starts collapsed by default, and stays open after selection
     currentSearchParams = new URLSearchParams();
     render(<SidebarFilters variant="sidebar" />);
     const desktopPriceToggle = screen.getByRole("button", { name: /^Price$/i });
+    expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(desktopPriceToggle);
     expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByText("₹3,000.00 - ₹5,999.99"));
     expect(desktopPriceToggle).toHaveAttribute("aria-expanded", "true");
@@ -331,5 +333,17 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
     } finally {
       mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }
+  });
+
+  it("auto-collapses a filter accordion when its last checked option is unticked", () => {
+    currentSearchParams = new URLSearchParams("brand=Rynox");
+    const { rerender } = render(<SidebarFilters variant="sidebar" />);
+    const brandToggle = screen.getByRole("button", { name: /^Brand$/i });
+    expect(brandToggle).toHaveAttribute("aria-expanded", "true");
+
+    // Simulate unticking the last brand so URL param is cleared
+    currentSearchParams = new URLSearchParams();
+    rerender(<SidebarFilters variant="sidebar" />);
+    expect(brandToggle).toHaveAttribute("aria-expanded", "false");
   });
 });

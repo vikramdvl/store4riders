@@ -3,6 +3,7 @@ const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
   reactStrictMode: false,  // Disable double-render in dev — makes everything 2x faster
   output: 'standalone',    // Essential for lean Docker and VPS deployments
+  poweredByHeader: false,  // Do not reveal X-Powered-By: Next.js header
   productionBrowserSourceMaps: false, // Never expose readable TypeScript/JSX source maps in production
   async redirects() {
     return [
@@ -121,6 +122,14 @@ const nextConfig = {
             key: 'Permissions-Policy',
             value: 'camera=(), microphone=(), geolocation=()',
           },
+          ...(process.env.NODE_ENV === 'production'
+            ? [
+                {
+                  key: 'Strict-Transport-Security',
+                  value: 'max-age=31536000; includeSubDomains',
+                },
+              ]
+            : []),
           {
             key: 'Content-Security-Policy-Report-Only',
             value: [

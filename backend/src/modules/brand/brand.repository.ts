@@ -28,14 +28,44 @@ export class BrandRepository {
 
   static async findBySlug(slug: string): Promise<IBrand | null> {
     const clean = (slug || "").toLowerCase().replace(/\.html$/i, "").trim();
-    return BrandModel.findOne({
+    const docs = (await BrandModel.find({
       $or: [
         { slug: clean },
         { aliases: clean },
         { slug: new RegExp(`^${clean.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i") },
         { aliases: new RegExp(`^${clean.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i") },
-      ]
-    }).lean().exec() as unknown as IBrand | null;
+      ],
+    })
+      .lean()
+      .exec()) as unknown as IBrand[];
+
+    return docs.find((d) => !d.isDeleted) || docs[0] || null;
+  }
+
+  static async findByAnySlugOrAlias(terms: string[]): Promise<IBrand | null> {
+    const cleanTerms = Array.from(
+      new Set(
+        (terms || [])
+          .map((t) => String(t || "").toLowerCase().replace(/\.html$/i, "").trim())
+          .filter(Boolean)
+      )
+    );
+    if (cleanTerms.length === 0) return null;
+
+    const regexes = cleanTerms.map(
+      (t) => new RegExp(`^${t.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i")
+    );
+    const docs = (await BrandModel.find({
+      $or: [
+        { slug: { $in: cleanTerms } },
+        { aliases: { $in: cleanTerms } },
+        { name: { $in: regexes } },
+      ],
+    })
+      .lean()
+      .exec()) as unknown as IBrand[];
+
+    return docs.find((d) => !d.isDeleted) || docs[0] || null;
   }
 
   static async create(data: Partial<IBrand>): Promise<IBrand> {

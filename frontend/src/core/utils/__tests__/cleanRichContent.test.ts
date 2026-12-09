@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
   cleanRichContent,
+  extractDescriptionAndFaqs,
   stripHtml,
   handleRichTextClick,
   hasMeaningfulRichHtml,
@@ -264,5 +265,45 @@ describe('Rich HTML emptiness helpers', () => {
     expect(cleaned).toContain('href="/riding-jackets?color=red"');
     expect(cleaned).toContain('href="/motorcycle-helmets"');
     expect(cleaned).toContain('href="https://example.com/safety-manual.html" target="_blank" rel="nofollow noopener noreferrer"');
+  });
+
+  it('demotes embedded <h1> tags to <h2> when demoteH1ToH2 is true', () => {
+    const html = '<h1 class="title">BluArmor C10 Overview</h1><p>Bluetooth intercom</p>';
+    const cleaned = cleanRichContent(html, { preserveFaqs: true, demoteH1ToH2: true });
+
+    expect(cleaned).not.toMatch(/<h1\b/i);
+    expect(cleaned).toContain('<h2 class="title">BluArmor C10 Overview</h2>');
+  });
+});
+
+describe('extractDescriptionAndFaqs Utility', () => {
+  it('extracts FAQs from legacy description HTML when existingFaqs is empty and strips trailing FAQ block', () => {
+    const rawHtml = `
+      <p>BluArmor C10 Bluetooth communicator for helmets.</p>
+      <h2>Frequently Asked Questions</h2>
+      <p><strong>Q1. Is it waterproof?</strong><br/>Yes, IP67 rated for monsoon rides.</p>
+      <p><strong>Q2. What is the battery life?</strong></p>
+      <p>Up to 16 hours of talk time.</p>
+    `;
+
+    const result = extractDescriptionAndFaqs(rawHtml, []);
+
+    expect(result.descriptionHtml).toContain('BluArmor C10 Bluetooth communicator');
+    expect(result.descriptionHtml).not.toContain('Frequently Asked Questions');
+    expect(result.faqs).toHaveLength(2);
+    expect(result.faqs[0].question).toBe('Is it waterproof?');
+    expect(result.faqs[0].answer).toContain('IP67 rated');
+    expect(result.faqs[1].question).toBe('What is the battery life?');
+    expect(result.faqs[1].answer).toContain('16 hours');
+  });
+
+  it('preserves existing structured FAQs without overwriting them', () => {
+    const rawHtml = '<p>Product overview</p><h2>FAQs</h2><p><strong>Q1. Old?</strong><br/>Old answer.</p>';
+    const existing = [{ question: 'Saved FAQ?', answer: 'Saved answer.' }];
+
+    const result = extractDescriptionAndFaqs(rawHtml, existing);
+
+    expect(result.faqs).toEqual(existing);
+    expect(result.descriptionHtml).toBe('<p>Product overview</p>');
   });
 });

@@ -20,7 +20,7 @@ const categorySchema = new Schema<ICategory>(
     metaKeywords: { type: String, default: "" },
     googleProductCategory: { type: String, default: "" },
     videoUrl: { type: String },
-    includeInMenu: { type: Boolean, default: true },
+    includeInMenu: { type: Boolean, default: false },
     isDeleted: { type: Boolean, default: false },
     menuGroup: { type: String },
     menuLabel: { type: String, default: "" },

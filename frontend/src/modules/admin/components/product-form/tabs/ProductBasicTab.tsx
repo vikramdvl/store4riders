@@ -4,7 +4,13 @@ import React, { useState, useMemo, useEffect } from "react";
 import { Layers, Plus, Sliders, FolderTree, ChevronDown, ChevronUp, Sparkles, CheckCircle2, AlertCircle, Loader2, HelpCircle, Info, Globe, Edit2, Check, RefreshCw } from "lucide-react";
 import { slugify } from "@store4riders/shared-utils";
 import { SearchableSelect, Option } from "@/components/ui/SearchableSelect";
-import { ModernCategorySelect, MultiCategorySelect } from "@/components/ui/ModernCategorySelect";
+import {
+  ModernCategorySelect,
+  MultiCategorySelect,
+  countAdditionalCategories,
+} from "@/components/ui/ModernCategorySelect";
+import { areCategorySlugsEquivalent } from "@/core/utils/navCategories";
+import { StorefrontCategoryVisibilityPanel } from "./StorefrontCategoryVisibilityPanel";
 import { useProductFormContext } from "../ProductFormContext";
 import { detectAttributeSetFromCategory } from "../product-specs.constants";
 import { apiClient } from "@/core/api/client";
@@ -101,8 +107,8 @@ export function ProductBasicTab() {
     setNewBrandName("");
     setNewBrandSlug("");
     setNewBrandLogo("");
-    setNewBrandShowInMenu(true);
-    setNewBrandMenuGroup("Popular Brands");
+    setNewBrandShowInMenu(false);
+    setNewBrandMenuGroup("");
     setIsAddBrandOpen(true);
   };
 
@@ -664,7 +670,18 @@ export function ProductBasicTab() {
                 setCategoryId(catVal);
                 applyCategoryBlueprint(catVal);
                 setCategorySlugs((prev) =>
-                  Array.from(new Set([catVal, ...prev.filter((c) => !prevPrimaryKeys.has(c))]))
+                  Array.from(
+                    new Set([
+                      catVal,
+                      ...prev.filter(
+                        (c) =>
+                          !prevPrimaryKeys.has(c) &&
+                          !Array.from(prevPrimaryKeys).some((pk) =>
+                            areCategorySlugsEquivalent(c, pk)
+                          )
+                      ),
+                    ])
+                  )
                 );
               }}
               dbCategories={categoryTree}
@@ -703,7 +720,10 @@ export function ProductBasicTab() {
             >
               <span className="flex items-center gap-1.5">
                 <FolderTree size={14} className="text-brand" />
-                <span>Also Display in Additional Categories ({categorySlugs.filter((c) => c !== categoryId).length} additional)</span>
+                <span>
+                  Also Display in Additional Categories (
+                  {countAdditionalCategories(categorySlugs, categoryTree, categoryId)} additional)
+                </span>
               </span>
               {showMultiCategoryDrawer ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
             </button>
@@ -722,6 +742,8 @@ export function ProductBasicTab() {
               </div>
             )}
           </div>
+
+          <StorefrontCategoryVisibilityPanel />
         </div>
 
         <div>

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import mongoose from "mongoose";
 import { BrandService } from "../brand.service";
 import { BrandRepository } from "../brand.repository";
+import { ProductModel } from "../../product/product.model";
 import { clearBrandCaches } from "../../../core/cache/redis";
 
 describe("BrandService - Metadata and URL Resolution", () => {
@@ -87,7 +89,7 @@ describe("BrandService - Metadata and URL Resolution", () => {
     expect(paraniByAlias.slug).toBe("parani");
   });
 
-  it("should return all catalog brands in getAllBrands even if DB has only a subset", async () => {
+  it("should return only DB brands in getAllBrands without auto-seeding static metadata or ProductModel.distinct", async () => {
     vi.spyOn(BrandRepository, "findAll").mockResolvedValue([
       {
         _id: "db-1",
@@ -98,36 +100,38 @@ describe("BrandService - Metadata and URL Resolution", () => {
         createdAt: new Date(),
         updatedAt: new Date(),
       } as any,
+      {
+        _id: "db-2",
+        name: "Axor Helmets",
+        slug: "axor-helmet",
+        aliases: ["axor", "axor-helmets"],
+        isActive: true,
+        showInMenu: true,
+        menuGroup: "Helmet Brands",
+        menuGroups: ["Helmet Brands"],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      } as any,
     ]);
+    const insertManySpy = vi.spyOn(BrandRepository, "insertManySafe");
+    const productDistinctSpy = vi.spyOn(ProductModel, "distinct");
 
     const all = await BrandService.getAllBrands(true);
-    expect(all.length).toBeGreaterThanOrEqual(60);
+    expect(all.length).toBe(2);
+    expect(insertManySpy).not.toHaveBeenCalled();
+    expect(productDistinctSpy).not.toHaveBeenCalled();
 
-    // Custom shop brand normalized
+    // Custom shop brand normalized to boolean false
     const custom = all.find((b) => b.slug === "custom-shop-brand");
     expect(custom).toBeDefined();
     expect(custom?.showInMenu).toBe(false);
 
-    // Navbar brand default showInMenu true
-    const axor = all.find((b) => b.slug === "axor-helmets");
+    // Explicit DB menu visibility preserved
+    const axor = all.find((b) => b.slug === "axor-helmet");
     expect(axor).toBeDefined();
     expect(axor?.showInMenu).toBe(true);
     expect(axor?.menuGroup).toBe("Helmet Brands");
-
-    const ls2 = all.find((b) => b.slug === "ls2-helmets");
-    expect(ls2).toBeDefined();
-    expect(ls2?.showInMenu).toBe(true);
-    expect(ls2?.menuGroup).toBe("Helmet Brands");
-    expect(ls2?.menuGroups).toEqual(["Helmet Brands"]);
-
-    // Non-navbar brand default showInMenu false
-    const agv = all.find((b) => b.slug === "agv");
-    expect(agv).toBeDefined();
-    expect(agv?.showInMenu).toBe(false);
-
-    const alpinestars = all.find((b) => b.slug === "alpinestars");
-    expect(alpinestars).toBeDefined();
-    expect(alpinestars?.showInMenu).toBe(false);
+    expect(axor?.menuGroups).toEqual(["Helmet Brands"]);
   });
 
   it("should filter out inactive brands when includeInactive is false", async () => {
@@ -316,25 +320,39 @@ describe("BrandService - Metadata and URL Resolution", () => {
     expect(restored?.isDeleted).toBe(false);
   });
 
-  it("should paginate brands correctly via getPaginatedBrands", async () => {
-    vi.spyOn(BrandRepository, "findAll").mockResolvedValue([]);
+  it("should paginate DB brands correctly via getPaginatedBrands without inflating from static catalog", async () => {
+    vi.spyOn(BrandRepository, "findAll").mockResolvedValueOnce([]);
+    const emptyRes = await BrandService.getPaginatedBrands({ page: 1, limit: 10 });
+    expect(emptyRes.items).toEqual([]);
+    expect(emptyRes.totalCount).toBe(0);
+
+    await clearBrandCaches();
+
+    const dbBrands = Array.from({ length: 12 }, (_, idx) => ({
+      _id: `db-page-${idx + 1}`,
+      name: idx === 0 ? "Axor Helmets" : `Test Brand ${idx + 1}`,
+      slug: idx === 0 ? "axor-helmet" : `test-brand-${idx + 1}`,
+      isActive: true,
+      showInMenu: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })) as any[];
+    vi.spyOn(BrandRepository, "findAll").mockResolvedValue(dbBrands);
 
     const page1 = await BrandService.getPaginatedBrands({ page: 1, limit: 10 });
     expect(page1.items.length).toBe(10);
-    expect(page1.totalCount).toBeGreaterThanOrEqual(60);
+    expect(page1.totalCount).toBe(12);
 
     const page2 = await BrandService.getPaginatedBrands({ page: 2, limit: 10 });
-    expect(page2.items.length).toBe(10);
-    // Page 2 items should be different from Page 1
+    expect(page2.items.length).toBe(2);
     expect(page1.items[0].slug).not.toBe(page2.items[0].slug);
 
-    // Search filter
     const searchRes = await BrandService.getPaginatedBrands({ search: "Axor" });
-    expect(searchRes.items.length).toBeGreaterThanOrEqual(1);
-    expect(searchRes.items.some(b => b.name.includes("Axor"))).toBe(true);
+    expect(searchRes.items.length).toBe(1);
+    expect(searchRes.items[0].slug).toBe("axor-helmet");
   });
 
-  it("should promote uncustomized auto-seeded ls2-helmets to Helmet Brands submenu while respecting explicit admin hide", async () => {
+  it("should never auto-promote hidden ls2-helmets and strictly honor DB showInMenu", async () => {
     vi.spyOn(BrandRepository, "findAll").mockResolvedValue([
       {
         _id: "db-ls2-auto",
@@ -349,32 +367,33 @@ describe("BrandService - Metadata and URL Resolution", () => {
       } as any,
     ]);
 
-    const promoted = await BrandService.getAllBrands(true);
-    const ls2Promoted = promoted.find((b) => b.slug === "ls2-helmets");
-    expect(ls2Promoted?.showInMenu).toBe(true);
-    expect(ls2Promoted?.menuGroup).toBe("Helmet Brands");
-    expect(ls2Promoted?.menuGroups).toEqual(["Helmet Brands"]);
+    const hiddenRes = await BrandService.getAllBrands(true);
+    const ls2Hidden = hiddenRes.find((b) => b.slug === "ls2-helmets");
+    expect(ls2Hidden?.showInMenu).toBe(false);
+    expect(ls2Hidden?.menuGroup).toBe("");
+    expect(ls2Hidden?.menuGroups).toEqual([]);
 
     await clearBrandCaches();
 
     vi.spyOn(BrandRepository, "findAll").mockResolvedValue([
       {
-        _id: "db-ls2-hidden",
+        _id: "db-ls2-explicit",
         name: "LS2 Helmets",
         slug: "ls2-helmets",
         isActive: true,
-        showInMenu: false,
-        menuGroup: "",
-        menuGroups: [],
-        menuCustomized: true,
+        showInMenu: true,
+        menuGroup: "Helmet Brands",
+        menuGroups: ["Helmet Brands"],
         createdAt: new Date(),
         updatedAt: new Date(),
       } as any,
     ]);
 
-    const customizedHidden = await BrandService.getAllBrands(true);
-    const ls2Hidden = customizedHidden.find((b) => b.slug === "ls2-helmets");
-    expect(ls2Hidden?.showInMenu).toBe(false);
+    const explicitRes = await BrandService.getAllBrands(true);
+    const ls2Shown = explicitRes.find((b) => b.slug === "ls2-helmets");
+    expect(ls2Shown?.showInMenu).toBe(true);
+    expect(ls2Shown?.menuGroup).toBe("Helmet Brands");
+    expect(ls2Shown?.menuGroups).toEqual(["Helmet Brands"]);
   });
 
   it("should resolve K&N Bike Air Filter across alias slugs and encoded ampersands while preserving DB visibility", async () => {
@@ -400,6 +419,104 @@ describe("BrandService - Metadata and URL Resolution", () => {
       expect(resolved.slug).toBe("k-n-bike-air-filter");
       expect(resolved.name).toBe("K&N Bike Air Filter");
       expect(resolved.showInMenu).toBe(false);
+    }
+  });
+
+  it("should resolve Axor alias lookups to existing DB axor-helmet without duplicating or seeding", async () => {
+    const dbAxorHelmet = {
+      _id: "db-axor-helmet",
+      name: "Axor Helmets",
+      slug: "axor-helmet",
+      aliases: ["axor", "axor-helmets"],
+      isActive: true,
+      showInMenu: true,
+      menuGroup: "Helmet Brands",
+      menuGroups: ["Helmet Brands"],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as any;
+
+    vi.spyOn(BrandRepository, "findBySlug").mockResolvedValue(null);
+    const aliasSpy = vi
+      .spyOn(BrandRepository, "findByAnySlugOrAlias")
+      .mockResolvedValue(dbAxorHelmet);
+    const insertManySpy = vi.spyOn(BrandRepository, "insertManySafe");
+
+    const originalReadyState = mongoose.connection.readyState;
+    Object.defineProperty(mongoose.connection, "readyState", {
+      value: 1,
+      configurable: true,
+    });
+    try {
+      const byAxor = await BrandService.getBrandById("axor");
+      expect(byAxor._id).toBe("db-axor-helmet");
+      expect(byAxor.slug).toBe("axor-helmet");
+      expect(aliasSpy).toHaveBeenCalledWith(
+        expect.arrayContaining(["axor", "axor-helmets"])
+      );
+      expect(insertManySpy).not.toHaveBeenCalled();
+
+      await clearBrandCaches();
+      const byAxorHelmets = await BrandService.getBrandById("axor-helmets");
+      expect(byAxorHelmets._id).toBe("db-axor-helmet");
+      expect(byAxorHelmets.slug).toBe("axor-helmet");
+    } finally {
+      Object.defineProperty(mongoose.connection, "readyState", {
+        value: originalReadyState,
+        configurable: true,
+      });
+    }
+  });
+
+  it("should default showInMenu to false when createBrand omits menu visibility", async () => {
+    vi.spyOn(BrandRepository, "findBySlug").mockResolvedValue(null);
+    vi.spyOn(BrandRepository, "findAll").mockResolvedValue([]);
+    const createSpy = vi.spyOn(BrandRepository, "create").mockImplementation(async (doc: any) => ({
+      _id: "new-brand-1",
+      ...doc,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+
+    const created = await BrandService.createBrand({
+      name: "Brand New CSV Brand",
+      slug: "brand-new-csv-brand",
+    } as any);
+
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "Brand New CSV Brand",
+        slug: "brand-new-csv-brand",
+        showInMenu: false,
+        menuGroup: "",
+        menuGroups: [],
+      })
+    );
+    expect(created.showInMenu).toBe(false);
+  });
+
+  it("should throw NotFoundError for deleted tombstone brand accessed via alias", async () => {
+    vi.spyOn(BrandRepository, "findBySlug").mockResolvedValue(null);
+    vi.spyOn(BrandRepository, "findByAnySlugOrAlias").mockResolvedValue({
+      _id: "db-axor-deleted",
+      name: "Axor",
+      slug: "axor",
+      aliases: ["axor-helmet", "axor-helmets"],
+      isDeleted: true,
+    } as any);
+
+    const originalReadyState = mongoose.connection.readyState;
+    Object.defineProperty(mongoose.connection, "readyState", {
+      value: 1,
+      configurable: true,
+    });
+    try {
+      await expect(BrandService.getBrandById("axor-helmets")).rejects.toThrow("Brand not found");
+    } finally {
+      Object.defineProperty(mongoose.connection, "readyState", {
+        value: originalReadyState,
+        configurable: true,
+      });
     }
   });
 });

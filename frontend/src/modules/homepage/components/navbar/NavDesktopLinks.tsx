@@ -13,6 +13,9 @@ interface NavDesktopLinksProps {
   isDarkSolid?: boolean;
   hoveredNavId: string | null;
   hoveredMenuId: string | null;
+  isNavSyncing?: boolean;
+  isBrandsSyncing?: boolean;
+  isCategoriesSyncing?: boolean;
   onNavEnter: (id: string, hasMega: boolean) => void;
   onNavLeave: () => void;
 }
@@ -28,6 +31,9 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
   isDarkSolid = false,
   hoveredNavId,
   hoveredMenuId,
+  isNavSyncing = false,
+  isBrandsSyncing,
+  isCategoriesSyncing,
   onNavEnter,
   onNavLeave,
 }) => {
@@ -120,6 +126,11 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
 
               {/* Mega Menu Dropdown — mounts strictly when isMenuOpen is true to prevent any possibility of overlapping submenus */}
               {item.hasDropdown && (item.megaMenuItems || item.megaMenuFeatured) && isMenuOpen && (() => {
+                const isMenuSyncing =
+                  item.id !== "guides" &&
+                  (item.id === "shop-by-brand"
+                    ? (isBrandsSyncing ?? isNavSyncing)
+                    : (isCategoriesSyncing ?? isNavSyncing));
                 // Pre-process mega menu groups: calculate visible items, headers, and column spans
                 const processedGroups = (item.megaMenuItems || []).map((menuGroup) => {
                   const visibleItems = menuGroup.items.filter((link) => {
@@ -231,7 +242,13 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                     )
                                   ) : null}
                                   <ul className={isWide ? "grid grid-cols-2 gap-x-5 gap-y-0.5 w-full" : "flex flex-col gap-1 w-full"}>
-                                    {visibleItems.map((link, lIdx) => (
+                                    {isMenuSyncing
+                                      ? Array.from({ length: Math.min(Math.max(visibleItems.length, 2), 6) }).map((_, skIdx) => (
+                                          <li key={`sk-${skIdx}`} className="w-full px-2 py-1.5" data-testid="nav-submenu-skeleton">
+                                            <div className="h-4 w-4/5 rounded bg-neutral-100 animate-pulse" />
+                                          </li>
+                                        ))
+                                      : visibleItems.map((link, lIdx) => (
                                       <li key={lIdx} className="w-full">
                                         <Link
                                           href={link.href}

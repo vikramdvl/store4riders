@@ -76,6 +76,22 @@ const getBrandInitialProducts = cache(async (slug: string) => {
   }
 });
 
+const getBrandInitialAggregations = cache(async (slug: string) => {
+  try {
+    const cleanSlug = normalizeBrandSlug(slug);
+    const aggsUrl = `${API_BASE}/products/aggregations?brand=${encodeURIComponent(cleanSlug)}`;
+    const aggsRes = await fetch(aggsUrl, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!aggsRes.ok) return undefined;
+    const aggsData = await aggsRes.json();
+    return aggsData?.data || undefined;
+  } catch {
+    return undefined;
+  }
+});
+
 interface BrandPageProps {
   params: Promise<{ brandSlug: string }>;
   searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
@@ -131,9 +147,10 @@ export async function generateMetadata({ params }: BrandPageProps): Promise<Meta
 export default async function BrandPage({ params }: BrandPageProps) {
   const { brandSlug } = await params;
   const decodedBrandSlug = normalizeBrandSlug(brandSlug);
-  const [brand, initialProductsData] = await Promise.all([
+  const [brand, initialProductsData, initialAggregations] = await Promise.all([
     getBrand(decodedBrandSlug),
     getBrandInitialProducts(decodedBrandSlug),
+    getBrandInitialAggregations(decodedBrandSlug),
   ]);
 
   if (!brand || brand.isActive === false || (brand as any).isDeleted === true) {
@@ -200,6 +217,7 @@ export default async function BrandPage({ params }: BrandPageProps) {
         <ProductsPageModule
           initialCategoryNode={slimCategoryNodeForClient(brand)}
           initialProductsData={slimCatalogProductsPayload(initialProductsData)}
+          initialAggregations={initialAggregations}
         />
       </Suspense>
     </>

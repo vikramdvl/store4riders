@@ -41,6 +41,7 @@ export interface IProduct {
   hsnCode?: string;
   magentoCategories?: string;
   categorySlugs?: string[];
+  hiddenCategorySlugs?: string[];
   images: IProductImage[];
   colorImages?: Record<string, string>;
   colorSwatches?: Record<string, string>;

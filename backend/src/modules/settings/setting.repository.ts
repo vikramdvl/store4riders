@@ -59,7 +59,8 @@ export class SettingRepository {
       needsSave = true;
     }
     
-    // Ensure footerConfig has dedicated columns for Policies & Legal and About Us
+    // Ensure legacy 2-column footerConfig documents are initialized once with Columns 3 & 4,
+    // WITHOUT stripping or rewriting links/URLs after Admin has configured the 4-column layout.
     if (settings.footerConfig) {
       const fc = settings.footerConfig as any;
       let footerChanged = false;
@@ -84,89 +85,32 @@ export class SettingRepository {
         footerChanged = true;
       }
 
-      // Migrate legacy URLs in Column 1 (e.g. /shipping -> /shipping-policies-store4riders)
-      if (Array.isArray(fc.column1Links)) {
-        fc.column1Links = fc.column1Links.map((l: any) => {
-          if (l.url === "/shipping") {
-            footerChanged = true;
-            return { ...l, url: "/shipping-policies-store4riders" };
-          }
-          if (l.url === "/returns") {
-            footerChanged = true;
-            return { ...l, url: "/returns-replacements-store4riders" };
-          }
-          return l;
-        });
-      }
-
-      if (Array.isArray(fc.column1Links) && fc.column1Links.some((l: any) => policyUrls.includes(l.url))) {
-        const extractedPolicies = fc.column1Links.filter((l: any) => policyUrls.includes(l.url));
-        fc.column1Links = fc.column1Links.filter((l: any) => !policyUrls.includes(l.url));
-        if (!Array.isArray(fc.column3Links) || fc.column3Links.length === 0) {
-          fc.column3Links = extractedPolicies;
+      if (!Array.isArray(fc.column3Links)) {
+        if (Array.isArray(fc.column1Links) && fc.column1Links.some((l: any) => policyUrls.includes(l.url))) {
+          fc.column3Links = fc.column1Links.filter((l: any) => policyUrls.includes(l.url));
+          fc.column1Links = fc.column1Links.filter((l: any) => !policyUrls.includes(l.url));
+        } else {
+          fc.column3Links = [
+            { label: "Conditions of Sale & Use", url: "/store4riders-conditions-of-use-and-sale", openInNewTab: false },
+            { label: "Privacy and Cookie Policy", url: "/privacy-policy-cookie-restriction-mode", openInNewTab: false },
+            { label: "Legal", url: "/legal-stuff", openInNewTab: false },
+            { label: "Store Policies", url: "/store4riders-store-policies", openInNewTab: false },
+          ];
         }
         footerChanged = true;
-      } else if (!Array.isArray(fc.column3Links)) {
-        fc.column3Links = [
-          { label: "Conditions of Sale & Use", url: "/store4riders-conditions-of-use-and-sale", openInNewTab: false },
-          { label: "Privacy and Cookie Policy", url: "/privacy-policy-cookie-restriction-mode", openInNewTab: false },
-          { label: "Legal", url: "/legal-stuff", openInNewTab: false },
-          { label: "Store Policies", url: "/store4riders-store-policies", openInNewTab: false },
-        ];
-        footerChanged = true;
       }
 
-      // Migrate legacy URLs in Column 3
-      if (Array.isArray(fc.column3Links)) {
-        fc.column3Links = fc.column3Links.map((l: any) => {
-          if (l.url === "/store-policies") {
-            footerChanged = true;
-            return { ...l, url: "/store4riders-store-policies" };
-          }
-          if (l.url === "/terms") {
-            footerChanged = true;
-            return { ...l, url: "/store4riders-conditions-of-use-and-sale" };
-          }
-          if (l.url === "/privacy") {
-            footerChanged = true;
-            return { ...l, url: "/privacy-policy-cookie-restriction-mode" };
-          }
-          if (l.url === "/legal") {
-            footerChanged = true;
-            return { ...l, url: "/legal-stuff" };
-          }
-          return l;
-        });
-      }
-
-      if (Array.isArray(fc.column2Links) && fc.column2Links.some((l: any) => aboutUrls.includes(l.url))) {
-        const extractedAbout = fc.column2Links.filter((l: any) => aboutUrls.includes(l.url));
-        fc.column2Links = fc.column2Links.filter((l: any) => !aboutUrls.includes(l.url));
-        if (!Array.isArray(fc.column4Links) || fc.column4Links.length === 0) {
-          fc.column4Links = extractedAbout;
+      if (!Array.isArray(fc.column4Links)) {
+        if (Array.isArray(fc.column2Links) && fc.column2Links.some((l: any) => aboutUrls.includes(l.url))) {
+          fc.column4Links = fc.column2Links.filter((l: any) => aboutUrls.includes(l.url));
+          fc.column2Links = fc.column2Links.filter((l: any) => !aboutUrls.includes(l.url));
+        } else {
+          fc.column4Links = [
+            { label: "About us", url: "/about-us-store4riders", openInNewTab: false },
+            { label: "Contact Us", url: "/contact-store4riders", openInNewTab: false },
+          ];
         }
         footerChanged = true;
-      } else if (!Array.isArray(fc.column4Links)) {
-        fc.column4Links = [
-          { label: "About us", url: "/about-us-store4riders", openInNewTab: false },
-          { label: "Contact Us", url: "/contact-store4riders", openInNewTab: false },
-        ];
-        footerChanged = true;
-      }
-
-      // Migrate legacy URLs in Column 4
-      if (Array.isArray(fc.column4Links)) {
-        fc.column4Links = fc.column4Links.map((l: any) => {
-          if (l.url === "/about-us") {
-            footerChanged = true;
-            return { ...l, url: "/about-us-store4riders" };
-          }
-          if (l.url === "/contact-us" || l.url === "/contact") {
-            footerChanged = true;
-            return { ...l, url: "/contact-store4riders" };
-          }
-          return l;
-        });
       }
 
       if (footerChanged) {

@@ -99,6 +99,9 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
   const [categoryId, setCategoryId] = useState("");
   const [categorySlugs, setCategorySlugs] = useState<string[]>([]);
+  const [hiddenCategorySlugs, setHiddenCategorySlugs] = useState<string[]>([]);
+  const [isSavingCategoryVisibility, setIsSavingCategoryVisibility] = useState(false);
+  const hydratedProductKeyRef = useRef<string>("");
   const [productType, setProductType] = useState<"simple" | "configurable">("simple");
   const [status, setStatus] = useState<"draft" | "published" | "archived">("published");
   const [visibility, setVisibility] = useState("Catalog, Search");
@@ -239,31 +242,38 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     return findNode(categoryTree);
   }, [categoryId, categoryTree]);
 
-  const selectedCategoryParentNode = useMemo(() => {
-    if (!selectedCategoryNode?.parentId) return null;
-    const targetParent = String(selectedCategoryNode.parentId);
-    const findNode = (nodes: any[]): any => {
+  const selectedCategoryAncestors = useMemo(() => {
+    const ancestors: any[] = [];
+    const seen = new Set<string>();
+    const findNode = (nodes: any[], target: string): any => {
       for (const n of nodes) {
-        if (String(n._id || "") === targetParent || String(n.id || "") === targetParent || n.slug === targetParent) {
+        if (String(n._id || "") === target || String(n.id || "") === target || n.slug === target) {
           return n;
         }
         if (n.children && n.children.length > 0) {
-          const found = findNode(n.children);
+          const found = findNode(n.children, target);
           if (found) return found;
         }
       }
       return null;
     };
-    return findNode(categoryTree);
+    let currParent = selectedCategoryNode?.parentId ? String(selectedCategoryNode.parentId) : "";
+    while (currParent && !seen.has(currParent)) {
+      seen.add(currParent);
+      const node = findNode(categoryTree, currParent);
+      if (!node) break;
+      ancestors.push(node);
+      currParent = node.parentId ? String(node.parentId) : "";
+    }
+    return ancestors;
   }, [selectedCategoryNode, categoryTree]);
 
   const categoryCustomSpecDef = useMemo(() => {
     const customOwner =
       selectedCategoryNode?.specDefinitions?.length > 0
         ? selectedCategoryNode
-        : selectedCategoryParentNode?.specDefinitions?.length > 0
-        ? selectedCategoryParentNode
-        : null;
+        : selectedCategoryAncestors.find((a) => Array.isArray(a?.specDefinitions) && a.specDefinitions.length > 0) ||
+          null;
     if (!customOwner) return null;
     return {
       title: `${customOwner.name} Specifications & Attributes`,
@@ -271,7 +281,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       icon: "sliders" as const,
       fields: customOwner.specDefinitions,
     };
-  }, [selectedCategoryNode, selectedCategoryParentNode]);
+  }, [selectedCategoryNode, selectedCategoryAncestors]);
 
   const activeTemplate = useMemo(() => {
     if (attributeSetCode && attributeSetCode !== "Default" && attributeSetCode !== "CategoryCustom") {
@@ -316,14 +326,31 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     if (
       categoryCustomSpecDef &&
       (!attributeSetCode ||
-        attributeSetCode === "CategoryCustom" ||
-        attributeSetCode === selectedCategoryNode?.attributeSetCode ||
-        attributeSetCode === activeBlueprint.attributeSet)
+        attributeSetCode === "Default" ||
+        attributeSetCode === "CategoryCustom")
     ) {
+      if (activeBlueprint.attributeSet === "Spares, Accessories, Exhausts") {
+        const hasModelField = categoryCustomSpecDef.fields.some((f: any) =>
+          ["motorcycle_model", "bike_compatibility", "compatible_models", "bike_model"].includes(
+            String(f?.key || "").trim().toLowerCase()
+          )
+        );
+        if (!hasModelField) {
+          const modelField = CATEGORY_SPEC_DEFINITIONS["Spares, Accessories, Exhausts"]?.fields?.find(
+            (f: any) => f.key === "motorcycle_model"
+          );
+          if (modelField) {
+            return {
+              ...categoryCustomSpecDef,
+              fields: [...categoryCustomSpecDef.fields, modelField],
+            };
+          }
+        }
+      }
       return categoryCustomSpecDef;
     }
     return CATEGORY_SPEC_DEFINITIONS[activeTemplate] || categoryCustomSpecDef || CATEGORY_SPEC_DEFINITIONS.Default;
-  }, [attributeSetCode, categoryCustomSpecDef, activeTemplate, selectedCategoryNode, activeBlueprint.attributeSet]);
+  }, [attributeSetCode, categoryCustomSpecDef, activeTemplate, activeBlueprint.attributeSet]);
 
   const activeCategoryFieldKeys = useMemo(() => {
     if (!currentSpecDefinition) return [];
@@ -336,9 +363,14 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     );
   }, [customAttributes, activeCategoryFieldKeys]);
 
-  // Populate data on edit mode
+  // Populate data on edit mode (once per loaded product ID so instant inline saves never discard unsaved form fields)
   useEffect(() => {
     if (mode === "edit" && existingProduct) {
+      const loadKey = String(existingProduct._id || (existingProduct as any).id || existingProduct.slug || "");
+      if (loadKey && hydratedProductKeyRef.current === loadKey) {
+        return;
+      }
+      hydratedProductKeyRef.current = loadKey;
       setName(existingProduct.name || "");
       setSku(existingProduct.sku || "");
       setSlug(existingProduct.slug || "");
@@ -357,6 +389,11 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
         ? existingProduct.categorySlugs
         : (resolvedCategoryId ? [resolvedCategoryId] : []);
       setCategorySlugs(slugs);
+      setHiddenCategorySlugs(
+        Array.isArray(existingProduct.hiddenCategorySlugs)
+          ? existingProduct.hiddenCategorySlugs.filter((s: unknown): s is string => typeof s === "string" && s.trim().length > 0)
+          : []
+      );
       setProductType((existingProduct.productType as any) || "simple");
       setStatus(existingProduct.status || "published");
       setVisibility(existingProduct.visibility || "Catalog, Search");
@@ -440,9 +477,10 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       }
 
       // Attributes
+      const MODEL_ATTR_KEYS = new Set(["motorcycle_model", "bike_compatibility", "compatible_models", "bike_model"]);
+      const mappedAttrs: Array<{ key: string; value: string }> = [];
       if (existingProduct.attributes) {
         const raw = existingProduct.attributes;
-        const mappedAttrs: Array<{ key: string; value: string }> = [];
         Object.entries(raw).forEach(([k, v]) => {
           const cleanK = k.trim().toLowerCase();
           const strV = typeof v === "string" ? v.trim() : String(v || "").trim();
@@ -474,8 +512,9 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             mappedAttrs.push({ key: k, value: strV });
           }
         });
-        setCustomAttributes(mappedAttrs);
       }
+
+      let hasVariantMotorcycleModel = false;
 
       // Variants
       if (existingProduct.variants && existingProduct.variants.length > 0) {
@@ -490,6 +529,22 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
             const colorVal = attrs.color || attrs.colour || "";
             const sizeVal = attrs.size || attrs.eu_size || attrs.eu_size_for_boots || "";
+
+            let motorcycleModelVal = "";
+            const extraAttrs: Record<string, string> = {};
+            const handledVariantKeys = new Set(["color", "colour", "size", "eu_size", "eu_size_for_boots"]);
+            Object.entries(attrs).forEach(([ak, av]) => {
+              const cleanAk = ak.trim().toLowerCase();
+              const strAv = typeof av === "string" ? av.trim() : String(av ?? "").trim();
+              if (!strAv) return;
+              if (MODEL_ATTR_KEYS.has(cleanAk)) {
+                if (!motorcycleModelVal) motorcycleModelVal = strAv;
+              } else if (!handledVariantKeys.has(cleanAk)) {
+                extraAttrs[ak] = strAv;
+              }
+            });
+            if (motorcycleModelVal) hasVariantMotorcycleModel = true;
+
             let primaryVariantImg = v.imageUrl || v.images?.[0]?.url || "";
 
             // Check colorImages fallback if variant has no direct imageUrl
@@ -513,6 +568,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
               sku: v.sku,
               color: colorVal,
               size: sizeVal,
+              ...(motorcycleModelVal ? { motorcycleModel: motorcycleModelVal } : {}),
+              ...(Object.keys(extraAttrs).length > 0 ? { extraAttributes: extraAttrs } : {}),
               price: v.price ?? existingProduct.basePrice,
               specialPrice: v.specialPrice !== undefined && v.specialPrice !== null ? v.specialPrice : "",
               stock: v.stock ?? 0,
@@ -532,6 +589,36 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             };
           })
         );
+      }
+
+      // Fallback: if product.attributes and variants lack motorcycle_model, extract from legacy configurableVariations
+      const hasAttrModel = mappedAttrs.some((a) => MODEL_ATTR_KEYS.has(a.key.trim().toLowerCase()) && a.value.trim());
+      if (!hasAttrModel && !hasVariantMotorcycleModel && existingProduct.configurableVariations) {
+        const extractedModels: string[] = [];
+        const seenModels = new Set<string>();
+        String(existingProduct.configurableVariations)
+          .split("|")
+          .forEach((variantStr) => {
+            variantStr.split(",").forEach((pair) => {
+              const eqIdx = pair.indexOf("=");
+              if (eqIdx === -1) return;
+              const k = pair.slice(0, eqIdx).trim().toLowerCase();
+              const v = pair.slice(eqIdx + 1).trim();
+              if (v && MODEL_ATTR_KEYS.has(k)) {
+                const norm = v.toLowerCase();
+                if (!seenModels.has(norm)) {
+                  seenModels.add(norm);
+                  extractedModels.push(v);
+                }
+              }
+            });
+          });
+        if (extractedModels.length > 0) {
+          mappedAttrs.push({ key: "motorcycle_model", value: extractedModels.join(", ") });
+        }
+      }
+      if (mappedAttrs.length > 0 || existingProduct.attributes) {
+        setCustomAttributes(mappedAttrs);
       }
 
       // Relations
@@ -565,6 +652,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             if (draft.brand) setBrand(draft.brand);
             if (draft.categoryId) setCategoryId(draft.categoryId);
             if (Array.isArray(draft.categorySlugs)) setCategorySlugs(draft.categorySlugs);
+            if (Array.isArray(draft.hiddenCategorySlugs)) setHiddenCategorySlugs(draft.hiddenCategorySlugs);
             if (draft.productType) setProductType(draft.productType);
             if (draft.status) setStatus(draft.status);
             if (draft.visibility) setVisibility(draft.visibility);
@@ -634,6 +722,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           brand,
           categoryId,
           categorySlugs,
+          hiddenCategorySlugs,
           productType,
           status,
           visibility,
@@ -689,7 +778,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
 
     return () => clearTimeout(timer);
   }, [
-    mode, name, sku, slug, brand, categoryId, categorySlugs, productType, status,
+    mode, name, sku, slug, brand, categoryId, categorySlugs, hiddenCategorySlugs, productType, status,
     visibility, countryOfManufacture, weight, weightUnit, basePrice, specialPrice,
     specialPriceFromDate, specialPriceToDate, mapPrice, msrpPrice, qty, stockStatus,
     outOfStockQty, minCartQty, maxCartQty, notifyOnStockBelow, allowBackorders,
@@ -710,6 +799,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setBrand("");
     setCategoryId("");
     setCategorySlugs([]);
+    setHiddenCategorySlugs([]);
     setProductType("simple");
     setCountryOfManufacture("India");
     setWeight("");
@@ -1006,6 +1096,46 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     }
   };
 
+  const updateHiddenCategorySlugs = async (nextSlugs: string[], feedbackText?: string) => {
+    const normalizedNext = Array.from(
+      new Set(
+        nextSlugs
+          .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+          .map((s) => s.toLowerCase().trim())
+      )
+    );
+    const prevSlugs = hiddenCategorySlugs;
+    setHiddenCategorySlugs(normalizedNext);
+
+    if (mode !== "edit") {
+      if (feedbackText) toast.info(`${feedbackText} (will save when product is created)`);
+      return;
+    }
+
+    const id = existingProduct?._id || (existingProduct as any)?.id || initialSlugOrId;
+    if (!id) return;
+
+    setIsSavingCategoryVisibility(true);
+    try {
+      await updateProduct.mutateAsync({
+        id,
+        data: { hiddenCategorySlugs: normalizedNext },
+        skipProductDetailInvalidate: true,
+      });
+      toast.success(feedbackText || "Storefront category visibility saved!");
+    } catch (err: any) {
+      setHiddenCategorySlugs(prevSlugs);
+      toast.error(
+        err?.response?.data?.error ||
+          err?.response?.data?.message ||
+          err?.message ||
+          "Failed to update storefront visibility"
+      );
+    } finally {
+      setIsSavingCategoryVisibility(false);
+    }
+  };
+
   // Submit Handler: Validates and opens Final Review Modal
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1138,6 +1268,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       brand: brand.trim() || undefined,
       categoryId: categoryId || undefined,
       categorySlugs: categorySlugs.length > 0 ? categorySlugs : (categoryId ? [categoryId] : undefined),
+      hiddenCategorySlugs,
       attributeSetCode,
       productType,
       status,
@@ -1216,8 +1347,10 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           visibility: v.visibility || "Catalog, Search",
           images: vImages,
           attributes: {
+            ...(v.extraAttributes || {}),
             ...(cleanColor && !["standard", "default", "none"].includes(cleanColor.toLowerCase()) ? { color: cleanColor } : {}),
             ...(v.size && !["standard", "default", "none"].includes(v.size.trim().toLowerCase()) ? { size: v.size.trim() } : {}),
+            ...(v.motorcycleModel && v.motorcycleModel.trim() ? { motorcycle_model: v.motorcycleModel.trim() } : {}),
           },
         };
       }),
@@ -1299,6 +1432,10 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     setCategoryId,
     categorySlugs,
     setCategorySlugs,
+    hiddenCategorySlugs,
+    setHiddenCategorySlugs,
+    updateHiddenCategorySlugs,
+    isSavingCategoryVisibility,
     applyCategoryBlueprint,
     activeBlueprint,
     categoryTree,

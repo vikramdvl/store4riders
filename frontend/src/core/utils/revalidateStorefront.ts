@@ -46,6 +46,7 @@ export function collectProductStorefrontPaths(product?: {
   slug?: string;
   categorySlug?: string;
   categorySlugs?: string[];
+  hiddenCategorySlugs?: string[];
   brand?: string;
   brandSlug?: string;
 } | null): string[] {
@@ -58,6 +59,7 @@ export function collectProductStorefrontPaths(product?: {
 
   const catSlugs = [
     ...(Array.isArray(product.categorySlugs) ? product.categorySlugs : []),
+    ...(Array.isArray(product.hiddenCategorySlugs) ? product.hiddenCategorySlugs : []),
     product.categorySlug,
   ];
   paths.push(...resolveCategoryPathsBySlugs(catSlugs));

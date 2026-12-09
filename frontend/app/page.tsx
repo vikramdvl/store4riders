@@ -189,7 +189,8 @@ export default async function Home() {
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
   const activePhone = storeSettings?.supportPhone || storeSettings?.whatsappNumber || storeSettings?.storeOriginPhone || process.env.NEXT_PUBLIC_STORE_PHONE;
   const activeEmail = storeSettings?.supportEmail || "contact@store4riders.com";
-  const activeReturnDays = storeSettings?.returnWindowDays ?? 7;
+  const activeReturnDays =
+    typeof storeSettings?.returnWindowDays === "number" ? storeSettings.returnWindowDays : undefined;
   const activeFb = storeSettings?.facebookUrl || "https://www.facebook.com/store4riders/";
   const activeInsta = storeSettings?.instagramUrl || "https://www.instagram.com/store4riders/";
   const activeYt = storeSettings?.youtubeUrl || "https://www.youtube.com/channel/UCfXjs09-TOC1WJnutHUjphg";

@@ -18,10 +18,35 @@ export interface SchemaShippingOption {
   freeShippingThreshold?: number;
   shippingCost?: number;
   currency?: string;
+  returnWindowDays?: number;
   handlingDaysMin?: number;
   handlingDaysMax?: number;
   transitDaysMin?: number;
   transitDaysMax?: number;
+}
+
+function buildMerchantReturnPolicy(siteUrl: string, returnWindowDays?: number) {
+  if (typeof returnWindowDays !== "number" || !Number.isFinite(returnWindowDays) || returnWindowDays < 0) {
+    return undefined;
+  }
+  const normalizedSiteUrl = siteUrl.replace(/\/+$/, "");
+  return {
+    "@type": "MerchantReturnPolicy",
+    name: "Exchange & Replacements Policy",
+    merchantReturnLink: `${normalizedSiteUrl}/returns-replacements-store4riders`,
+    applicableCountry: "IN",
+    returnPolicyCategory:
+      returnWindowDays > 0
+        ? "https://schema.org/MerchantReturnFiniteReturnWindow"
+        : "https://schema.org/MerchantReturnNotPermitted",
+    ...(returnWindowDays > 0 ? { merchantReturnDays: returnWindowDays } : {}),
+    returnMethod: "https://schema.org/ReturnByMail",
+    returnFees: "https://schema.org/FreeReturn",
+    refundType: [
+      "https://schema.org/ExchangeRefund",
+      "https://schema.org/StoreCreditRefund",
+    ],
+  };
 }
 
 /**
@@ -105,7 +130,7 @@ export function buildOrganizationSchema(params?: {
   const siteUrl = (params?.siteUrl || "https://www.store4riders.com").replace(/\/+$/, "");
   const legalName = params?.legalName || "Store4Riders";
   const email = params?.email || "contact@store4riders.com";
-  const returnDays = params?.returnWindowDays ?? 7;
+  const returnPolicy = buildMerchantReturnPolicy(siteUrl, params?.returnWindowDays);
   const socials = params?.socialLinks && params.socialLinks.length > 0
     ? params.socialLinks
     : [
@@ -148,20 +173,7 @@ export function buildOrganizationSchema(params?: {
       areaServed: "IN",
       availableLanguage: ["English", "Hindi"],
     },
-    hasMerchantReturnPolicy: {
-      "@type": "MerchantReturnPolicy",
-      name: "Exchange & Replacements Policy",
-      merchantReturnLink: `${siteUrl}/returns-replacements-store4riders`,
-      applicableCountry: "IN",
-      returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
-      merchantReturnDays: returnDays,
-      returnMethod: "https://schema.org/ReturnByMail",
-      returnFees: "https://schema.org/FreeReturn",
-      refundType: [
-        "https://schema.org/ExchangeRefund",
-        "https://schema.org/StoreCreditRefund",
-      ],
-    },
+    ...(returnPolicy ? { hasMerchantReturnPolicy: returnPolicy } : {}),
     sameAs: socials,
   };
 
@@ -251,6 +263,8 @@ export function buildProductSchema(
     .toISOString()
     .split("T")[0];
 
+  const productReturnPolicy = buildMerchantReturnPolicy(normalizedSiteUrl, shippingOpts?.returnWindowDays);
+
   const productSchema: Record<string, any> = {
     "@context": "https://schema.org",
     "@type": "Product",
@@ -279,20 +293,7 @@ export function buildProductSchema(
         name: "Store4Riders",
         url: normalizedSiteUrl,
       },
-      hasMerchantReturnPolicy: {
-        "@type": "MerchantReturnPolicy",
-        name: "Exchange & Replacements Policy",
-        merchantReturnLink: `${normalizedSiteUrl}/returns-replacements-store4riders`,
-        applicableCountry: "IN",
-        returnPolicyCategory: "https://schema.org/MerchantReturnFiniteReturnWindow",
-        merchantReturnDays: 7,
-        returnMethod: "https://schema.org/ReturnByMail",
-        returnFees: "https://schema.org/FreeReturn",
-        refundType: [
-          "https://schema.org/ExchangeRefund",
-          "https://schema.org/StoreCreditRefund",
-        ],
-      },
+      ...(productReturnPolicy ? { hasMerchantReturnPolicy: productReturnPolicy } : {}),
       shippingDetails: {
         "@type": "OfferShippingDetails",
         shippingRate: {

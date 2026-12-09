@@ -25,7 +25,7 @@ import {
   findCategoryNodeInTree,
 } from "@/core/utils/navCategories";
 import { resolveProductSpecificationsFromTree } from "@store4riders/shared-utils";
-import { cleanRichContent } from "@/core/utils/cleanRichContent";
+import { cleanRichContent, extractDescriptionAndFaqs } from "@/core/utils/cleanRichContent";
 import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
 import {
@@ -106,6 +106,21 @@ function slimRecommendationProduct(p: any) {
   };
 }
 
+const getCategoryInitialAggregations = cache(async (slug: string) => {
+  try {
+    const cleanSlug = (slug || "").split("/").filter(Boolean).pop() || slug;
+    const res = await fetch(`${API_BASE}/products/aggregations?category=${encodeURIComponent(cleanSlug)}`, {
+      next: { revalidate: 300 },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!res.ok) return undefined;
+    const json = await res.json();
+    return json?.data || undefined;
+  } catch {
+    return undefined;
+  }
+});
+
 const getProductKit = cache(async (slug: string) => {
   try {
     const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/kit`, {
@@ -183,16 +198,25 @@ const getCategoryInitialProducts = cache(async (category: string) => {
   };
 });
 
-const getPolicyPage = cache(async (candidateSlug: string) => {
+const getStoreSettings = cache(async (): Promise<any | null> => {
   try {
     const res = await fetch(`${API_BASE}/settings`, {
-      next: { revalidate: 3600 },
+      next: { revalidate: 300 },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
     const json = await res.json();
+    return json?.data || null;
+  } catch {
+    return null;
+  }
+});
+
+const getPolicyPage = cache(async (candidateSlug: string) => {
+  try {
+    const settings = await getStoreSettings();
     const cleanTarget = candidateSlug.toLowerCase().trim();
-    const policyPages: any[] = json?.data?.policyPages || [];
+    const policyPages: any[] = settings?.policyPages || [];
     return (
       policyPages.find(
         (p: any) =>
@@ -355,10 +379,11 @@ async function renderProductPage(
     Array.isArray(product?.upsellSkus) && product.upsellSkus.some((s: string) => Boolean(s?.trim()))
   );
 
-  const [tree, initialKitProducts, initialUpsellProducts] = await Promise.all([
+  const [tree, initialKitProducts, initialUpsellProducts, storeSettings] = await Promise.all([
     needsTreeResolution ? getCategoryTree() : Promise.resolve([] as any[]),
     hasRelatedSkus ? getProductKit(candidateSlug) : Promise.resolve(undefined),
     hasUpsellSkus ? getProductUpsell(candidateSlug) : Promise.resolve(undefined),
+    getStoreSettings(),
   ]);
 
   if (needsSpecEnrichment) {
@@ -373,7 +398,12 @@ async function renderProductPage(
   }
 
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
-  const productSchema = buildProductSchema(product, siteUrl);
+  const productSchema = buildProductSchema(product, siteUrl, undefined, {
+    freeShippingThreshold:
+      typeof storeSettings?.freeShippingThreshold === "number" ? storeSettings.freeShippingThreshold : undefined,
+    returnWindowDays:
+      typeof storeSettings?.returnWindowDays === "number" ? storeSettings.returnWindowDays : undefined,
+  });
 
   const breadcrumbLinks = resolveProductBreadcrumbs(product);
   const schemaBreadcrumbItems = breadcrumbLinks.map((b) => ({
@@ -381,8 +411,29 @@ async function renderProductPage(
     url: b.href ? (b.href.startsWith("/") ? b.href : `/${b.href}`) : `/${candidateSlug}`,
   }));
 
+  const { faqs: resolvedFaqs } = extractDescriptionAndFaqs(
+    product?.description || "",
+    product?.faqs
+  );
+  if (resolvedFaqs.length > 0 && (!Array.isArray(product?.faqs) || product.faqs.length === 0)) {
+    product = { ...product, faqs: resolvedFaqs };
+  }
+
   const breadcrumbSchema = buildBreadcrumbSchema(schemaBreadcrumbItems, siteUrl);
   const faqSchema = buildFAQSchema(product.faqs);
+  const serverParsedDescription = cleanRichContent(product?.description || "", {
+    preserveFaqs: true,
+    demoteH1ToH2: true,
+  });
+  const serverFullDescription = (
+    <div
+      dangerouslySetInnerHTML={{
+        __html:
+          serverParsedDescription ||
+          "<p class='text-neutral-400 italic'>Detailed specifications will be updated shortly.</p>",
+      }}
+    />
+  );
   const rawColor = resolvedSearchParams?.color;
   const initialColorQuery = Array.isArray(rawColor) ? rawColor[0] : rawColor;
   const rawSize = resolvedSearchParams?.size;
@@ -411,6 +462,7 @@ async function renderProductPage(
           initialProduct={product}
           initialKitProducts={initialKitProducts}
           initialUpsellProducts={initialUpsellProducts}
+          serverFullDescription={serverFullDescription}
           slug={candidateSlug}
           initialColorQuery={initialColorQuery}
           initialSizeQuery={initialSizeQuery}
@@ -662,7 +714,10 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   const breadcrumbSchema = buildBreadcrumbSchema(breadcrumbElements, siteUrl);
   const faqSchema = buildFAQSchema(categoryNode?.faqs);
 
-  const categoryTree = await getCategoryTree();
+  const [categoryTree, initialAggregations] = await Promise.all([
+    getCategoryTree(),
+    !hasFilterParams ? getCategoryInitialAggregations(candidateSlug) : Promise.resolve(undefined),
+  ]);
   const clientCategoryNode = slimCategoryNodeForClient(categoryNode, categoryTree);
   const clientProductsData = slimCatalogProductsPayload(initialProductsData);
 
@@ -686,6 +741,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
         <ProductsPageModule
           initialCategoryNode={clientCategoryNode}
           initialProductsData={clientProductsData}
+          initialAggregations={initialAggregations}
         />
       </Suspense>
     </>

@@ -67,6 +67,20 @@ export const ActiveFilterBar: React.FC<ActiveFilterBarProps> = ({
       });
     }
 
+    if (isBrandPage && searchParams.get("category")) {
+      parseCsvParam(searchParams.get("category")).forEach((catSlug) => {
+        const display = catSlug
+          .replace(/-/g, " ")
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+        list.push({
+          label: "Category",
+          param: "category",
+          value: catSlug,
+          displayValue: display,
+        });
+      });
+    }
+
     if (!isDedicatedBrandView) {
       parseCsvParam(searchParams.get("brand")).forEach((b) =>
         list.push({ label: "Brand", param: "brand", value: b, displayValue: b })

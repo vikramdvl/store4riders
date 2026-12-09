@@ -1439,6 +1439,120 @@ export function resolveCanonicalCategorySlugs(product: {
   return [...resolved];
 }
 
+const NON_RIDING_GEAR_BASE_SLUGS: string[] = Array.from(
+  new Set([
+    "modular-helmets-flip-up-helmets",
+    "off-road-helmets-motocross-helmet",
+    "full-face-helmet",
+    ...CATEGORY_DOMAIN_GROUPS.HELMETS,
+    "balaclava",
+    "bluetooth-intercoms",
+    "communicators",
+    "helmet-cleaners",
+    "motorcycle-bags-bike-luggage",
+    "luggage",
+    "bike-luggage",
+    "motorcycle-bags",
+    "luggage-bags",
+    ...CATEGORY_DOMAIN_GROUPS.LUGGAGE.filter(
+      (s) => s !== "motorcycle-other-luggage" && s !== "other-luggage"
+    ),
+    "gadgets",
+    "bike-phone-holders-mobile-holder-for-bike",
+    "mobile-holder-for-bike",
+    "action-cameras",
+    "camera-accessories",
+    "motorcycle-smart-display",
+    ...CATEGORY_DOMAIN_GROUPS.ACCESSORIES.filter(
+      (s) =>
+        s !== "motorcycle-accessories-online" &&
+        s !== "motorcycle-accessories-bike-accessories" &&
+        s !== "bike-accessories" &&
+        s !== "off-beat-motorcycle-accessories" &&
+        s !== "off-beat-accessories" &&
+        s !== "off-beat-bike-accessories-online"
+    ),
+    ...CATEGORY_DOMAIN_GROUPS.SPARES,
+    ...CATEGORY_DOMAIN_GROUPS.EXHAUSTS,
+  ])
+);
+
+const NON_RIDING_GEAR_WITH_HELMET_ACC_SLUGS: string[] = Array.from(
+  new Set([
+    ...NON_RIDING_GEAR_BASE_SLUGS,
+    "motorcycle-helmets",
+    "helmets",
+    ...CATEGORY_DOMAIN_GROUPS.HELMET_ACCESSORIES,
+  ])
+);
+
+const HIDDEN_CATEGORY_CROSS_EXCLUSIONS: Record<string, Set<string>> = {
+  gadgets: new Set([
+    "bike-phone-holders",
+    "bike-phone-holders-mobile-holder-for-bike",
+    "mobile-holder-for-bike",
+    "communicators",
+    "bluetooth-intercoms",
+  ]),
+  "riding-boots": new Set(["short-biking-boots", "sports-riding-shoes"]),
+  "riding-pants": new Set(["touring-pants", "touring-pant"]),
+  "riding-pant": new Set(["touring-pants", "touring-pant"]),
+  "motorcycle-riding-pants": new Set(["touring-pants", "touring-pant"]),
+  "biker-pants": new Set(["touring-pants", "touring-pant"]),
+  "touring-pants": new Set(["riding-pants", "riding-pant"]),
+  "bike-auxiliary-lights": new Set(["bike-auxiliary-lights-filters-flashers"]),
+  "auxiliary-lights": new Set(["bike-auxiliary-lights-filters-flashers"]),
+  "helmet-cleaners": new Set(["motorcycle-care", "cleaner"]),
+  spares: new Set(["performance-parts"]),
+  "bike-spares": new Set(["performance-parts"]),
+  "bike-spare-parts-online": new Set(["performance-parts"]),
+};
+
+/**
+ * Resolves exact category + synonym slug variants for per-category visibility hiding
+ * without bleeding between parent categories and child categories.
+ */
+export function buildHiddenCategoryCheckSlugs(cleanSlug: string): string[] {
+  const normalized = cleanSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!normalized) return [];
+
+  const isPlural = normalized.endsWith("s");
+  const singularSlug = isPlural ? normalized.slice(0, -1) : normalized;
+  const pluralSlug = isPlural ? normalized : `${normalized}s`;
+  const blockedCross = HIDDEN_CATEGORY_CROSS_EXCLUSIONS[normalized];
+
+  const candidates = new Set<string>([
+    normalized,
+    singularSlug,
+    pluralSlug,
+    normalized.replace(/-/g, ""),
+    singularSlug.replace(/-/g, ""),
+    pluralSlug.replace(/-/g, ""),
+  ]);
+
+  for (const key of [normalized, singularSlug, pluralSlug]) {
+    const aliases = CATEGORY_ALIAS_MAP[key];
+    if (!aliases) continue;
+    for (const alias of aliases) {
+      const cleanAlias = alias.toLowerCase().trim();
+      if (!cleanAlias || blockedCross?.has(cleanAlias)) continue;
+      candidates.add(cleanAlias);
+    }
+  }
+
+  return Array.from(candidates).filter(Boolean);
+}
+
+/**
+ * Builds the MongoDB query condition to honor per-product admin category hide overrides
+ * (`hiddenCategorySlugs`) on storefront category pages and facet aggregations.
+ */
+export function buildHiddenCategoryCondition(cleanSlug: string): Record<string, unknown> | null {
+  const checkSlugs = buildHiddenCategoryCheckSlugs(cleanSlug);
+  if (checkSlugs.length === 0) return null;
+  return { hiddenCategorySlugs: { $nin: checkSlugs } };
+}
+
 /**
  * Builds shared defensive MongoDB query exclusion conditions for a category slug
  * so listing queries and filter aggregations never leak cross-category items.
@@ -1448,8 +1562,22 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   const exhaustNamePattern = /\b(exhausts?|silencers?|mufflers?|db\s*killers?|slip[-_\s]?on)\b(?!\s*(?:guard|protector|slider|shield|heat\s*shield))/i;
   const casualApparelPattern = /\b(t[-_\s]?shirts?|tees?|hoodies?|sweatshirts?)\b/i;
 
-  if (cleanSlug === "riding-gear" || cleanSlug.includes("off-road-motocross") || cleanSlug.includes("touring-gear") || cleanSlug.includes("monsoon-gear")) {
-    excludeConditions.push({ name: { $not: /\b(helmets?|tail\s*bag|tank\s*bag|saddle\s*bag|backpacks?|hydration|bladder|bungee|cargo\s*net|panniers?|top\s*box|top\s*case|chain\s*(lube|clean|cleaner|paste|wax)|bike\s*cleaner|mobile\s*holder|phone\s*mount|phone\s*holder|bluetooth|intercom|communicator|auxiliary\s*light|fog\s*light|flasher|bandana|buff|face\s*covering|balaclava|tower|stand|paddock|tyre\s*repair|exhaust|bike\s*cover|t[-_\s]?shirts?|tees?|hoodies?)\b/i } });
+  if (cleanSlug === "riding-gear" || cleanSlug.includes("off-road-motocross") || cleanSlug.includes("monsoon-gear")) {
+    const isOffRoadMotocross = cleanSlug.includes("off-road-motocross");
+    const excludedCategorySlugs = isOffRoadMotocross
+      ? NON_RIDING_GEAR_BASE_SLUGS
+      : NON_RIDING_GEAR_WITH_HELMET_ACC_SLUGS;
+
+    excludeConditions.push({
+      name: {
+        $not: /\b(helmets?|tail\s*bags?|tank\s*bags?|saddle\s*bags?|thigh\s*bags?|crash\s*bar\s*bags?|frame\s*bags?|helmet\s*bags?|duff(?:le|el)\s*bags?|dry\s*bags?|waterproof\s*pouch(?:es)?|backpacks?|hydration|bladders?|bungees?|cargo\s*nets?|panniers?|side\s*cases?|top\s*box(?:es)?|top\s*cases?|chain\s*(?:lubes?|cleans?|cleaners?|pastes?|wax(?:es)?)|bike\s*cleaners?|mobile\s*(?:holders?|mounts?)|phone\s*(?:mounts?|holders?)|smartphone\s*(?:holders?|mounts?)|handlebar\s*mounts?|bike\s*mounts?|bluetooth|intercoms?|communicators?|smartxonnect|bike\s*cams?|action\s*cams?(?:eras?)?|gopro|insta360|auxiliary\s*lights?|fog\s*lights?|flashers?|bandanas?|buffs?|face\s*coverings?|balaclavas?|towers?|stands?|paddocks?|tyre\s*repairs?|exhausts?|bike\s*(?:rain\s*)?covers?|visor\s*inserts?|pinlocks?|2\s*in\s*1\s*seats?|gel\s*seats?|air\s*seats?|heel\s*plates?|handguards?|key\s*tags?|keychains?|t[-_\s]?shirts?|tees?|hoodies?|sweatshirts?)\b/i,
+      },
+    });
+    if (!isOffRoadMotocross) {
+      excludeConditions.push({ name: { $not: /\bgoggles?\b/i } });
+    }
+    excludeConditions.push({ categorySlugs: { $nin: excludedCategorySlugs } });
+    excludeConditions.push({ categoryId: { $nin: excludedCategorySlugs } });
   } else if (cleanSlug === "motorcycle-bags-bike-luggage") {
     excludeConditions.push({ name: { $not: /\b(helmets?|jackets?|boots?|shoes?|gloves?|pants?|jeans?|trousers?|chain\s*(lube|clean|cleaner)|t[-_\s]?shirts?|hoodies?)\b/i } });
   } else if (cleanSlug === "performance-parts" || cleanSlug === "spares" || cleanSlug === "bike-spares" || cleanSlug === "bike-spare-parts-online") {
@@ -1522,4 +1650,164 @@ export function buildCategoryExclusionConditions(cleanSlug: string): Record<stri
   }
 
   return excludeConditions;
+}
+
+export interface ParsedPriceSeoCategory {
+  parentSlug: string;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+/**
+ * Parses price-based SEO category slugs such as:
+ * - riding-boots-below-rs-8000 -> { parentSlug: "riding-boots", maxPrice: 8000 }
+ * - best-helmets-under-rs-5000 -> { parentSlug: "helmets", maxPrice: 5000 }
+ * - helmets-between-rs-5000-6000 -> { parentSlug: "helmets", minPrice: 5000, maxPrice: 6000 }
+ * - bike-riding-jackets-below-6000 -> { parentSlug: "riding-jackets", maxPrice: 6000 }
+ */
+export function parsePriceSeoCategory(slug?: string): ParsedPriceSeoCategory | null {
+  if (!slug) return null;
+  const clean = slug.toLowerCase().trim();
+  if (!clean) return null;
+
+  let rawParent = "";
+  let minPrice: number | undefined;
+  let maxPrice: number | undefined;
+
+  const betweenMatch = clean.match(/^(.+?)-between-(?:rs-?)?(\d+)-(\d+)$/);
+  if (betweenMatch) {
+    rawParent = betweenMatch[1];
+    minPrice = Number(betweenMatch[2]);
+    maxPrice = Number(betweenMatch[3]);
+  } else {
+    const belowMatch = clean.match(/^(.+?)-(?:below|under)-(?:rs-?)?(\d+)$/);
+    if (belowMatch) {
+      rawParent = belowMatch[1];
+      maxPrice = Number(belowMatch[2]);
+    } else {
+      const aboveMatch = clean.match(/^(.+?)-above-(?:rs-?)?(\d+)$/);
+      if (aboveMatch) {
+        rawParent = aboveMatch[1];
+        minPrice = Number(aboveMatch[2]);
+      }
+    }
+  }
+
+  if (!rawParent) return null;
+
+  let parentSlug = rawParent
+    .replace(/^(?:best|budget|mid-range|top|cheap|affordable|premium)-/, "")
+    .trim();
+  if (parentSlug === "bike-riding-jackets" || parentSlug === "bike-jackets") {
+    parentSlug = "riding-jackets";
+  }
+
+  if (!parentSlug) return null;
+  return {
+    parentSlug,
+    ...(minPrice !== undefined && Number.isFinite(minPrice) ? { minPrice } : {}),
+    ...(maxPrice !== undefined && Number.isFinite(maxPrice) ? { maxPrice } : {}),
+  };
+}
+
+/**
+ * Builds the MongoDB effective-price range filter shared by query price params and SEO price categories.
+ */
+export function buildPriceRangeFilterCondition(
+  minPrice?: number,
+  maxPrice?: number,
+  isAdmin = false
+): Record<string, unknown> {
+  const baseCond: Record<string, number> = {};
+  const variantCond: Record<string, number> = {};
+  if (minPrice !== undefined && Number.isFinite(minPrice)) {
+    baseCond.$gte = minPrice;
+    variantCond.$gte = minPrice;
+  }
+  if (maxPrice !== undefined && Number.isFinite(maxPrice)) {
+    baseCond.$lte = maxPrice;
+    variantCond.$lte = maxPrice;
+  }
+
+  const noActiveLowerSpecialPrice = {
+    $or: [
+      { specialPrice: { $exists: false } },
+      { specialPrice: null },
+      { specialPrice: { $lte: 0 } },
+      {
+        $and: [
+          { basePrice: { $gt: 0 } },
+          { $expr: { $gte: ["$specialPrice", "$basePrice"] } },
+        ],
+      },
+    ],
+  };
+
+  const noVariantSpecialPrice = {
+    $or: [
+      { specialPrice: { $exists: false } },
+      { specialPrice: null },
+      { specialPrice: { $lte: 0 } },
+    ],
+  };
+
+  const variantBranches: any[] = !isAdmin
+    ? [
+        {
+          variants: {
+            $elemMatch: {
+              stock: { $gt: 0 },
+              specialPrice: { ...variantCond, $gt: 0 },
+            },
+          },
+        },
+        {
+          ...noActiveLowerSpecialPrice,
+          variants: {
+            $elemMatch: {
+              stock: { $gt: 0 },
+              price: variantCond,
+              ...noVariantSpecialPrice,
+            },
+          },
+        },
+        {
+          allowBackorders: true,
+          variants: {
+            $elemMatch: {
+              specialPrice: { ...variantCond, $gt: 0 },
+            },
+          },
+        },
+        {
+          allowBackorders: true,
+          ...noActiveLowerSpecialPrice,
+          variants: {
+            $elemMatch: {
+              price: variantCond,
+              ...noVariantSpecialPrice,
+            },
+          },
+        },
+      ]
+    : [
+        { "variants.price": variantCond },
+        { "variants.specialPrice": { ...variantCond, $gt: 0 } },
+      ];
+
+  return {
+    $or: [
+      {
+        specialPrice: { ...baseCond, $gt: 0 },
+        $or: [
+          { basePrice: { $exists: false } },
+          { basePrice: null },
+          { basePrice: { $lte: 0 } },
+          { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
+        ],
+      },
+      { basePrice: { ...baseCond, $gt: 0 }, ...noActiveLowerSpecialPrice },
+      ...variantBranches,
+    ],
+  };
 }

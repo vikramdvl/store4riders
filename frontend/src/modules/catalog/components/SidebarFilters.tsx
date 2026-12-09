@@ -149,15 +149,25 @@ function AccordionSection({
   defaultOpen = true,
   compact = false,
   collapseOnSelect = false,
+  hasActiveSelection = false,
 }: {
   title: string;
   children: React.ReactNode;
   defaultOpen?: boolean;
   compact?: boolean;
   collapseOnSelect?: boolean;
+  hasActiveSelection?: boolean;
 }) {
   const [isOpen, setIsOpen] = React.useState(defaultOpen);
   const sectionRef = React.useRef<HTMLDivElement>(null);
+  const prevActiveRef = React.useRef(hasActiveSelection);
+
+  React.useEffect(() => {
+    if (prevActiveRef.current && !hasActiveSelection) {
+      setIsOpen(false);
+    }
+    prevActiveRef.current = hasActiveSelection;
+  }, [hasActiveSelection]);
 
   const handleToggle = () => {
     const nextOpen = !isOpen;
@@ -205,6 +215,7 @@ interface SidebarFiltersProps {
   sizeChart?: string;
   onOpenSizeChart?: () => void;
   variant?: "sidebar" | "drawer";
+  initialAggregations?: any;
 }
 
 export function SidebarFilters({ 
@@ -212,6 +223,7 @@ export function SidebarFilters({
   sizeChart, 
   onOpenSizeChart,
   variant = "sidebar",
+  initialAggregations,
 }: SidebarFiltersProps) {
   const isDrawer = variant === "drawer";
   const router = useRouter();
@@ -231,10 +243,38 @@ export function SidebarFilters({
 
   // Pass active facet filters so backend cross-filters Color/Size/Brand counts
   // (React Query keeps previousData to prevent sidebar flicker while updating)
-  const { data: aggregations } = useProductAggregations(aggregationParams);
+  const useInitialAggs = Boolean(initialAggregations && !searchParams.toString());
+  const { data: aggregations } = useProductAggregations(
+    aggregationParams,
+    useInitialAggs ? { initialData: initialAggregations } : undefined
+  );
+  const brandCategoryAggParams = useMemo(() => {
+    if (!isBrandPage || !currentBrandParam) return undefined;
+    const rest = { ...aggregationParams };
+    delete rest.category;
+    return rest;
+  }, [isBrandPage, currentBrandParam, aggregationParams]);
+  const hasNonCategoryFilter = Boolean(
+    brandCategoryAggParams &&
+      Object.keys(brandCategoryAggParams).some((k) => k !== "brand")
+  );
+  const { data: brandBaseAggregations } = useProductAggregations(
+    brandCategoryAggParams,
+    {
+      enabled: Boolean(isBrandPage && currentCategory && currentBrandParam),
+      ...(initialAggregations && !hasNonCategoryFilter
+        ? { initialData: initialAggregations }
+        : {}),
+    }
+  );
 
-  const CATEGORIES = aggregations?.categories 
-    ? aggregations.categories.slice(0, 30).map((c: any) => {
+  const rawCategoriesList =
+    isBrandPage && currentCategory && brandBaseAggregations?.categories?.length
+      ? brandBaseAggregations.categories
+      : aggregations?.categories;
+
+  const CATEGORIES = rawCategoriesList
+    ? rawCategoriesList.slice(0, 30).map((c: any) => {
         const rawParts = c.name.split('>');
         const parts = rawParts.map((p: string) => p.trim()).filter((p: string) => 
           !p.toLowerCase().includes('root') && !p.toLowerCase().includes('default category')
@@ -253,6 +293,7 @@ export function SidebarFilters({
       })
     : [];
     
+  const activeCategories = parseCsvParam(currentCategory || null);
   const activeBrands = parseCsvParam(currentBrandParam || null);
   const activeSizes = parseCsvParam(searchParams.get("size"));
   const activeColours = parseCsvParam(searchParams.get("colour") || searchParams.get("color"));
@@ -403,9 +444,9 @@ export function SidebarFilters({
   const activePriceId = activePriceObj?.id || (currentMinPrice || currentMaxPrice ? "custom" : "all");
 
   const isCategoryActive = (slug: string) => {
-    if (!currentCategory && !slug) return true;
-    if (!currentCategory || !slug) return false;
-    return currentCategory.toLowerCase() === slug.toLowerCase();
+    if (activeCategories.length === 0 && !slug) return true;
+    if (activeCategories.length === 0 || !slug) return false;
+    return activeCategories.some((c) => c.toLowerCase() === slug.toLowerCase());
   };
 
   const handleCategoryClick = (slug: string, fullSlug?: string) => {
@@ -416,12 +457,17 @@ export function SidebarFilters({
       if (!slug) {
         queryParams.delete("category");
       } else {
-        queryParams.set("category", slug);
+        const exists = activeCategories.some((c) => c.toLowerCase() === slug.toLowerCase());
+        const updated = exists
+          ? activeCategories.filter((c) => c.toLowerCase() !== slug.toLowerCase())
+          : [...activeCategories, slug];
+        if (updated.length > 0) {
+          queryParams.set("category", updated.join(","));
+        } else {
+          queryParams.delete("category");
+        }
       }
-      const qs = queryParams.toString() ? `?${queryParams.toString()}` : '';
-      startTransition(() => {
-        router.push(`/brands/${encodeURIComponent(currentBrandParam)}${qs}`);
-      });
+      applyQueryParams(queryParams);
       return;
     }
 
@@ -550,6 +596,18 @@ export function SidebarFilters({
     activePills.push({ label: "Price", param: "price", value: activePriceId, displayValue: display });
   }
   
+  if (isBrandPage && activeCategories.length > 0) {
+    activeCategories.forEach((catSlug) => {
+      const matchedCat = CATEGORIES.find((c: any) => c.slug.toLowerCase() === catSlug.toLowerCase());
+      activePills.push({
+        label: "Category",
+        param: "category",
+        value: catSlug,
+        displayValue: matchedCat ? matchedCat.displayName : catSlug.replace(/-/g, " "),
+      });
+    });
+  }
+
   // Only show Brand in "Now Shopping By" if it's an applied secondary filter on a category or search page,
   // NEVER when the user is already on a dedicated Brand page or browsing by Brand.
   if (!isDedicatedBrandView) {
@@ -589,10 +647,8 @@ export function SidebarFilters({
         />
       ) : (
         <div className="mb-2">
-          <h3 className="text-[20px] text-neutral-800 font-medium mb-3">Shop By</h3>
-          <div className="border-t-2 border-neutral-900 w-10 mb-4"></div>
-          <div className="flex items-center justify-between">
-            <h4 className="text-[13px] font-bold uppercase text-neutral-900 tracking-wide">SHOPPING OPTIONS</h4>
+          <div className="flex items-center justify-between pb-2.5 border-b border-neutral-200">
+            <h3 className="text-[16px] text-neutral-900 font-bold tracking-tight">Shop By</h3>
             {activePills.length > 0 && (
               <button 
                 type="button"
@@ -659,12 +715,16 @@ export function SidebarFilters({
           );
           
           const fullConfig = [...baseConfig].filter(c => {
-            if (c.code === 'category') return false; // Hide category entirely
+            if (c.code === 'category' && !isBrandPage) return false; // Keep Category filter on Brand pages (mixed categories)
             if (c.code === 'size' && (isProtectionCat || isPriceAndBrandOnlyCat)) return false;
             if (c.code === 'color' && isPriceAndBrandOnlyCat) return false;
             if (c.code === 'gender' && isGenderForbidden) return false;
             return true;
           });
+
+          if (isBrandPage && !fullConfig.some(c => c.code === 'category')) {
+            fullConfig.unshift({ code: 'category', label: 'Category' });
+          }
 
           if (isBikeSpecificCat && !fullConfig.some(c => c.code === 'motorcycle_model')) {
             const priceIdx = fullConfig.findIndex(c => c.code === 'price');
@@ -688,7 +748,7 @@ export function SidebarFilters({
           // 1. Categories
           if (config.code === "category" && CATEGORIES.length > 0) {
             return (
-              <AccordionSection key="category" title={config.label} defaultOpen={false}>
+              <AccordionSection key="category" title={config.label} defaultOpen={false} hasActiveSelection={Boolean(currentCategory)}>
                 <div className="flex flex-col gap-2.5 max-h-72 overflow-y-auto scrollbar-thin pl-1 pr-2 py-1">
                   {CATEGORIES.map((cat: any) => {
                     const active = isCategoryActive(cat.slug);
@@ -707,7 +767,7 @@ export function SidebarFilters({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FilterCheckbox 
                             checked={active}
-                            onChange={() => handleCategoryClick(active ? "" : cat.slug, cat.fullSlug)}
+                            onChange={() => handleCategoryClick(isBrandPage ? cat.slug : (active ? "" : cat.slug), cat.fullSlug)}
                             ariaLabel={cat.displayName}
                           />
                           <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>
@@ -742,10 +802,12 @@ export function SidebarFilters({
               return rangeMax >= minPrice && rangeMin <= maxPrice;
             });
             
-            if (applicableRanges.length === 0) return null;
+            if (applicableRanges.length === 0 || (applicableRanges.length <= 1 && activePriceId === "all")) {
+              return null;
+            }
             
             return (
-              <AccordionSection key="price" title={config.label} defaultOpen={!isDrawer || activePriceId !== "all"} compact={isDrawer} collapseOnSelect={isDrawer}>
+              <AccordionSection key="price" title={config.label} defaultOpen={false} compact={isDrawer} collapseOnSelect={isDrawer} hasActiveSelection={activePriceId !== "all"}>
                 <div className="flex flex-col gap-1">
                   {applicableRanges.map((range) => {
                     const active = activePriceId === range.id;
@@ -785,7 +847,7 @@ export function SidebarFilters({
               sizeLabel = "SIZE FOR PANTS";
             }
             return (
-              <AccordionSection key="size" title={sizeLabel} defaultOpen={activeSizes.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
+              <AccordionSection key="size" title={sizeLabel} defaultOpen={activeSizes.length > 0} compact={isDrawer} collapseOnSelect={isDrawer} hasActiveSelection={activeSizes.length > 0}>
                 {sizeChart && (
                   <button
                     type="button"
@@ -822,7 +884,7 @@ export function SidebarFilters({
           // 4. Brand
           if (config.code === "brand" && BRANDS.length > 0 && !isDedicatedBrandView) {
             return (
-              <AccordionSection key="brand" title={config.label} defaultOpen={activeBrands.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
+              <AccordionSection key="brand" title={config.label} defaultOpen={activeBrands.length > 0} compact={isDrawer} collapseOnSelect={isDrawer} hasActiveSelection={activeBrands.length > 0}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {BRANDS.map((brand: any) => (
                     <FilterOptionRow
@@ -842,7 +904,7 @@ export function SidebarFilters({
           // 5. Color
           if (config.code === "color" && COLOURS.length > 0) {
             return (
-              <AccordionSection key="color" title={config.label} defaultOpen={activeColours.length > 0} compact={isDrawer} collapseOnSelect={isDrawer}>
+              <AccordionSection key="color" title={config.label} defaultOpen={activeColours.length > 0} compact={isDrawer} collapseOnSelect={isDrawer} hasActiveSelection={activeColours.length > 0}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-48" : "gap-2.5 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {COLOURS.map((color: any) => (
                     <FilterOptionRow
@@ -868,7 +930,7 @@ export function SidebarFilters({
             const activeValues = Array.from(new Set(paramValue ? paramValue.split(",").map((v) => v.trim()) : []));
             
             return (
-              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={activeValues.length > 0 || (isBikeSpecificCat && dynamicFilter.code === 'motorcycle_model')} compact={isDrawer} collapseOnSelect={isDrawer}>
+              <AccordionSection key={dynamicFilter.code} title={dynamicFilter.label} defaultOpen={false} compact={isDrawer} collapseOnSelect={isDrawer} hasActiveSelection={activeValues.length > 0}>
                 <div className={`flex flex-col ${isDrawer ? "gap-1.5 max-h-52" : "gap-2 max-h-72"} overflow-y-auto scrollbar-thin pl-1 pr-2 py-1`}>
                   {dynamicFilter.values.map((val: any) => {
                     const active = isParamActive(dynamicFilter.code, val.name, activeValues);

@@ -1,7 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { ModernCategorySelect, MultiCategorySelect } from "../ModernCategorySelect";
+import {
+  ModernCategorySelect,
+  MultiCategorySelect,
+  countAdditionalCategories,
+} from "../ModernCategorySelect";
 
 const SAMPLE_DB_CATEGORIES = [
   {
@@ -138,5 +142,73 @@ describe("ModernCategorySelect and MultiCategorySelect", () => {
     // Clicking the canonical Spares option removes the equivalent bike-spares entry cleanly
     fireEvent.click(screen.getByRole("button", { name: /^Bike Spare Parts Online$/i }));
     expect(onChange).toHaveBeenCalledWith([]);
+  });
+
+  it("collapses duplicate PRIMARY aliases into a single PRIMARY badge and computes accurate additional count", () => {
+    const onChange = vi.fn();
+    const dbCategories = [
+      {
+        _id: "id-luggage",
+        name: "Motorcycle Bags / Bike Luggage",
+        slug: "motorcycle-bags-bike-luggage",
+        includeInMenu: true,
+        children: [
+          {
+            _id: "id-saddle",
+            name: "Saddle Bags for bikes",
+            slug: "saddle-bags-bikes",
+            includeInMenu: true,
+            children: [],
+          },
+          {
+            _id: "id-saddle-legacy",
+            name: "Saddle Bags / Panniers",
+            slug: "saddle-bags-for-bikes-panniers",
+            includeInMenu: true,
+            children: [],
+          },
+        ],
+      },
+      {
+        _id: "id-touring",
+        name: "Touring Gear",
+        slug: "touring-gear",
+        includeInMenu: true,
+        children: [],
+      },
+    ];
+
+    const values = [
+      "id-saddle",
+      "saddle-bags-bikes",
+      "saddle-bags",
+      "motorcycle-bags-bike-luggage",
+      "touring-gear",
+    ];
+
+    expect(countAdditionalCategories(values, dbCategories, "saddle-bags-bikes")).toBe(2);
+
+    render(
+      <MultiCategorySelect
+        values={values}
+        onChange={onChange}
+        dbCategories={dbCategories}
+        primaryCategory="saddle-bags-bikes"
+      />
+    );
+
+    expect(screen.queryAllByText("Primary").length).toBe(1);
+    expect(screen.queryAllByText("Saddle Bags for bikes").length).toBe(1);
+    expect(screen.getByText("Touring Gear")).toBeDefined();
+    expect(screen.getByText("Motorcycle Bags / Bike Luggage")).toBeDefined();
+
+    // Removing Touring Gear drops it cleanly without disturbing primary aliases
+    fireEvent.click(screen.getByRole("button", { name: "Remove Touring Gear" }));
+    expect(onChange).toHaveBeenCalledWith([
+      "id-saddle",
+      "saddle-bags-bikes",
+      "saddle-bags",
+      "motorcycle-bags-bike-luggage",
+    ]);
   });
 });

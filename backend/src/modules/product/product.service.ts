@@ -26,7 +26,14 @@ import {
   buildSearchTermConditions,
 } from "../../core/utils/fuzzySearch";
 import { getCache, setCache, deleteCache, clearProductCaches } from "../../core/cache/redis";
-import { buildCategoryExclusionConditions, buildSearchSlugs, resolveCanonicalCategorySlugs } from "./product.category-constants";
+import {
+  buildCategoryExclusionConditions,
+  buildHiddenCategoryCondition,
+  buildPriceRangeFilterCondition,
+  buildSearchSlugs,
+  parsePriceSeoCategory,
+  resolveCanonicalCategorySlugs,
+} from "./product.category-constants";
 import { supportsTransactions } from "../../core/database/transaction";
 import {
   getCsvColumnValue,
@@ -36,7 +43,7 @@ import {
   parseCsvStockStatus,
 } from "../../core/utils/csvMigrationHelper";
 import { logger } from "../../core/utils/logger";
-import { matchesBrandFilter } from "../../core/utils/brandQuery";
+import { getBrandLookupTerms, matchesBrandFilter, resolveBrandAliasMatch } from "../../core/utils/brandQuery";
 import {
   BrowseGearCategoryPool,
   BrowseGearProduct,
@@ -301,6 +308,7 @@ export class ProductService {
     sort: Record<string, 1 | -1> = { createdAt: -1, _id: -1 },
     options: {
       bypassCache?: boolean;
+      seoPrioritySlug?: string;
       searchQuery?: string;
       buildSearchFilters?: (relaxedQuery: string) => Record<string, unknown>;
     } = {}
@@ -352,7 +360,10 @@ export class ProductService {
     };
 
     const filterKey = serializeFilter(effectiveFilters);
-    const cacheKey = `products_v23_${page}_${limit}_${filterKey}_${serializeFilter(sort)}`;
+    const seoPrioritySlug = options.seoPrioritySlug;
+    const isDefaultFeaturedSort = sort && sort.createdAt === -1 && Object.keys(sort).length <= 2;
+    const useSeoAdminPriority = Boolean(seoPrioritySlug && isDefaultFeaturedSort);
+    const cacheKey = `products_v24_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}`;
     const cached = await getCache(cacheKey);
     if (cached) {
       return {
@@ -362,13 +373,44 @@ export class ProductService {
     }
 
     const skip = (page - 1) * limit;
-    const countCacheKey = `products_count_v3_${filterKey}`;
+    const countCacheKey = `products_count_v4_${filterKey}`;
     const cachedCount = await getCache(countCacheKey);
 
     let items: IProduct[];
     let totalCount: number;
 
-    if (typeof cachedCount === "number") {
+    if (useSeoAdminPriority && seoPrioritySlug) {
+      const { ProductModel } = await import("./product.model");
+      const aggRes = await ProductModel.aggregate([
+        { $match: effectiveFilters },
+        {
+          $addFields: {
+            __seoAdminAssigned: {
+              $cond: [
+                {
+                  $or: [
+                    { $in: [seoPrioritySlug, { $ifNull: ["$categorySlugs", []] }] },
+                    { $eq: ["$categoryId", seoPrioritySlug] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+        { $sort: { __seoAdminAssigned: -1, ...sort } },
+        {
+          $facet: {
+            items: [{ $skip: skip }, { $limit: limit }, { $project: { __seoAdminAssigned: 0 } }],
+            total: [{ $count: "count" }],
+          },
+        },
+      ]).exec();
+      items = (aggRes?.[0]?.items || []) as IProduct[];
+      totalCount = Number(aggRes?.[0]?.total?.[0]?.count || 0);
+      await setCache(countCacheKey, totalCount, PRODUCT_LIST_TTL);
+    } else if (typeof cachedCount === "number") {
       totalCount = cachedCount;
       items =
         totalCount === 0 || skip >= totalCount
@@ -420,7 +462,7 @@ export class ProductService {
   }
 
   static async getProductBySlug(slug: string): Promise<IProduct> {
-    const cacheKey = `product_slug_v6_${slug}`;
+    const cacheKey = `product_slug_v7_${slug}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -627,39 +669,31 @@ export class ProductService {
             brandDoc = allBrands.find((b) => String(b._id) === String(product.brandId));
           }
           if (!brandDoc && brandName && allBrands.length > 0) {
-            const cleanBrand = String(brandName).trim();
-            const cleanBrandLower = cleanBrand.toLowerCase();
-            const slugCandidate = slugify(cleanBrand);
-            brandDoc = allBrands.find(
-              (b) =>
-                (b.slug && b.slug.toLowerCase() === slugCandidate) ||
-                (b.name && b.name.toLowerCase() === cleanBrandLower) ||
-                (Array.isArray(b.aliases) &&
-                  b.aliases.some(
-                    (a: string) =>
-                      a.toLowerCase() === slugCandidate ||
-                      a.toLowerCase() === cleanBrandLower
-                  ))
-            );
+            brandDoc = resolveBrandAliasMatch(String(brandName), allBrands).match;
           }
 
           if (!brandDoc) {
             const { BrandModel } = await import("../brand/brand.model");
             const mongoose = await import("mongoose");
             if (product.brandId && mongoose.default.isValidObjectId(product.brandId)) {
-              brandDoc = await BrandModel.findById(product.brandId).lean().exec();
+              const byIdDoc: any = await BrandModel.findById(product.brandId).lean().exec();
+              if (byIdDoc && !byIdDoc.isDeleted) {
+                brandDoc = byIdDoc;
+              }
             }
             if (!brandDoc && brandName) {
               const cleanBrand = String(brandName).trim();
               const escapeRegex = (s: string) => s.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
-              const slugCandidate = slugify(cleanBrand);
-              brandDoc = await BrandModel.findOne({
+              const lookupTerms = getBrandLookupTerms(cleanBrand);
+              const matchedDocs: any[] = await BrandModel.find({
+                isDeleted: { $ne: true },
                 $or: [
-                  { slug: slugCandidate },
+                  { slug: { $in: lookupTerms } },
+                  { aliases: { $in: lookupTerms } },
                   { name: new RegExp(`^${escapeRegex(cleanBrand)}$`, "i") },
-                  { slug: new RegExp(`^${escapeRegex(slugCandidate)}$`, "i") },
                 ],
               }).lean().exec();
+              brandDoc = resolveBrandAliasMatch(cleanBrand, matchedDocs).match || matchedDocs[0] || null;
             }
           }
 
@@ -899,12 +933,34 @@ export class ProductService {
         // CATEGORY SPECIFICATIONS & ATTRIBUTES TEMPLATE RESOLUTION:
         // Resolve strictly from the product's category template (specDefinitions / blueprint),
         // ordered from most specific (subcategory / primary) to parent category.
+        // Order matched categories from deepest leaf to shallowest ancestor so child templates take precedence
+        const matchedParentIds = new Set(
+          matchedCats.map((c) => (c.parentId ? String(c.parentId).trim() : "")).filter(Boolean)
+        );
+        const orderedMatchedCats = [...matchedCats].sort((a, b) => {
+          const aIsLeaf = !matchedParentIds.has(String(a._id)) && !matchedParentIds.has(String(a.slug));
+          const bIsLeaf = !matchedParentIds.has(String(b._id)) && !matchedParentIds.has(String(b.slug));
+          if (aIsLeaf !== bIsLeaf) return aIsLeaf ? -1 : 1;
+          const aHasParent = Boolean(a.parentId && String(a.parentId).trim() !== "");
+          const bHasParent = Boolean(b.parentId && String(b.parentId).trim() !== "");
+          if (aHasParent !== bHasParent) return aHasParent ? -1 : 1;
+          const aHasSpecs = Array.isArray(a.specDefinitions) && a.specDefinitions.length > 0 ? 1 : 0;
+          const bHasSpecs = Array.isArray(b.specDefinitions) && b.specDefinitions.length > 0 ? 1 : 0;
+          return bHasSpecs - aHasSpecs;
+        });
+
         const isPrimaryTopLevelWhileSubExists = Boolean(
           subCat && primaryCat && !primaryCat.parentId && String(subCat._id) !== String(primaryCat._id)
         );
-        const rawChain = isPrimaryTopLevelWhileSubExists
-          ? [subCat, primaryCat, parentCat, ...matchedCats, directCat]
-          : [primaryCat, subCat, parentCat, ...matchedCats, directCat];
+        const isPrimaryAncestorOfMatched = Boolean(
+          primaryCat &&
+            (matchedParentIds.has(String(primaryCat._id)) ||
+              (primaryCat.slug && matchedParentIds.has(String(primaryCat.slug))))
+        );
+        const rawChain =
+          isPrimaryTopLevelWhileSubExists || isPrimaryAncestorOfMatched
+            ? [...orderedMatchedCats, subCat, primaryCat, parentCat, directCat]
+            : [primaryCat, subCat, parentCat, ...orderedMatchedCats, directCat];
         const categoryChain: any[] = [];
         const seenCatKeys = new Set<string>();
         for (const cat of rawChain) {
@@ -1004,7 +1060,7 @@ export class ProductService {
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
-    let product: IProduct | null = (await getCache(`product_slug_v6_${slugOrId}`)) as IProduct | null;
+    let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
       product = await ProductRepository.findById(slugOrId);
     }
@@ -1109,7 +1165,7 @@ export class ProductService {
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
-    let product: IProduct | null = (await getCache(`product_slug_v6_${slugOrId}`)) as IProduct | null;
+    let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
       product = await ProductRepository.findById(slugOrId);
     }
@@ -1146,7 +1202,7 @@ export class ProductService {
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
-    let product: IProduct | null = (await getCache(`product_slug_v6_${slugOrId}`)) as IProduct | null;
+    let product: IProduct | null = (await getCache(`product_slug_v7_${slugOrId}`)) as IProduct | null;
     if (!product && slugOrId.match(/^[0-9a-fA-F]{24}$/)) {
       product = await ProductRepository.findById(slugOrId);
     }
@@ -1181,7 +1237,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v43_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v44_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1217,18 +1273,66 @@ export class ProductService {
     };
     
     if (rawActiveFilters?.category) {
-      let cleanSlug = rawActiveFilters.category.toLowerCase().trim();
-      if (cleanSlug.includes('/')) {
-        cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
-      }
-      
-      const searchSlugs = buildSearchSlugs(cleanSlug);
-      const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
-      const excludeConditions = buildCategoryExclusionConditions(cleanSlug);
-
-      baseFilters.$and.push(categoryMatchCondition);
-      if (excludeConditions.length > 0) {
-        baseFilters.$and.push(...excludeConditions);
+      const rawSlugs = String(rawActiveFilters.category).split(",").map((s: string) => s.trim()).filter(Boolean);
+      const buildLeafAggCondition = (slugStr: string) => {
+        const searchSlugs = buildSearchSlugs(slugStr);
+        const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
+        const excludeConditions = buildCategoryExclusionConditions(slugStr);
+        const hiddenCategoryCondition = buildHiddenCategoryCondition(slugStr);
+        const parts: any[] = [categoryMatchCondition, ...excludeConditions];
+        if (hiddenCategoryCondition) parts.push(hiddenCategoryCondition);
+        return parts.length === 1 ? parts[0] : { $and: parts };
+      };
+      const buildAggCatCondition = (rawCat: string) => {
+        let cleanSlug = rawCat.toLowerCase().trim();
+        if (cleanSlug.includes('/')) {
+          cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
+        }
+        const priceSeo = parsePriceSeoCategory(cleanSlug);
+        if (!priceSeo) {
+          return buildLeafAggCondition(cleanSlug);
+        }
+        const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
+        const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
+        return {
+          $or: [
+            { categorySlugs: cleanSlug },
+            { categoryId: cleanSlug },
+            { $and: [parentCond, priceCond] },
+          ],
+        };
+      };
+      if (rawSlugs.length === 1) {
+        let cleanSlug = rawSlugs[0].toLowerCase().trim();
+        if (cleanSlug.includes('/')) {
+          cleanSlug = cleanSlug.split('/').pop() || cleanSlug;
+        }
+        const priceSeo = parsePriceSeoCategory(cleanSlug);
+        if (priceSeo) {
+          const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
+          const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
+          baseFilters.$and.push({
+            $or: [
+              { categorySlugs: cleanSlug },
+              { categoryId: cleanSlug },
+              { $and: [parentCond, priceCond] },
+            ],
+          });
+        } else {
+          const searchSlugs = buildSearchSlugs(cleanSlug);
+          const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
+          const excludeConditions = buildCategoryExclusionConditions(cleanSlug);
+          const hiddenCategoryCondition = buildHiddenCategoryCondition(cleanSlug);
+          baseFilters.$and.push(categoryMatchCondition);
+          if (excludeConditions.length > 0) {
+            baseFilters.$and.push(...excludeConditions);
+          }
+          if (hiddenCategoryCondition) {
+            baseFilters.$and.push(hiddenCategoryCondition);
+          }
+        }
+      } else if (rawSlugs.length > 1) {
+        baseFilters.$and.push({ $or: rawSlugs.map(buildAggCatCondition) });
       }
     }
 
@@ -1285,11 +1389,19 @@ export class ProductService {
       const { BrandService } = await import("../brand/brand.service");
       const allBrands = (await BrandService.getAllBrands(true)) as any[];
       for (const b of allBrands || []) {
-        if (!b?.name) continue;
+        if (!b?.name || b.isDeleted) continue;
         const canonical = String(b.name).trim();
         if (b._id) brandNameById.set(String(b._id), canonical);
         brandNameByKey.set(canonical.toLowerCase(), canonical);
         if (b.slug) brandNameByKey.set(String(b.slug).trim().toLowerCase(), canonical);
+        if (Array.isArray(b.aliases)) {
+          for (const alias of b.aliases) {
+            const cleanAlias = String(alias || "").trim().toLowerCase();
+            if (cleanAlias && !brandNameByKey.has(cleanAlias)) {
+              brandNameByKey.set(cleanAlias, canonical);
+            }
+          }
+        }
       }
     } catch {
       // Fallback gracefully to product's original brand casing if BrandService lookup fails
@@ -1755,7 +1867,9 @@ export class ProductService {
     // for the current category. Products outside wearable/apparel
     // categories should NEVER show clothing Size, Gender, etc.
     // ───────────────────────────────────────────────────────────────────
-    const cat = (rawActiveFilters?.category || '').toLowerCase();
+    const rawAggCat = (rawActiveFilters?.category || '').toLowerCase();
+    const parsedSeoAggCat = parsePriceSeoCategory(rawAggCat);
+    const cat = parsedSeoAggCat ? parsedSeoAggCat.parentSlug : rawAggCat;
 
     // Category Family Detection
     const isProtection = ['protector', 'armour', 'armor', 'guard', 'knee'].some(kw => cat.includes(kw));
@@ -1795,14 +1909,36 @@ export class ProductService {
     const allowRidingStyle = (isApparel || isHeadgear) && !isProtection;
     const allowHelmetType = isHeadgear;
 
-    // If no specific category detected (e.g. search results, /products, brand pages), allow everything
-    const hasCategoryContext = cat.length > 0;
+    const hasMatchedCategoryFamily =
+      isProtection ||
+      isWomenOnly ||
+      isApparel ||
+      isFootwear ||
+      isGlove ||
+      isHelmet ||
+      isHelmetAccessory ||
+      isLuggage ||
+      isConsumable ||
+      isExhaust ||
+      isSpare ||
+      isElectronics ||
+      isLightAccessory ||
+      isBikeCover ||
+      isOffBeat ||
+      isAccessory ||
+      isSpareCategory;
+
+    // Only enforce category-family facet suppression when the category matches a known family
+    const hasCategoryContext = cat.length > 0 && hasMatchedCategoryFamily;
 
     for (const [attrName, valMap] of dynamicAttrsMap.entries()) {
       // Allow motorcycle_model for exhausts, motorcycle accessories & spares categories and their subcategories
       if (attrName === 'motorcycle_model') {
         if (hasCategoryContext && !isBikeModelEligible) continue;
+        const { MotorcycleModelService } = await import("../motorcycle-model/motorcycle-model.service");
+        const hiddenModels = await MotorcycleModelService.getHiddenModelNamesSet();
         dynamicAttributesResponse[attrName] = Array.from(valMap.values())
+          .filter((entry) => !hiddenModels.has(entry.name.trim().toLowerCase()))
           .map((entry) => ({ name: entry.name, count: entry.ids.size }))
           .sort((a, b) => b.count - a.count);
         continue;
@@ -1865,7 +2001,7 @@ export class ProductService {
       result.colors = [];
     }
 
-    if (categorySlug) {
+    if (categorySlug && !categorySlug.includes(",")) {
       const { CategoryModel } = await import("../category/category.model");
       const categoryDoc = await CategoryModel.findOne({ slug: categorySlug }).lean().exec() as any;
       if (categoryDoc && Array.isArray(categoryDoc.filterConfig) && categoryDoc.filterConfig.length > 0) {
@@ -1990,6 +2126,9 @@ export class ProductService {
       }
     }
     const { categoryId, categorySlugs } = await this.resolveAndEnrichCategoryAssignment(data);
+    if (data.hiddenCategorySlugs !== undefined) {
+      data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
+    }
 
     // Sanitize colorImages keys: MongoDB BSON keys cannot contain dots (.)
     if (data.colorImages && typeof data.colorImages === "object") {
@@ -2037,6 +2176,10 @@ export class ProductService {
     }
 
     const productData = { ...data, slug, categorySlugs, ...(categoryId ? { categoryId } : {}) };
+    if (data.hiddenCategorySlugs !== undefined) {
+      data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
+    }
+
     let product;
     try {
       product = await ProductRepository.create(productData);
@@ -2057,6 +2200,44 @@ export class ProductService {
     await this.invalidateProductCache(slug);
     
     return product;
+  }
+
+  private static async resolveHiddenCategorySlugs(rawSlugs?: unknown): Promise<string[]> {
+    if (!Array.isArray(rawSlugs) || rawSlugs.length === 0) {
+      return [];
+    }
+    const isHexId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+    const cleaned = rawSlugs
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .map((s) => s.trim());
+    if (cleaned.length === 0) return [];
+
+    const hexIds = cleaned.filter(isHexId);
+    const idToSlug = new Map<string, string>();
+    if (hexIds.length > 0) {
+      try {
+        const { CategoryModel } = await import("../category/category.model");
+        const matched = await CategoryModel.find({ _id: { $in: hexIds } })
+          .select("_id slug")
+          .lean()
+          .exec();
+        for (const doc of matched as Array<{ _id?: unknown; slug?: string }>) {
+          const curId = doc?._id ? String(doc._id) : "";
+          const catSlug = typeof doc?.slug === "string" ? doc.slug.trim().toLowerCase() : "";
+          if (curId && catSlug) idToSlug.set(curId, catSlug);
+        }
+      } catch {
+        // Non-blocking fallback when Category lookup is unavailable (e.g. unit tests)
+      }
+    }
+
+    const normalized = new Set<string>();
+    for (const entry of cleaned) {
+      const resolved = idToSlug.get(entry) || entry;
+      const slugVal = resolved.replace(/\.html$/i, "").toLowerCase().trim();
+      if (slugVal) normalized.add(slugVal);
+    }
+    return Array.from(normalized);
   }
 
   /**
@@ -2219,6 +2400,10 @@ export class ProductService {
       }
     }
 
+    if (data.hiddenCategorySlugs !== undefined) {
+      data.hiddenCategorySlugs = await this.resolveHiddenCategorySlugs(data.hiddenCategorySlugs);
+    }
+
     let product;
     try {
     // Sanitize colorImages keys: MongoDB BSON keys cannot contain dots (.)
@@ -2314,6 +2499,7 @@ export class ProductService {
       await deleteCache(`product_slug_v4_${slug}`);
       await deleteCache(`product_slug_v5_${slug}`);
       await deleteCache(`product_slug_v6_${slug}`);
+    await deleteCache(`product_slug_v7_${slug}`);
       await deleteCache(`product_kit_v4_${slug}`);
       await deleteCache(`product_kit_v5_${slug}`);
       await deleteCache(`product_upsell_v4_${slug}`);
@@ -2587,12 +2773,17 @@ export class ProductService {
                 updateData.brand = cleanBrand;
                 try {
                   const { BrandModel } = await import("../brand/brand.model");
-                  const brandDoc: any = await BrandModel.findOne({
+                  const lookupTerms = getBrandLookupTerms(cleanBrand);
+                  const matchedBrands: any[] = await BrandModel.find({
+                    isDeleted: { $ne: true },
                     $or: [
                       { name: new RegExp(`^${cleanBrand.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i") },
-                      { slug: cleanBrand.toLowerCase() }
-                    ]
+                      { slug: { $in: lookupTerms } },
+                      { aliases: { $in: lookupTerms } },
+                    ],
                   }).lean().exec();
+                  const brandDoc: any =
+                    resolveBrandAliasMatch(cleanBrand, matchedBrands).match || matchedBrands[0] || null;
                   if (brandDoc && brandDoc._id) {
                     updateData.brandId = brandDoc._id.toString();
                     updateData.brandSlug = brandDoc.slug;

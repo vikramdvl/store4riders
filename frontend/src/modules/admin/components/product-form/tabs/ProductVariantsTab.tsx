@@ -88,6 +88,13 @@ export function ProductVariantsTab() {
     return findCat(categoryTree);
   }, [categoryId, categoryTree]);
 
+  const showMotorcycleModelCol = useMemo(
+    () =>
+      activeBlueprint?.attributeSet === "Spares, Accessories, Exhausts" ||
+      variants.some((v) => Boolean(v.motorcycleModel?.trim())),
+    [activeBlueprint?.attributeSet, variants]
+  );
+
   const getSwatchBg = (colorName: string) => {
     if (!colorName) return "#111111";
     const trimmed = colorName.trim();
@@ -584,6 +591,7 @@ export function ProductVariantsTab() {
                     <span className="text-[10px] text-slate-400 font-normal lowercase tracking-normal block">&quot;Standard&quot; if single color</span>
                   </th>
                   <th className="p-3">Size / Volume (ml/L)</th>
+                  {showMotorcycleModelCol && <th className="p-3">Motorcycle Model</th>}
                   <th className="p-3">Price (₹)</th>
                   <th className="p-3">Special Price (₹)</th>
                   <th className="p-3">Stock</th>
@@ -702,6 +710,22 @@ export function ProductVariantsTab() {
                         className="w-32 px-2 py-1.5 border border-slate-200 rounded font-bold text-slate-800 focus:ring-2 focus:ring-brand"
                       />
                     </td>
+                    {showMotorcycleModelCol && (
+                      <td className="p-2">
+                        <input
+                          type="text"
+                          value={v.motorcycleModel || ""}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setVariants((prev) =>
+                              prev.map((item, i) => (i === idx ? { ...item, motorcycleModel: val } : item))
+                            );
+                          }}
+                          placeholder="e.g. Pulsar 200 NS"
+                          className="w-40 px-2 py-1.5 border border-slate-200 rounded font-medium text-slate-800 focus:ring-2 focus:ring-brand"
+                        />
+                      </td>
+                    )}
                     <td className="p-2">
                       <input
                         type="number"

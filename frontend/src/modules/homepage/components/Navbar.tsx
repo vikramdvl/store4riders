@@ -69,6 +69,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   const navCloseTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   const handleNavEnter = (id: string, hasMega: boolean) => {
+    setShouldLoadNavData(true);
     if (navCloseTimeoutRef.current) {
       clearTimeout(navCloseTimeoutRef.current);
       navCloseTimeoutRef.current = null;
@@ -138,15 +139,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, [isMobileMenuOpen, isMobileSearchOpen]);
 
   useEffect(() => {
-    const timer = setTimeout(() => setShouldLoadNavData(true), 8500);
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(() => setShouldLoadNavData(true), { timeout: 1500 });
+      return () => {
+        if (typeof win.cancelIdleCallback === "function") {
+          win.cancelIdleCallback(idleId);
+        }
+      };
+    }
+    const timer = setTimeout(() => setShouldLoadNavData(true), 1200);
     return () => clearTimeout(timer);
   }, []);
 
   const totalItemCount = mounted ? items.reduce((sum, i) => sum + (i.quantity || 1), 0) : 0;
   const isLight = theme === "light" || (theme !== "dark-solid" && isScrolled);
   
-  const { data: dbBrands } = useNavBrands(true, { enabled: shouldLoadNavData });
-  const { data: dbCategories } = useNavCategoryTree({ enabled: shouldLoadNavData });
+  const { data: dbBrands, isError: isBrandsError } = useNavBrands(true, { enabled: shouldLoadNavData });
+  const { data: dbCategories, isError: isCategoriesError } = useNavCategoryTree({ enabled: shouldLoadNavData });
+
+  // Prevent flashing unfiltered DEFAULT_NAV_ITEMS while initial DB visibility state is still loading
+  const isBrandsSyncing = !navItems && dbBrands === undefined && !isBrandsError;
+  const isCategoriesSyncing = !navItems && dbCategories === undefined && !isCategoriesError;
 
   // Preserves strict DEFAULT_NAV_ITEMS structure, overlaying dynamic subcategories, badges & visibility from DB
   const activeNavItems = useMemo(() => {
@@ -206,6 +223,8 @@ export const Navbar: React.FC<NavbarProps> = ({
             isDarkSolid={theme === "dark-solid"}
             hoveredNavId={hoveredNavId}
             hoveredMenuId={hoveredMenuId}
+            isBrandsSyncing={isBrandsSyncing}
+            isCategoriesSyncing={isCategoriesSyncing}
             onNavEnter={handleNavEnter}
             onNavLeave={handleNavLeave}
           />
@@ -335,6 +354,8 @@ export const Navbar: React.FC<NavbarProps> = ({
           mounted={mounted}
           isAuthenticated={isAuthenticated}
           user={user}
+          isBrandsSyncing={isBrandsSyncing}
+          isCategoriesSyncing={isCategoriesSyncing}
           onLogout={handleLogout}
         />
       )}

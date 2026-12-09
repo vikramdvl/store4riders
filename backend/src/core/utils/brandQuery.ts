@@ -35,7 +35,19 @@ function decodeBrandValue(value: string): string {
   return decoded.replace(/&amp;/gi, "&").trim();
 }
 
-function findBrandMetadata(rawBrand: string): BrandMetadataRecord | undefined {
+function normalizeBrandLookupToken(value: string): string {
+  return decodeBrandValue(value)
+    .toLowerCase()
+    .trim();
+}
+
+function toBrandSlugCandidate(value: string): string {
+  return normalizeBrandLookupToken(value)
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function findBrandMetadata(rawBrand: string): BrandMetadataRecord | undefined {
   const lower = decodeBrandValue(rawBrand).toLowerCase();
   if (!lower) return undefined;
   return BRANDS_METADATA.find(
@@ -44,6 +56,107 @@ function findBrandMetadata(rawBrand: string): BrandMetadataRecord | undefined {
       m.name.toLowerCase() === lower ||
       m.aliases.some((a) => a.toLowerCase() === lower)
   );
+}
+
+/**
+ * Returns deduplicated lowercase slug/name lookup terms for a brand string,
+ * expanding across known canonical aliases in BRANDS_METADATA.
+ */
+export function getBrandLookupTerms(rawBrand: string): string[] {
+  const cleanLower = normalizeBrandLookupToken(rawBrand);
+  if (!cleanLower) return [];
+
+  const terms = new Set<string>([cleanLower]);
+  const slugCand = toBrandSlugCandidate(cleanLower);
+  if (slugCand) terms.add(slugCand);
+
+  const meta = findBrandMetadata(cleanLower) || (slugCand ? findBrandMetadata(slugCand) : undefined);
+  if (meta) {
+    terms.add(meta.slug.toLowerCase().trim());
+    terms.add(meta.name.toLowerCase().trim());
+    const metaNameSlug = toBrandSlugCandidate(meta.name);
+    if (metaNameSlug) terms.add(metaNameSlug);
+    for (const alias of meta.aliases) {
+      const cleanAlias = alias.toLowerCase().trim();
+      if (cleanAlias) terms.add(cleanAlias);
+    }
+  }
+
+  return Array.from(terms);
+}
+
+export interface BrandMatchCandidate {
+  _id?: unknown;
+  name?: string;
+  slug?: string;
+  aliases?: string[];
+  isDeleted?: boolean;
+}
+
+/**
+ * Resolves a raw brand string or slug against DB brand records using:
+ * 1) Exact active slug or name match
+ * 2) Explicit active DB aliases match
+ * 3) Static BRANDS_METADATA canonical alias bridge -> active DB record
+ * Respects deleted tombstones (`isDeleted: true`) when no active record matches.
+ */
+export function resolveBrandAliasMatch<T extends BrandMatchCandidate>(
+  rawBrand: string,
+  brands: T[]
+): { match: T | null; isDeleted: boolean } {
+  const cleanLower = normalizeBrandLookupToken(rawBrand);
+  const slugCand = toBrandSlugCandidate(rawBrand);
+  if (!cleanLower && !slugCand) {
+    return { match: null, isDeleted: false };
+  }
+
+  const activeBrands = brands.filter((b) => !b.isDeleted);
+  const deletedBrands = brands.filter((b) => Boolean(b.isDeleted));
+
+  const matchesExact = (b: T, tokenLower: string, tokenSlug: string) => {
+    const bSlug = (b.slug || "").toLowerCase().trim();
+    const bName = (b.name || "").toLowerCase().trim();
+    return Boolean(
+      (bSlug && (bSlug === tokenLower || bSlug === tokenSlug)) ||
+        (bName && (bName === tokenLower || toBrandSlugCandidate(bName) === tokenSlug))
+    );
+  };
+
+  const matchesDbAlias = (b: T, tokenLower: string, tokenSlug: string) =>
+    Array.isArray(b.aliases) &&
+    b.aliases.some((a) => {
+      const clean = String(a || "").toLowerCase().trim();
+      return Boolean(clean && (clean === tokenLower || clean === tokenSlug));
+    });
+
+  // 1. Active exact slug/name match
+  const activeExact = activeBrands.find((b) => matchesExact(b, cleanLower, slugCand));
+  if (activeExact) return { match: activeExact, isDeleted: false };
+
+  // 2. Active explicit DB alias match
+  const activeAlias = activeBrands.find((b) => matchesDbAlias(b, cleanLower, slugCand));
+  if (activeAlias) return { match: activeAlias, isDeleted: false };
+
+  // 3. Metadata bridge across active DB records
+  const metaTerms = getBrandLookupTerms(rawBrand);
+  const activeBridged = activeBrands.find((b) =>
+    metaTerms.some((term) => {
+      const termSlug = toBrandSlugCandidate(term);
+      return matchesExact(b, term, termSlug) || matchesDbAlias(b, term, termSlug);
+    })
+  );
+  if (activeBridged) return { match: activeBridged, isDeleted: false };
+
+  // 4. Check deleted tombstones so deleted brands never resurrect
+  const deletedMatched = deletedBrands.some((b) =>
+    metaTerms.some((term) => {
+      const termSlug = toBrandSlugCandidate(term);
+      return matchesExact(b, term, termSlug) || matchesDbAlias(b, term, termSlug);
+    })
+  );
+  if (deletedMatched) return { match: null, isDeleted: true };
+
+  return { match: null, isDeleted: false };
 }
 
 function buildBrandRegex(rawBrand: string): RegExp {

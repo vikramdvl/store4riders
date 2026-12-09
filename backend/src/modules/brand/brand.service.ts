@@ -3,7 +3,8 @@ import { BrandRepository } from "./brand.repository";
 import { IBrand } from "@store4riders/shared-types";
 import { ConflictError, NotFoundError } from "../../core/errors/AppError";
 import { BRANDS_METADATA, BrandMetadataRecord } from "./data/brands-metadata";
-import { getCache, setCache, clearBrandCaches } from "../../core/cache/redis";
+import { getCache, setCache, clearBrandCaches, clearProductCaches } from "../../core/cache/redis";
+import { findBrandMetadata, getBrandLookupTerms, resolveBrandAliasMatch } from "../../core/utils/brandQuery";
 
 const BRAND_CACHE_TTL = 3600; // 1 hour
 
@@ -63,57 +64,26 @@ export class BrandService {
 
   private static findStaticMetadata(slugOrAlias: string): BrandMetadataRecord | undefined {
     const clean = this.normalizeSlugParam(slugOrAlias).toLowerCase();
-    return BRANDS_METADATA.find(
-      (b) =>
-        b.slug.toLowerCase() === clean ||
-        b.aliases.some((a) => a.toLowerCase() === clean) ||
-        b.name.toLowerCase() === clean
-    );
+    return findBrandMetadata(clean);
   }
 
-  private static resolveMenuConfig(brand: Partial<IBrand>, meta?: BrandMetadataRecord) {
-    const slugClean = (brand.slug || "").toLowerCase().trim();
-    const metaSlugClean = (meta?.slug || "").toLowerCase().trim();
-    const defaultNavGroup =
-      DEFAULT_NAV_BRAND_GROUPS[slugClean] ||
-      (metaSlugClean ? DEFAULT_NAV_BRAND_GROUPS[metaSlugClean] : undefined);
-
-    // One-time migration for DB records auto-seeded before ls2-helmets was added to DEFAULT_NAV_BRAND_GROUPS
-    const isAutoSeededLs2MissingFromDefault =
-      (slugClean === "ls2-helmets" || slugClean === "ls2") &&
-      !brand.menuCustomized &&
-      brand.showInMenu === false &&
-      !brand.menuGroup &&
-      (!Array.isArray(brand.menuGroups) || brand.menuGroups.length === 0);
-
-    if (isAutoSeededLs2MissingFromDefault) {
-      return {
-        showInMenu: true,
-        navGroup: "Helmet Brands",
-        menuGroups: ["Helmet Brands"],
-        shouldBackfillLs2Default: true,
-      };
-    }
-
+  private static resolveMenuConfig(brand: Partial<IBrand>) {
     const hasExplicitMenuConfig = brand.showInMenu !== undefined && brand.showInMenu !== null;
     const showInMenu = hasExplicitMenuConfig
       ? brand.showInMenu === true || (brand.showInMenu as any) === "true" || (brand.showInMenu as any) === 1
-      : defaultNavGroup !== undefined;
+      : false;
 
     const explicitGroups = Array.isArray(brand.menuGroups)
       ? brand.menuGroups.filter((g) => typeof g === "string" && g.trim().length > 0)
       : [];
-    const defaultGroup = defaultNavGroup || meta?.menuGroup || "";
-    const navGroup = hasExplicitMenuConfig
-      ? explicitGroups[0] || brand.menuGroup || ""
-      : explicitGroups[0] || brand.menuGroup || defaultGroup;
+    const navGroup = explicitGroups[0] || brand.menuGroup || "";
     const menuGroups = explicitGroups.length > 0 ? explicitGroups : navGroup ? [navGroup] : [];
 
-    return { showInMenu, navGroup, menuGroups, shouldBackfillLs2Default: false };
+    return { showInMenu, navGroup, menuGroups };
   }
 
   static async getNavBrands(includeInactive: boolean = false): Promise<IBrand[]> {
-    const cacheKey = `brands_nav_v1_${Boolean(includeInactive)}`;
+    const cacheKey = `brands_nav_v2_${Boolean(includeInactive)}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached as IBrand[];
 
@@ -135,41 +105,21 @@ export class BrandService {
   }
 
   static async getAllBrands(includeInactive: boolean = false): Promise<IBrand[]> {
-    const cacheKey = `brands_all_v6_${Boolean(includeInactive)}`;
+    const cacheKey = `brands_all_v7_${Boolean(includeInactive)}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached as IBrand[];
 
-    // 1. Fetch ALL DB brands including deleted tombstones so deleted static/product brands never resurrect
+    // Strictly use MongoDB records as single source of truth; never auto-seed DB brands on read.
     const allDbRecords = await BrandRepository.findAll(true, true);
-
-    const existingSlugs = new Set<string>();
-    const existingNames = new Set<string>();
     const enriched: IBrand[] = [];
 
-    // 2. Normalize and enrich active/inactive DB brands, skipping deleted tombstones from output
     for (const b of allDbRecords) {
-      const slugClean = (b.slug || "").toLowerCase().trim();
-      const nameClean = (b.name || "").toLowerCase().trim();
-      if (slugClean) existingSlugs.add(slugClean);
-      if (nameClean) existingNames.add(nameClean);
-      if (b.aliases && Array.isArray(b.aliases)) {
-        b.aliases.forEach((a) => existingSlugs.add(a.toLowerCase().trim()));
-      }
-
       if (b.isDeleted) {
         continue;
       }
 
       const meta = this.findStaticMetadata(b.slug) || (b.name ? this.findStaticMetadata(b.name) : undefined);
-      const { showInMenu, navGroup, menuGroups, shouldBackfillLs2Default } = this.resolveMenuConfig(b, meta);
-      if (shouldBackfillLs2Default && b._id && mongoose.connection.readyState === 1) {
-        BrandRepository.update(String(b._id), {
-          showInMenu: true,
-          menuGroup: "Helmet Brands",
-          menuGroups: ["Helmet Brands"],
-          menuCustomized: true,
-        }).catch(() => {});
-      }
+      const { showInMenu, navGroup, menuGroups } = this.resolveMenuConfig(b);
       const resolvedLogo = b.logo || meta?.logo;
 
       enriched.push({
@@ -177,7 +127,7 @@ export class BrandService {
         logo: resolvedLogo,
         aliases: Array.from(new Set([...(b.aliases || []), ...(meta?.aliases || [])])),
         description: b.description || meta?.description,
-        faqs: (b.faqs && b.faqs.length > 0) ? b.faqs : meta?.faqs,
+        faqs: b.faqs && b.faqs.length > 0 ? b.faqs : meta?.faqs,
         showInMenu,
         menuGroup: navGroup,
         menuGroups,
@@ -187,129 +137,7 @@ export class BrandService {
       });
     }
 
-    // 3. Find missing catalog brands from BRANDS_METADATA
-    const missingToSeed: Partial<IBrand>[] = [];
-    for (const meta of BRANDS_METADATA) {
-      const sClean = meta.slug.toLowerCase().trim();
-      const nClean = meta.name.toLowerCase().trim();
-      const alreadyPresent =
-        existingSlugs.has(sClean) ||
-        existingNames.has(nClean) ||
-        meta.aliases.some((a) => existingSlugs.has(a.toLowerCase().trim()));
-
-      if (!alreadyPresent) {
-        const inMenu = DEFAULT_NAV_BRAND_GROUPS[sClean] !== undefined;
-        const navGroup = DEFAULT_NAV_BRAND_GROUPS[sClean] || meta.menuGroup || "";
-        const item: IBrand = {
-          _id: "brand-" + meta.slug,
-          name: meta.name,
-          slug: meta.slug,
-          aliases: meta.aliases,
-          logo: meta.logo,
-          description: meta.description,
-          faqs: meta.faqs,
-          isActive: true,
-          showInMenu: inMenu,
-          menuGroup: navGroup,
-          menuGroups: navGroup ? [navGroup] : [],
-          metaTitle: meta.metaTitle,
-          metaDescription: meta.metaDescription,
-          metaKeywords: meta.metaKeywords,
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        };
-        enriched.push(item);
-        existingSlugs.add(sClean);
-        existingNames.add(nClean);
-
-        missingToSeed.push({
-          name: meta.name,
-          slug: meta.slug,
-          aliases: meta.aliases,
-          logo: meta.logo,
-          description: meta.description,
-          faqs: meta.faqs,
-          isActive: true,
-          showInMenu: inMenu,
-          menuGroup: navGroup,
-          menuGroups: navGroup ? [navGroup] : [],
-          metaTitle: meta.metaTitle,
-          metaDescription: meta.metaDescription,
-          metaKeywords: meta.metaKeywords,
-        });
-      }
-    }
-
-    // 4. Also check for distinct brands in products catalog (skip when DB is disconnected in unit tests)
-    try {
-      if (mongoose.connection.readyState === 1) {
-        const { ProductModel } = await import("../product/product.model");
-        const distinctBrands: string[] = await ProductModel.distinct("brand").exec();
-        if (Array.isArray(distinctBrands)) {
-          for (const brandName of distinctBrands) {
-            if (!brandName || typeof brandName !== "string") continue;
-            const trimmedName = brandName.trim();
-            if (!trimmedName) continue;
-            const slugCandidate = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
-            if (
-              !existingNames.has(trimmedName.toLowerCase()) &&
-              !existingSlugs.has(slugCandidate)
-            ) {
-              const meta = this.findStaticMetadata(slugCandidate) || this.findStaticMetadata(trimmedName);
-              const resolvedSlug = (meta?.slug || slugCandidate).toLowerCase().trim();
-              const inMenu = DEFAULT_NAV_BRAND_GROUPS[resolvedSlug] !== undefined;
-              const navGroup = DEFAULT_NAV_BRAND_GROUPS[resolvedSlug] || meta?.menuGroup || "";
-              const item: IBrand = {
-                _id: "brand-" + slugCandidate,
-                name: meta?.name || trimmedName,
-                slug: meta?.slug || slugCandidate,
-                aliases: meta?.aliases || [],
-                logo: meta?.logo,
-                description: meta?.description,
-                faqs: meta?.faqs || [],
-                isActive: true,
-                showInMenu: inMenu,
-                menuGroup: navGroup,
-                menuGroups: navGroup ? [navGroup] : [],
-                metaTitle: meta?.metaTitle,
-                metaDescription: meta?.metaDescription,
-                metaKeywords: meta?.metaKeywords,
-                createdAt: new Date(),
-                updatedAt: new Date(),
-              };
-              enriched.push(item);
-              existingNames.add(trimmedName.toLowerCase());
-              existingSlugs.add(slugCandidate);
-
-              missingToSeed.push({
-                name: item.name,
-                slug: item.slug,
-                aliases: item.aliases,
-                logo: item.logo,
-                description: item.description,
-                faqs: item.faqs,
-                isActive: true,
-                showInMenu: inMenu,
-                menuGroup: navGroup,
-                menuGroups: navGroup ? [navGroup] : [],
-                metaTitle: item.metaTitle,
-                metaDescription: item.metaDescription,
-                metaKeywords: item.metaKeywords,
-              });
-            }
-          }
-        }
-      }
-    } catch {
-      // Ignore product model lookup in unit test environments
-    }
-
-    // 5. Persist missing brands into MongoDB in background so they get permanent ObjectId
-    if (missingToSeed.length > 0) {
-      BrandRepository.insertManySafe(missingToSeed).catch(() => {});
-    }
-
-    // 6. Sort all brands alphabetically
+    // Sort all brands alphabetically
     enriched.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 
     const finalBrands = includeInactive
@@ -389,7 +217,7 @@ export class BrandService {
 
   static async getBrandById(idOrSlug: string) {
     const lookupKey = this.normalizeSlugParam(idOrSlug);
-    const cacheKey = `brand_detail_v4_${lookupKey.toLowerCase()}`;
+    const cacheKey = `brand_detail_v5_${lookupKey.toLowerCase()}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -401,10 +229,26 @@ export class BrandService {
       brand = await BrandRepository.findBySlug(lookupKey);
     }
 
-    const meta = this.findStaticMetadata(lookupKey) || (brand ? this.findStaticMetadata(brand.slug) || this.findStaticMetadata(brand.name) : undefined);
+    if (brand?.isDeleted) {
+      throw new NotFoundError("Brand not found");
+    }
 
-    if (!brand && meta) {
-      brand = await BrandRepository.findBySlug(meta.slug);
+    const meta =
+      this.findStaticMetadata(lookupKey) ||
+      (brand ? this.findStaticMetadata(brand.slug) || this.findStaticMetadata(brand.name) : undefined);
+
+    if (!brand) {
+      const lookupTerms = getBrandLookupTerms(lookupKey);
+      if (meta) {
+        for (const term of [meta.slug, ...meta.aliases]) {
+          if (!lookupTerms.includes(term.toLowerCase())) lookupTerms.push(term.toLowerCase());
+        }
+      }
+      if (typeof BrandRepository.findByAnySlugOrAlias === "function" && mongoose.connection.readyState === 1) {
+        brand = await BrandRepository.findByAnySlugOrAlias(lookupTerms);
+      } else if (meta) {
+        brand = await BrandRepository.findBySlug(meta.slug);
+      }
     }
 
     if (brand) {
@@ -412,22 +256,14 @@ export class BrandService {
         throw new NotFoundError("Brand not found");
       }
 
-      const { showInMenu: inMenu, navGroup, menuGroups, shouldBackfillLs2Default } = this.resolveMenuConfig(brand, meta);
-      if (shouldBackfillLs2Default && brand._id && mongoose.connection.readyState === 1) {
-        BrandRepository.update(String(brand._id), {
-          showInMenu: true,
-          menuGroup: "Helmet Brands",
-          menuGroups: ["Helmet Brands"],
-          menuCustomized: true,
-        }).catch(() => {});
-      }
+      const { showInMenu: inMenu, navGroup, menuGroups } = this.resolveMenuConfig(brand);
 
       const resolved = {
         ...brand,
         logo: brand.logo || meta?.logo,
         aliases: Array.from(new Set([...(brand.aliases || []), ...(meta?.aliases || [])])),
         description: brand.description || meta?.description,
-        faqs: (brand.faqs && brand.faqs.length > 0) ? brand.faqs : meta?.faqs,
+        faqs: brand.faqs && brand.faqs.length > 0 ? brand.faqs : meta?.faqs,
         showInMenu: inMenu,
         menuGroup: navGroup,
         menuGroups,
@@ -440,8 +276,6 @@ export class BrandService {
     }
 
     if (meta) {
-      const inMenu = DEFAULT_NAV_BRAND_GROUPS[meta.slug.toLowerCase().trim()] !== undefined;
-      const navGroup = DEFAULT_NAV_BRAND_GROUPS[meta.slug.toLowerCase().trim()] || meta.menuGroup || "";
       const synthetic = {
         _id: "brand-" + meta.slug,
         name: meta.name,
@@ -451,9 +285,9 @@ export class BrandService {
         description: meta.description,
         faqs: meta.faqs,
         isActive: true,
-        showInMenu: inMenu,
-        menuGroup: navGroup,
-        menuGroups: navGroup ? [navGroup] : [],
+        showInMenu: false,
+        menuGroup: "",
+        menuGroups: [],
         metaTitle: meta.metaTitle,
         metaDescription: meta.metaDescription,
         metaKeywords: meta.metaKeywords,
@@ -472,8 +306,15 @@ export class BrandService {
       data.showInMenu !== undefined ||
       data.menuGroup !== undefined ||
       data.menuGroups !== undefined;
+    const isInMenu =
+      data.showInMenu === true ||
+      (data.showInMenu as any) === "true" ||
+      (data.showInMenu as any) === 1;
     const createPayload: Partial<IBrand> = {
       ...data,
+      showInMenu: isInMenu,
+      menuGroup: isInMenu ? (data.menuGroup || "") : "",
+      menuGroups: isInMenu ? (data.menuGroups || (data.menuGroup ? [data.menuGroup] : [])) : [],
       isDeleted: false,
       ...(hasMenuUpdate ? { menuCustomized: true } : {}),
     };
@@ -488,6 +329,7 @@ export class BrandService {
             isDeleted: false,
           });
           await clearBrandCaches();
+          await clearProductCaches(true);
           return restored;
         }
         throw new ConflictError(`Brand with slug "${cleanSlug}" already exists ("${existing.name}")`);
@@ -496,6 +338,7 @@ export class BrandService {
     }
     const created = await BrandRepository.create(createPayload);
     await clearBrandCaches();
+    await clearProductCaches(true);
     return created;
   }
 
@@ -526,7 +369,7 @@ export class BrandService {
       ...(hasMenuUpdate ? { menuCustomized: true } : {}),
     };
     let brand = await BrandRepository.update(id, updatePayload);
-    if (!brand) {
+    if (!brand && String(id).startsWith("brand-")) {
       const cleanSlug = id.replace(/^brand-/, "").toLowerCase().trim();
       const meta = this.findStaticMetadata(cleanSlug);
       if (meta) {
@@ -538,9 +381,9 @@ export class BrandService {
           description: meta.description,
           faqs: meta.faqs,
           isActive: true,
-          showInMenu: DEFAULT_NAV_BRAND_GROUPS[meta.slug] !== undefined,
-          menuGroup: DEFAULT_NAV_BRAND_GROUPS[meta.slug] || meta.menuGroup || "",
-          menuGroups: DEFAULT_NAV_BRAND_GROUPS[meta.slug] ? [DEFAULT_NAV_BRAND_GROUPS[meta.slug]] : [],
+          showInMenu: false,
+          menuGroup: "",
+          menuGroups: [],
           metaTitle: meta.metaTitle,
           metaDescription: meta.metaDescription,
           metaKeywords: meta.metaKeywords,
@@ -550,6 +393,7 @@ export class BrandService {
     }
     if (!brand) throw new NotFoundError("Brand not found");
     await clearBrandCaches();
+    await clearProductCaches(true);
     if (previousBrand?.slug && brand.slug && previousBrand.slug !== brand.slug) {
       const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
       await UrlRedirectService.recordSlugChange(
@@ -619,6 +463,7 @@ export class BrandService {
 
     if (!brand) throw new NotFoundError("Brand not found");
     await clearBrandCaches();
+    await clearProductCaches(true);
     return brand;
   }
 }

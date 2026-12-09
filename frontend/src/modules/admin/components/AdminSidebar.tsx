@@ -10,6 +10,7 @@ import {
   LogOut,
   Tags,
   FolderTree,
+  Bike,
   Truck,
   Database,
   LayoutTemplate,
@@ -100,6 +101,12 @@ const navItems: NavItem[] = [
     name: "Brands", 
     href: "/admin/brands", 
     icon: Tags, 
+    allowedRoles: ["super_admin", "admin"] 
+  },
+  { 
+    name: "Motorcycle Models", 
+    href: "/admin/motorcycle-models", 
+    icon: Bike, 
     allowedRoles: ["super_admin", "admin"] 
   },
   { 

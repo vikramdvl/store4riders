@@ -797,9 +797,23 @@ export function resolveCategorySpecDefinitions(
     }
   }
 
+  const detectedPrimary = primary
+    ? detectAttributeSetFromCategory(`${primary.slug || ""} ${primary.name || ""}`.trim())
+    : "Default";
+
   for (const cat of validCategories) {
     const fields = sanitizeFields(cat.specDefinitions);
     if (fields.length > 0) {
+      const catCode = normalizeAttributeSetCode(
+        cat.attributeSetCode || detectAttributeSetFromCategory(`${cat.slug || ""} ${cat.name || ""}`.trim())
+      );
+      if (
+        cat !== primary &&
+        detectedPrimary !== "Default" &&
+        catCode === "Default"
+      ) {
+        continue;
+      }
       return fields;
     }
   }

@@ -156,8 +156,8 @@ export function ProductSpecsTab() {
     setNewBrandName("");
     setNewBrandSlug("");
     setNewBrandLogo("");
-    setNewBrandShowInMenu(true);
-    setNewBrandMenuGroup("Popular Brands");
+    setNewBrandShowInMenu(false);
+    setNewBrandMenuGroup("");
     setIsAddBrandOpen(true);
   };
 

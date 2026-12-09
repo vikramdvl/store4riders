@@ -86,9 +86,13 @@ export function ProductMigration() {
             queryClient.invalidateQueries({ queryKey: ["admin-products"] });
             queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });
             queryClient.invalidateQueries({ queryKey: ["search"] });
+            queryClient.invalidateQueries({ queryKey: ["brands"] });
+            queryClient.invalidateQueries({ queryKey: ["brand"] });
+            queryClient.invalidateQueries({ queryKey: ["categoryTree"] });
             revalidateStorefrontPaths([
               "/",
               "/products",
+              "/brands",
               "/sale",
               "/search",
               ...(Array.isArray(resData.revalidatedPaths) ? resData.revalidatedPaths : []),

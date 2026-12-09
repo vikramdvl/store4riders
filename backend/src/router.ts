@@ -30,6 +30,7 @@ import { auditLogRouter } from "./modules/audit-log/audit-log.route";
 import { blockedIpRouter } from "./modules/blocked-ip/blocked-ip.route";
 import { newsletterRouter } from "./modules/newsletter/newsletter.route";
 import { feedRouter } from "./modules/feed/feed.route";
+import { motorcycleModelRouter } from "./modules/motorcycle-model/motorcycle-model.route";
 
 export async function centralRouter(req: NextRequest, routePath: string[]) {
   const [module, ...rest] = routePath;
@@ -42,6 +43,7 @@ export async function centralRouter(req: NextRequest, routePath: string[]) {
     case "users": return userRouter(req, rest);
     case "auth": return authRouter(req, rest);
     case "brands": return brandRouter(req, rest);
+    case "motorcycle-models": return motorcycleModelRouter(req, rest);
     case "categories": return categoryRouter(req, rest);
     case "cart": return cartRouter(req, rest);
     case "orders": return orderRouter(req, rest);

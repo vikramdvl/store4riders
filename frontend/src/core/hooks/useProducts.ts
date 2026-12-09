@@ -42,6 +42,7 @@ export interface IBackendProduct {
   size_chart?: string;
   attributeSetCode?: string;
   categorySlugs?: string[];
+  hiddenCategorySlugs?: string[];
   mapPrice?: number;
   msrpPrice?: number;
   qty?: number;
@@ -440,12 +441,14 @@ export async function fetchProductAggregations(params?: any) {
   return response.data.data;
 }
 
-export function useProductAggregations(params?: any) {
+export function useProductAggregations(params?: any, options?: { initialData?: any; enabled?: boolean }) {
   return useQuery({
     queryKey: getProductAggregationsQueryKey(params),
     queryFn: () => fetchProductAggregations(params),
     staleTime: 1000 * 60 * 5, // 5 minutes cache since it depends on params now
     placeholderData: keepPreviousData, // PREVENTS SIDEBAR FLICKERING/RELOADING
+    enabled: options?.enabled ?? true,
+    ...(options?.initialData !== undefined ? { initialData: options.initialData } : {}),
   });
 }
 
@@ -484,13 +487,30 @@ export function useCreateProduct() {
 export function useUpdateProduct() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: any }) => {
+    mutationFn: async ({
+      id,
+      data,
+    }: {
+      id: string;
+      data: any;
+      skipProductDetailInvalidate?: boolean;
+    }) => {
       const response = await apiClient.put(`/products/${id}`, data);
       return response.data.data;
     },
     onSuccess: (updated, variables) => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
-      queryClient.invalidateQueries({ queryKey: ["product"] });
+      if (variables?.skipProductDetailInvalidate) {
+        queryClient.setQueriesData<IBackendProduct | undefined>(
+          { queryKey: ["product"] },
+          (curr) =>
+            curr && updated && String(curr._id) === String(updated._id)
+              ? { ...curr, ...updated }
+              : curr
+        );
+      } else {
+        queryClient.invalidateQueries({ queryKey: ["product"] });
+      }
       queryClient.invalidateQueries({ queryKey: ["products-by-skus"] });
       queryClient.invalidateQueries({ queryKey: ["admin-products"] });
       queryClient.invalidateQueries({ queryKey: ["product_aggregations"] });

@@ -654,10 +654,13 @@ export class InvoiceGenerator {
         const rawReturnDays = (order as any).returnWindowDays !== undefined && (order as any).returnWindowDays !== null
           ? (order as any).returnWindowDays
           : settings.returnWindowDays;
-        const exchangeDays = typeof rawReturnDays === "number" && rawReturnDays >= 0 ? rawReturnDays : 7;
-        const exchangePolicyText = exchangeDays > 0
-          ? `1. ${exchangeDays}-Day Exchange Policy: Size and fit exchanges only within ${exchangeDays} days of delivery.`
-          : `1. Final Sale Policy: Size and fit exchanges are not applicable for this item.`;
+        const exchangeDays = typeof rawReturnDays === "number" && rawReturnDays >= 0 ? rawReturnDays : undefined;
+        const exchangePolicyText =
+          typeof exchangeDays === "number" && exchangeDays > 0
+            ? `1. ${exchangeDays}-Day Exchange Policy: Size and fit exchanges only within ${exchangeDays} days of delivery.`
+            : typeof exchangeDays === "number" && exchangeDays === 0
+              ? `1. Final Sale Policy: Size and fit exchanges are not applicable for this item.`
+              : `1. Exchange Policy: Size and fit exchanges only as per active Store4Riders exchange policy.`;
 
         doc.fontSize(6.5).font("Helvetica").fillColor(mutedTextColor);
         const termsList = [

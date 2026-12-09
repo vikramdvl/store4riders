@@ -4418,7 +4418,7 @@ export class OrderService {
           : Math.max(0, (order.pricing?.total || 0) - advancePaid))
       : 0;
 
-    let activeReturnDays = 7;
+    let activeReturnDays: number | undefined = undefined;
     try {
       const storeSettings = await SettingRepository.getSettings();
       if (typeof storeSettings?.returnWindowDays === "number" && storeSettings.returnWindowDays >= 0) {
@@ -4426,9 +4426,11 @@ export class OrderService {
       }
     } catch {}
     const policyFooterLine =
-      activeReturnDays > 0
+      typeof activeReturnDays === "number" && activeReturnDays > 0
         ? `* Note: Store4Riders operates under a strict ${activeReturnDays}-Day Size & Gear Exchange Policy. No monetary returns/refunds.`
-        : `* Note: Store4Riders operates under a Final Sale Policy for this item. Size exchanges are not applicable.`;
+        : typeof activeReturnDays === "number" && activeReturnDays === 0
+          ? `* Note: Store4Riders operates under a Final Sale Policy for this item. Size exchanges are not applicable.`
+          : `* Note: Store4Riders operates under a strict Size & Gear Exchange Policy. No monetary returns/refunds.`;
 
     const { renderOrderConfirmedEmail, EmailSubjects } = require("../../core/email/emailTemplates");
     const emailSubject = EmailSubjects.resendInvoice(order.orderNumber);

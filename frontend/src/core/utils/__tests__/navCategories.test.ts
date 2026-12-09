@@ -215,9 +215,24 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
     expect(isLegacyNonMenuCategory("smk-stellar-helmet")).toBe(true);
     expect(isLegacyNonMenuCategory("sale")).toBe(true);
     expect(isLegacyNonMenuCategory("merchandise")).toBe(true);
+    expect(isLegacyNonMenuCategory("premium-full-face-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("axor-apex-dual-visor-full-face-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("buy-smk-stellar-helmets-online")).toBe(true);
+    expect(isLegacyNonMenuCategory("smk-titan-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("smk-typhoon-full-face-touring-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("smk-agnar-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("axor-apex-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("premium-helmets")).toBe(true);
+    expect(isLegacyNonMenuCategory("bike-riding-jackets-below-6000")).toBe(true);
+    expect(isLegacyNonMenuCategory("riding-gloves-between-rs-3000-4000")).toBe(true);
+    expect(isLegacyNonMenuCategory("jackets-under-rs-4500")).toBe(true);
+    // Standalone product categories added for navbar-only suppression stay eligible for sitemap/filter
+    expect(isLegacyNonMenuCategory("touring-boots")).toBe(false);
+    expect(isLegacyNonMenuCategory("engine-guard")).toBe(false);
+    expect(isLegacyNonMenuCategory("radiator-guard")).toBe(true);
     expect(isLegacyNonMenuCategory("full-face-helmets")).toBe(false);
     expect(isLegacyNonMenuCategory("carbon-fibre-helmets")).toBe(false);
-    expect(isLegacyNonMenuCategory("premium-full-face-helmets")).toBe(false);
+    expect(isLegacyNonMenuCategory("motorcycle-helmets")).toBe(false);
   });
 
   it("correctly identifies equivalent category aliases without false positives", () => {

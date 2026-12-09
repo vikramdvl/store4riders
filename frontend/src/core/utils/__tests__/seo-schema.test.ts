@@ -42,11 +42,11 @@ describe("SEO Schema Utilities", () => {
   });
 
   describe("buildOrganizationSchema", () => {
-    it("should generate valid Organization schema with Exchange/StoreCredit policy", () => {
+    it("should generate valid Organization schema with dynamic returnWindowDays from admin settings", () => {
       const schema = buildOrganizationSchema({
         siteUrl: "https://store4riders.com",
         legalName: "Store4Riders India",
-        returnWindowDays: 7,
+        returnWindowDays: 2,
       });
 
       expect(schema["@context"]).toBe("https://schema.org");
@@ -57,9 +57,18 @@ describe("SEO Schema Utilities", () => {
       // Merchant Return Policy check
       const policy = schema.hasMerchantReturnPolicy;
       expect(policy).toBeDefined();
-      expect(policy.merchantReturnDays).toBe(7);
+      expect(policy.merchantReturnDays).toBe(2);
       expect(policy.refundType).toContain("https://schema.org/ExchangeRefund");
       expect(policy.refundType).toContain("https://schema.org/StoreCreditRefund");
+    });
+
+    it("should omit hasMerchantReturnPolicy in Organization schema when returnWindowDays is not configured", () => {
+      const schema = buildOrganizationSchema({
+        siteUrl: "https://store4riders.com",
+        legalName: "Store4Riders India",
+      });
+
+      expect(schema.hasMerchantReturnPolicy).toBeUndefined();
     });
   });
 
@@ -82,7 +91,7 @@ describe("SEO Schema Utilities", () => {
   });
 
   describe("buildProductSchema", () => {
-    it("should generate valid Product schema with InStock offer and 7-day exchange policy", () => {
+    it("should generate valid Product schema with InStock offer and dynamic returnWindowDays", () => {
       const product = {
         name: "Alpinestars T-GP Plus R v3 Air Jacket",
         slug: "alpinestars-t-gp-plus-r-v3-air-jacket",
@@ -98,7 +107,8 @@ describe("SEO Schema Utilities", () => {
       const schema = buildProductSchema(
         product as any,
         "https://store4riders.com",
-        "Riding Gear > Jackets"
+        "Riding Gear > Jackets",
+        { returnWindowDays: 2 }
       );
 
       expect(schema).not.toBeNull();
@@ -115,11 +125,12 @@ describe("SEO Schema Utilities", () => {
       expect(offer.price).toBe(16999);
       expect(offer.priceCurrency).toBe("INR");
       expect(offer.availability).toBe("https://schema.org/InStock");
+      expect(offer.hasMerchantReturnPolicy.merchantReturnDays).toBe(2);
       expect(offer.hasMerchantReturnPolicy.refundType).toContain("https://schema.org/ExchangeRefund");
       expect(offer.hasMerchantReturnPolicy.refundType).toContain("https://schema.org/StoreCreditRefund");
     });
 
-    it("should handle OutOfStock product and fallback to basePrice if no specialPrice", () => {
+    it("should handle OutOfStock product, fallback to basePrice, and omit return policy when returnWindowDays is unset", () => {
       const product = {
         name: "LS2 Stream II Helmet",
         slug: "ls2-stream-ii-helmet",
@@ -133,6 +144,7 @@ describe("SEO Schema Utilities", () => {
       expect(schema).not.toBeNull();
       expect(schema!.offers.price).toBe(5499);
       expect(schema!.offers.availability).toBe("https://schema.org/OutOfStock");
+      expect(schema!.offers.hasMerchantReturnPolicy).toBeUndefined();
       expect(schema!.image).toEqual(["https://store4riders.com/Store4riders-Logo.jpg"]);
     });
   });

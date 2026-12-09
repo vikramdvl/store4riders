@@ -125,37 +125,43 @@ export const Footer: React.FC = () => {
 
   // Tab 1: ABOUT US
   const aboutTitle = footer?.column4Title?.trim() || "ABOUT US";
-  let rawAboutLinks = footer?.column4Links && footer.column4Links.length > 0
+  let rawAboutLinks: IFooterLink[] | null = Array.isArray(footer?.column4Links)
     ? footer.column4Links
     : null;
-  if (!rawAboutLinks && footer?.column2Links) {
+  if (rawAboutLinks === null && Array.isArray(footer?.column2Links)) {
     const extracted = footer.column2Links.filter((l) => aboutUrls.has(l.url));
     if (extracted.length > 0) rawAboutLinks = extracted;
   }
-  const aboutLinks = rawAboutLinks && rawAboutLinks.length > 0 ? rawAboutLinks : DEFAULT_ABOUT_LINKS;
+  const aboutLinks = rawAboutLinks !== null ? rawAboutLinks : DEFAULT_ABOUT_LINKS;
 
   // Tab 2: EXCHANGE & REPLACEMENTS
   const exchangeTitle = footer?.column1Title?.trim() || "EXCHANGE & REPLACEMENTS";
-  let exchangeLinks = (footer?.column1Links && footer.column1Links.length > 0 ? footer.column1Links : DEFAULT_EXCHANGE_LINKS)
-    .filter((link) => !policyUrls.has(link.url));
-  if (exchangeLinks.length === 0) exchangeLinks = DEFAULT_EXCHANGE_LINKS;
+  const hasExplicitCol1 = Array.isArray(footer?.column1Links);
+  const exchangeLinks = hasExplicitCol1
+    ? (Array.isArray(footer?.column3Links)
+        ? footer!.column1Links!
+        : footer!.column1Links!.filter((link) => !policyUrls.has(link.url)))
+    : DEFAULT_EXCHANGE_LINKS;
 
   // Tab 3: POLICIES & LEGAL
   const policiesTitle = footer?.column3Title?.trim() || "POLICIES & LEGAL";
-  let rawPoliciesLinks = footer?.column3Links && footer.column3Links.length > 0
+  let rawPoliciesLinks: IFooterLink[] | null = Array.isArray(footer?.column3Links)
     ? footer.column3Links
     : null;
-  if (!rawPoliciesLinks && footer?.column1Links) {
+  if (rawPoliciesLinks === null && Array.isArray(footer?.column1Links)) {
     const extracted = footer.column1Links.filter((l) => policyUrls.has(l.url));
     if (extracted.length > 0) rawPoliciesLinks = extracted;
   }
-  const policiesLinks = rawPoliciesLinks && rawPoliciesLinks.length > 0 ? rawPoliciesLinks : DEFAULT_POLICIES_LINKS;
+  const policiesLinks = rawPoliciesLinks !== null ? rawPoliciesLinks : DEFAULT_POLICIES_LINKS;
 
   // Tab 4: SUPPORT AND SERVICES
   const supportTitle = footer?.column2Title?.trim() || "SUPPORT AND SERVICES";
-  let supportLinks = (footer?.column2Links && footer.column2Links.length > 0 ? footer.column2Links : DEFAULT_SUPPORT_LINKS)
-    .filter((link) => !aboutUrls.has(link.url));
-  if (supportLinks.length === 0) supportLinks = DEFAULT_SUPPORT_LINKS;
+  const hasExplicitCol2 = Array.isArray(footer?.column2Links);
+  const supportLinks = hasExplicitCol2
+    ? (Array.isArray(footer?.column4Links)
+        ? footer!.column2Links!
+        : footer!.column2Links!.filter((link) => !aboutUrls.has(link.url)))
+    : DEFAULT_SUPPORT_LINKS;
 
   // Newsletter
   const newsletterTitle = footer?.newsletterTitle?.trim() || "SUBSCRIBE US";
@@ -171,8 +177,8 @@ export const Footer: React.FC = () => {
   const rawCopyright = footer?.copyrightText?.trim() || "© {year} MotoHive Media Pvt. Ltd. (Store4Riders). All rights reserved.";
   const copyrightText = rawCopyright.replace(/\{year\}/g, currentYear);
 
-  const bottomLinks = footer?.bottomLinks && footer.bottomLinks.length > 0 
-    ? footer.bottomLinks 
+  const bottomLinks = Array.isArray(footer?.bottomLinks)
+    ? footer.bottomLinks
     : DEFAULT_BOTTOM_LINKS;
 
   const handleSubscribe = async (e: React.FormEvent) => {
@@ -534,6 +540,7 @@ export const Footer: React.FC = () => {
                   <Mail className="w-4 h-4 text-neutral-200 shrink-0 mr-2" />
                   <input
                     type="email"
+                    aria-label="Email address for newsletter"
                     suppressHydrationWarning
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -593,6 +600,24 @@ export const Footer: React.FC = () => {
               />
             </div>
           </div>
+
+          {bottomLinks.length > 0 && (
+            <nav aria-label="Footer legal links" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
+              {bottomLinks.map((link, idx) => (
+                <Link
+                  key={`bottom-link-${idx}`}
+                  suppressHydrationWarning
+                  href={resolveLinkHref(link.url)}
+                  prefetch={false}
+                  target={link.openInNewTab ? "_blank" : undefined}
+                  rel={link.openInNewTab ? "noopener noreferrer" : undefined}
+                  className="text-xs text-neutral-400 hover:text-white transition-colors"
+                >
+                  {link.label}
+                </Link>
+              ))}
+            </nav>
+          )}
 
           <p className="text-center text-xs text-neutral-400" suppressHydrationWarning>{copyrightText}</p>
         </div>

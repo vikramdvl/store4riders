@@ -732,9 +732,9 @@ export function AdminUsers() {
                             </button>
                           </td>
 
-                          {/* Action Buttons: View Orders */}
+                          {/* Action Buttons: View Orders & Delete Customer */}
                           <td className="px-6 py-4 text-right">
-                            <div className="flex items-center justify-end">
+                            <div className="flex items-center justify-end gap-2">
                               <Link
                                 href={`/admin/orders?search=${encodeURIComponent(c.email)}`}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-brand hover:border-slate-300 transition shadow-2xs"
@@ -742,6 +742,21 @@ export function AdminUsers() {
                                 <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />
                                 <span>View Orders</span>
                               </Link>
+                              {isAdminOrSuperAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUserToDelete({
+                                    id: custId,
+                                    name: `${c.firstName || ""} ${c.lastName || ""}`.trim() || c.email,
+                                    email: c.email,
+                                    role: c.role || "customer"
+                                  })}
+                                  className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
+                                  title="Delete Customer Account"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>

@@ -34,6 +34,8 @@ export interface CsvMigrationPreviewReport {
   };
   rows: CsvPreviewRowResult[];
   truncatedNormalRows: number;
+  newBrandsToCreate?: string[];
+  newCategoriesToCreate?: string[];
 }
 
 interface CsvValidationPreviewModalProps {
@@ -258,6 +260,27 @@ export function CsvValidationPreviewModal({
             <span>
               {summary.skipCount} row(s) will be safely skipped because of missing SKU, invalid/zero new-product price, or missing name. Other valid rows will still process normally.
             </span>
+          </div>
+        )}
+
+        {((report.newBrandsToCreate && report.newBrandsToCreate.length > 0) ||
+          (report.newCategoriesToCreate && report.newCategoriesToCreate.length > 0)) && (
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950 space-y-1.5">
+            <p className="font-semibold">
+              New Brands / Categories Detected (Created as Hidden from Navbar Submenu by Default)
+            </p>
+            {report.newBrandsToCreate && report.newBrandsToCreate.length > 0 && (
+              <p className="text-indigo-900">
+                <span className="font-medium">New Brands ({report.newBrandsToCreate.length}):</span>{" "}
+                <span className="font-mono">{report.newBrandsToCreate.join(", ")}</span>
+              </p>
+            )}
+            {report.newCategoriesToCreate && report.newCategoriesToCreate.length > 0 && (
+              <p className="text-indigo-900">
+                <span className="font-medium">New Categories ({report.newCategoriesToCreate.length}):</span>{" "}
+                <span className="font-mono">{report.newCategoriesToCreate.join(", ")}</span>
+              </p>
+            )}
           </div>
         )}
 

@@ -398,7 +398,7 @@ textarea {
   :is(.col-sm-4, .col-md-4, .col-sm-6, .col-md-6, .col-sm-3, .col-md-3) {
   display: inline-block;
   vertical-align: top;
-  width: 50%;
+  width: calc(50% - 0.35rem);
   padding: 0.375rem;
   box-sizing: border-box;
 }
@@ -406,22 +406,24 @@ textarea {
 :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content)
   :is(.col-sm-4, .col-md-4, .col-sm-6, .col-md-6, .col-sm-3, .col-md-3) img {
   margin: 0.25rem auto !important;
+  width: 100%;
+  height: auto;
 }
 
 @media (min-width: 640px) {
   :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content)
     :is(.col-sm-4, .col-md-4) {
-    width: 33.3333%;
+    width: calc(33.3333% - 0.35rem);
   }
 
   :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content)
     :is(.col-sm-3, .col-md-3) {
-    width: 25%;
+    width: calc(25% - 0.35rem);
   }
 
   :is(.magento-layout, .magento-layout-accordion, .guide-article-body, .s4r-rich-content)
     :is(.col-sm-6, .col-md-6) {
-    width: 50%;
+    width: calc(50% - 0.35rem);
   }
 }
 

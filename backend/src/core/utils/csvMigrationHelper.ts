@@ -7,7 +7,13 @@ import {
   parseAttributesString,
   slugify,
 } from "@store4riders/shared-utils";
-import { resolveCanonicalCategorySlugs } from "../../modules/product/product.category-constants";
+import {
+  buildCategoryExclusionConditions,
+  buildSearchSlugs,
+  MAGENTO_PATH_TO_NAVBAR_SLUG,
+  resolveCanonicalCategorySlugs,
+} from "../../modules/product/product.category-constants";
+import { BrandMatchCandidate, resolveBrandAliasMatch } from "./brandQuery";
 
 export const KNOWN_MIGRATION_FIELDS = new Set([
   "name",
@@ -1465,6 +1471,77 @@ export function createCsvImageUrlFormatter() {
   };
 }
 
+export const CSV_IGNORED_BRAND_SLUGS = new Set([
+  "honda",
+  "dominar",
+  "radiator",
+  "yamaha",
+  "suzuki",
+  "ktm",
+  "bajaj",
+  "other",
+  "generic",
+  "n/a",
+  "none",
+  "null",
+]);
+
+export const CSV_BRAND_ALIAS_MAP: Record<string, string> = {
+  honda: "Moto Fusion",
+  dominar: "Motospunk",
+  radiator: "Moto Fusion",
+};
+
+export function normalizeCsvBrandInput(rawBrand?: string): string | null {
+  if (!rawBrand || typeof rawBrand !== "string") return null;
+  const trimmed = rawBrand.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (CSV_BRAND_ALIAS_MAP[lower]) {
+    return CSV_BRAND_ALIAS_MAP[lower];
+  }
+  if (CSV_IGNORED_BRAND_SLUGS.has(lower)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export type CsvBrandResolution<T extends BrandMatchCandidate = BrandMatchCandidate> =
+  | { status: "ignored" }
+  | { status: "deleted" }
+  | { status: "existing"; brand: T }
+  | { status: "create"; name: string; slug: string };
+
+/**
+ * Resolves a CSV brand string against existing DB brands + canonical aliases.
+ * Never duplicates an existing brand under an alias (e.g. "Axor" -> "axor-helmet")
+ * and never resurrects deleted brand tombstones (`isDeleted: true`).
+ */
+export function resolveCsvBrandTarget<T extends BrandMatchCandidate>(
+  rawBrand: string,
+  existingBrands: T[]
+): CsvBrandResolution<T> {
+  const normalized = normalizeCsvBrandInput(rawBrand);
+  if (!normalized) {
+    return { status: "ignored" };
+  }
+
+  const resolved = resolveBrandAliasMatch(normalized, existingBrands);
+  if (resolved.match) {
+    return { status: "existing", brand: resolved.match };
+  }
+  if (resolved.isDeleted) {
+    return { status: "deleted" };
+  }
+
+  const targetSlug = slugify(normalized);
+  if (!targetSlug) {
+    return { status: "ignored" };
+  }
+
+  return { status: "create", name: normalized, slug: targetSlug };
+}
+
 export interface ICsvPreviewRowResult {
   rowNumber: number;
   sku: string;
@@ -1492,6 +1569,8 @@ export interface ICsvMigrationPreviewReport {
   };
   rows: ICsvPreviewRowResult[];
   truncatedNormalRows: number;
+  newBrandsToCreate?: string[];
+  newCategoriesToCreate?: string[];
 }
 
 const MAX_PREVIEW_NORMAL_ROWS = 150;
@@ -1505,9 +1584,19 @@ export function buildCsvMigrationPreview(params: {
   headers: string[];
   existingRoots: any[];
   existingVariantParents: any[];
+  existingBrands?: BrandMatchCandidate[];
+  existingCategories?: Array<{ slug?: string; name?: string; isDeleted?: boolean }>;
   formatImageUrl: (url: string) => string | null;
 }): ICsvMigrationPreviewReport {
-  const { allRows, headers, existingRoots, existingVariantParents, formatImageUrl } = params;
+  const {
+    allRows,
+    headers,
+    existingRoots,
+    existingVariantParents,
+    existingBrands,
+    existingCategories,
+    formatImageUrl,
+  } = params;
   const headerAnalysis = classifyCsvHeaders(headers);
 
   const rootLowerMap = new Map<string, any>();
@@ -1820,11 +1909,76 @@ export function buildCsvMigrationPreview(params: {
     summary.noChangeCount;
   const truncatedNormalRows = Math.max(0, validNonSkipCount - normalPreviewRows.length);
 
+  let newBrandsToCreate: string[] | undefined;
+  if (Array.isArray(existingBrands)) {
+    const newBrandNames = new Map<string, string>();
+    const rawBrandList = existingBrands.slice();
+    for (const { row } of deduplicatedRows) {
+      const sku = getCsvColumnValue(row, ["sku", "\ufeffsku"]);
+      if (!sku || sku.toLowerCase() === "sku") continue;
+      let rawBrand = getCsvColumnValue(row, ["brand"]);
+      if (!rawBrand) {
+        const rawAdditional = getCsvColumnValue(row, ["additional_attributes", "additionalattributes"]);
+        if (rawAdditional) {
+          rawBrand = parseAttributesString(rawAdditional)?.brand;
+        }
+      }
+      if (!rawBrand) continue;
+      const resolution = resolveCsvBrandTarget(rawBrand, rawBrandList);
+      if (resolution.status === "create" && !newBrandNames.has(resolution.slug)) {
+        newBrandNames.set(resolution.slug, `${resolution.name} (/${resolution.slug})`);
+      }
+    }
+    newBrandsToCreate = Array.from(newBrandNames.values());
+  }
+
+  let newCategoriesToCreate: string[] | undefined;
+  if (Array.isArray(existingCategories)) {
+    const existingCatSlugs = new Set(
+      existingCategories
+        .map((c) => String(c.slug || "").toLowerCase().trim())
+        .filter(Boolean)
+    );
+    const pendingCats = new Map<string, string>();
+    const isTestSeg = (val: string) =>
+      /^(?:test(?:[\s_-]|$)|root[\s_-]*test)|[\s_-]test(?:[\s_-]|$)/i.test(val.trim());
+
+    for (const { row } of deduplicatedRows) {
+      const sku = getCsvColumnValue(row, ["sku", "\ufeffsku"]);
+      if (!sku || sku.toLowerCase() === "sku") continue;
+      const catStr = getCsvColumnValue(row, ["categories"]);
+      if (!catStr) continue;
+      for (const singlePath of catStr.split(",")) {
+        const parts = singlePath.replace(/\\\//g, "/").split("/").map((pt) => pt.trim()).filter(Boolean);
+        let currentSlug = "";
+        for (const pt of parts) {
+          if (pt === "Default Category" || pt === "Root Catalog") continue;
+          if (isTestSeg(pt)) break;
+          const leafSlug = slugify(pt);
+          if (!leafSlug || isTestSeg(leafSlug)) break;
+          currentSlug = currentSlug ? `${currentSlug}-${leafSlug}` : leafSlug;
+          const mappedSeg = MAGENTO_PATH_TO_NAVBAR_SLUG[pt.toLowerCase()];
+          const lookupSlugs = Array.from(
+            new Set([mappedSeg, ...buildSearchSlugs(leafSlug), currentSlug].filter(Boolean))
+          );
+          if (lookupSlugs.some((s) => existingCatSlugs.has(s))) continue;
+          const targetSlug = mappedSeg || leafSlug;
+          if (!existingCatSlugs.has(targetSlug) && !pendingCats.has(targetSlug)) {
+            pendingCats.set(targetSlug, `${pt} (/${targetSlug})`);
+          }
+        }
+      }
+    }
+    newCategoriesToCreate = Array.from(pendingCats.values());
+  }
+
   return {
     totalRows: allRows.length,
     headerAnalysis,
     summary,
     rows: combinedRows,
     truncatedNormalRows,
+    ...(newBrandsToCreate ? { newBrandsToCreate } : {}),
+    ...(newCategoriesToCreate ? { newCategoriesToCreate } : {}),
   };
 }
