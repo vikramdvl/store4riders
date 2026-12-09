@@ -15,6 +15,7 @@ import { buildBrandFilterCondition } from "../../core/utils/brandQuery";
 import {
   buildCategoryExclusionConditions,
   buildHiddenCategoryCondition,
+  buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
   parsePriceSeoCategory,
@@ -338,7 +339,7 @@ export class ProductValidator {
 
     const onSale = searchParams.get("onSale");
     if (onSale === "true" || onSale === "1") {
-      andConditions.push({ specialPrice: { $gt: 0 } });
+      andConditions.push(buildOnSaleFilterCondition());
     }
 
     const featured = searchParams.get("featured") || searchParams.get("isFeatured");

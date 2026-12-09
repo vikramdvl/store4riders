@@ -239,6 +239,8 @@ export function SidebarFilters({
   );
   const currentCategory = aggregationParams.category || "";
   const isBrandPage = !!params?.brandSlug;
+  const isAllProductsPage = pathname === "/products";
+  const showCategoryFilter = isBrandPage || isAllProductsPage;
   const currentBrandParam = aggregationParams.brand || "";
 
   // Pass active facet filters so backend cross-filters Color/Size/Brand counts
@@ -249,11 +251,11 @@ export function SidebarFilters({
     useInitialAggs ? { initialData: initialAggregations } : undefined
   );
   const brandCategoryAggParams = useMemo(() => {
-    if (!isBrandPage || !currentBrandParam) return undefined;
+    if (!showCategoryFilter) return undefined;
     const rest = { ...aggregationParams };
     delete rest.category;
     return rest;
-  }, [isBrandPage, currentBrandParam, aggregationParams]);
+  }, [showCategoryFilter, aggregationParams]);
   const hasNonCategoryFilter = Boolean(
     brandCategoryAggParams &&
       Object.keys(brandCategoryAggParams).some((k) => k !== "brand")
@@ -261,7 +263,7 @@ export function SidebarFilters({
   const { data: brandBaseAggregations } = useProductAggregations(
     brandCategoryAggParams,
     {
-      enabled: Boolean(isBrandPage && currentCategory && currentBrandParam),
+      enabled: Boolean(showCategoryFilter && currentCategory),
       ...(initialAggregations && !hasNonCategoryFilter
         ? { initialData: initialAggregations }
         : {}),
@@ -269,7 +271,7 @@ export function SidebarFilters({
   );
 
   const rawCategoriesList =
-    isBrandPage && currentCategory && brandBaseAggregations?.categories?.length
+    showCategoryFilter && currentCategory && brandBaseAggregations?.categories?.length
       ? brandBaseAggregations.categories
       : aggregations?.categories;
 
@@ -453,7 +455,7 @@ export function SidebarFilters({
     const queryParams = new URLSearchParams(Array.from(searchParams.entries()));
     queryParams.set("page", "1");
     
-    if (isBrandPage) {
+    if (showCategoryFilter) {
       if (!slug) {
         queryParams.delete("category");
       } else {
@@ -596,7 +598,7 @@ export function SidebarFilters({
     activePills.push({ label: "Price", param: "price", value: activePriceId, displayValue: display });
   }
   
-  if (isBrandPage && activeCategories.length > 0) {
+  if (showCategoryFilter && activeCategories.length > 0) {
     activeCategories.forEach((catSlug) => {
       const matchedCat = CATEGORIES.find((c: any) => c.slug.toLowerCase() === catSlug.toLowerCase());
       activePills.push({
@@ -715,14 +717,14 @@ export function SidebarFilters({
           );
           
           const fullConfig = [...baseConfig].filter(c => {
-            if (c.code === 'category' && !isBrandPage) return false; // Keep Category filter on Brand pages (mixed categories)
+            if (c.code === 'category' && !showCategoryFilter) return false; // Keep Category filter on Brand & /products pages
             if (c.code === 'size' && (isProtectionCat || isPriceAndBrandOnlyCat)) return false;
             if (c.code === 'color' && isPriceAndBrandOnlyCat) return false;
             if (c.code === 'gender' && isGenderForbidden) return false;
             return true;
           });
 
-          if (isBrandPage && !fullConfig.some(c => c.code === 'category')) {
+          if (showCategoryFilter && !fullConfig.some(c => c.code === 'category')) {
             fullConfig.unshift({ code: 'category', label: 'Category' });
           }
 
@@ -736,6 +738,7 @@ export function SidebarFilters({
             if (df.code === 'certification') return; // Hide certification filter
             if (df.code === 'gender' && isGenderForbidden) return; // Hide gender if category is not gender-eligible
             if (df.code === 'helmet_type' && !catLower.includes('helmet')) return; // Hide helmet type if not helmet
+            if (df.code === 'motorcycle_model' && isAllProductsPage && !isBikeSpecificCat) return; // Keep Motorcycle Model for bike-specific categories only
             if (isPriceAndBrandOnlyCat && df.code !== 'motorcycle_model') return; // Hide dynamic attrs for consumables/spares/gadgets except motorcycle_model
             if (isProtectionCat && (df.code === 'gender' || df.code === 'size' || df.code === 'material' || df.code === 'riding_style')) return;
             if (!fullConfig.find(c => c.code === df.code)) {
@@ -758,7 +761,7 @@ export function SidebarFilters({
                         className="flex items-center justify-between cursor-pointer group py-0.5 select-none"
                         style={{ paddingLeft: `${cat.indent}px` }}
                         onMouseEnter={() => {
-                          if (!isBrandPage) {
+                          if (!showCategoryFilter) {
                             const path = cat.fullSlug ? `/${cat.fullSlug}` : `/${cat.slug}`;
                             router.prefetch(path);
                           }
@@ -767,7 +770,7 @@ export function SidebarFilters({
                         <div className="flex items-center gap-2.5 min-w-0">
                           <FilterCheckbox 
                             checked={active}
-                            onChange={() => handleCategoryClick(isBrandPage ? cat.slug : (active ? "" : cat.slug), cat.fullSlug)}
+                            onChange={() => handleCategoryClick(showCategoryFilter ? cat.slug : (active ? "" : cat.slug), cat.fullSlug)}
                             ariaLabel={cat.displayName}
                           />
                           <span className={`text-[14px] truncate transition-colors ${active ? "text-banner font-bold" : "text-neutral-700 group-hover:text-banner"}`}>

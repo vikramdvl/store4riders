@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import mongoose from "mongoose";
 import { AppError, NotFoundError, ValidationError } from "../../core/errors/AppError";
-import { ShipmentModel } from "./shipment.model";
+import { ShipmentModel, ensureShipmentPartialIndexes } from "./shipment.model";
 import { ShippingWebhookEventModel } from "./models/shipping-webhook-event.model";
 import { ShipmentRepository } from "./shipment.repository";
 import { OrderModel } from "../order/order.model";
@@ -230,6 +230,7 @@ export class ShipmentService {
       shipment.packages = [packageEntry];
       shipment.totalWeight = totalWeight;
     }
+    await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
     if (targetWarehouse) {
@@ -388,6 +389,7 @@ export class ShipmentService {
       shipment.packages = [packageEntry];
       shipment.totalWeight = finalWeight;
     }
+    await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
     // Transition Order to shipped if AWB assigned
@@ -457,6 +459,7 @@ export class ShipmentService {
       customerShippingCharge: order.pricing.shipping,
       idempotencyKey: `manual_${order._id}_${Date.now()}`,
     });
+    await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
     order.status = "shipped";
@@ -1762,6 +1765,12 @@ export class ShipmentService {
 
     if (shipmentQuery.length > 0) {
       shipment = await ShipmentModel.findOne({ $or: shipmentQuery }, undefined, {
+        sort: { createdAt: -1 },
+      });
+    }
+
+    if (!shipment && order) {
+      shipment = await ShipmentModel.findOne({ orderId: String(order._id) }, undefined, {
         sort: { createdAt: -1 },
       });
     }

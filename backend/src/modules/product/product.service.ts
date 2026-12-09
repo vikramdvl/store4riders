@@ -29,6 +29,7 @@ import { getCache, setCache, deleteCache, clearProductCaches } from "../../core/
 import {
   buildCategoryExclusionConditions,
   buildHiddenCategoryCondition,
+  buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
   parsePriceSeoCategory,
@@ -1237,7 +1238,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v44_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v45_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1337,7 +1338,7 @@ export class ProductService {
     }
 
     if (rawActiveFilters?.onSale) {
-      baseFilters.$and.push({ specialPrice: { $gt: 0 } });
+      baseFilters.$and.push(buildOnSaleFilterCondition());
     }
     if (rawActiveFilters?.featured) {
       baseFilters.$and.push({ isFeatured: true });

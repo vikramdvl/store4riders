@@ -150,15 +150,43 @@ const shipmentSchema = new Schema<ShipmentDocument>(
 // -----------------------------------------------------------------------------
 // Indexes for Idempotency and Lookups
 // -----------------------------------------------------------------------------
-shipmentSchema.index({ provider: 1, providerShipmentId: 1 }, { unique: true, sparse: true });
-shipmentSchema.index({ provider: 1, awb: 1 }, { unique: true, sparse: true });
+// IMPORTANT: Use partialFilterExpression instead of `sparse: true` on compound
+// unique indexes. In MongoDB, `sparse: true` on a compound index only omits a
+// document when ALL indexed fields are missing. Since `provider` is always
+// present, multiple shipments without an AWB or providerShipmentId would
+// otherwise collide on `{ provider, awb: null }` and throw E11000
+// ("Duplicate provider already exists").
+shipmentSchema.index(
+  { provider: 1, providerShipmentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      providerShipmentId: { $type: "string", $gt: "" },
+    },
+  }
+);
+shipmentSchema.index(
+  { provider: 1, awb: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      awb: { $type: "string", $gt: "" },
+    },
+  }
+);
 shipmentSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 shipmentSchema.index({ status: 1, updatedAt: -1 });
 
 // -----------------------------------------------------------------------------
-// Hooks (Strict State Transitions)
+// Hooks (Strict State Transitions & Field Normalization)
 // -----------------------------------------------------------------------------
 shipmentSchema.pre("save", function (next) {
+  if (typeof this.awb === "string" && !this.awb.trim()) {
+    this.awb = undefined;
+  }
+  if (typeof this.providerShipmentId === "string" && !this.providerShipmentId.trim()) {
+    this.providerShipmentId = undefined;
+  }
   if (this.isModified("status")) {
     // Only check if document isn't completely new
     if (!this.isNew) {
@@ -175,3 +203,50 @@ shipmentSchema.pre("save", function (next) {
 });
 
 export const ShipmentModel = mongoose.models.Shipment || mongoose.model<ShipmentDocument>("Shipment", shipmentSchema);
+
+let shipmentIndexesSynced = false;
+let shipmentIndexSyncPromise: Promise<void> | null = null;
+
+/**
+ * Drops legacy compound `sparse: true` indexes on `(provider, providerShipmentId)`
+ * and `(provider, awb)` if they still exist in MongoDB, then ensures the
+ * `partialFilterExpression` unique indexes are created. Safe to call repeatedly.
+ */
+export async function ensureShipmentPartialIndexes(): Promise<void> {
+  if (shipmentIndexesSynced) return;
+  if (
+    mongoose.connection?.readyState !== 1 ||
+    typeof ShipmentModel.collection?.indexes !== "function"
+  ) {
+    return;
+  }
+
+  if (!shipmentIndexSyncPromise) {
+    shipmentIndexSyncPromise = (async () => {
+      try {
+        const collection = ShipmentModel.collection;
+        const indexes = await collection.indexes();
+        const legacyIndexNames = new Set([
+          "provider_1_providerShipmentId_1",
+          "provider_1_awb_1",
+        ]);
+        for (const idx of indexes) {
+          if (
+            idx.name &&
+            legacyIndexNames.has(idx.name) &&
+            idx.sparse &&
+            !idx.partialFilterExpression
+          ) {
+            await collection.dropIndex(idx.name);
+          }
+        }
+        await ShipmentModel.createIndexes();
+        shipmentIndexesSynced = true;
+      } catch {
+        shipmentIndexSyncPromise = null;
+      }
+    })();
+  }
+
+  await shipmentIndexSyncPromise;
+}

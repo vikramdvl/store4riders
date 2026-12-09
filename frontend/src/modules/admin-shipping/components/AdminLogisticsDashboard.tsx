@@ -107,7 +107,7 @@ export function AdminLogisticsDashboard() {
     const cleanPhone = phone.replace(/[^0-9]/g, "");
     const formattedPhone = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
     const msg = `Hello ${fullName}, regarding your Store4Riders order #${orderNumber}: Your package is being processed by our warehouse team.`;
-    window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`, "_blank");
+    window.open(`https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`, "s4r_whatsapp_tab");
   };
 
   const pipeline = (data as any)?.overallPipeline;

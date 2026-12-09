@@ -1811,3 +1811,49 @@ export function buildPriceRangeFilterCondition(
     ],
   };
 }
+
+/**
+ * Matches products with a genuine active discount (specialPrice < basePrice)
+ * on either the top-level product or at least one variant.
+ */
+export function buildOnSaleFilterCondition(): Record<string, unknown> {
+  return {
+    $or: [
+      {
+        specialPrice: { $gt: 0 },
+        $or: [
+          { basePrice: { $exists: false } },
+          { basePrice: null },
+          { basePrice: { $lte: 0 } },
+          { $expr: { $lt: ["$specialPrice", "$basePrice"] } },
+        ],
+      },
+      {
+        $expr: {
+          $gt: [
+            {
+              $size: {
+                $filter: {
+                  input: { $ifNull: ["$variants", []] },
+                  as: "v",
+                  cond: {
+                    $and: [
+                      { $gt: [{ $ifNull: ["$$v.specialPrice", 0] }, 0] },
+                      {
+                        $or: [
+                          { $lte: [{ $ifNull: ["$$v.price", 0] }, 0] },
+                          { $lt: ["$$v.specialPrice", "$$v.price"] },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            0,
+          ],
+        },
+      },
+    ],
+  };
+}

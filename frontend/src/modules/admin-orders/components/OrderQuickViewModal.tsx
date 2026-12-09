@@ -83,25 +83,25 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
     let msg = `*Store4Riders — Order Details*\n\n`;
     msg += `Hello *${customerName}*,\n`;
     msg += `Thank you for your order *#${orderNum}* on Store4Riders.\n\n`;
-    msg += `📦 *Order Items:*\n`;
+    msg += `*Order Items:*\n`;
     order.items?.forEach((i: any) => {
       const priceText = typeof i.unitPrice === "number" && i.unitPrice > 0 ? ` (${formatPrice(i.unitPrice * i.quantity)})` : "";
-      msg += `• ${i.quantity}x ${i.name}${priceText}\n`;
+      msg += `- ${i.quantity}x ${i.name}${priceText}\n`;
     });
-    msg += `\n💰 *Total Amount:* ${total}\n`;
+    msg += `\n*Total Amount:* ${total}\n`;
     if (isPaymentFailed || isPendingPayment) {
-      msg += `⚠️ *Payment Status:* Payment was not completed at checkout.\n`;
+      msg += `*Payment Status:* Payment was not completed at checkout.\n`;
       msg += `If you faced any issue while paying online, please reply to this message and our support team will assist you!\n`;
     } else if (isCod) {
-      msg += `💵 *Payment Mode:* Cash on Delivery (Due: ${dueOnDelivery})\n`;
+      msg += `*Payment Mode:* Cash on Delivery (Due: ${dueOnDelivery})\n`;
     } else {
-      msg += `💳 *Payment Mode:* Prepaid (Paid Online)\n`;
+      msg += `*Payment Mode:* Prepaid (Paid Online)\n`;
     }
-    msg += `\n📍 *Delivery Address:*\n${address || "Customer Address"}\n\n`;
+    msg += `\n*Delivery Address:*\n${address || "Customer Address"}\n\n`;
     msg += `If you need any assistance, feel free to reply to this message!`;
 
     const url = `https://wa.me/${formattedPhone}?text=${encodeURIComponent(msg)}`;
-    window.open(url, "_blank");
+    window.open(url, "s4r_whatsapp_tab");
   };
 
   const getStatusBadge = (status: string) => {

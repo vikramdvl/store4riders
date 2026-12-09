@@ -67,7 +67,7 @@ export const ActiveFilterBar: React.FC<ActiveFilterBarProps> = ({
       });
     }
 
-    if (isBrandPage && searchParams.get("category")) {
+    if ((isBrandPage || pathname === "/products") && searchParams.get("category")) {
       parseCsvParam(searchParams.get("category")).forEach((catSlug) => {
         const display = catSlug
           .replace(/-/g, " ")
