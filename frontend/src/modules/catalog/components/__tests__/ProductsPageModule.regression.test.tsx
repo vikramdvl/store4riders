@@ -190,4 +190,22 @@ describe("ProductsPageModule — Pagination, Multi-Color Split & Thumbnail Regre
       "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1796210458476-Rynox_Outlander_Pro_Jacket_-_CE_Certified_Class_AA.webp?v=2"
     );
   });
+
+  it("does NOT reuse unfiltered initialProductsData when ?category=sprocket-kits is active on /products", () => {
+    mockRouteParams = {};
+    mockSearchParams = new URLSearchParams("category=sprocket-kits");
+    mockUseProducts.mockReturnValue({
+      data: { totalCount: 65, items: [] },
+      isLoading: false,
+      isFetching: false,
+      error: null,
+    });
+
+    render(<ProductsPageModule initialProductsData={{ totalCount: 671, items: [] }} />);
+
+    expect(mockUseProducts).toHaveBeenCalledWith(
+      expect.objectContaining({ category: "sprocket-kits" }),
+      undefined
+    );
+  });
 });

@@ -350,8 +350,8 @@ export class ProductValidator {
     const size = searchParams.get("size");
     if (size) {
       const sizes = size.split(',').map(s => s.trim()).filter(Boolean);
-      // Match "size=X", "eu_size=X", or "eu_size_for_boots=X" inside configurableVariations
-      const configVarRegexes = sizes.map(s => new RegExp(`(?:size|eu_size|eu_size_for_boots)=${ProductValidator.escapeRegExp(s)}(\\||,|$)`, "i"));
+      // Match "size=X", "eu_size=X", "eu_size_for_boots=X", or "pro_spec_size=X" inside configurableVariations
+      const configVarRegexes = sizes.map(s => new RegExp(`(?:size|eu_size|eu_size_for_boots|pro_spec_size)=${ProductValidator.escapeRegExp(s)}(\\||,|$)`, "i"));
       const exactRegexes = sizes.map(s => new RegExp(`^${ProductValidator.escapeRegExp(s)}$`, "i"));
       const exactStrings = sizes.flatMap(s => [s, s.toLowerCase(), s.toUpperCase()]);
       const sizeExactMatch = [...new Set([...exactStrings, ...exactRegexes])];
@@ -369,9 +369,11 @@ export class ProductValidator {
           { "variants.attributes.size": { $in: sizeExactMatch } },
           { "variants.attributes.eu_size": { $in: sizeExactMatch } },
           { "variants.attributes.eu_size_for_boots": { $in: sizeExactMatch } },
+          { "variants.attributes.pro_spec_size": { $in: sizeExactMatch } },
           { "attributes.size": { $in: sizeExactMatch } },
           { "attributes.eu_size": { $in: sizeExactMatch } },
           { "attributes.eu_size_for_boots": { $in: sizeExactMatch } },
+          { "attributes.pro_spec_size": { $in: sizeExactMatch } },
           { sku: { $in: skuSizeRegexes } },
           { "variants.sku": { $in: skuSizeRegexes } }
         ],
@@ -391,6 +393,7 @@ export class ProductValidator {
                         { "attributes.size": { $in: sizeExactMatch } },
                         { "attributes.eu_size": { $in: sizeExactMatch } },
                         { "attributes.eu_size_for_boots": { $in: sizeExactMatch } },
+                        { "attributes.pro_spec_size": { $in: sizeExactMatch } },
                         { sku: { $in: skuSizeRegexes } },
                       ]
                     },
@@ -422,6 +425,7 @@ export class ProductValidator {
         { "attributes.size": { $in: sizeExact } },
         { "attributes.eu_size": { $in: sizeExact } },
         { "attributes.eu_size_for_boots": { $in: sizeExact } },
+        { "attributes.pro_spec_size": { $in: sizeExact } },
       ];
       const colourMatchConditions = [
         { "attributes.color": { $in: colourExact } },

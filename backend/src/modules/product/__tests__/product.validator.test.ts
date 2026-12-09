@@ -61,9 +61,10 @@ describe('ProductValidator', () => {
       cond.$or && cond.$or.some((s: any) => s.configurableVariations || (s.$and && s.$and.some((a: any) => a.configurableVariations)))
     );
     expect(sizeCond).toBeDefined();
-    expect(sizeCond.$or.length).toBe(9);
+    expect(sizeCond.$or.length).toBe(11);
     const configVarPart = sizeCond.$or[0].configurableVariations || sizeCond.$or[0].$and?.find((a: any) => a.configurableVariations)?.configurableVariations;
-    expect(configVarPart.$in[0].source).toEqual('(?:size|eu_size|eu_size_for_boots)=XL(\\||,|$)');
+    expect(configVarPart.$in[0].source).toEqual('(?:size|eu_size|eu_size_for_boots|pro_spec_size)=XL(\\||,|$)');
+    expect(sizeCond.$or.some((c: any) => Object.prototype.hasOwnProperty.call(c, 'variants.attributes.pro_spec_size'))).toBe(true);
   });
 
   it('should parse multiple sizes correctly', () => {

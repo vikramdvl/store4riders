@@ -79,13 +79,6 @@ function FilterOptionRow({
   compact?: boolean;
   onMouseEnter?: () => void;
 }) {
-  const collapseSection = React.useContext(AccordionCollapseContext);
-
-  const handleChange = () => {
-    onChange();
-    collapseSection?.();
-  };
-
   return (
     <label
       className="flex items-center justify-between cursor-pointer group py-0.5 select-none touch-manipulation"
@@ -93,7 +86,7 @@ function FilterOptionRow({
       onMouseEnter={onMouseEnter}
     >
       <div className="flex items-center gap-2 min-w-0">
-        <FilterCheckbox checked={checked} onChange={handleChange} ariaLabel={label} />
+        <FilterCheckbox checked={checked} onChange={onChange} ariaLabel={label} />
         {swatchHex && (
           <div
             className="w-3 h-3 rounded-sm border border-neutral-200 shrink-0"
@@ -283,11 +276,12 @@ export function SidebarFilters({
         );
         const displayName = parts.length > 0 ? parts[parts.length - 1] : rawParts[rawParts.length - 1].trim();
         const indent = Math.max(0, parts.length - 1) * 12; // increased indent for visual hierarchy
-        const fullSlug = parts.length > 0 ? parts.map((p: string) => slugify(p)).join('/') : slugify(displayName);
+        const toCatSlug = (val: string) => slugify(val.replace(/\//g, " "));
+        const fullSlug = parts.length > 0 ? parts.map((p: string) => toCatSlug(p)).join('/') : toCatSlug(displayName);
         return { 
           fullName: c.name, 
           displayName,
-          slug: slugify(displayName), 
+          slug: toCatSlug(displayName), 
           fullSlug,
           count: c.count,
           indent

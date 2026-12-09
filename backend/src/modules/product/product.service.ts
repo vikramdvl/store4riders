@@ -1238,7 +1238,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v45_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v46_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1742,7 +1742,12 @@ export class ProductService {
           const pathLower = path.toLowerCase();
           if (pathLower.includes("between") || pathLower.includes("under ") || pathLower.includes("price") || pathLower.includes("rs.") || pathLower.includes("₹")) continue;
           
-          const parts = path.split("/").map((part: string) => part.trim()).filter((part: string) => part && !part.toLowerCase().includes("root"));
+          const escToken = "__ESC_SLASH__";
+          const parts = path
+            .replace(/\\\//g, escToken)
+            .split("/")
+            .map((part: string) => part.replace(new RegExp(escToken, "g"), "/").trim())
+            .filter((part: string) => part && !part.toLowerCase().includes("root"));
           if (parts.length > 0) {
             const cleanPath = parts.join(" > ");
             categoriesMap.set(cleanPath, (categoriesMap.get(cleanPath) || 0) + 1);

@@ -154,8 +154,10 @@ export const ProductsPageModule = ({
 
   // Check if current query is the default page 1 without active filter parameters matching initialProductsData
   const hasQueryBrand = Boolean(searchParams.get("brand"));
+  const hasQueryCategory = Boolean(searchParams.get("category"));
   const hasFilterParams = Boolean(
     (params?.brandSlug ? Boolean(category) : hasQueryBrand) ||
+    hasQueryCategory ||
     search ||
     activeColorParam ||
     minPrice !== undefined ||
