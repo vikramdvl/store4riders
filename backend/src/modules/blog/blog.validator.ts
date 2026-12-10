@@ -4,6 +4,8 @@ import {
   updateBlogPostSchema,
   createBlogCategorySchema,
   updateBlogCategorySchema,
+  createBlogAuthorSchema,
+  updateBlogAuthorSchema,
   blogQuerySchema,
   createBlogCommentSchema,
   moderateBlogCommentSchema,
@@ -29,6 +31,16 @@ export class BlogValidator {
   static async validateUpdateCategory(req: NextRequest) {
     const body = await req.json();
     return updateBlogCategorySchema.parse(body);
+  }
+
+  static async validateCreateAuthor(req: NextRequest) {
+    const body = await req.json();
+    return createBlogAuthorSchema.parse(body);
+  }
+
+  static async validateUpdateAuthor(req: NextRequest) {
+    const body = await req.json();
+    return updateBlogAuthorSchema.parse(body);
   }
 
   static validateQuery(req: NextRequest) {

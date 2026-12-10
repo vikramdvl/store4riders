@@ -34,6 +34,15 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Paginated orders list
+ * /api/v1/orders/admin/import-snapmint:
+ *   post:
+ *     summary: Import successful Snapmint orders from Snapmint portal CSV/XLSX export (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200:
+ *         description: Orders imported into standard confirmed fulfillment flow
  * /api/v1/orders/admin/{id}/status:
  *   put:
  *     summary: Update order status (Admin)
@@ -402,6 +411,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminExportSalesCsv(req);
   }
 
+  if (method === "POST" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "import-snapmint") {
+    return await OrderController.adminImportSnapmint(req);
+  }
+
   if (method === "GET" && pathLen === 2 && routePath[0] === "admin") {
     return await OrderController.adminGetById(req, routePath[1]);
   }
@@ -416,6 +429,14 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "notes") {
     return await OrderController.adminAddNote(req, routePath[1]);
+  }
+
+  if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "whatsapp-confirm") {
+    return await OrderController.adminSendWhatsAppConfirm(req, routePath[1]);
+  }
+
+  if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "whatsapp-reply") {
+    return await OrderController.adminReplyWhatsApp(req, routePath[1]);
   }
 
   if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "refund") {

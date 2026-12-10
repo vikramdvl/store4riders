@@ -263,12 +263,24 @@ export class InvoiceGenerator {
         const col2Width = 150; // Invoice Details
         const col3Width = 160; // Place of Supply & Dispatch
 
-        let topBoxHeight = 78;
+        const buyerAddressLine = order.shippingAddress.addressLine1 || order.shippingAddress.street || "";
+        const buyerCityLine = `${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.pincode}`;
+        const col1InnerWidth = col1Width - 16;
+
+        doc.font("Helvetica").fontSize(7.5);
+        const addrHeight = Math.max(9, doc.heightOfString(buyerAddressLine, { width: col1InnerWidth }));
+        const cityHeight = Math.max(9, doc.heightOfString(buyerCityLine, { width: col1InnerWidth }));
+
+        let baseBoxHeight = 78;
         if (order.businessName && order.customerGstin) {
-          topBoxHeight = 92;
+          baseBoxHeight = 92;
         } else if (order.businessName || order.customerGstin) {
-          topBoxHeight = 84;
+          baseBoxHeight = 84;
         }
+
+        const extraHeaderRows = (order.businessName ? 9 : 0) + (order.customerGstin ? 9 : 0);
+        const requiredBillToHeight = 6 + 12 + 11 + extraHeaderRows + addrHeight + 3 + cityHeight + 3 + 10 + 6;
+        const topBoxHeight = Math.max(baseBoxHeight, Math.ceil(requiredBillToHeight));
 
         doc.rect(startX, currentY, fullWidth, topBoxHeight).strokeColor(borderColor).stroke();
         doc.moveTo(startX + col1Width, currentY).lineTo(startX + col1Width, currentY + topBoxHeight).stroke();
@@ -279,24 +291,23 @@ export class InvoiceGenerator {
         doc.fontSize(8).font("Helvetica-Bold").fillColor(textColor).text("BILL TO / SHIP TO:", startX + 8, billToY);
         billToY += 12;
 
-        doc.font("Helvetica-Bold").fontSize(8).text(order.shippingAddress.fullName, startX + 8, billToY, { width: col1Width - 16, ellipsis: true });
+        doc.font("Helvetica-Bold").fontSize(8).text(order.shippingAddress.fullName, startX + 8, billToY, { width: col1InnerWidth, ellipsis: true });
         billToY += 11;
         
         if (order.businessName) {
-          doc.font("Helvetica-Bold").fontSize(7).fillColor(brandRed).text(`Co: ${order.businessName}`, startX + 8, billToY, { width: col1Width - 16, ellipsis: true });
+          doc.font("Helvetica-Bold").fontSize(7).fillColor(brandRed).text(`Co: ${order.businessName}`, startX + 8, billToY, { width: col1InnerWidth, ellipsis: true });
           billToY += 9;
         }
         if (order.customerGstin) {
-          doc.font("Helvetica-Bold").fontSize(7).fillColor(brandRed).text(`Buyer GSTIN: ${order.customerGstin}`, startX + 8, billToY, { width: col1Width - 16 });
+          doc.font("Helvetica-Bold").fontSize(7).fillColor(brandRed).text(`Buyer GSTIN: ${order.customerGstin}`, startX + 8, billToY, { width: col1InnerWidth });
           billToY += 9;
         }
 
-        const buyerAddressLine = order.shippingAddress.addressLine1 || order.shippingAddress.street || "";
-        doc.font("Helvetica").fontSize(7.5).fillColor(mutedTextColor).text(buyerAddressLine, startX + 8, billToY, { width: col1Width - 16, ellipsis: true });
-        billToY += 9;
-        doc.text(`${order.shippingAddress.city}, ${order.shippingAddress.state} - ${order.shippingAddress.pincode}`, startX + 8, billToY, { width: col1Width - 16, ellipsis: true });
-        billToY += 9;
-        doc.text(`Phone: ${order.shippingAddress.phone}`, startX + 8, billToY, { width: col1Width - 16 });
+        doc.font("Helvetica").fontSize(7.5).fillColor(mutedTextColor).text(buyerAddressLine, startX + 8, billToY, { width: col1InnerWidth });
+        billToY += addrHeight + 3;
+        doc.text(buyerCityLine, startX + 8, billToY, { width: col1InnerWidth });
+        billToY += cityHeight + 3;
+        doc.text(`Phone: ${order.shippingAddress.phone}`, startX + 8, billToY, { width: col1InnerWidth });
 
         // Box 2: INVOICE & ORDER DETAILS
         doc.font("Helvetica-Bold").fontSize(8).fillColor(textColor).text("INVOICE NO:", startX + col1Width + 8, currentY + 6);
@@ -730,6 +741,10 @@ export class InvoiceGenerator {
     try {
       const { OrderModel } = await import("../../modules/order/order.model");
       await OrderModel.findByIdAndUpdate(order.id || (order as any)._id, { invoiceUrl: uploadUrl });
+    } catch {}
+    try {
+      const { SnapmintWebhookService } = await import("../payments/SnapmintWebhookService");
+      void SnapmintWebhookService.notifyInvoiceGenerated(order, uploadUrl).catch(() => {});
     } catch {}
     return uploadUrl;
   }

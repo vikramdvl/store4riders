@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { formatPrice } from "@store4riders/shared-utils";
-import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv } from "@/core/hooks/useAdminOrders";
+import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
 import { 
   MagnifyingGlassIcon, 
@@ -13,6 +13,7 @@ import {
   ChatBubbleLeftRightIcon,
   DocumentDuplicateIcon,
   ArrowDownTrayIcon,
+  ArrowUpTrayIcon,
   XMarkIcon,
   CalendarDaysIcon
 } from "@heroicons/react/24/outline";
@@ -36,6 +37,9 @@ export const AdminOrderListModule = () => {
   const [exportFormat, setExportFormat] = useState<"xlsx" | "csv">("xlsx");
   const [exportDatePreset, setExportDatePreset] = useState<"7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("30d");
   const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [showSnapmintImportModal, setShowSnapmintImportModal] = useState(false);
+  const [snapmintFile, setSnapmintFile] = useState<File | null>(null);
+  const importSnapmintMutation = useImportSnapmintOrders();
 
   const { data: orderCounts } = useAdminOrderCounts();
   const earliestSaleDate = orderCounts?.earliestOrderDate || "";
@@ -210,14 +214,25 @@ export const AdminOrderListModule = () => {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowExportModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors shrink-0"
-        >
-          <ArrowDownTrayIcon className="w-4 h-4" />
-          <span>Export Sales CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowSnapmintImportModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-white border border-neutral-300 hover:border-brand hover:text-brand text-neutral-800 text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors"
+          >
+            <ArrowUpTrayIcon className="w-4 h-4" />
+            <span>Upload Snapmint Orders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowExportModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors"
+          >
+            <ArrowDownTrayIcon className="w-4 h-4" />
+            <span>Export Sales CSV</span>
+          </button>
+        </div>
       </div>
 
       {/* Navigation Tabs */}
@@ -440,9 +455,31 @@ export const AdminOrderListModule = () => {
                         {formatPrice(order.pricing?.total || 0)}
                       </td>
                       <td className="px-4 py-3.5">
-                        <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
-                          {getStatusLabel(order.status)}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
+                            {getStatusLabel(order.status)}
+                          </span>
+                          {(order as any).whatsappVerificationStatus === "confirmed" && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                              WA: Confirmed
+                            </span>
+                          )}
+                          {(order as any).whatsappVerificationStatus === "cancelled" && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-red-100 text-red-800 border border-red-200 whitespace-nowrap">
+                              WA: Cancel Req
+                            </span>
+                          )}
+                          {(order as any).whatsappVerificationStatus === "replied" && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
+                              WA: Replied
+                            </span>
+                          )}
+                          {(order as any).whatsappVerificationStatus === "sent" && (
+                            <span className="inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+                              WA: Sent
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3.5 text-right">
                         <button
@@ -820,6 +857,83 @@ export const AdminOrderListModule = () => {
                     </span>
                   </button>
                 </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {showSnapmintImportModal &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+            <div className="bg-white rounded-xl border border-neutral-200 shadow-2xl w-full max-w-md overflow-hidden">
+              <div className="px-6 py-4 border-b border-neutral-200 flex items-center justify-between">
+                <div>
+                  <h2 className="text-base font-bold text-neutral-900">Upload Snapmint Orders</h2>
+                  <p className="text-xs text-neutral-500 mt-0.5">
+                    Upload the raw CSV or Excel (.xlsx) exported from Snapmint portal.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!importSnapmintMutation.isPending) {
+                      setShowSnapmintImportModal(false);
+                      setSnapmintFile(null);
+                    }
+                  }}
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100"
+                >
+                  <XMarkIcon className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-4">
+                <label className="block">
+                  <span className="text-xs font-semibold text-neutral-700 block mb-2">
+                    Snapmint Export File (.csv / .xlsx)
+                  </span>
+                  <input
+                    type="file"
+                    accept=".csv,.xlsx,.xls"
+                    onChange={(e) => setSnapmintFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-neutral-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-neutral-100 file:text-neutral-800 hover:file:bg-neutral-200 border border-neutral-300 rounded-lg p-1.5 cursor-pointer"
+                  />
+                </label>
+                {snapmintFile && (
+                  <p className="text-xs text-neutral-600 bg-neutral-50 border border-neutral-200 rounded-lg px-3 py-2">
+                    Selected: <span className="font-semibold text-neutral-900">{snapmintFile.name}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="px-6 py-3.5 border-t border-neutral-200 bg-neutral-50/80 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={importSnapmintMutation.isPending}
+                  onClick={() => {
+                    setShowSnapmintImportModal(false);
+                    setSnapmintFile(null);
+                  }}
+                  className="px-3.5 py-2 border border-neutral-300 bg-white rounded-lg text-xs font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!snapmintFile || importSnapmintMutation.isPending}
+                  onClick={async () => {
+                    if (!snapmintFile) return;
+                    await importSnapmintMutation.mutateAsync(snapmintFile);
+                    setShowSnapmintImportModal(false);
+                    setSnapmintFile(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-brand hover:bg-red-800 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                >
+                  <ArrowUpTrayIcon className="w-4 h-4" />
+                  <span>{importSnapmintMutation.isPending ? "Importing..." : "Import Orders"}</span>
+                </button>
               </div>
             </div>
           </div>,

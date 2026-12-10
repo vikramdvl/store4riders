@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api/client";
-import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
+import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery, IBlogAuthorProfile } from "@store4riders/shared-types";
 import { toast } from "sonner";
 import { revalidateStorefrontPaths } from "../utils/revalidateStorefront";
 
@@ -470,6 +470,97 @@ export function useDeleteBlogComment() {
     },
     onError: (error: any) => {
       toast.error(error?.response?.data?.error || "Failed to delete comment");
+    },
+  });
+}
+
+// ===================== AUTHORS HOOKS =====================
+
+export function usePublicBlogAuthors(options?: {
+  initialData?: IBlogAuthorProfile[];
+  initialDataUpdatedAt?: number;
+}) {
+  return useQuery({
+    queryKey: ["blog-authors"],
+    queryFn: async () => {
+      const response = await apiClient.get("/blog/authors");
+      return (response.data.data || []) as IBlogAuthorProfile[];
+    },
+    initialData: options?.initialData,
+    initialDataUpdatedAt: options?.initialDataUpdatedAt,
+  });
+}
+
+export function useAdminBlogAuthors() {
+  return useQuery({
+    queryKey: ["admin-blog-authors"],
+    queryFn: async () => {
+      const response = await apiClient.get("/blog/admin/authors");
+      return (response.data.data || []) as IBlogAuthorProfile[];
+    },
+  });
+}
+
+export function useCreateBlogAuthor() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (data: Partial<IBlogAuthorProfile>) => {
+      const response = await apiClient.post("/blog/admin/authors", data);
+      return response.data.data as IBlogAuthorProfile;
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-authors"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-authors"] });
+      toast.success("Author created!");
+      if (created?.slug) {
+        void revalidateStorefrontPaths([`/guides/author/${created.slug}`, "/guides"]);
+      }
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to create author");
+    },
+  });
+}
+
+export function useUpdateBlogAuthor() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, data }: { id: string; data: Partial<IBlogAuthorProfile> }) => {
+      const response = await apiClient.put(`/blog/admin/authors/${id}`, data);
+      return response.data.data as IBlogAuthorProfile;
+    },
+    onSuccess: (updated) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-authors"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-authors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-posts"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-posts"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-post"] });
+      toast.success("Author updated across all linked articles!");
+      void revalidateStorefrontPaths([
+        "/guides",
+        ...(updated?.slug ? [`/guides/author/${updated.slug}`] : []),
+      ]);
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to update author");
+    },
+  });
+}
+
+export function useDeleteBlogAuthor() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      await apiClient.delete(`/blog/admin/authors/${id}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-authors"] });
+      queryClient.invalidateQueries({ queryKey: ["blog-authors"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-blog-posts"] });
+      toast.success("Author removed!");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to delete author");
     },
   });
 }

@@ -32,6 +32,9 @@ export interface ShipmentDocument extends Document {
     | "CANCELLED"
     | "LOST"
     | "DAMAGED"
+    | "DESTROYED"
+    | "MISROUTED"
+    | "DISPOSED_OFF"
     | "FAILED"
     | "UNKNOWN";
     
@@ -55,10 +58,15 @@ export interface ShipmentDocument extends Document {
   }[];
   totalWeight?: number;
   
-  // Pickup Details
+  // Pickup & Delivery Tracking Snapshot
   pickupStatus?: "PENDING" | "SCHEDULED" | "PICKED" | "FAILED";
   pickupScheduledDate?: Date;
   estimatedDeliveryDate?: Date;
+  pickupDate?: Date;
+  deliveredDate?: Date;
+  firstAttemptDate?: Date;
+  attemptCount?: number;
+  snapmintFinalStatusSent?: boolean;
   
   // Financials
   customerShippingCharge?: number;
@@ -82,11 +90,12 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
   "AWB_ASSIGNED": ["READY_TO_SHIP", "CANCELLED"],
   "READY_TO_SHIP": ["PICKED_UP", "CANCELLED"],
   "PICKED_UP": ["IN_TRANSIT", "LOST", "DAMAGED"],
-  "IN_TRANSIT": ["OUT_FOR_DELIVERY", "LOST", "DAMAGED", "NDR", "RTO_INITIATED"],
-  "OUT_FOR_DELIVERY": ["DELIVERED", "NDR", "RTO_INITIATED"],
-  "NDR": ["OUT_FOR_DELIVERY", "RTO_INITIATED", "DELIVERED"],
+  "IN_TRANSIT": ["OUT_FOR_DELIVERY", "LOST", "DAMAGED", "DESTROYED", "MISROUTED", "DISPOSED_OFF", "NDR", "RTO_INITIATED"],
+  "OUT_FOR_DELIVERY": ["DELIVERED", "NDR", "RTO_INITIATED", "MISROUTED", "DISPOSED_OFF"],
+  "MISROUTED": ["IN_TRANSIT", "OUT_FOR_DELIVERY", "RTO_INITIATED", "LOST", "DAMAGED", "DESTROYED"],
+  "NDR": ["OUT_FOR_DELIVERY", "RTO_INITIATED", "DELIVERED", "DISPOSED_OFF"],
   "RTO_INITIATED": ["RTO_IN_TRANSIT"],
-  "RTO_IN_TRANSIT": ["RTO_DELIVERED", "LOST", "DAMAGED"],
+  "RTO_IN_TRANSIT": ["RTO_DELIVERED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"],
   
   // Terminal States (Cannot transition out of these)
   "DELIVERED": [],
@@ -95,6 +104,8 @@ const VALID_TRANSITIONS: Record<string, string[]> = {
   "FAILED": [],
   "LOST": [],
   "DAMAGED": [],
+  "DESTROYED": [],
+  "DISPOSED_OFF": [],
 };
 
 const shipmentSchema = new Schema<ShipmentDocument>(
@@ -137,6 +148,11 @@ const shipmentSchema = new Schema<ShipmentDocument>(
     pickupStatus: { type: String, enum: ["PENDING", "SCHEDULED", "PICKED", "FAILED"], default: "PENDING" },
     pickupScheduledDate: { type: Date },
     estimatedDeliveryDate: { type: Date },
+    pickupDate: { type: Date },
+    deliveredDate: { type: Date },
+    firstAttemptDate: { type: Date },
+    attemptCount: { type: Number, default: 0 },
+    snapmintFinalStatusSent: { type: Boolean, default: false },
     
     customerShippingCharge: { type: Number },
     providerShippingCharge: { type: Number },

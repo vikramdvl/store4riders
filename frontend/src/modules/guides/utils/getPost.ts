@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { IBlogCategory, IBlogPost } from "@store4riders/shared-types";
+import { IBlogCategory, IBlogPost, IBlogAuthorProfile } from "@store4riders/shared-types";
 
 export interface PaginatedBlogResult {
   items: IBlogPost[];
@@ -146,6 +146,18 @@ export const fetchBlogCategoryBySlug = cache(async (slug: string): Promise<IBlog
   const json = await res.json();
   return json?.data || null;
 });
+
+export const fetchPublicBlogAuthorBySlug = cache(
+  async (slug: string): Promise<IBlogAuthorProfile | null> => {
+    if (!slug) return null;
+    const res = await fetchBlogWithRetry(
+      `${getBlogApiBase()}/blog/authors/${encodeURIComponent(slug)}`
+    );
+    if (!res || res.status === 404 || !res.ok) return null;
+    const json = await res.json();
+    return json?.data || null;
+  }
+);
 
 export const fetchPublicBlogPosts = cache(
   async (

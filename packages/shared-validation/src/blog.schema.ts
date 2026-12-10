@@ -22,6 +22,18 @@ export const blogAuthorSchema = z.object({
   sameAs: z.array(z.string()).optional().default([]),
 });
 
+export const createBlogAuthorSchema = z.object({
+  name: z.string().trim().min(2, "Author name must be at least 2 characters").max(100),
+  slug: z.string().trim().min(2).max(120).optional().or(z.literal("")),
+  jobTitle: z.string().trim().max(100).optional().or(z.literal("")),
+  avatar: z.string().trim().optional().or(z.literal("")),
+  bio: z.string().trim().max(1000).optional().or(z.literal("")),
+  sameAs: z.array(z.string().trim()).optional().default([]),
+  isActive: z.boolean().optional().default(true),
+});
+
+export const updateBlogAuthorSchema = createBlogAuthorSchema.partial();
+
 export const createBlogPostSchema = z.object({
   title: z.string().min(3, "Title must be at least 3 characters").max(250),
   slug: z.string().min(3).max(250).optional().or(z.literal("")),
@@ -33,6 +45,7 @@ export const createBlogPostSchema = z.object({
   categoryName: z.string().optional().or(z.literal("")),
   categorySlug: z.string().optional().or(z.literal("")),
   tags: z.array(z.string()).optional().default([]),
+  authorId: z.string().optional().or(z.literal("")),
   author: blogAuthorSchema.optional(),
   status: z.enum(["draft", "published"]).default("published"),
   publishedAt: z.union([z.string(), z.date()]).optional(),

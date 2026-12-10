@@ -74,6 +74,16 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     return await BlogController.getCategoryBySlug(req, routePath[1]);
   }
 
+  // GET /api/v1/blog/authors -> public author list
+  if (method === "GET" && pathLen === 1 && routePath[0] === "authors") {
+    return await BlogController.getPublicAuthors(req);
+  }
+
+  // GET /api/v1/blog/authors/:slug -> single public author
+  if (method === "GET" && pathLen === 2 && routePath[0] === "authors") {
+    return await BlogController.getAuthorBySlug(req, routePath[1]);
+  }
+
   // PUT /api/v1/blog/page-seo -> admin update page SEO for /guides
   if (method === "PUT" && pathLen === 1 && routePath[0] === "page-seo") {
     const userId = extractUserFromAuth(req);
@@ -151,6 +161,26 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     // DELETE /api/v1/blog/admin/comments/:id
     if (method === "DELETE" && pathLen === 3 && routePath[1] === "comments") {
       return await BlogController.adminDeleteComment(req, routePath[2]);
+    }
+
+    // GET /api/v1/blog/admin/authors
+    if (method === "GET" && pathLen === 2 && routePath[1] === "authors") {
+      return await BlogController.adminGetAuthors(req);
+    }
+
+    // POST /api/v1/blog/admin/authors
+    if (method === "POST" && pathLen === 2 && routePath[1] === "authors") {
+      return await BlogController.createAuthor(req);
+    }
+
+    // PUT /api/v1/blog/admin/authors/:id
+    if (method === "PUT" && pathLen === 3 && routePath[1] === "authors") {
+      return await BlogController.updateAuthor(req, routePath[2]);
+    }
+
+    // DELETE /api/v1/blog/admin/authors/:id
+    if (method === "DELETE" && pathLen === 3 && routePath[1] === "authors") {
+      return await BlogController.deleteAuthor(req, routePath[2]);
     }
   }
 

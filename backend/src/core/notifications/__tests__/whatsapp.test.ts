@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   normalizeWhatsAppPhone,
+  sendAuthOtpWhatsApp,
   sendExchangeUpdateWhatsApp,
   sendOrderConfirmedWhatsApp,
+  sendOrderDeliveredWhatsApp,
   sendOrderShippedWhatsApp,
   sendPaymentFailedWhatsApp,
   sendWhatsAppTemplate,
@@ -73,10 +75,10 @@ describe("WhatsApp Template Notification Service", () => {
     expect(parsedBody.to).toBe("919876543210");
     expect(parsedBody.template.name).toBe("order_confirmed");
     expect(parsedBody.template.components[0].parameters.map((p: any) => p.text)).toEqual([
-      "Vikram Kumar",
-      "#OD-S4R-100",
-      "INR 8500.00",
+      "Vikram",
+      "OD-S4R-100",
       "Rynox Jacket x1",
+      "8500",
     ]);
   });
 
@@ -104,37 +106,47 @@ describe("WhatsApp Template Notification Service", () => {
     expect(parsedBody.destination).toBe("919876543210");
     expect(parsedBody.templateParams).toEqual([
       "Vikram",
-      "#OD-S4R-101",
-      "INR 9600.00",
+      "OD-S4R-101",
       "Axor Helmet x2",
+      "9600",
     ]);
   });
 
-  it("sends shipped, exchange update, and payment failed templates when configured via env", async () => {
+  it("sends shipped, delivered, exchange update, auth OTP, and payment failed templates when configured via env", async () => {
     process.env.WHATSAPP_PROVIDER = "aisensy";
     process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
-    process.env.WHATSAPP_TEMPLATE_ORDER_SHIPPED = "order_shipped_v1";
+    process.env.WHATSAPP_TEMPLATE_ORDER_SHIPPED = "order_dispatched";
+    process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED = "order_delivered";
     process.env.WHATSAPP_TEMPLATE_EXCHANGE_UPDATE = "exchange_update_v1";
-    process.env.WHATSAPP_TEMPLATE_PAYMENT_FAILED = "payment_failed_v1";
+    process.env.WHATSAPP_TEMPLATE_PAYMENT_FAILED = "payment_failed";
+    process.env.WHATSAPP_TEMPLATE_AUTH_OTP = "login_otp";
 
     fetchMock.mockResolvedValue({ ok: true, status: 200 });
 
     const order = {
       orderNumber: "OD-S4R-202",
       pricing: { total: 4200 },
-      shippingAddress: { fullName: "Vikram", phone: "9876543210" },
+      shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
     };
 
-    const shipRes = await sendOrderShippedWhatsApp(order, { courierName: "Delhivery", awb: "DLV123456" });
+    const shipRes = await sendOrderShippedWhatsApp(order, {
+      courierName: "Delhivery",
+      awb: "DLV123456",
+      trackingUrl: "https://www.delhivery.com/track/package/DLV123456",
+    });
+    const delivRes = await sendOrderDeliveredWhatsApp(order);
     const exRes = await sendExchangeUpdateWhatsApp(order, {
       stageLabel: "Replacement Dispatched",
       details: "Delhivery AWB DLV999",
     });
     const failRes = await sendPaymentFailedWhatsApp(order, "Bank declined");
+    const otpRes = await sendAuthOtpWhatsApp("9876543210", "482910");
 
     expect(shipRes.sent).toBe(true);
+    expect(delivRes.sent).toBe(true);
     expect(exRes.sent).toBe(true);
     expect(failRes.sent).toBe(true);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(otpRes.sent).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 });

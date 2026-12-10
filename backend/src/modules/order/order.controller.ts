@@ -143,6 +143,18 @@ export class OrderController {
     req.headers.forEach((val, key) => { headers[key.toLowerCase()] = val; });
 
     const gatewayType = (routePath && routePath[1]) || "unknown";
+
+    if (gatewayType === "aisensy") {
+      let parsedBody: any = {};
+      try {
+        parsedBody = rawBody.trim().startsWith("{") ? JSON.parse(rawBody) : {};
+      } catch {
+        parsedBody = {};
+      }
+      const result = await OrderService.handleAiSensyIncomingWebhook(parsedBody);
+      return ApiResponse.success(result, "AiSensy webhook processed");
+    }
+
     const isDedicatedS2S = Boolean(routePath && routePath[2] === "s2s");
 
     if (isDedicatedS2S) {
@@ -496,6 +508,58 @@ export class OrderController {
         "Cache-Control": "no-store",
       },
     });
+  }
+
+  static async adminImportSnapmint(req: NextRequest) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowed = ["super_admin", "admin", "order_manager"];
+    if (!allowed.includes(role)) {
+      throw new ForbiddenError("Admin or Order Manager access required to import Snapmint orders");
+    }
+
+    const formData = await req.formData();
+    const file = formData.get("file");
+    if (!file || typeof (file as any).arrayBuffer !== "function") {
+      throw new ValidationError("Please upload a Snapmint CSV or Excel (.xlsx) file");
+    }
+
+    const uploadedFile = file as File;
+    const buffer = Buffer.from(await uploadedFile.arrayBuffer());
+    const { parseSnapmintOrdersFile } = await import("../../core/utils/snapmintCsvParser");
+    const rows = await parseSnapmintOrdersFile(buffer, uploadedFile.name || "snapmint.csv");
+
+    const result = await OrderService.adminImportSnapmintOrders(rows);
+    return ApiResponse.success(
+      result,
+      result.importedCount > 0
+        ? `${result.importedCount} Snapmint order(s) imported successfully`
+        : "All uploaded Snapmint orders are already imported",
+      200
+    );
+  }
+
+  static async adminSendWhatsAppConfirm(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowedStaff = ["super_admin", "admin", "logistic", "customer_care", "order_manager", "customer_support"];
+    if (!allowedStaff.includes(role)) {
+      throw new ForbiddenError("Staff order management access required");
+    }
+    const result = await OrderService.adminSendWhatsAppConfirmation(id);
+    return ApiResponse.success(result, "WhatsApp confirmation message sent");
+  }
+
+  static async adminReplyWhatsApp(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowedStaff = ["super_admin", "admin", "logistic", "customer_care", "order_manager", "customer_support"];
+    if (!allowedStaff.includes(role)) {
+      throw new ForbiddenError("Staff order management access required");
+    }
+    const body = await req.json().catch(() => ({}));
+    const result = await OrderService.adminReplyWhatsAppMessage(id, String(body?.text || ""));
+    return ApiResponse.success(result, "WhatsApp reply sent");
   }
 
   static async adminGetById(req: NextRequest, id: string) {

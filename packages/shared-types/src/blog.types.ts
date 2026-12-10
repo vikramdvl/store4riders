@@ -32,6 +32,21 @@ export interface IBlogAuthor {
   sameAs?: string[];
 }
 
+export interface IBlogAuthorProfile {
+  _id?: string;
+  id?: string;
+  name: string;
+  slug: string;
+  jobTitle?: string;
+  avatar?: string;
+  bio?: string;
+  sameAs?: string[];
+  isActive?: boolean;
+  articleCount?: number;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
+}
+
 export interface IBlogPost {
   _id?: string;
   id?: string;
@@ -46,6 +61,7 @@ export interface IBlogPost {
   categoryName?: string;
   categorySlug?: string;
   tags?: string[];
+  authorId?: string;
   author?: IBlogAuthor;
   status: "draft" | "published";
   publishedAt?: Date | string;

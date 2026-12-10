@@ -74,6 +74,7 @@ export interface ILogisticsOrder {
     codAmountToCollect?: number;
   };
   orderStatus: string;
+  whatsappVerificationStatus?: "sent" | "confirmed" | "cancelled" | "replied";
   fulfillmentStatus: "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE";
   slaBreached: boolean;
   itemsCount: number;

@@ -13,7 +13,7 @@ import { PincodeService } from "../pincode/pincode.service";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
-import { sendOrderShippedWhatsApp } from "../../core/notifications/whatsapp";
+import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp } from "../../core/notifications/whatsapp";
 import { getCache, setCache } from "../../core/cache/redis";
 import { ENV } from "../../core/config/env";
 import { SettingRepository } from "../settings/setting.repository";
@@ -253,6 +253,10 @@ export class ShipmentService {
     }
     await order.save();
 
+    if (result.awb) {
+      this.notifySnapmintTrackingIfEligible(shipment, order);
+    }
+
     logger.info(`[ShipmentService] Order ${order.orderNumber} successfully pushed to Shiprocket (ID: ${result.shipmentId})`);
 
     return {
@@ -413,7 +417,9 @@ export class ShipmentService {
       void sendOrderShippedWhatsApp(order, {
         courierName: provider.toUpperCase(),
         awb: result.awb,
+        trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl(provider, result.awb),
       }).catch(() => {});
+      this.notifySnapmintTrackingIfEligible(shipment, order);
     }
 
     logger.info(`[ShipmentService] Order ${order.orderNumber} dispatched via direct ${provider} (AWB: ${result.awb})`);
@@ -471,7 +477,8 @@ export class ShipmentService {
     });
     await order.save();
 
-    void sendOrderShippedWhatsApp(order, { courierName, awb }).catch(() => {});
+    void sendOrderShippedWhatsApp(order, { courierName, awb, trackingUrl }).catch(() => {});
+    this.notifySnapmintTrackingIfEligible(shipment, order);
 
     return {
       success: true,
@@ -1045,6 +1052,9 @@ export class ShipmentService {
     | "RTO_INITIATED"
     | "NDR"
     | "CANCELLED"
+    | "DISPOSED_OFF"
+    | "DESTROYED"
+    | "MISROUTED"
     | "LOST"
     | "DAMAGED"
     | "DELIVERED"
@@ -1078,6 +1088,9 @@ export class ShipmentService {
     }
 
     if (compact.includes("cancel")) return "CANCELLED";
+    if (compact.includes("disposed")) return "DISPOSED_OFF";
+    if (compact.includes("destroy")) return "DESTROYED";
+    if (compact.includes("misrout")) return "MISROUTED";
     if (compact.includes("lost")) return "LOST";
     if (compact.includes("damage")) return "DAMAGED";
     if (compact.includes("delivered")) return "DELIVERED";
@@ -1105,7 +1118,7 @@ export class ShipmentService {
     if (!mappedStatus) return;
 
     const existingUpperStatus = String(shipment.status || "").toUpperCase();
-    const isTerminalForwardStatus = ["DELIVERED", "RTO_DELIVERED", "CANCELLED", "LOST", "DAMAGED"].includes(
+    const isTerminalForwardStatus = ["DELIVERED", "RTO_DELIVERED", "CANCELLED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"].includes(
       existingUpperStatus
     );
     const targetOrderId = order?._id || shipment.orderId;
@@ -1187,6 +1200,9 @@ export class ShipmentService {
         updateOps.deliveredAt = new Date();
       }
       await OrderModel.findByIdAndUpdate(targetOrderId, updateOps);
+      if (order && existingUpperStatus !== "DELIVERED") {
+        void sendOrderDeliveredWhatsApp(order).catch(() => {});
+      }
       return;
     }
 
@@ -1209,6 +1225,16 @@ export class ShipmentService {
     const d = new Date(String(raw));
     if (Number.isNaN(d.getTime())) return undefined;
     return d;
+  }
+
+  private static notifySnapmintTrackingIfEligible(shipment: any, order?: any) {
+    try {
+      import("../../core/payments/SnapmintWebhookService")
+        .then(({ SnapmintWebhookService }) => {
+          void SnapmintWebhookService.notifyOrderTrackingStatus(shipment, order).catch(() => {});
+        })
+        .catch(() => {});
+    } catch {}
   }
 
   private static publishShipmentUpdatedEvent(shipment: any, orderNumber?: string) {
@@ -1278,6 +1304,7 @@ export class ShipmentService {
                 timestamp: new Date(),
               });
               await order.save();
+              this.notifySnapmintTrackingIfEligible(shipment, order);
             }
           } else {
             return {
@@ -1340,6 +1367,11 @@ export class ShipmentService {
           String(linkedOrder.exchangeDetails.replacementShipmentId) === String(shipment._id))
       );
 
+      const prevStatus = shipment.status;
+      const prevEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+      const prevAwb = shipment.awb || "";
+      const prevCourier = shipment.courierName || "";
+
       await this.applyNormalizedShipmentTransition({
         shipment,
         mappedStatus,
@@ -1355,6 +1387,16 @@ export class ShipmentService {
       }
 
       await shipment.save();
+
+      const nextEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+      if (
+        shipment.status !== prevStatus ||
+        nextEtdMs !== prevEtdMs ||
+        (shipment.awb || "") !== prevAwb ||
+        (shipment.courierName || "") !== prevCourier
+      ) {
+        this.notifySnapmintTrackingIfEligible(shipment, linkedOrder);
+      }
 
       if (trackingInfo.events && trackingInfo.events.length > 0) {
         try {
@@ -1852,6 +1894,11 @@ export class ShipmentService {
           String(order.exchangeDetails.replacementShipmentId) === String(shipment._id))
       );
 
+      const prevWebhookStatus = shipment.status;
+      const prevWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+      const prevWebhookAwb = shipment.awb || "";
+      const prevWebhookCourier = shipment.courierName || "";
+
       const mappedStatus = this.normalizeCourierStatus(currentStatusRaw);
       await this.applyNormalizedShipmentTransition({
         shipment,
@@ -1864,6 +1911,16 @@ export class ShipmentService {
 
       await shipment.save();
       logger.info(`[ShipmentService] Updated shipment status from ${provider} webhook to ${shipment.status}`);
+
+      const nextWebhookEtdMs = shipment.estimatedDeliveryDate ? new Date(shipment.estimatedDeliveryDate).getTime() : 0;
+      if (
+        shipment.status !== prevWebhookStatus ||
+        nextWebhookEtdMs !== prevWebhookEtdMs ||
+        (shipment.awb || "") !== prevWebhookAwb ||
+        (shipment.courierName || "") !== prevWebhookCourier
+      ) {
+        this.notifySnapmintTrackingIfEligible(shipment, order);
+      }
 
       if (mongoose.connection?.readyState === 1 && mappedStatus) {
         try {

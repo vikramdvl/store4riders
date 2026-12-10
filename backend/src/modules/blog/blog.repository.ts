@@ -1,6 +1,13 @@
 import mongoose, { ClientSession, FilterQuery } from "mongoose";
-import { BlogPostModel, BlogCategoryModel, BlogCommentModel } from "./blog.model";
-import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
+import { BlogPostModel, BlogCategoryModel, BlogCommentModel, BlogAuthorModel } from "./blog.model";
+import {
+  IBlogPost,
+  IBlogCategory,
+  IBlogComment,
+  IBlogPostQuery,
+  IBlogAuthor,
+  IBlogAuthorProfile,
+} from "@store4riders/shared-types";
 
 export class BlogRepository {
   // ===================== POSTS =====================
@@ -402,5 +409,86 @@ export class BlogRepository {
     )
       .lean()
       .exec() as unknown as Promise<IBlogComment | null>;
+  }
+
+  // ===================== AUTHORS =====================
+
+  static async findAllAuthors(includeInactive: boolean = false): Promise<IBlogAuthorProfile[]> {
+    const filter = includeInactive ? {} : { isActive: true };
+    return BlogAuthorModel.find(filter)
+      .sort({ name: 1 })
+      .lean()
+      .exec() as unknown as Promise<IBlogAuthorProfile[]>;
+  }
+
+  static async findAuthorById(id: string): Promise<IBlogAuthorProfile | null> {
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      const author = await BlogAuthorModel.findById(id).lean().exec();
+      if (author) return author as unknown as IBlogAuthorProfile;
+    }
+    return BlogAuthorModel.findOne({ slug: id.toLowerCase() }).lean().exec() as unknown as Promise<IBlogAuthorProfile | null>;
+  }
+
+  static async findAuthorBySlug(slug: string, includeInactive: boolean = false): Promise<IBlogAuthorProfile | null> {
+    const filter: Record<string, any> = { slug: slug.toLowerCase() };
+    if (!includeInactive) {
+      filter.isActive = true;
+    }
+    const author = await BlogAuthorModel.findOne(filter).lean().exec();
+    if (author) return author as unknown as IBlogAuthorProfile;
+    if (mongoose.Types.ObjectId.isValid(slug)) {
+      const idFilter: Record<string, any> = { _id: slug };
+      if (!includeInactive) idFilter.isActive = true;
+      return BlogAuthorModel.findOne(idFilter).lean().exec() as unknown as Promise<IBlogAuthorProfile | null>;
+    }
+    return null;
+  }
+
+  static async createAuthor(data: Partial<IBlogAuthorProfile>): Promise<IBlogAuthorProfile> {
+    const author = new BlogAuthorModel(data);
+    const saved = await author.save();
+    return saved.toObject() as unknown as IBlogAuthorProfile;
+  }
+
+  static async updateAuthor(id: string, data: Partial<IBlogAuthorProfile>): Promise<IBlogAuthorProfile | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return BlogAuthorModel.findByIdAndUpdate(id, data, { new: true })
+      .lean()
+      .exec() as unknown as Promise<IBlogAuthorProfile | null>;
+  }
+
+  static async deleteAuthor(id: string): Promise<IBlogAuthorProfile | null> {
+    if (!mongoose.Types.ObjectId.isValid(id)) return null;
+    return BlogAuthorModel.findByIdAndDelete(id).lean().exec() as unknown as Promise<IBlogAuthorProfile | null>;
+  }
+
+  static async syncPostsForAuthor(authorId: string, authorSnapshot: IBlogAuthor): Promise<void> {
+    if (!authorId) return;
+    await BlogPostModel.updateMany(
+      { authorId },
+      { $set: { author: authorSnapshot } }
+    ).exec();
+  }
+
+  static async clearAuthorIdFromPosts(authorId: string): Promise<void> {
+    if (!authorId) return;
+    await BlogPostModel.updateMany(
+      { authorId },
+      { $set: { authorId: "" } }
+    ).exec();
+  }
+
+  static async countPublishedPostsByAuthorIds(): Promise<Map<string, number>> {
+    const rows = await BlogPostModel.aggregate([
+      { $match: { status: "published", authorId: { $nin: [null, ""] } } },
+      { $group: { _id: "$authorId", count: { $sum: 1 } } },
+    ]).exec();
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      if (row?._id) {
+        map.set(String(row._id), Number(row.count) || 0);
+      }
+    }
+    return map;
   }
 }

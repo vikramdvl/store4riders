@@ -45,6 +45,7 @@ import {
   useCreateBlogPost,
   useUpdateBlogPost,
   useAdminBlogCategories,
+  useAdminBlogAuthors,
   useAdminBlogPosts,
 } from "@/core/hooks/useBlog";
 import { IBlogPost } from "@store4riders/shared-types";
@@ -81,6 +82,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
   const [customSocialInput, setCustomSocialInput] = useState("");
 
   const { data: categories = [] } = useAdminBlogCategories();
+  const { data: centralAuthors = [] } = useAdminBlogAuthors();
   const { data: post, isLoading: isLoadingPost } = useAdminBlogPost(id || "");
   const { data: allPostsData } = useAdminBlogPosts({ limit: 50, status: "published" });
   const publishedArticles = allPostsData?.items?.filter((p) => p._id !== id) || [];
@@ -111,6 +113,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
       tags: [],
       relatedPostIds: [],
       relatedProductSkus: [],
+      authorId: "",
       author: {
         name: "Store4Riders Team",
         jobTitle: "Riding Gear Specialist",
@@ -160,6 +163,7 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
         tags: post.tags || [],
         relatedPostIds: post.relatedPostIds || [],
         relatedProductSkus: post.relatedProductSkus || [],
+        authorId: post.authorId || "",
         author: {
           name: post.author?.name || "Store4Riders Team",
           jobTitle: post.author?.jobTitle || "Riding Gear Specialist",
@@ -288,6 +292,39 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
   const videoEmbed = getVideoEmbedInfo(videoUrlValue);
   const authorSocials: string[] = (watch("author.sameAs") as string[]) || [];
   const authorAvatarValue = watch("author.avatar") || "";
+  const selectedAuthorId = watch("authorId") || "";
+
+  const handleSelectCentralAuthor = (nextAuthorId: string) => {
+    setValue("authorId", nextAuthorId, { shouldDirty: true });
+    if (!nextAuthorId) return;
+
+    const found = centralAuthors.find((a) => String(a._id) === nextAuthorId);
+    if (!found) return;
+
+    const links = Array.isArray(found.sameAs) ? found.sameAs : [];
+    setValue("author.name", found.name, { shouldDirty: true });
+    setValue("author.jobTitle", found.jobTitle || "Riding Gear Specialist", { shouldDirty: true });
+    setValue("author.url", `/guides/author/${found.slug}`, { shouldDirty: true });
+    setValue("author.avatar", found.avatar || "", { shouldDirty: true });
+    setValue("author.bio", found.bio || "", { shouldDirty: true });
+    setValue("author.sameAs", links, { shouldDirty: true });
+    setSocialDrafts({
+      instagram: links.find((l) => l.toLowerCase().includes("instagram.com")) || "",
+      youtube: links.find((l) => l.toLowerCase().includes("youtube.com") || l.toLowerCase().includes("youtu.be")) || "",
+      facebook: links.find((l) => l.toLowerCase().includes("facebook.com") || l.toLowerCase().includes("linkedin.com")) || "",
+      website:
+        links.find((l) => {
+          const low = l.toLowerCase();
+          return (
+            !low.includes("instagram.com") &&
+            !low.includes("youtube.com") &&
+            !low.includes("youtu.be") &&
+            !low.includes("facebook.com") &&
+            !low.includes("linkedin.com")
+          );
+        }) || "",
+    });
+  };
 
   // Tag Management
   const handleAddTag = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1287,13 +1324,48 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
 
           {/* Author Details & Social Profiles (Google E-E-A-T Certified) */}
           <div className="bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-2xs space-y-5">
-            <div className="border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                <UserCircle size={18} className="text-brand" /> Author Profile &amp; Social Links (Google E-E-A-T)
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Provide real author credentials and social links. Google requires transparent author verification for automotive &amp; safety reviews.
-              </p>
+            <div className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider flex items-center gap-2">
+                  <UserCircle size={18} className="text-brand" /> Author Profile &amp; Social Links (Google E-E-A-T)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pick a saved writer profile or customize details below. Google requires transparent author verification for automotive &amp; safety reviews.
+                </p>
+              </div>
+              <Link
+                href="/admin/blog/authors"
+                className="text-xs font-bold text-brand hover:underline shrink-0"
+              >
+                Manage Authors →
+              </Link>
+            </div>
+
+            {/* Central Saved Author Selector */}
+            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200/90 max-w-xl space-y-2">
+              <label className="block text-xs font-bold text-slate-800">
+                Select Saved Author Profile
+              </label>
+              <select
+                value={selectedAuthorId}
+                onChange={(e) => handleSelectCentralAuthor(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
+              >
+                <option value="">Custom / Manual Author Details (this post only)</option>
+                {centralAuthors
+                  .filter((a) => a.isActive !== false || String(a._id) === selectedAuthorId)
+                  .map((author) => (
+                    <option key={String(author._id)} value={String(author._id)}>
+                      {author.name}
+                      {author.jobTitle ? ` — ${author.jobTitle}` : ""}
+                    </option>
+                  ))}
+              </select>
+              {selectedAuthorId && (
+                <p className="text-[11px] text-emerald-700 font-medium">
+                  Linked to central author profile. Updating this author in Blog → Authors will automatically update all linked articles.
+                </p>
+              )}
             </div>
 
             {/* Author Avatar Upload */}

@@ -165,6 +165,19 @@ const orderSchema = new Schema<IOrder>(
       },
     ],
     deliveredAt: { type: Date },
+    whatsappVerificationStatus: {
+      type: String,
+      enum: ["sent", "confirmed", "cancelled", "replied"],
+      required: false,
+    },
+    whatsappMessages: [
+      {
+        direction: { type: String, enum: ["outbound", "inbound"], required: true },
+        text: { type: String, required: true },
+        sender: { type: String, required: false },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
     exchangeDetails: { type: exchangeDetailsSchema, required: false },
     exchanges: { type: [exchangeDetailsSchema], required: false },
   },
@@ -185,6 +198,27 @@ orderSchema.index({ "shippingAddress.email": 1 });
 const cachedOrderModel = (mongoose.models as Record<string, mongoose.Model<IOrder>> | undefined)?.Order;
 if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema.path === "function") {
   const cachedSchema = (cachedOrderModel as any).schema;
+  if (!cachedSchema.path("whatsappVerificationStatus")) {
+    cachedSchema.add({
+      whatsappVerificationStatus: {
+        type: String,
+        enum: ["sent", "confirmed", "cancelled", "replied"],
+        required: false,
+      },
+    });
+  }
+  if (!cachedSchema.path("whatsappMessages")) {
+    cachedSchema.add({
+      whatsappMessages: [
+        {
+          direction: { type: String, enum: ["outbound", "inbound"], required: true },
+          text: { type: String, required: true },
+          sender: { type: String, required: false },
+          timestamp: { type: Date, default: Date.now },
+        },
+      ],
+    });
+  }
   if (!cachedSchema.path("exchangeDetails")) {
     cachedSchema.add({ exchangeDetails: { type: exchangeDetailsSchema, required: false } });
   } else {

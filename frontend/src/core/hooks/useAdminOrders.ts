@@ -408,3 +408,59 @@ export function useAdminAssignWarehouse() {
     }
   });
 }
+
+export function useImportSnapmintOrders() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await apiClient.post("/orders/admin/import-snapmint", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      return response.data;
+    },
+    onSuccess: (res) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["admin-orders-counts"] });
+      toast.success(res?.message || "Snapmint orders imported successfully");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || error?.message || "Failed to import Snapmint orders");
+    },
+  });
+}
+
+export function useAdminSendWhatsAppConfirm() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (orderId: string) => {
+      const response = await apiClient.post(`/orders/admin/${orderId}/whatsapp-confirm`);
+      return response.data.data;
+    },
+    onSuccess: (_, orderId) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", orderId] });
+      toast.success("WhatsApp order confirmation check sent");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to send WhatsApp confirmation");
+    },
+  });
+}
+
+export function useAdminReplyWhatsApp() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ orderId, text }: { orderId: string; text: string }) => {
+      const response = await apiClient.post(`/orders/admin/${orderId}/whatsapp-reply`, { text });
+      return response.data.data;
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", variables.orderId] });
+      toast.success("WhatsApp reply sent");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to send WhatsApp reply");
+    },
+  });
+}

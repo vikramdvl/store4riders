@@ -1,12 +1,13 @@
 import "dotenv/config";
 import { emailWorker } from "./core/queue/email.worker";
 import { migrationWorker } from "./core/queue/migration.worker";
+import { snapmintWebhookWorker } from "./core/queue/snapmint-webhook.worker";
 import { connectToDatabase } from "./core/database/connection";
 import { NewsletterService } from "./modules/newsletter/newsletter.service";
 import { logger } from "./core/utils/logger";
 
 logger.info("Store4Riders BullMQ Workers starting...");
-logger.info("Listening on queues: [emailQueue, migrationQueue]");
+logger.info("Listening on queues: [emailQueue, migrationQueue, snapmintWebhookQueue]");
 
 // Poll due scheduled newsletter campaigns every 60 seconds
 const newsletterScheduleTimer = setInterval(async () => {
@@ -25,6 +26,7 @@ const shutdown = async (signal: string) => {
     await Promise.allSettled([
       emailWorker.close(),
       migrationWorker.close(),
+      snapmintWebhookWorker.close(),
     ]);
     logger.info("BullMQ workers shut down cleanly.");
   } catch (err) {

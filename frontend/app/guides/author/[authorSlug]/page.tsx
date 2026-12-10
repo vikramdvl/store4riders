@@ -4,6 +4,7 @@ import { getRobotsMetadata, getSiteUrl } from "@/core/utils/seo-schema";
 import {
   GuidesAuthorModule,
   fetchPublicBlogPosts,
+  fetchPublicBlogAuthorBySlug,
   buildAuthorSchema,
   buildBreadcrumbSchema,
 } from "@/modules/guides";
@@ -26,16 +27,19 @@ function formatAuthorFallbackName(slug: string): string {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { authorSlug } = await params;
   const cleanSlug = decodeURIComponent(authorSlug || "").toLowerCase().trim();
-  const result = await fetchPublicBlogPosts(1, 1, "", "", "", cleanSlug);
+  const [centralAuthor, result] = await Promise.all([
+    fetchPublicBlogAuthorBySlug(cleanSlug),
+    fetchPublicBlogPosts(1, 1, "", "", "", cleanSlug),
+  ]);
 
-  if (!result.items || result.items.length === 0) {
+  if (!centralAuthor && (!result.items || result.items.length === 0)) {
     return {
       title: "Author Not Found | Store4Riders Guides",
       description: "The requested guide author could not be found.",
     };
   }
 
-  const author = result.items[0]?.author;
+  const author = centralAuthor || result.items[0]?.author;
   const authorName = author?.name || formatAuthorFallbackName(cleanSlug);
   const title = `${authorName} — Motorcycle Gear Guides | Store4Riders`;
   const description =
@@ -80,20 +84,16 @@ export default async function GuidesAuthorPage({ params, searchParams }: Props) 
   const parsedPage = parseInt(resolvedSearchParams?.page || "1", 10);
   const initialPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
-  const initialPostsData = await fetchPublicBlogPosts(
-    initialPage,
-    18,
-    "",
-    "",
-    "",
-    cleanSlug
-  );
+  const [centralAuthor, initialPostsData] = await Promise.all([
+    fetchPublicBlogAuthorBySlug(cleanSlug),
+    fetchPublicBlogPosts(initialPage, 18, "", "", "", cleanSlug),
+  ]);
 
-  if (!initialPostsData.items || initialPostsData.items.length === 0) {
+  if (!centralAuthor && (!initialPostsData.items || initialPostsData.items.length === 0)) {
     notFound();
   }
 
-  const author = initialPostsData.items[0]?.author;
+  const author = centralAuthor || initialPostsData.items[0]?.author;
   const authorName = author?.name || formatAuthorFallbackName(cleanSlug);
   const siteUrl = getSiteUrl();
   const authorSchema = buildAuthorSchema(
@@ -124,6 +124,7 @@ export default async function GuidesAuthorPage({ params, searchParams }: Props) 
         authorName={authorName}
         initialPage={initialPage}
         initialPostsData={initialPostsData}
+        initialAuthorProfile={centralAuthor}
       />
     </>
   );

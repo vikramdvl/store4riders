@@ -99,6 +99,7 @@ vi.mock("@/core/hooks/useBlog", () => ({
     isLoading: false,
   }),
   useAdminBlogCategories: () => ({ data: mockCategories }),
+  useAdminBlogAuthors: () => ({ data: [], isLoading: false }),
   useCreateBlogPost: () => ({ mutateAsync: createMutateAsyncMock, isPending: false }),
   useUpdateBlogPost: () => ({ mutateAsync: updateMutateAsyncMock, isPending: false }),
   useDeleteBlogPost: () => ({ mutateAsync: deleteMutateAsyncMock, isPending: false }),
@@ -156,7 +157,7 @@ describe("Admin Blog Create / Upload / Edit / Delete Regression Suite", () => {
 
     // Switch to Category & Tags tab and choose category
     fireEvent.click(screen.getByRole("button", { name: /Category & Tags/i }));
-    fireEvent.change(screen.getByRole("combobox"), {
+    fireEvent.change(screen.getAllByRole("combobox")[0]!, {
       target: { value: "6b03d5a0a0c1048288ea84b3" },
     });
 
@@ -196,7 +197,7 @@ describe("Admin Blog Create / Upload / Edit / Delete Regression Suite", () => {
     render(<AdminBlogEditor id="post-edit-1" />);
 
     fireEvent.click(screen.getByRole("button", { name: /Category & Tags/i }));
-    const select = screen.getByRole("combobox") as HTMLSelectElement;
+    const select = screen.getAllByRole("combobox")[0] as HTMLSelectElement;
     expect(select.value).toBe("6b03d5a0a0c1048288ea84b6");
 
     // Unassign category and save

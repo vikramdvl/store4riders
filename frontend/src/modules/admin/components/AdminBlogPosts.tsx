@@ -151,6 +151,15 @@ export function AdminBlogPosts() {
             <span>/guides Home SEO</span>
           </Button>
 
+          <Link href="/admin/blog/authors">
+            <Button
+              variant="outline"
+              className="border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold flex items-center gap-1.5"
+            >
+              Authors
+            </Button>
+          </Link>
+
           <Link href="/admin/blog/categories">
             <Button
               variant="outline"

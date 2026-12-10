@@ -17,7 +17,9 @@ import {
   useAdminCompleteExchange,
   useAdminDeleteOrder,
   useAdminResendInvoiceEmail,
-  useAdminAssignWarehouse
+  useAdminAssignWarehouse,
+  useAdminSendWhatsAppConfirm,
+  useAdminReplyWhatsApp
 } from "@/core/hooks/useAdminOrders";
 import { useWarehouses } from "@/core/hooks/useWarehouses";
 import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
@@ -134,6 +136,9 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const generateInvoiceMutation = useGenerateInvoice();
   const resendInvoiceMutation = useAdminResendInvoiceEmail();
   const assignWarehouseMutation = useAdminAssignWarehouse();
+  const sendWhatsAppConfirmMutation = useAdminSendWhatsAppConfirm();
+  const replyWhatsAppMutation = useAdminReplyWhatsApp();
+  const [waReplyText, setWaReplyText] = useState("");
   const deleteOrderMutation = useAdminDeleteOrder();
   const pushToShiprocketMutation = usePushToShiprocket();
   const router = useRouter();
@@ -895,6 +900,93 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
             </div>
           </div>
 
+          {/* WhatsApp Conversation & Verification Status */}
+          <div className="bg-white border border-neutral-200 rounded-lg p-6">
+            <div className="flex items-center justify-between gap-2 mb-4 border-b border-neutral-100 pb-2">
+              <h2 className="text-sm font-black uppercase text-neutral-900 flex items-center gap-2">
+                <ChatBubbleLeftRightIcon className="w-5 h-5 text-emerald-600" />
+                WhatsApp Chat
+              </h2>
+              {(order as any).whatsappVerificationStatus === "confirmed" && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-emerald-100 text-emerald-800 border border-emerald-200">
+                  Confirmed on WA
+                </span>
+              )}
+              {(order as any).whatsappVerificationStatus === "cancelled" && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-red-100 text-red-800 border border-red-200">
+                  Cancel Requested on WA
+                </span>
+              )}
+              {(order as any).whatsappVerificationStatus === "replied" && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-blue-100 text-blue-800 border border-blue-200">
+                  Customer Replied
+                </span>
+              )}
+              {(order as any).whatsappVerificationStatus === "sent" && (
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase bg-amber-100 text-amber-800 border border-amber-200">
+                  Confirmation Sent
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2.5 mb-4 max-h-60 overflow-y-auto custom-scrollbar">
+              {!Array.isArray((order as any).whatsappMessages) || (order as any).whatsappMessages.length === 0 ? (
+                <div className="text-xs text-neutral-400 italic">
+                  No WhatsApp messages yet. Customer replies from AiSensy webhook will appear here.
+                </div>
+              ) : (
+                (order as any).whatsappMessages.map((msg: any, idx: number) => {
+                  const isInbound = msg.direction === "inbound";
+                  return (
+                    <div
+                      key={idx}
+                      className={`p-3 rounded-lg text-xs max-w-[85%] ${
+                        isInbound
+                          ? "bg-emerald-50 border border-emerald-200 text-neutral-900 mr-auto"
+                          : "bg-neutral-900 text-white ml-auto"
+                      }`}
+                    >
+                      <p className="whitespace-pre-wrap break-words">{msg.text}</p>
+                      <div
+                        className={`mt-1 text-[10px] font-semibold ${
+                          isInbound ? "text-emerald-700" : "text-neutral-400"
+                        }`}
+                      >
+                        {isInbound ? "Customer" : "Admin"} •{" "}
+                        {msg.timestamp ? new Date(msg.timestamp).toLocaleString("en-IN") : ""}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!waReplyText.trim() || replyWhatsAppMutation.isPending) return;
+                await replyWhatsAppMutation.mutateAsync({ orderId, text: waReplyText.trim() });
+                setWaReplyText("");
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                placeholder="Type WhatsApp reply to customer (within 24h chat window)..."
+                value={waReplyText}
+                onChange={(e) => setWaReplyText(e.target.value)}
+                className="flex-1 border border-neutral-300 rounded px-3 py-2 text-xs focus:outline-none focus:border-emerald-600"
+              />
+              <button
+                type="submit"
+                disabled={!waReplyText.trim() || replyWhatsAppMutation.isPending}
+                className="px-4 py-2 bg-emerald-600 text-white font-bold text-xs uppercase rounded hover:bg-emerald-700 transition-colors disabled:opacity-50"
+              >
+                {replyWhatsAppMutation.isPending ? "Sending..." : "Reply"}
+              </button>
+            </form>
+          </div>
+
           {/* Internal Notes */}
           <div className="bg-white border border-neutral-200 rounded-lg p-6">
             <h2 className="text-sm font-black uppercase text-neutral-900 mb-4 border-b border-neutral-100 pb-2 flex items-center gap-2">
@@ -1104,6 +1196,16 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 >
                   <ChatBubbleLeftRightIcon className="w-4 h-4" />
                   Send Invoice via WhatsApp
+                </button>
+
+                {/* Button 4: Send Automated Order Confirmation Check */}
+                <button
+                  onClick={() => sendWhatsAppConfirmMutation.mutate(orderId)}
+                  disabled={sendWhatsAppConfirmMutation.isPending}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider rounded hover:bg-emerald-800 transition-colors shadow-sm disabled:opacity-50"
+                >
+                  <ChatBubbleLeftRightIcon className="w-4 h-4" />
+                  {sendWhatsAppConfirmMutation.isPending ? "Sending Check..." : "Send Order Confirm (WhatsApp)"}
                 </button>
               </>
             )}

@@ -31,7 +31,7 @@ import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuic
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
-type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE";
+type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL";
 
 export function AdminLogisticsDashboard() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("NEW");
@@ -307,6 +307,7 @@ export function AdminLogisticsDashboard() {
                 { label: "In Transit", key: "IN_TRANSIT", icon: Truck },
                 { label: "Delivered", key: "DELIVERED", icon: CheckCircle2 },
                 { label: "Issues", key: "ISSUE", icon: AlertTriangle },
+                { label: "Snapmint Portal", key: "SNAPMINT_PORTAL", icon: CreditCard },
               ].map((filter) => {
                 const Icon = filter.icon;
                 const isActive = activeFilter === filter.key;
@@ -592,6 +593,26 @@ export function AdminLogisticsDashboard() {
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                 To Pack
+                              </span>
+                            )}
+                            {order.whatsappVerificationStatus === "confirmed" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200 whitespace-nowrap">
+                                WA: Confirmed
+                              </span>
+                            )}
+                            {order.whatsappVerificationStatus === "cancelled" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-red-100 text-red-800 border border-red-200 whitespace-nowrap">
+                                WA: Cancel Req
+                              </span>
+                            )}
+                            {order.whatsappVerificationStatus === "replied" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800 border border-blue-200 whitespace-nowrap">
+                                WA: Replied
+                              </span>
+                            )}
+                            {order.whatsappVerificationStatus === "sent" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
+                                WA: Sent
                               </span>
                             )}
                             {isPacked && (

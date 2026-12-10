@@ -158,14 +158,20 @@ function resolveOrderWhatsAppContext(order: any, user?: any) {
     addr.fullName ||
     addr.name ||
     "Rider";
+  const firstName = customerName.trim().split(/\s+/)[0] || "Rider";
   const phone = addr.phone || user?.phone || "";
   const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
-  return { customerName, phone, orderNumber };
+  return { customerName, firstName, phone, orderNumber };
+}
+
+function formatInrAmount(rawAmount: unknown): string {
+  const num = Number(rawAmount || 0);
+  return Number.isInteger(num) ? String(num) : num.toFixed(2);
 }
 
 /**
- * Dispatches the Order Confirmed WhatsApp template when configured in .env.
- * Template params order: [customerName, orderNumber, totalAmount, itemsSummary]
+ * Dispatches the Order Confirmed WhatsApp template (order_confirmed) when configured in .env.
+ * Template params order: [firstName, orderNumber, orderedProductSummary, orderAmount]
  */
 export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promise<WhatsAppSendResult> {
   const templateName = (process.env.WHATSAPP_TEMPLATE_ORDER_CONFIRMED || "").trim();
@@ -173,8 +179,8 @@ export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promis
     return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_CONFIRMED is not configured" };
   }
 
-  const { customerName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
-  const totalAmount = `INR ${Number(order?.pricing?.total || 0).toFixed(2)}`;
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const totalAmount = formatInrAmount(order?.pricing?.total);
   const items = Array.isArray(order?.items) ? order.items : [];
   const itemsSummary =
     items.length > 0
@@ -188,17 +194,17 @@ export async function sendOrderConfirmedWhatsApp(order: any, user?: any): Promis
     phone,
     templateName,
     userName: customerName,
-    templateParams: [customerName, `#${orderNumber}`, totalAmount, itemsSummary],
+    templateParams: [firstName, orderNumber, itemsSummary, totalAmount],
   });
 }
 
 /**
- * Dispatches the Order Shipped WhatsApp template when configured in .env.
- * Template params order: [customerName, orderNumber, courierName, awbNumber]
+ * Dispatches the Order Dispatched WhatsApp template (order_dispatched) when configured in .env.
+ * Template params order: [firstName, orderNumber, courierName, awbNumber, trackingUrl]
  */
 export async function sendOrderShippedWhatsApp(
   order: any,
-  shipment: { courierName?: string; awb?: string },
+  shipment: { courierName?: string; awb?: string; trackingUrl?: string },
   user?: any
 ): Promise<WhatsAppSendResult> {
   const templateName = (process.env.WHATSAPP_TEMPLATE_ORDER_SHIPPED || "").trim();
@@ -206,17 +212,71 @@ export async function sendOrderShippedWhatsApp(
     return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_SHIPPED is not configured" };
   }
 
-  const { customerName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
+  const trackingUrl =
+    shipment.trackingUrl ||
+    `${frontendBase}/track-order${orderNumber ? `?order=${encodeURIComponent(orderNumber)}` : ""}`;
+
   return sendWhatsAppTemplate({
     phone,
     templateName,
     userName: customerName,
     templateParams: [
-      customerName,
-      `#${orderNumber}`,
+      firstName,
+      orderNumber,
       String(shipment.courierName || "Courier Partner"),
       String(shipment.awb || "Pending"),
+      trackingUrl,
     ],
+  });
+}
+
+/**
+ * Dispatches the Order Delivered WhatsApp template (order_delivered) when configured in .env.
+ * Template params order: [firstName, orderNumber]
+ */
+export async function sendOrderDeliveredWhatsApp(order: any, user?: any): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_DELIVERED is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber],
+  });
+}
+
+/**
+ * Dispatches the Admin-triggered Order Verification WhatsApp template (order_verification_check).
+ * Template params order: [firstName, orderNumber, orderedProductSummary, orderAmount]
+ */
+export async function sendOrderVerificationWhatsApp(order: any, user?: any): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_ORDER_VERIFICATION || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_VERIFICATION is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const totalAmount = formatInrAmount(order?.pricing?.total);
+  const items = Array.isArray(order?.items) ? order.items : [];
+  const itemsSummary =
+    items.length > 0
+      ? items
+          .slice(0, 3)
+          .map((it: any) => `${it?.name || "Item"} x${Number(it?.quantity || 1)}`)
+          .join(", ") + (items.length > 3 ? ` +${items.length - 3} more` : "")
+      : "Riding Gear Order";
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber, itemsSummary, totalAmount],
   });
 }
 
@@ -244,12 +304,12 @@ export async function sendExchangeUpdateWhatsApp(
 }
 
 /**
- * Dispatches the Payment Failed WhatsApp template when configured in .env.
- * Template params order: [customerName, orderNumber, totalAmount, failureReason]
+ * Dispatches the Payment Failed WhatsApp template (payment_failed) when configured in .env.
+ * Template params order: [firstName, orderNumber, orderAmount, retryUrl]
  */
 export async function sendPaymentFailedWhatsApp(
   order: any,
-  failureReason: string,
+  _failureReason: string,
   user?: any
 ): Promise<WhatsAppSendResult> {
   const templateName = (process.env.WHATSAPP_TEMPLATE_PAYMENT_FAILED || "").trim();
@@ -257,30 +317,33 @@ export async function sendPaymentFailedWhatsApp(
     return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_PAYMENT_FAILED is not configured" };
   }
 
-  const { customerName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
-  const totalAmount = `INR ${Number(order?.pricing?.total || 0).toFixed(2)}`;
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const totalAmount = formatInrAmount(order?.pricing?.total);
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").replace(/\/$/, "");
+  const retryUrl = `${frontendBase}/checkout`;
+
   return sendWhatsAppTemplate({
     phone,
     templateName,
     userName: customerName,
     templateParams: [
-      customerName,
-      `#${orderNumber}`,
+      firstName,
+      orderNumber,
       totalAmount,
-      failureReason || "Payment declined at gateway",
+      retryUrl,
     ],
   });
 }
 
 /**
- * Dispatches the Password Reset / Auth OTP WhatsApp template when configured in .env.
- * Template params order: [userName, otp, expiryMinutes]
+ * Dispatches the Password Reset / Auth OTP WhatsApp template (login_otp) when configured in .env.
+ * Template params order: [otp]
  */
 export async function sendAuthOtpWhatsApp(
   phone: string | undefined | null,
   otp: string,
   userName = "Rider",
-  expiryMinutes = 10
+  _expiryMinutes = 10
 ): Promise<WhatsAppSendResult> {
   const templateName = (process.env.WHATSAPP_TEMPLATE_AUTH_OTP || "").trim();
   if (!templateName) {
@@ -294,6 +357,100 @@ export async function sendAuthOtpWhatsApp(
     phone,
     templateName,
     userName,
-    templateParams: [userName, otp, String(expiryMinutes)],
+    templateParams: [otp],
   });
+}
+
+/**
+ * Sends a free-form WhatsApp session text reply (valid within 24h of customer's last incoming message).
+ */
+export async function sendWhatsAppTextReply(
+  rawPhone: string | undefined | null,
+  messageText: string,
+  userName = "Rider"
+): Promise<WhatsAppSendResult> {
+  const providerRaw = (process.env.WHATSAPP_PROVIDER || "").trim().toLowerCase();
+  if (providerRaw !== "meta" && providerRaw !== "aisensy") {
+    return { sent: false, skipped: true, reason: "WHATSAPP_PROVIDER is not configured" };
+  }
+
+  const normalizedPhone = normalizeWhatsAppPhone(rawPhone);
+  if (!normalizedPhone) {
+    return { sent: false, skipped: true, reason: "Invalid recipient phone number" };
+  }
+
+  const cleanText = String(messageText || "").trim();
+  if (!cleanText) {
+    return { sent: false, skipped: true, reason: "Message text is empty" };
+  }
+
+  if (providerRaw === "meta") {
+    const phoneNumberId = (process.env.WHATSAPP_META_PHONE_NUMBER_ID || "").trim();
+    const accessToken = (process.env.WHATSAPP_META_ACCESS_TOKEN || "").trim();
+    if (!phoneNumberId || !accessToken) {
+      return { sent: false, skipped: true, provider: "meta", reason: "Meta credentials missing" };
+    }
+
+    const graphVersion = (process.env.WHATSAPP_META_API_VERSION || DEFAULT_META_GRAPH_VERSION).trim();
+    const endpoint = `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          messaging_product: "whatsapp",
+          to: normalizedPhone,
+          type: "text",
+          text: { body: cleanText },
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => "");
+        logger.warn(`[WhatsApp] Meta text reply returned ${response.status}: ${errBody}`);
+        return { sent: false, provider: "meta", reason: `Meta HTTP ${response.status}` };
+      }
+      return { sent: true, provider: "meta" };
+    } catch (err: any) {
+      return { sent: false, provider: "meta", reason: err?.message || "Network error" };
+    }
+  }
+
+  const apiKey = (process.env.WHATSAPP_AISENSY_API_KEY || "").trim();
+  if (!apiKey) {
+    return { sent: false, skipped: true, provider: "aisensy", reason: "WHATSAPP_AISENSY_API_KEY missing" };
+  }
+
+  const endpoint = (process.env.WHATSAPP_AISENSY_API_URL || DEFAULT_AISENSY_API_URL).trim();
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        apiKey,
+        campaignName: "api_session_reply",
+        destination: normalizedPhone,
+        userName,
+        source: "store4riders-admin",
+        media: {},
+        message: cleanText,
+        text: cleanText,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => "");
+      logger.warn(`[WhatsApp] AiSensy text reply returned ${response.status}: ${errBody}`);
+      return { sent: false, provider: "aisensy", reason: `AiSensy HTTP ${response.status}` };
+    }
+    return { sent: true, provider: "aisensy" };
+  } catch (err: any) {
+    return { sent: false, provider: "aisensy", reason: err?.message || "Network error" };
+  }
 }

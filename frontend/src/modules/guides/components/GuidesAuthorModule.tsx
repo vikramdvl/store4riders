@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { IBlogPost } from "@store4riders/shared-types";
+import { IBlogPost, IBlogAuthorProfile } from "@store4riders/shared-types";
 import { Breadcrumb } from "@/components/ui/Breadcrumb";
 import { Pagination } from "@/components/ui/Pagination";
 import { PaginatedBlogResponse, usePublicBlogPosts } from "@/core/hooks/useBlog";
@@ -20,6 +20,7 @@ interface GuidesAuthorModuleProps {
   authorName: string;
   initialPage?: number;
   initialPostsData?: PaginatedBlogResponse;
+  initialAuthorProfile?: IBlogAuthorProfile | null;
 }
 
 export const GuidesAuthorModule: React.FC<GuidesAuthorModuleProps> = ({
@@ -27,6 +28,7 @@ export const GuidesAuthorModule: React.FC<GuidesAuthorModuleProps> = ({
   authorName,
   initialPage = 1,
   initialPostsData,
+  initialAuthorProfile,
 }) => {
   const [page, setPage] = useState<number>(initialPage);
 
@@ -68,13 +70,14 @@ export const GuidesAuthorModule: React.FC<GuidesAuthorModuleProps> = ({
   };
 
   const firstAuthor = posts[0]?.author;
+  const resolvedAuthor = initialAuthorProfile || firstAuthor;
   const authorProfile = {
-    name: firstAuthor?.name || authorName,
-    url: firstAuthor?.url || "",
-    jobTitle: firstAuthor?.jobTitle,
-    avatar: normalizeExternalImageUrl(firstAuthor?.avatar) || undefined,
-    bio: firstAuthor?.bio,
-    sameAs: Array.isArray(firstAuthor?.sameAs) ? firstAuthor.sameAs : [],
+    name: resolvedAuthor?.name || authorName,
+    url: initialAuthorProfile ? `/guides/author/${initialAuthorProfile.slug}` : (firstAuthor?.url || ""),
+    jobTitle: resolvedAuthor?.jobTitle,
+    avatar: normalizeExternalImageUrl(resolvedAuthor?.avatar) || undefined,
+    bio: resolvedAuthor?.bio,
+    sameAs: Array.isArray(resolvedAuthor?.sameAs) ? resolvedAuthor.sameAs : [],
   };
 
   return (

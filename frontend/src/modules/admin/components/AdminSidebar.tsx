@@ -159,6 +159,7 @@ const navItems: NavItem[] = [
     subItems: [
       { name: "All Articles", href: "/admin/blog", icon: FileText },
       { name: "New Article", href: "/admin/blog/new", icon: Plus },
+      { name: "Authors", href: "/admin/blog/authors", icon: UserCheck },
       { name: "Categories", href: "/admin/blog/categories", icon: FolderTree },
       { name: "Comments", href: "/admin/blog/comments", icon: MessageSquare },
     ],

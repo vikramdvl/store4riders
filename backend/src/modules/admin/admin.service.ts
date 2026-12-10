@@ -474,6 +474,8 @@ export class AdminService {
         andConditions.push({ _id: { $in: ofdIds } });
       } else if (filterSt === "DELIVERED") {
         andConditions.push({ status: "delivered" });
+      } else if (filterSt === "SNAPMINT_PORTAL") {
+        andConditions.push({ idempotencyKey: { $regex: /^snapmint_import_/ } });
       } else if (filterSt === "ISSUE") {
         const issueShipments = await ShipmentModel.find({
           status: { $in: ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"] }
@@ -505,7 +507,7 @@ export class AdminService {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt status shippingAddress paymentMethod pricing items")
+        .select("orderNumber createdAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus")
         .lean()
         .exec(),
       OrderModel.countDocuments(orderQuery)
@@ -594,6 +596,7 @@ export class AdminService {
           codAmountToCollect: 0,
         },
         orderStatus: order.status,
+        whatsappVerificationStatus: (order as any).whatsappVerificationStatus || undefined,
         fulfillmentStatus,
         slaBreached,
         itemsCount,

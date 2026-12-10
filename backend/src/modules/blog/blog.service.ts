@@ -1,5 +1,12 @@
 import { BlogRepository } from "./blog.repository";
-import { IBlogPost, IBlogCategory, IBlogComment, IBlogPostQuery } from "@store4riders/shared-types";
+import {
+  IBlogPost,
+  IBlogCategory,
+  IBlogComment,
+  IBlogPostQuery,
+  IBlogAuthor,
+  IBlogAuthorProfile,
+} from "@store4riders/shared-types";
 import { NotFoundError, ConflictError, ValidationError } from "../../core/errors/AppError";
 import { slugify } from "@store4riders/shared-utils";
 import { FilterQuery } from "mongoose";
@@ -21,6 +28,17 @@ function extractWordStats(htmlOrText: string): { wordCount: number; readingTimeM
   const wordCount = words.length;
   const readingTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
   return { wordCount, readingTimeMinutes };
+}
+
+function buildAuthorSnapshot(profile: IBlogAuthorProfile): IBlogAuthor {
+  return {
+    name: profile.name,
+    url: `/guides/author/${profile.slug}`,
+    jobTitle: profile.jobTitle || "",
+    avatar: profile.avatar || "",
+    bio: profile.bio || "",
+    sameAs: Array.isArray(profile.sameAs) ? profile.sameAs.filter(Boolean) : [],
+  };
 }
 
 export class BlogService {
@@ -56,7 +74,7 @@ export class BlogService {
       filter.categoryId = query.categoryId;
     }
 
-    // Author filter (matches author.name slugified or author.url ending with /<authorSlug>)
+    // Author filter (matches authorId, author.name slugified, or author.url ending with /<authorSlug>)
     if (query.authorSlug && query.authorSlug.trim()) {
       const cleanAuthorSlug = query.authorSlug.trim().toLowerCase();
       const tokens = cleanAuthorSlug.split(/[-_]+/).filter(Boolean);
@@ -64,6 +82,10 @@ export class BlogService {
       const authorOrConditions: FilterQuery<IBlogPost>[] = [
         { "author.url": authorUrlRegex },
       ];
+      const matchedAuthor = await BlogRepository.findAuthorBySlug(cleanAuthorSlug, true);
+      if (matchedAuthor?._id) {
+        authorOrConditions.push({ authorId: String(matchedAuthor._id) });
+      }
       if (tokens.length > 0) {
         const authorNameRegex = new RegExp(
           `^\\s*${tokens.map(escapeRegex).join("[\\s\\-_.,&]+")}\\s*$`,
@@ -216,11 +238,24 @@ export class BlogService {
       }
     }
 
+    // If authorId is provided, sync author snapshot from central BlogAuthor
+    let authorId = data.authorId || "";
+    let author = data.author;
+    if (authorId) {
+      const authorProfile = await BlogRepository.findAuthorById(authorId);
+      if (authorProfile) {
+        authorId = String(authorProfile._id || authorId);
+        author = buildAuthorSnapshot(authorProfile);
+      }
+    }
+
     const postData: Partial<IBlogPost> = {
       ...data,
       slug,
       categoryName,
       categorySlug,
+      authorId,
+      author,
       wordCount,
       readingTimeMinutes,
       status: data.status || "published",
@@ -285,6 +320,16 @@ export class BlogService {
       }
     }
 
+    let authorId = data.authorId !== undefined ? data.authorId : existing.authorId;
+    let author = data.author !== undefined ? data.author : existing.author;
+    if (data.authorId) {
+      const authorProfile = await BlogRepository.findAuthorById(data.authorId);
+      if (authorProfile) {
+        authorId = String(authorProfile._id || data.authorId);
+        author = buildAuthorSnapshot(authorProfile);
+      }
+    }
+
     // Published date management
     let publishedAt = data.publishedAt !== undefined ? data.publishedAt : existing.publishedAt;
     if (data.status === "published" && !existing.publishedAt && !publishedAt) {
@@ -299,6 +344,8 @@ export class BlogService {
       slug,
       categoryName,
       categorySlug,
+      authorId,
+      author,
       wordCount,
       readingTimeMinutes,
       publishedAt,
@@ -656,5 +703,96 @@ export class BlogService {
 
     await BlogRepository.deleteCommentById(id);
     await clearBlogCaches();
+  }
+
+  // ===================== AUTHORS =====================
+
+  static async getAllAuthors(includeInactive: boolean = false): Promise<IBlogAuthorProfile[]> {
+    const [authors, counts] = await Promise.all([
+      BlogRepository.findAllAuthors(includeInactive),
+      BlogRepository.countPublishedPostsByAuthorIds(),
+    ]);
+    return authors.map((a) => ({
+      ...a,
+      articleCount: counts.get(String(a._id)) || 0,
+    }));
+  }
+
+  static async getAuthorBySlug(slug: string, includeInactive: boolean = false): Promise<IBlogAuthorProfile> {
+    if (!slug) throw new ValidationError("Author slug is required");
+    const author = await BlogRepository.findAuthorBySlug(slug, includeInactive);
+    if (!author) {
+      throw new NotFoundError("Blog author not found");
+    }
+    return author;
+  }
+
+  static async createAuthor(data: Partial<IBlogAuthorProfile>): Promise<IBlogAuthorProfile> {
+    if (!data.name) throw new ValidationError("Author name is required");
+    const slug = data.slug ? slugify(data.slug) : slugify(data.name);
+    const existing = await BlogRepository.findAuthorBySlug(slug, true);
+    if (existing) {
+      throw new ConflictError(`Author with slug "${slug}" already exists`);
+    }
+
+    const created = await BlogRepository.createAuthor({
+      ...data,
+      slug,
+      sameAs: Array.isArray(data.sameAs) ? data.sameAs.filter(Boolean) : [],
+    });
+
+    await clearBlogCaches();
+    return created;
+  }
+
+  static async updateAuthor(id: string, data: Partial<IBlogAuthorProfile>): Promise<IBlogAuthorProfile> {
+    if (!id) throw new ValidationError("Author ID is required");
+    const existing = await BlogRepository.findAuthorById(id);
+    if (!existing) {
+      throw new NotFoundError("Blog author not found");
+    }
+
+    let slug = existing.slug;
+    if (data.slug && data.slug !== existing.slug) {
+      slug = slugify(data.slug);
+      const conflict = await BlogRepository.findAuthorBySlug(slug, true);
+      if (conflict && conflict._id?.toString() !== existing._id?.toString()) {
+        throw new ConflictError(`Author with slug "${slug}" already exists`);
+      }
+    } else if (data.name && !data.slug && data.name !== existing.name) {
+      // Keep existing slug unless explicitly changed so existing author URLs do not break
+      slug = existing.slug;
+    }
+
+    const updated = await BlogRepository.updateAuthor(existing._id?.toString() || id, {
+      ...data,
+      slug,
+      ...(data.sameAs !== undefined
+        ? { sameAs: Array.isArray(data.sameAs) ? data.sameAs.filter(Boolean) : [] }
+        : {}),
+    });
+    if (!updated) {
+      throw new NotFoundError("Failed to update blog author");
+    }
+
+    // Sync updated author profile across all linked blog posts
+    await BlogRepository.syncPostsForAuthor(
+      String(updated._id || id),
+      buildAuthorSnapshot(updated)
+    );
+    await clearBlogCaches();
+    return updated;
+  }
+
+  static async deleteAuthor(id: string): Promise<IBlogAuthorProfile> {
+    if (!id) throw new ValidationError("Author ID is required");
+    const deleted = await BlogRepository.deleteAuthor(id);
+    if (!deleted) {
+      throw new NotFoundError("Blog author not found");
+    }
+
+    await BlogRepository.clearAuthorIdFromPosts(String(deleted._id || id));
+    await clearBlogCaches();
+    return deleted;
   }
 }

@@ -68,6 +68,16 @@ export class BlogController {
     return ApiResponse.success(category, "Blog category fetched successfully");
   }
 
+  static async getPublicAuthors(req: NextRequest) {
+    const authors = await BlogService.getAllAuthors(false);
+    return ApiResponse.success(authors, "Blog authors fetched successfully");
+  }
+
+  static async getAuthorBySlug(req: NextRequest, slug: string) {
+    const author = await BlogService.getAuthorBySlug(slug, false);
+    return ApiResponse.success(author, "Blog author fetched successfully");
+  }
+
   static async getPageSeo(req: NextRequest) {
     const seo = await SettingService.getGuidesPageSeo();
     return ApiResponse.success(seo, "Guides page SEO fetched successfully");
@@ -157,5 +167,29 @@ export class BlogController {
   static async adminDeleteComment(req: NextRequest, id: string) {
     await BlogService.deleteComment(id);
     return ApiResponse.success(null, "Blog comment deleted successfully");
+  }
+
+  // ===================== ADMIN AUTHORS =====================
+
+  static async adminGetAuthors(req: NextRequest) {
+    const authors = await BlogService.getAllAuthors(true);
+    return ApiResponse.success(authors, "Blog authors fetched successfully");
+  }
+
+  static async createAuthor(req: NextRequest) {
+    const validatedData = await BlogValidator.validateCreateAuthor(req);
+    const author = await BlogService.createAuthor(validatedData);
+    return ApiResponse.success(author, "Blog author created successfully", 201);
+  }
+
+  static async updateAuthor(req: NextRequest, id: string) {
+    const validatedData = await BlogValidator.validateUpdateAuthor(req);
+    const author = await BlogService.updateAuthor(id, validatedData);
+    return ApiResponse.success(author, "Blog author updated successfully");
+  }
+
+  static async deleteAuthor(req: NextRequest, id: string) {
+    const author = await BlogService.deleteAuthor(id);
+    return ApiResponse.success(author, "Blog author deleted successfully");
   }
 }

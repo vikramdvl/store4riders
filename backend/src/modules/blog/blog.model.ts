@@ -1,5 +1,20 @@
 import mongoose, { Schema } from "mongoose";
-import { IBlogPost, IBlogCategory, IBlogComment } from "@store4riders/shared-types";
+import { IBlogPost, IBlogCategory, IBlogComment, IBlogAuthorProfile } from "@store4riders/shared-types";
+
+const blogAuthorSchema = new Schema<IBlogAuthorProfile>(
+  {
+    name: { type: String, required: true, trim: true },
+    slug: { type: String, required: true, unique: true, trim: true, lowercase: true, index: true },
+    jobTitle: { type: String, default: "Riding Gear Specialist", trim: true },
+    avatar: { type: String, default: "", trim: true },
+    bio: { type: String, default: "", trim: true },
+    sameAs: { type: [String], default: [] },
+    isActive: { type: Boolean, default: true, index: true },
+  },
+  { timestamps: true }
+);
+
+blogAuthorSchema.index({ isActive: 1, name: 1 });
 
 const blogCategorySchema = new Schema<IBlogCategory>(
   {
@@ -28,6 +43,7 @@ const blogPostSchema = new Schema<IBlogPost>(
     categoryName: { type: String, default: "" },
     categorySlug: { type: String, default: "", index: true },
     tags: { type: [String], default: [], index: true },
+    authorId: { type: String, ref: "BlogAuthor", default: "", index: true },
     author: {
       name: { type: String, default: "Store4Riders Team" },
       url: { type: String, default: "" },
@@ -88,10 +104,14 @@ blogCommentSchema.index({ postSlug: 1, status: 1, createdAt: -1 });
 export const BlogCategoryModel =
   mongoose.models.BlogCategory || mongoose.model<IBlogCategory>("BlogCategory", blogCategorySchema);
 
+export const BlogAuthorModel =
+  mongoose.models.BlogAuthor || mongoose.model<IBlogAuthorProfile>("BlogAuthor", blogAuthorSchema);
+
 if (
   mongoose.models.BlogPost &&
   (!mongoose.models.BlogPost.schema.path("relatedPostIds") ||
-    !mongoose.models.BlogPost.schema.path("relatedProductSkus"))
+    !mongoose.models.BlogPost.schema.path("relatedProductSkus") ||
+    !mongoose.models.BlogPost.schema.path("authorId"))
 ) {
   delete (mongoose.models as any).BlogPost;
 }

@@ -5101,4 +5101,430 @@ export class OrderService {
       filename: `sales-invoices-tally-${today}.csv`,
     };
   }
+
+  /**
+   * Imports pre-authorized/successful Snapmint orders from Snapmint's portal export (CSV/XLSX)
+   * directly into the standard confirmed order flow (orderNumber, stock, payment, email, WhatsApp, invoice).
+   */
+  static async adminImportSnapmintOrders(
+    rows: import("../../core/utils/snapmintCsvParser").ParsedSnapmintOrderRow[]
+  ): Promise<{ importedCount: number; orderNumbers: string[] }> {
+    const { OrderModel } = await import("./order.model");
+    const { ProductModel } = await import("../product/product.model");
+    const { PaymentModel } = await import("../payment/payment.model");
+
+    // Group rows by Loan App Id so multi-item cart orders combine into a single Order
+    const groupedByLoanId = new Map<string, typeof rows>();
+    for (const row of rows) {
+      const group = groupedByLoanId.get(row.loanAppId) || [];
+      group.push(row);
+      groupedByLoanId.set(row.loanAppId, group);
+    }
+
+    const orderNumbers: string[] = [];
+
+    for (const [loanAppId, groupRows] of groupedByLoanId.entries()) {
+      const primaryRow = groupRows[0]!;
+      const idempotencyKey = `snapmint_import_${loanAppId}`;
+      const existing = await OrderModel.findOne({
+        $or: [{ orderNumber: loanAppId }, { idempotencyKey }, { paymentId: loanAppId }],
+      })
+        .select("_id orderNumber")
+        .lean()
+        .exec();
+
+      if (existing) {
+        continue;
+      }
+
+      const orderNumber = await this.generateOrderNumber();
+
+      const resolvedItems: Array<{
+        productId: string;
+        variantId?: string;
+        variantName?: string;
+        name: string;
+        sku: string;
+        slug?: string;
+        hsnCode?: string;
+        taxRate: number;
+        dbPrice: number;
+        image?: string;
+        weight?: number;
+        weightUnit?: string;
+        length?: number;
+        breadth?: number;
+        height?: number;
+        dimensionUnit?: string;
+      }> = [];
+
+      for (const row of groupRows) {
+        const escapedSku = row.sku.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const skuRegex = new RegExp(`^${escapedSku}$`, "i");
+        const product: any = await ProductModel.findOne({
+          $or: [{ sku: skuRegex }, { "variants.sku": skuRegex }],
+        })
+          .lean()
+          .exec();
+
+        if (!product) {
+          throw new ValidationError(`Product not found for SKU Code "${row.sku}" (Loan App Id: ${loanAppId})`);
+        }
+
+        const matchedVariant = Array.isArray(product.variants)
+          ? product.variants.find((v: any) => skuRegex.test(String(v?.sku || "").trim()))
+          : undefined;
+
+        const firstVariantImg = matchedVariant?.images?.[0];
+        const firstProductImg = product.images?.[0];
+        const rawImg = firstVariantImg || firstProductImg;
+        const itemImage =
+          typeof rawImg === "string"
+            ? rawImg
+            : rawImg && typeof rawImg === "object" && typeof rawImg.url === "string"
+            ? rawImg.url
+            : undefined;
+
+        const gstRate = getTaxRateFromClass(product.taxClassName || product.taxClass) || 18;
+        const dbPrice = Number(
+          matchedVariant?.price || product.specialPrice || product.basePrice || row.orderValue
+        );
+
+        resolvedItems.push({
+          productId: String(product._id),
+          variantId: matchedVariant?.id ? String(matchedVariant.id) : undefined,
+          variantName: matchedVariant
+            ? Object.values(matchedVariant.attributes || {}).filter(Boolean).join(" / ") || matchedVariant.sku
+            : undefined,
+          name: product.name,
+          sku: matchedVariant?.sku || product.sku || row.sku,
+          slug: product.slug,
+          hsnCode: matchedVariant?.hsnCode || product.hsnCode,
+          taxRate: gstRate,
+          dbPrice: dbPrice > 0 ? dbPrice : 1,
+          image: itemImage,
+          weight: matchedVariant?.weight ?? product.weight,
+          weightUnit: matchedVariant?.weightUnit ?? product.weightUnit,
+          length: matchedVariant?.length ?? product.length,
+          breadth: matchedVariant?.breadth ?? product.breadth,
+          height: matchedVariant?.height ?? product.height,
+          dimensionUnit: matchedVariant?.dimensionUnit ?? product.dimensionUnit,
+        });
+      }
+
+      const total = Math.round(primaryRow.orderValue);
+      const dbPriceSum = resolvedItems.reduce((sum, itm) => sum + itm.dbPrice, 0) || resolvedItems.length;
+
+      let remainingTotal = total;
+      const orderItems = resolvedItems.map((itm, idx) => {
+        const allocatedPrice =
+          idx === resolvedItems.length - 1
+            ? Math.max(0, remainingTotal)
+            : Math.round((total * itm.dbPrice) / dbPriceSum);
+        remainingTotal -= allocatedPrice;
+        const itemTax = calculateInclusiveTax(allocatedPrice, itm.taxRate);
+        return {
+          productId: itm.productId,
+          variantId: itm.variantId,
+          variantName: itm.variantName,
+          name: itm.name,
+          sku: itm.sku,
+          slug: itm.slug,
+          hsnCode: itm.hsnCode,
+          taxRate: itm.taxRate,
+          taxAmount: Number(itemTax.taxAmount.toFixed(2)),
+          unitPrice: allocatedPrice,
+          quantity: 1,
+          image: itm.image,
+          weight: itm.weight,
+          weightUnit: itm.weightUnit,
+          length: itm.length,
+          breadth: itm.breadth,
+          height: itm.height,
+          dimensionUnit: itm.dimensionUnit,
+        };
+      });
+
+      const totalTax = Number(orderItems.reduce((s, i) => s + i.taxAmount, 0).toFixed(2));
+      const subtotal = Number((total - totalTax).toFixed(2));
+      const primaryTaxRate = orderItems[0]?.taxRate || 18;
+
+      let createdOrder: any = null;
+      await withTransactionSafe(async (session) => {
+        let zeroStockCount = 0;
+        for (const itm of orderItems) {
+          const decremented = await ProductRepository.decrementStock(itm.productId, itm.variantId, 1, session);
+          if (!decremented) zeroStockCount += 1;
+          await ProductRepository.incrementSalesCount(itm.productId, 1, session);
+        }
+
+        const stockNote =
+          zeroStockCount > 0
+            ? ` | Note: DB stock was 0 for ${zeroStockCount} item(s) at import time — verify physical inventory.`
+            : "";
+
+        const orderDocs = await OrderModel.create(
+          [
+            {
+              orderNumber,
+              guestEmail: primaryRow.email || undefined,
+              customerEmail: primaryRow.email || undefined,
+              status: "confirmed",
+              paymentMethod: "snapmint",
+              paymentId: loanAppId,
+              gatewayOrderId: orderNumber,
+              idempotencyKey,
+              items: orderItems,
+              pricing: {
+                subtotal,
+                tax: totalTax,
+                taxRate: primaryTaxRate,
+                shipping: 0,
+                discount: 0,
+                couponDiscount: 0,
+                codHandlingFee: 0,
+                total,
+                codAmountToCollect: 0,
+                codPartialPaymentAmount: 0,
+              },
+              shippingAddress: {
+                fullName: primaryRow.customerName,
+                phone: primaryRow.phone,
+                street: primaryRow.address,
+                addressLine1: primaryRow.address,
+                city: primaryRow.city,
+                state: normalizeIndianState(primaryRow.state),
+                pincode: primaryRow.pincode,
+                country: "India",
+                email: primaryRow.email || undefined,
+              },
+              notes: [
+                {
+                  text: `Imported from Snapmint portal (Loan App Id: ${loanAppId})${stockNote}`,
+                  author: "admin",
+                  timestamp: new Date(),
+                },
+              ],
+            },
+          ],
+          session ? { session } : undefined
+        );
+
+        createdOrder = orderDocs[0];
+
+        await PaymentModel.create(
+          [
+            {
+              orderId: String(createdOrder._id),
+              status: "captured",
+              amount: total,
+              gatewayOrderId: orderNumber,
+              gatewayPaymentId: loanAppId,
+              method: "snapmint",
+              gateway: "snapmint",
+              paymentPurpose: "order",
+              idempotencyKey: `snapmint_import_pay_${loanAppId}`,
+            },
+          ],
+          session ? { session } : undefined
+        );
+      });
+
+      if (createdOrder) {
+        orderNumbers.push(orderNumber);
+        const plainOrder = typeof createdOrder.toObject === "function" ? createdOrder.toObject() : createdOrder;
+        void this.dispatchOrderConfirmationEmail(plainOrder, null).catch(() => {});
+        void sendOrderConfirmedWhatsApp(plainOrder, null).catch(() => {});
+        try {
+          const { adminEventHub } = await import("../../core/events/adminEventHub");
+          adminEventHub.publish("ORDER_UPDATED", { orderId: String(createdOrder._id) });
+        } catch {}
+      }
+    }
+
+    return {
+      importedCount: orderNumbers.length,
+      orderNumbers,
+    };
+  }
+
+  /**
+   * Admin-triggered WhatsApp order verification check (with Quick Reply buttons).
+   */
+  static async adminSendWhatsAppConfirmation(orderId: string): Promise<{ sent: boolean; reason?: string }> {
+    const order = await OrderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+
+    const { sendOrderVerificationWhatsApp } = await import("../../core/notifications/whatsapp");
+    const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
+    const res = await sendOrderVerificationWhatsApp(order, resolvedUser);
+
+    if (!res.sent) {
+      throw new ValidationError(res.reason || "WhatsApp verification message could not be sent");
+    }
+
+    const dbOrderId = String((order as any)._id || order.id || orderId);
+    const { OrderModel } = await import("./order.model");
+    const currentWaStatus = (order as any).whatsappVerificationStatus;
+    const nextWaStatus =
+      currentWaStatus === "confirmed" || currentWaStatus === "cancelled" ? currentWaStatus : "sent";
+
+    await OrderModel.findByIdAndUpdate(dbOrderId, {
+      $set: { whatsappVerificationStatus: nextWaStatus },
+      $push: {
+        whatsappMessages: {
+          direction: "outbound",
+          text: `Order verification check sent for #${order.orderNumber}`,
+          sender: "admin",
+          timestamp: new Date(),
+        },
+        notes: {
+          text: `[WhatsApp Sent] Order confirmation check sent to ${order.shippingAddress?.phone || "customer"}`,
+          author: "admin",
+          timestamp: new Date(),
+        },
+      },
+    });
+
+    return { sent: true };
+  }
+
+  /**
+   * Sends a free-form WhatsApp reply from Admin Order Detail and records it in whatsappMessages.
+   */
+  static async adminReplyWhatsAppMessage(orderId: string, messageText: string): Promise<{ sent: boolean }> {
+    const cleanText = String(messageText || "").trim();
+    if (!cleanText) {
+      throw new ValidationError("Reply message cannot be empty");
+    }
+
+    const order = await OrderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+
+    const phone = order.shippingAddress?.phone;
+    if (!phone) {
+      throw new ValidationError("Customer phone number is missing on this order");
+    }
+
+    const { sendWhatsAppTextReply } = await import("../../core/notifications/whatsapp");
+    const res = await sendWhatsAppTextReply(phone, cleanText, order.shippingAddress?.fullName || "Rider");
+    if (!res.sent) {
+      throw new ValidationError(res.reason || "Failed to send WhatsApp reply");
+    }
+
+    const dbOrderId = String((order as any)._id || order.id || orderId);
+    const { OrderModel } = await import("./order.model");
+    await OrderModel.findByIdAndUpdate(dbOrderId, {
+      $push: {
+        whatsappMessages: {
+          direction: "outbound",
+          text: cleanText,
+          sender: "admin",
+          timestamp: new Date(),
+        },
+        notes: {
+          text: `[WhatsApp Admin Reply] "${cleanText}"`,
+          author: "admin",
+          timestamp: new Date(),
+        },
+      },
+    });
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId });
+    } catch {}
+
+    return { sent: true };
+  }
+
+  /**
+   * Processes incoming WhatsApp message/button-reply webhooks from AiSensy
+   * and logs the customer's reply + verification status onto their latest matching Order.
+   */
+  static async handleAiSensyIncomingWebhook(payload: any): Promise<{ matched: boolean; orderId?: string }> {
+    const data = payload?.data && typeof payload.data === "object" ? payload.data : payload;
+    const msgObj = data?.message && typeof data.message === "object" ? data.message : {};
+    const customerObj = data?.customer && typeof data.customer === "object" ? data.customer : {};
+
+    const rawPhone = String(
+      customerObj?.phone_number ||
+        customerObj?.phoneNumber ||
+        msgObj?.from ||
+        data?.phone ||
+        data?.mobile ||
+        payload?.phone ||
+        ""
+    ).replace(/\D/g, "");
+    const last10 = rawPhone.slice(-10);
+
+    const replyText = String(
+      msgObj?.button?.text ||
+        msgObj?.interactive?.button_reply?.title ||
+        msgObj?.text?.body ||
+        (typeof msgObj?.text === "string" ? msgObj.text : "") ||
+        msgObj?.message ||
+        data?.text ||
+        data?.message_text ||
+        payload?.text ||
+        ""
+    ).trim();
+
+    if (!last10 || last10.length !== 10 || !replyText) {
+      return { matched: false };
+    }
+
+    const { OrderModel } = await import("./order.model");
+    const matchingOrder: any = await OrderModel.findOne({
+      "shippingAddress.phone": { $regex: `${last10}$` },
+    })
+      .sort({ createdAt: -1 })
+      .select("_id orderNumber whatsappVerificationStatus")
+      .lean()
+      .exec();
+
+    if (!matchingOrder) {
+      logger.info("[AiSensyWebhook] Received reply for unmatched phone", { phoneSuffix: last10.slice(-4) });
+      return { matched: false };
+    }
+
+    const lowerReply = replyText.toLowerCase();
+    let nextWaStatus = matchingOrder.whatsappVerificationStatus || "replied";
+    if (lowerReply.includes("yes, confirm") || lowerReply === "confirm" || lowerReply === "yes") {
+      nextWaStatus = "confirmed";
+    } else if (lowerReply.includes("cancel")) {
+      nextWaStatus = "cancelled";
+    } else if (!matchingOrder.whatsappVerificationStatus || matchingOrder.whatsappVerificationStatus === "sent") {
+      nextWaStatus = "replied";
+    }
+
+    const orderIdStr = String(matchingOrder._id);
+    await OrderModel.findByIdAndUpdate(orderIdStr, {
+      $set: { whatsappVerificationStatus: nextWaStatus },
+      $push: {
+        whatsappMessages: {
+          direction: "inbound",
+          text: replyText,
+          sender: last10,
+          timestamp: new Date(),
+        },
+        notes: {
+          text: `[WhatsApp Reply] "${replyText}" (from ${last10})`,
+          author: "customer",
+          timestamp: new Date(),
+        },
+      },
+    });
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", { orderId: orderIdStr });
+    } catch {}
+
+    return { matched: true, orderId: orderIdStr };
+  }
 }
