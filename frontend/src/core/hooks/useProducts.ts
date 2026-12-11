@@ -359,15 +359,20 @@ export function useProductCrossSell(slug: string, enabled: boolean = true, initi
   });
 }
 
-export function useProductsBySkus(skus: string[]) {
+export function useProductsBySkus(skus: string[], options?: { inStockOnly?: boolean }) {
+  const inStockOnly = options?.inStockOnly !== false;
   return useQuery({
-    queryKey: ["products-by-skus", skus],
+    queryKey: ["products-by-skus", skus, inStockOnly],
     queryFn: async () => {
       if (!skus || skus.length === 0) return [];
-      const response = await apiClient.get<{ data: IBackendProduct[] }>(`/products/by-skus?skus=${encodeURIComponent(skus.join(','))}`);
+      const query = inStockOnly
+        ? `/products/by-skus?skus=${encodeURIComponent(skus.join(','))}`
+        : `/products/by-skus?skus=${encodeURIComponent(skus.join(','))}&inStockOnly=false`;
+      const response = await apiClient.get<{ data: IBackendProduct[] }>(query);
       return response.data.data;
     },
     enabled: skus.length > 0,
+    ...(inStockOnly ? {} : { staleTime: 0, refetchOnMount: "always" as const }),
   });
 }
 

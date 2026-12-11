@@ -35,7 +35,7 @@ export const AdminOrderListModule = () => {
   const [exportStatus, setExportStatus] = useState<"delivered" | "active_sales" | "all_placed">("delivered");
   const [exportPaymentMethod, setExportPaymentMethod] = useState<"" | "prepaid" | "cod">("");
   const [exportFormat, setExportFormat] = useState<"xlsx" | "csv">("xlsx");
-  const [exportDatePreset, setExportDatePreset] = useState<"7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("30d");
+  const [exportDatePreset, setExportDatePreset] = useState<"1d" | "7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("30d");
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [showSnapmintImportModal, setShowSnapmintImportModal] = useState(false);
   const [snapmintFile, setSnapmintFile] = useState<File | null>(null);
@@ -45,7 +45,7 @@ export const AdminOrderListModule = () => {
   const earliestSaleDate = orderCounts?.earliestOrderDate || "";
   const todayStr = format(new Date(), "yyyy-MM-dd");
 
-  const applyExportDatePreset = (preset: "7d" | "15d" | "30d" | "prev_month" | "1y" | "all") => {
+  const applyExportDatePreset = (preset: "1d" | "7d" | "15d" | "30d" | "prev_month" | "1y" | "all") => {
     setExportDatePreset(preset);
     const now = new Date();
     const toYmd = (d: Date) => format(d, "yyyy-MM-dd");
@@ -63,7 +63,8 @@ export const AdminOrderListModule = () => {
       setExportToDate(toYmd(lastOfPrev));
       return;
     }
-    const daysMap: Record<"7d" | "15d" | "30d" | "1y", number> = {
+    const daysMap: Record<"1d" | "7d" | "15d" | "30d" | "1y", number> = {
+      "1d": 1,
       "7d": 7,
       "15d": 15,
       "30d": 30,
@@ -614,8 +615,9 @@ export const AdminOrderListModule = () => {
                   </div>
 
                   {/* Single-row Compact Presets */}
-                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
                     {[
+                      { id: "1d", label: "1 Day" },
                       { id: "7d", label: "7 Days" },
                       { id: "15d", label: "15 Days" },
                       { id: "30d", label: "1 Month" },

@@ -246,4 +246,40 @@ describe("OrderDetails — Clean Flipkart-Style Order Detail UI", () => {
     expect(screen.queryByRole("button", { name: /request exchange/i })).not.toBeInTheDocument();
     expect(screen.getAllByText("Exchange Closed (2d)").length).toBeGreaterThan(0);
   });
+
+  it("shows Exchange Completed badge (not Exchange Active) and resolves Reverse Pickup AWB or Not provided", () => {
+    mockOrderState = {
+      ...baseShippedOrder,
+      status: "returned",
+      exchanges: [
+        {
+          exchangeId: "ex_1",
+          stage: "completed",
+          reasonType: "size_too_large",
+          shippingFee: 299,
+          shippingFeeStatus: "paid_online",
+          replacementAwb: "77358736082",
+        },
+      ],
+    };
+    mockShipmentsState = [
+      {
+        _id: "ship_rev_1",
+        shipmentType: "reverse",
+        courierName: "Delhivery",
+        awb: "REV-AWB-12345",
+      },
+    ];
+    const { rerender } = render(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.queryByText("Exchange Active")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Exchange Completed").length).toBeGreaterThan(0);
+    expect(screen.getByText(/Delhivery: REV-AWB-12345/)).toBeInTheDocument();
+    expect(screen.queryByText("Pending assignment")).not.toBeInTheDocument();
+
+    // When completed without any reverse AWB, show "Not provided" instead of "Pending assignment"
+    mockShipmentsState = [];
+    rerender(<OrderDetails orderId="674000000000000000a58b62" />);
+    expect(screen.getByText("Not provided")).toBeInTheDocument();
+    expect(screen.queryByText("Pending assignment")).not.toBeInTheDocument();
+  });
 });

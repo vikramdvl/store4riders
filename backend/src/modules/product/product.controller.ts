@@ -114,7 +114,9 @@ export class ProductController {
     const inStockOnly = url.searchParams.get('inStockOnly') !== 'false';
     const skus = skusParam.split(',').map(s => s.trim()).filter(Boolean);
     const products = await ProductService.getProductsBySkus(skus, inStockOnly);
-    return ApiResponse.success(products, 'Products fetched successfully');
+    const res = ApiResponse.success(products, 'Products fetched successfully');
+    res.headers.set('Cache-Control', 'no-store');
+    return res;
   }
 
   static async getKit(req: NextRequest, slugOrId: string) {

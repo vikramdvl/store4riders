@@ -37,6 +37,8 @@ interface CheckoutShippingDeliveryProps {
   shippingCost: number;
   baseShippingFee?: number;
   freeShippingThreshold: number;
+  hasItemSpecificShipping?: boolean;
+  qualifiesForFreeShipping?: boolean;
   savedAddresses: IUserAddress[];
   selectedAddressId: string | null;
   onSelectAddress: (id: string) => void;
@@ -65,6 +67,8 @@ export const CheckoutShippingDelivery = ({
   shippingCost,
   baseShippingFee,
   freeShippingThreshold,
+  hasItemSpecificShipping = false,
+  qualifiesForFreeShipping = false,
   savedAddresses,
   selectedAddressId,
   onSelectAddress,
@@ -718,7 +722,14 @@ export const CheckoutShippingDelivery = ({
             <span>DELIVERY METHOD</span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Standard delivery across India.{hasBaseShippingFee && freeShippingThreshold > 0 ? ` Free shipping on orders above ${formatPrice(freeShippingThreshold)}.` : ""}
+            Standard delivery across India.
+            {hasBaseShippingFee && freeShippingThreshold > 0
+              ? hasItemSpecificShipping
+                ? ` Free shipping on orders above ${formatPrice(freeShippingThreshold)} (excludes item-specific delivery charges).`
+                : ` Free shipping on orders above ${formatPrice(freeShippingThreshold)}.`
+              : hasItemSpecificShipping
+                ? " Item-specific delivery charges apply."
+                : ""}
           </p>
         </div>
 
@@ -786,6 +797,13 @@ export const CheckoutShippingDelivery = ({
               <span className={`font-sans font-bold text-sm ${shippingCost === 0 ? "text-emerald-700 uppercase" : "text-slate-900"}`}>
                 {shippingCost === 0 ? "FREE" : formatPrice(shippingCost)}
               </span>
+              {hasItemSpecificShipping && shippingCost > 0 && (
+                <span className="text-[10px] font-medium text-emerald-700 mt-0.5 text-right">
+                  {qualifiesForFreeShipping
+                    ? "Standard shipping free • Item-specific delivery"
+                    : "Includes item-specific delivery"}
+                </span>
+              )}
             </div>
           </div>
         </div>

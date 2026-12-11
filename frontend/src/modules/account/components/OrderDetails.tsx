@@ -312,6 +312,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   const wasDelivered =
     isDelivered || isExchangeRequested || isExchangeApproved || isExchangePicked || isExchangeCompleted;
   const forwardShipment = shipmentsList.find((s: any) => s?.shipmentType !== "reverse") || null;
+  const reverseShipment = shipmentsList.find((s: any) => s?.shipmentType === "reverse") || null;
   const forwardShipmentStatus = String(forwardShipment?.status || "").toUpperCase();
   const isShipmentPackedOrBeyond = [
     "SHIPMENT_CREATED",
@@ -579,12 +580,23 @@ export function OrderDetails({ orderId }: { orderId: string }) {
               );
             })()}
 
-          {isUnderExchange && (
-            <span className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold uppercase tracking-wider">
-              <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-              <span>Exchange Active</span>
-            </span>
-          )}
+          {isUnderExchange &&
+            (isExchangeCompleted || exchangeStage === "completed" ? (
+              <span className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold uppercase tracking-wider">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                <span>Exchange Completed</span>
+              </span>
+            ) : exchangeStage === "rejected" || exchangeStage === "qc_failed" ? (
+              <span className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs font-bold uppercase tracking-wider">
+                <XCircle className="w-3.5 h-3.5 text-red-600" />
+                <span>{exchangeStage === "qc_failed" ? "QC Failed" : "Exchange Rejected"}</span>
+              </span>
+            ) : (
+              <span className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold uppercase tracking-wider">
+                <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
+                <span>Exchange Active</span>
+              </span>
+            ))}
         </div>
       </div>
 
@@ -917,7 +929,13 @@ export function OrderDetails({ orderId }: { orderId: string }) {
           const isRejected = exStageVal === "rejected";
           const isExRejOrFailed = isRejected || qcFailed;
           const effectiveReverseAwb =
-            activeEx?.reverseAwb || (!activeEx ? inferredExchange.reverseAwb : undefined);
+            activeEx?.reverseAwb ||
+            reverseShipment?.awb ||
+            order.exchangeDetails?.reverseAwb ||
+            inferredExchange.reverseAwb;
+          const effectiveReverseCourier = activeEx?.reverseCourier || reverseShipment?.courierName;
+          const effectiveReverseTrackingUrl =
+            activeEx?.reverseTrackingUrl || reverseShipment?.trackingUrl;
           const effectiveReplacementAwb =
             activeEx?.replacementAwb || (!activeEx ? inferredExchange.replacementAwb : undefined);
           const effectiveRejectionReason =
@@ -1375,11 +1393,11 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                     <span className="text-slate-500">Reverse Pickup AWB</span>
                     {effectiveReverseAwb ? (
                       <span className="font-mono font-semibold text-slate-900 inline-flex items-center gap-1">
-                        {activeEx?.reverseCourier ? `${activeEx.reverseCourier}: ` : ""}
+                        {effectiveReverseCourier ? `${effectiveReverseCourier}: ` : ""}
                         {effectiveReverseAwb}
-                        {activeEx?.reverseTrackingUrl && (
+                        {effectiveReverseTrackingUrl && (
                           <a
-                            href={activeEx.reverseTrackingUrl}
+                            href={effectiveReverseTrackingUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="text-brand hover:underline"
@@ -1389,7 +1407,9 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                         )}
                       </span>
                     ) : (
-                      <span className="text-slate-400">Pending assignment</span>
+                      <span className="text-slate-400">
+                        {isExComp || isExRejOrFailed ? "Not provided" : "Pending assignment"}
+                      </span>
                     )}
                   </div>
 

@@ -74,7 +74,6 @@ const navItems: NavItem[] = [
       { name: "All Placed Orders", href: "/admin/orders", icon: ShoppingCart },
       { name: "Failed Transactions", href: "/admin/orders/failed", icon: AlertTriangle },
       { name: "Exchange Requests", href: "/admin/orders/exchanges", icon: RefreshCw },
-      { name: "Returns & Refunds", href: "/admin/returns", icon: Receipt },
     ],
   },
   // 3. Shipping & Logistics

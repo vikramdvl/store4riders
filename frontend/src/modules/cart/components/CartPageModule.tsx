@@ -39,6 +39,101 @@ export const CartPageModule = () => {
   }, [items]);
 
   const { data: crosssellProducts } = useProductsBySkus(crosssellSkus);
+
+  const cartSkus = useMemo(() => {
+    const skus = items
+      .flatMap((i) => [i.product?.sku, (i as any).sku, i.variantId, i.productId])
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+    return Array.from(new Set(skus));
+  }, [items]);
+  const { data: liveCartProducts = [] } = useProductsBySkus(cartSkus, { inStockOnly: false });
+
+  const liveProductMap = useMemo(() => {
+    const map = new Map<string, any>();
+    for (const p of liveCartProducts) {
+      if (p._id) map.set(String(p._id), p);
+      if (p.sku) map.set(String(p.sku), p);
+      if (Array.isArray(p.variants)) {
+        for (const v of p.variants) {
+          if (v?.sku) map.set(String(v.sku), p);
+          if (v?.id) map.set(String(v.id), p);
+        }
+      }
+    }
+    return map;
+  }, [liveCartProducts]);
+
+  const getItemLiveStockState = (item: any) => {
+    const liveProd =
+      liveProductMap.get(String(item.productId)) ||
+      (item.product?.sku ? liveProductMap.get(String(item.product.sku)) : undefined) ||
+      (item.sku ? liveProductMap.get(String(item.sku)) : undefined) ||
+      (item.variantId ? liveProductMap.get(String(item.variantId)) : undefined);
+    if (!liveProd) {
+      return { liveProd: undefined as any, matchedVariant: undefined as any, liveStock: undefined as number | undefined, isOutOfStock: false, hasInsufficientStock: false, allowBackorders: Boolean(item.product?.allowBackorders) };
+    }
+    const allowBackorders = Boolean(liveProd.allowBackorders);
+    const normVariant = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
+    const matchedVariant = normVariant
+      ? liveProd.variants?.find(
+          (v: any) =>
+            String(v.id || "").trim().toLowerCase() === normVariant ||
+            String(v.sku || "").trim().toLowerCase() === normVariant
+        )
+      : undefined;
+    const liveStock = matchedVariant
+      ? Number(matchedVariant.stock)
+      : typeof (liveProd as any).qty === "number"
+        ? Number((liveProd as any).qty)
+        : liveProd.stockStatus === 0
+          ? 0
+          : undefined;
+    const isOutOfStock =
+      !allowBackorders &&
+      (liveProd.stockStatus === 0 || (typeof liveStock === "number" && liveStock <= 0));
+    const hasInsufficientStock =
+      !allowBackorders && !isOutOfStock && typeof liveStock === "number" && item.quantity > liveStock;
+    return { liveProd, matchedVariant, liveStock, isOutOfStock, hasInsufficientStock, allowBackorders };
+  };
+
+  const resolveLiveItemPrices = (item: any) => {
+    const { liveProd, matchedVariant } = getItemLiveStockState(item);
+    const storedPrice = resolveCartItemUnitPrice(item);
+    const p = (item.product || {}) as any;
+
+    let unitPrice = storedPrice;
+    if (matchedVariant) {
+      const vSpecial = Number(matchedVariant.specialPrice || 0);
+      const vPrice = Number(matchedVariant.price || 0);
+      if (vSpecial > 0 && (vPrice <= 0 || vSpecial < vPrice)) {
+        unitPrice = vSpecial;
+      } else if (vPrice > 0) {
+        unitPrice = vPrice;
+      }
+    } else if (liveProd) {
+      const pSpecial = Number(liveProd.specialPrice || 0);
+      const pBase = Number(liveProd.basePrice || 0);
+      if (pSpecial > 0 && (pBase <= 0 || pSpecial < pBase)) {
+        unitPrice = pSpecial;
+      } else if (pBase > 0) {
+        unitPrice = pBase;
+      }
+    }
+
+    const candidateOriginal = Number(
+      matchedVariant?.price || liveProd?.basePrice || p.basePrice || item.originalPrice || 0
+    );
+    const originalPrice = candidateOriginal > unitPrice ? candidateOriginal : unitPrice;
+    return { unitPrice, originalPrice };
+  };
+
+  const hasCartStockIssues = useMemo(
+    () => items.some((it) => {
+      const st = getItemLiveStockState(it);
+      return st.isOutOfStock || st.hasInsufficientStock;
+    }),
+    [items, liveProductMap]
+  );
   const { data: publicCoupons = [], isLoading: isCouponsLoading, refetch: refetchPublicCoupons } = usePublicCoupons();
   const validateCouponMutation = useValidateCoupon();
 
@@ -91,11 +186,18 @@ export const CartPageModule = () => {
     };
   }, []);
 
-  const subtotal = useMemo(() => {
-    return items.reduce((total, item) => {
-      return total + resolveCartItemUnitPrice(item) * item.quantity;
-    }, 0);
-  }, [items]);
+  const { subtotal, mrpTotal, saleSavings } = useMemo(() => {
+    let subSum = 0;
+    let mrpSum = 0;
+    let saleSum = 0;
+    for (const item of items) {
+      const { unitPrice, originalPrice } = resolveLiveItemPrices(item);
+      subSum += unitPrice * item.quantity;
+      mrpSum += originalPrice * item.quantity;
+      saleSum += Math.max(0, originalPrice - unitPrice) * item.quantity;
+    }
+    return { subtotal: subSum, mrpTotal: mrpSum, saleSavings: saleSum };
+  }, [items, liveProductMap]);
 
   // Restore applied coupon from localStorage immediately to prevent promo banner flash while re-validating
   const hasRestoredCouponRef = useRef(false);
@@ -335,9 +437,7 @@ export const CartPageModule = () => {
               {items.map((item, idx) => {
                 const product = item.product || {};
                 const name = product.name || "Riding Gear";
-                const price = resolveCartItemUnitPrice(item);
-                const candidateOriginal = Number(product.basePrice || item.originalPrice || 0);
-                const originalPrice = candidateOriginal > price ? candidateOriginal : price;
+                const { unitPrice: price, originalPrice } = resolveLiveItemPrices(item);
                 const hasDiscount = originalPrice > price && price > 0;
                 const discountPercent = hasDiscount
                   ? Math.round(((originalPrice - price) / originalPrice) * 100)
@@ -350,11 +450,14 @@ export const CartPageModule = () => {
                 const itemKey = `${item.productId}-${item.variantId || idx}`;
                 const isNoteOpen = expandedNotes[itemKey] !== false;
                 const prodMeta = item.product as any;
+                const stockState = getItemLiveStockState(item);
+                const effectiveMaxStock =
+                  typeof stockState.liveStock === "number" ? stockState.liveStock : prodMeta?.maxStock;
                 const bounds = resolveOrderQuantityBounds({
-                  stock: prodMeta?.maxStock,
+                  stock: effectiveMaxStock,
                   minCartQty: prodMeta?.minCartQty,
                   maxCartQty: prodMeta?.maxCartQty,
-                  allowBackorders: Boolean(prodMeta?.allowBackorders),
+                  allowBackorders: stockState.allowBackorders,
                 });
                 const atMinLimit = bounds.minQty > 1 && item.quantity <= bounds.minQty;
 
@@ -390,6 +493,17 @@ export const CartPageModule = () => {
                               {selectedColor && selectedSize && <span>•</span>}
                               {selectedSize && <span>Size: {selectedSize}</span>}
                             </div>
+                          )}
+
+                          {stockState.isOutOfStock && (
+                            <span className="inline-flex items-center w-fit px-2 py-0.5 rounded-xs text-[11px] font-bold uppercase tracking-wide bg-red-50 text-red-700 border border-red-200">
+                              Out of Stock — Remove to continue
+                            </span>
+                          )}
+                          {stockState.hasInsufficientStock && typeof stockState.liveStock === "number" && (
+                            <span className="inline-flex items-center w-fit px-2 py-0.5 rounded-xs text-[11px] font-bold uppercase tracking-wide bg-amber-50 text-amber-800 border border-amber-200">
+                              Only {stockState.liveStock} left in stock
+                            </span>
                           )}
 
                           <div className="flex items-center gap-2 mt-0.5">
@@ -594,6 +708,18 @@ export const CartPageModule = () => {
                 <div className="fixed bottom-0 left-0 right-0 w-full bg-white rounded-t-2xl border-t border-neutral-200/80 px-4 pt-3.5 pb-4 shadow-[0_-10px_25px_-5px_rgba(0,0,0,0.12)] z-[60] lg:relative lg:rounded-none lg:border-t-0 lg:p-0 lg:pb-0 lg:shadow-none lg:z-auto lg:bg-transparent">
                   {/* Cost Breakdown */}
                   <div className="flex flex-col gap-2 lg:gap-3.5 pb-3 lg:py-4 border-b lg:border-t border-neutral-200">
+                    {saleSavings > 0 && (
+                      <>
+                        <div className="flex items-center justify-between text-xs sm:text-sm text-neutral-500">
+                          <span>MRP Total</span>
+                          <span className="font-semibold text-neutral-800">{formatPrice(mrpTotal)}</span>
+                        </div>
+                        <div className="flex items-center justify-between text-xs sm:text-sm">
+                          <span className="text-emerald-700 font-medium">Product Discount</span>
+                          <span className="font-bold text-emerald-700">-{formatPrice(saleSavings)}</span>
+                        </div>
+                      </>
+                    )}
                     {/* Item Total (Only show if promo is applied to avoid redundancy) */}
                     {appliedCoupon && (
                       <div className="flex items-center justify-between text-xs sm:text-sm md:text-base text-neutral-500">
@@ -684,13 +810,24 @@ export const CartPageModule = () => {
                         </span>
                       )}
                     </div>
+
+                    {saleSavings + discount > 0 && (
+                      <div className="px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center justify-center gap-1.5">
+                        <span>You&apos;ll save {formatPrice(saleSavings + discount)} on this order!</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Action Buttons: PROCEED TO CHECKOUT */}
                   <div className="flex flex-col gap-3 mt-3 lg:mt-6">
+                    {hasCartStockIssues && (
+                      <p className="text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2 text-center">
+                        Some items in your cart are out of stock or exceed available quantity. Remove or adjust them to proceed.
+                      </p>
+                    )}
                     <button
                       onClick={handleProceedToCheckout}
-                      disabled={isNavigating || isRevalidatingCoupon}
+                      disabled={isNavigating || isRevalidatingCoupon || hasCartStockIssues}
                       className="flex items-center justify-center gap-2 w-full bg-banner hover:bg-orange-600 disabled:bg-neutral-400 text-white text-center py-3.5 lg:py-4 rounded-lg lg:rounded-sm font-bold tracking-widest text-xs md:text-sm uppercase shadow-md transition-all active:scale-[0.99] cursor-pointer disabled:cursor-not-allowed"
                     >
                       {isNavigating ? (

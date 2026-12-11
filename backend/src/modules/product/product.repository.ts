@@ -16,6 +16,7 @@
  */
 import { ProductModel } from "./product.model";
 import { IProduct } from "@store4riders/shared-types";
+import { deleteCache } from "../../core/cache/redis";
 
 const escapeRegex = (str: string) => (str || "").replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
 
@@ -134,11 +135,13 @@ export class ProductRepository {
 
     const escapeRegex = (str: string) => str.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
     const regexList = cleanSkus.map((s) => new RegExp(`^${escapeRegex(s)}$`, "i"));
+    const objectIds = cleanSkus.filter((s) => /^[0-9a-fA-F]{24}$/.test(s));
 
     const query: Record<string, any> = {
       $or: [
         { sku: { $in: regexList } },
         { "variants.sku": { $in: regexList } },
+        ...(objectIds.length > 0 ? [{ _id: { $in: objectIds } }] : []),
       ],
     };
 
@@ -392,6 +395,13 @@ export class ProductRepository {
   /**
    * Atomically decrements product stock to prevent overselling and concurrency race conditions.
    */
+  private static invalidateSingleProductCache(productId: string, slug?: string): void {
+    deleteCache(`product_slug_v7_${productId}`).catch(() => {});
+    if (slug) {
+      deleteCache(`product_slug_v7_${slug}`).catch(() => {});
+    }
+  }
+
   static async decrementStock(productId: string, variantId: string | undefined, quantity: number, session?: any): Promise<boolean> {
     if (variantId) {
       const product = await ProductModel.findOne({ _id: productId }).session(session || null).lean().exec() as any;
@@ -426,6 +436,7 @@ export class ProductRepository {
             await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } }).session(session || null).exec();
           }
         }
+        this.invalidateSingleProductCache(productId, product.slug);
         return true;
       }
       return false;
@@ -455,6 +466,7 @@ export class ProductRepository {
             await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } }).session(session || null).exec();
           }
         }
+        this.invalidateSingleProductCache(productId, product.slug);
         return true;
       }
 
@@ -487,14 +499,17 @@ export class ProductRepository {
           $set: { stockStatus: 1 }
         }
       ).session(session || null).exec();
+      this.invalidateSingleProductCache(productId, product.slug);
     } else {
-      await ProductModel.updateOne(
+      const updated = await ProductModel.findOneAndUpdate(
         { _id: productId },
         { 
           $inc: { qty: quantity },
           $set: { stockStatus: 1 }
-        }
-      ).session(session || null).exec();
+        },
+        { new: true, session: session || null }
+      ).select("slug").lean().exec() as any;
+      this.invalidateSingleProductCache(productId, updated?.slug);
     }
   }
 

@@ -30,7 +30,7 @@ if (typeof window !== "undefined") {
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { useCartStore } from "@/stores/useCartStore";
-import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing } from "@store4riders/shared-utils";
+import { formatPrice, validateIndianMobile, buildCouponItemsPayload, checkCouponCartScopeEligibility, calculateCheckoutPricing, resolveCartItemUnitPrice } from "@store4riders/shared-utils";
 import TopBanner from "@/modules/homepage/components/TopBanner";
 import Navbar from "@/modules/homepage/components/Navbar";
 import Footer from "@/modules/homepage/components/Footer";
@@ -43,6 +43,7 @@ import { CheckoutPaymentStep } from "./CheckoutPaymentStep";
 import { DirectUpiModal } from "./DirectUpiModal";
 import { PostCheckoutRegisterForm } from "./PostCheckoutRegisterForm";
 import { useCheckout, syncOrderPaymentStatus } from "@/core/hooks/useCheckout";
+import { useProductsBySkus } from "@/core/hooks/useProducts";
 import { useValidateCoupon, usePublicCoupons } from "@/core/hooks/useCoupons";
 import { useUserAddresses, useAddAddress, useUpdateAddress, useDeleteAddress } from "@/core/hooks/useAddresses";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -96,6 +97,72 @@ export const CheckoutPageModule = () => {
   const searchParams = useSearchParams();
   const { user } = useAuthStore();
   const { items, clearCart, isLoaded } = useCartStore();
+
+  const checkoutSkus = React.useMemo(() => {
+    const skus = items
+      .flatMap((i) => [i.product?.sku, (i as any).sku, i.variantId, i.productId])
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+    return Array.from(new Set(skus));
+  }, [items]);
+  const { data: liveCheckoutProducts = [] } = useProductsBySkus(checkoutSkus, { inStockOnly: false });
+
+  const liveProductMap = React.useMemo(() => {
+    const map = new Map<string, any>();
+    for (const p of liveCheckoutProducts) {
+      if (p._id) map.set(String(p._id), p);
+      if (p.sku) map.set(String(p.sku), p);
+      if (Array.isArray(p.variants)) {
+        for (const v of p.variants) {
+          if (v?.sku) map.set(String(v.sku), p);
+          if (v?.id) map.set(String(v.id), p);
+        }
+      }
+    }
+    return map;
+  }, [liveCheckoutProducts]);
+
+  const resolveLiveItemPrices = (item: any) => {
+    const liveProd =
+      liveProductMap.get(String(item.productId)) ||
+      (item.product?.sku ? liveProductMap.get(String(item.product.sku)) : undefined) ||
+      (item.sku ? liveProductMap.get(String(item.sku)) : undefined) ||
+      (item.variantId ? liveProductMap.get(String(item.variantId)) : undefined);
+    const normVariant = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
+    const matchedVariant = normVariant
+      ? liveProd?.variants?.find(
+          (v: any) =>
+            String(v.id || "").trim().toLowerCase() === normVariant ||
+            String(v.sku || "").trim().toLowerCase() === normVariant
+        )
+      : undefined;
+    const storedPrice = resolveCartItemUnitPrice(item);
+    const p = (item.product || {}) as any;
+
+    let unitPrice = storedPrice;
+    if (matchedVariant) {
+      const vSpecial = Number(matchedVariant.specialPrice || 0);
+      const vPrice = Number(matchedVariant.price || 0);
+      if (vSpecial > 0 && (vPrice <= 0 || vSpecial < vPrice)) {
+        unitPrice = vSpecial;
+      } else if (vPrice > 0) {
+        unitPrice = vPrice;
+      }
+    } else if (liveProd) {
+      const pSpecial = Number(liveProd.specialPrice || 0);
+      const pBase = Number(liveProd.basePrice || 0);
+      if (pSpecial > 0 && (pBase <= 0 || pSpecial < pBase)) {
+        unitPrice = pSpecial;
+      } else if (pBase > 0) {
+        unitPrice = pBase;
+      }
+    }
+
+    const candidateOriginal = Number(
+      matchedVariant?.price || liveProd?.basePrice || p.basePrice || item.originalPrice || 0
+    );
+    const originalPrice = candidateOriginal > unitPrice ? candidateOriginal : unitPrice;
+    return { unitPrice, originalPrice };
+  };
   const [mounted, setMounted] = useState(false);
   const { mutate: placeOrder, mutateAsync: placeOrderAsync, isPending: isPlacingOrder } = useCheckout();
   const { data: settings } = usePublicSettings({ staleTime: 30 * 1000 });
@@ -2119,8 +2186,7 @@ export const CheckoutPageModule = () => {
         const renderSummaryItemRow = (item: any, compact = true) => {
           const product = item.product || {};
           const name = product.name || "Riding Gear";
-          const price = item.price ?? product.price ?? product.specialPrice ?? product.basePrice ?? 0;
-          const mrp = Number(product.basePrice || item.originalPrice || 0);
+          const { unitPrice: price, originalPrice: mrp } = resolveLiveItemPrices(item);
           const hasItemDiscount = mrp > price && price > 0;
           const itemShipFee = getItemShipFee(item);
           return (
@@ -2201,6 +2267,29 @@ export const CheckoutPageModule = () => {
 
             {/* Cost Breakdown */}
             <div className="flex flex-col gap-1.5 p-3 bg-slate-50 border border-slate-200/80 rounded-lg">
+              {(() => {
+                let mrpTotal = 0;
+                let liveSub = 0;
+                for (const it of items) {
+                  const { unitPrice, originalPrice } = resolveLiveItemPrices(it);
+                  mrpTotal += originalPrice * it.quantity;
+                  liveSub += unitPrice * it.quantity;
+                }
+                const saleSavings = Math.max(0, mrpTotal - liveSub);
+                if (saleSavings <= 0) return null;
+                return (
+                  <>
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
+                      <span>MRP Total</span>
+                      <span className="text-slate-900 font-semibold">{formatPrice(mrpTotal)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span className="text-emerald-700">Product Discount</span>
+                      <span className="text-emerald-700 font-bold">-{formatPrice(saleSavings)}</span>
+                    </div>
+                  </>
+                );
+              })()}
               <div className="flex items-center justify-between text-xs text-slate-500 font-medium">
                 <span>Subtotal</span>
                 <span className="text-slate-900 font-semibold">{formatPrice(subtotal)}</span>
@@ -2338,6 +2427,22 @@ export const CheckoutPageModule = () => {
           {formatPrice(total)}
         </span>
       </div>
+      {(() => {
+        let mrpTotal = 0;
+        let liveSub = 0;
+        for (const it of items) {
+          const { unitPrice, originalPrice } = resolveLiveItemPrices(it);
+          mrpTotal += originalPrice * it.quantity;
+          liveSub += unitPrice * it.quantity;
+        }
+        const totalSavings = Math.max(0, mrpTotal - liveSub) + couponDiscount;
+        if (totalSavings <= 0) return null;
+        return (
+          <div className="mt-2.5 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold text-center">
+            You&apos;ll save {formatPrice(totalSavings)} on this order!
+          </div>
+        );
+      })()}
     </>
   );
 
@@ -2850,6 +2955,8 @@ export const CheckoutPageModule = () => {
                     shippingCost={shippingCost}
                     baseShippingFee={baseShippingFee}
                     freeShippingThreshold={freeThreshold}
+                    hasItemSpecificShipping={hasHeavyItemSurcharge}
+                    qualifiesForFreeShipping={qualifiesForFreeShipping}
                     savedAddresses={effectiveAddresses}
                     selectedAddressId={selectedAddressId}
                     onSelectAddress={setSelectedAddressId}

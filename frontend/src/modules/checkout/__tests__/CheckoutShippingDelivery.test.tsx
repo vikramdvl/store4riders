@@ -74,4 +74,26 @@ describe("CheckoutShippingDelivery", () => {
       screen.getByText(/Standard delivery across India\. Free shipping on orders above ₹3,000\.00\./i)
     ).toBeInTheDocument();
   });
+
+  it("discloses item-specific delivery override and breakdown when order qualifies for free standard shipping", () => {
+    render(
+      <CheckoutShippingDelivery
+        {...baseProps}
+        shippingCost={299}
+        baseShippingFee={99}
+        freeShippingThreshold={3000}
+        hasItemSpecificShipping={true}
+        qualifiesForFreeShipping={true}
+      />
+    );
+
+    expect(
+      screen.getByText(
+        /Standard delivery across India\. Free shipping on orders above ₹3,000\.00 \(excludes item-specific delivery charges\)\./i
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Standard shipping free • Item-specific delivery")
+    ).toBeInTheDocument();
+  });
 });

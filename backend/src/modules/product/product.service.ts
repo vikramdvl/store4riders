@@ -1035,9 +1035,6 @@ export class ProductService {
 
   static async getProductsBySkus(skus: string[], inStockOnly = true): Promise<IProduct[]> {
     if (!skus || skus.length === 0) return [];
-    const cacheKey = `products_skus_v5_${inStockOnly ? "in_" : ""}${skus.slice().sort().join("_")}`;
-    const cached = await getCache(cacheKey);
-    if (cached) return cached;
 
     const cleanSkus = skus
       .join(",")
@@ -1045,9 +1042,7 @@ export class ProductService {
       .map(s => s.trim())
       .filter(Boolean);
 
-    const items = await ProductRepository.findBySkus(cleanSkus, inStockOnly);
-    await setCache(cacheKey, items, PRODUCT_DETAIL_TTL);
-    return items;
+    return await ProductRepository.findBySkus(cleanSkus, inStockOnly);
   }
 
   /**

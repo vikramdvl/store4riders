@@ -132,7 +132,7 @@ export class OrderService {
             variantName: item?.variantName || item?.attributes?.size || item?.attributes?.color,
             sku: item?.sku,
             quantity: Number(item?.quantity || 1),
-            price: Number(item?.price || 0),
+            price: Number(item?.unitPrice ?? item?.price ?? 0),
           }))
         : [],
       pricing: order?.pricing
@@ -155,7 +155,7 @@ export class OrderService {
             addressLine2: addr.addressLine2,
             city: addr.city,
             state: addr.state,
-            postalCode: addr.postalCode || addr.pinCode,
+            postalCode: addr.pincode || addr.postalCode || addr.pinCode,
             phone: addr.phone,
           }
         : undefined,
@@ -479,15 +479,39 @@ export class OrderService {
         : await ProductRepository.findById(item.productId);
       if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
 
+      const normVariant = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
+      const matchedVariant = normVariant
+        ? product.variants?.find(
+            (v: any) =>
+              String(v.id || "").trim().toLowerCase() === normVariant ||
+              String(v.sku || "").trim().toLowerCase() === normVariant
+          )
+        : undefined;
+
+      const availableStock = matchedVariant
+        ? Number(matchedVariant.stock)
+        : typeof (product as any).qty === "number"
+          ? Number((product as any).qty)
+          : product.stockStatus === 0
+            ? 0
+            : null;
+
       const orderBounds = resolveOrderQuantityBounds({
-        stock: null,
+        stock: availableStock,
         minCartQty: (product as any).minCartQty,
         maxCartQty: (product as any).maxCartQty,
         allowBackorders: product.allowBackorders,
       });
       if (orderBounds.maxQty !== null && item.quantity > orderBounds.maxQty) {
+        const isOrderLimitCap =
+          orderBounds.configuredMaxQty !== null &&
+          (availableStock === null || orderBounds.configuredMaxQty <= availableStock);
         throw new ValidationError(
-          `Maximum ${orderBounds.maxQty} unit${orderBounds.maxQty === 1 ? "" : "s"} allowed per order for ${product.name}`
+          isOrderLimitCap
+            ? `Maximum ${orderBounds.maxQty} unit${orderBounds.maxQty === 1 ? "" : "s"} allowed per order for ${product.name}`
+            : orderBounds.maxQty === 0
+              ? `${product.name} is currently out of stock. Please remove it from your cart to continue.`
+              : `Only ${orderBounds.maxQty} unit${orderBounds.maxQty === 1 ? "" : "s"} available in stock for ${product.name}`
         );
       }
       if (item.quantity < orderBounds.minQty) {
@@ -4442,10 +4466,15 @@ export class OrderService {
         variantName: item.variantName,
         sku: item.sku,
         quantity: item.quantity,
-        price: item.price,
+        price: Number(item?.unitPrice ?? item?.price ?? 0),
       })),
       pricing: order.pricing,
-      shippingAddress: order.shippingAddress,
+      shippingAddress: order.shippingAddress
+        ? {
+            ...order.shippingAddress,
+            postalCode: order.shippingAddress.pincode,
+          }
+        : undefined,
       paymentMethod: order.paymentMethod,
       invoiceUrl,
       returnWindowDays: activeReturnDays,
@@ -4894,16 +4923,22 @@ export class OrderService {
     if (query.fromDate || query.toDate) {
       dbQuery.createdAt = {};
       if (query.fromDate) {
-        const start = new Date(query.fromDate);
+        const isYmd = /^\d{4}-\d{2}-\d{2}$/.test(query.fromDate.trim());
+        const start = isYmd
+          ? new Date(`${query.fromDate.trim()}T00:00:00.000+05:30`)
+          : new Date(query.fromDate);
         if (!Number.isNaN(start.getTime())) {
-          start.setHours(0, 0, 0, 0);
+          if (!isYmd) start.setHours(0, 0, 0, 0);
           dbQuery.createdAt.$gte = start;
         }
       }
       if (query.toDate) {
-        const end = new Date(query.toDate);
+        const isYmd = /^\d{4}-\d{2}-\d{2}$/.test(query.toDate.trim());
+        const end = isYmd
+          ? new Date(`${query.toDate.trim()}T23:59:59.999+05:30`)
+          : new Date(query.toDate);
         if (!Number.isNaN(end.getTime())) {
-          end.setHours(23, 59, 59, 999);
+          if (!isYmd) end.setHours(23, 59, 59, 999);
           dbQuery.createdAt.$lte = end;
         }
       }

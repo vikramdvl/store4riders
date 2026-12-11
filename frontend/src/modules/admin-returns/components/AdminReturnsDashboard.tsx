@@ -71,44 +71,55 @@ export const AdminReturnsDashboard = () => {
               </tr>
             </thead>
             <tbody>
-              {data?.items?.map((ret: IReturn) => (
-                <tr key={ret._id || ret.id} className="border-b">
-                  <td className="px-4 py-3 font-medium">{ret.orderId}</td>
-                  <td className="px-4 py-3">
-                    <span className={`px-2 py-1 rounded text-xs font-semibold ${
-                      ret.status === "inwarded_for_qc" ? "bg-yellow-100 text-yellow-800" :
-                      ret.status === "reached_facility" ? "bg-blue-100 text-blue-800" :
-                      ret.status === "refunded" ? "bg-green-100 text-green-800" :
-                      "bg-gray-100 text-gray-800"
-                    }`}>
-                      {ret.status}
-                    </span>
-                    {ret.courierDispute && (
-                      <span className="ml-2 px-2 py-1 bg-red-100 text-red-800 text-xs rounded">Dispute</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 uppercase">{ret.refundMethod}</td>
-                  <td className="px-4 py-3">₹{ret.refundAmount}</td>
-                  <td className="px-4 py-3 space-x-2">
-                    {ret.status === "reached_facility" && (
-                      <button 
-                        onClick={() => handleScan(ret._id || ret.id as string)}
-                        className="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700"
-                      >
-                        Inward Scan
-                      </button>
-                    )}
-                    {ret.status === "inwarded_for_qc" && (
-                      <button 
-                        onClick={() => setSelectedReturn(ret)}
-                        className="bg-yellow-500 text-white px-3 py-1 rounded hover:bg-yellow-600"
-                      >
-                        Process QC
-                      </button>
-                    )}
+              {!data?.items || data.items.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-12 text-center text-gray-500">
+                    <p className="font-medium text-gray-700">No returns or QC requests found</p>
+                    <p className="text-xs text-gray-400 mt-1">
+                      Cancelled or refunded orders are managed under All Placed Orders, and size exchanges under Exchange Requests.
+                    </p>
                   </td>
                 </tr>
-              ))}
+              ) : (
+                data.items.map((ret: IReturn) => (
+                  <tr key={ret._id || ret.id} className="border-b">
+                    <td className="px-4 py-3 font-medium">{ret.orderId}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                        ret.status === "inwarded_for_qc" ? "bg-yellow-100 text-yellow-800" :
+                        ret.status === "reached_facility" ? "bg-blue-100 text-blue-800" :
+                        ret.status === "refunded" ? "bg-green-100 text-green-800" :
+                        "bg-gray-100 text-gray-800"
+                      }`}>
+                        {ret.status}
+                      </span>
+                      {ret.courierDispute && (
+                        <span className="ml-2 px-2 py-1 bg-red-100 text-red-800 text-xs rounded">Dispute</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 uppercase">{ret.refundMethod}</td>
+                    <td className="px-4 py-3">₹{ret.refundAmount}</td>
+                    <td className="px-4 py-3 space-x-2">
+                      {ret.status === "reached_facility" && (
+                        <button 
+                          onClick={() => handleScan(ret._id || ret.id as string)}
+                          className="bg-blue-600 text-white px-3 py-1 rounded hover:bg-blue-700"
+                        >
+                          Inward Scan
+                        </button>
+                      )}
+                      {ret.status === "inwarded_for_qc" && (
+                        <button 
+                          onClick={() => setSelectedReturn(ret)}
+                          className="bg-yellow-500 text-white px-3 py-1 rounded hover:bg-yellow-600"
+                        >
+                          Process QC
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

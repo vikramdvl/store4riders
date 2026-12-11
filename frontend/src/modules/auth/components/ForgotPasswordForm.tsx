@@ -127,8 +127,8 @@ export default function ForgotPasswordForm({
           startCountdown(60);
           toast.success(
             scope === "customer"
-              ? `Verification OTP sent to ${cleanEmail}`
-              : `If an account exists, a verification OTP has been sent to ${cleanEmail}`
+              ? `Verification OTP sent to ${cleanEmail} & WhatsApp (if linked)`
+              : `If an account exists, a verification OTP has been sent to ${cleanEmail} & WhatsApp (if linked)`
           );
         },
         onError: (err: any) => {

@@ -662,4 +662,39 @@ describe('OrderService', () => {
       expect(OrderRepository.updateStatus).not.toHaveBeenCalled();
     });
   });
+
+  describe('createOrder out-of-stock guard', () => {
+    it('blocks order placement when an item in cart has gone out of stock (stockStatus === 0)', async () => {
+      const { SettingRepository } = await import('../../settings/setting.repository');
+      vi.spyOn(SettingRepository, 'getSettings').mockResolvedValue({
+        taxRate: 18,
+        freeShippingThreshold: 3000,
+        shippingCost: 99,
+      } as any);
+      vi.mocked(ProductRepository.findById).mockResolvedValue({
+        _id: 'prod_oos_1',
+        name: 'Test Helmet OOS',
+        sku: 'OOS-1',
+        basePrice: 1899,
+        stockStatus: 0,
+        allowBackorders: false,
+      } as any);
+
+      await expect(
+        OrderService.createOrder(undefined, {
+          paymentMethod: 'payu',
+          shippingAddress: {
+            fullName: 'Test User',
+            addressLine1: '123 Street',
+            city: 'Pune',
+            state: 'Maharashtra',
+            pincode: '411001',
+            phone: '+919876543210',
+            country: 'India',
+          },
+          items: [{ productId: 'prod_oos_1', quantity: 1 }],
+        } as any)
+      ).rejects.toThrow(/Test Helmet OOS is currently out of stock/i);
+    });
+  });
 });

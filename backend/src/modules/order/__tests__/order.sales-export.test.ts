@@ -123,4 +123,52 @@ describe("OrderService.buildTallySalesCsv", () => {
     expect(dataRow.getCell(18).value).toBe(3131);
     expect(dataRow.getCell(19).value).toBe(443.29);
   });
+
+  it("locks 1-day YYYY-MM-DD export range to IST (+05:30) boundaries", () => {
+    const filter = (OrderService as any).buildExportSalesFilter({
+      fromDate: "2026-12-11",
+      toDate: "2026-12-11",
+      status: "active_sales",
+    });
+
+    expect(filter.createdAt.$gte.toISOString()).toBe("2026-12-10T18:30:00.000Z");
+    expect(filter.createdAt.$lte.toISOString()).toBe("2026-12-11T18:29:59.999Z");
+  });
+
+  it("maps item.unitPrice and shippingAddress.pincode accurately in Order Confirmation email", () => {
+    const { html } = (OrderService as any).buildOrderConfirmationEmail(
+      {
+        orderNumber: "OD-S4R-2612100085",
+        paymentMethod: "payu",
+        items: [
+          {
+            name: "Test Helmet",
+            sku: "TEST-HELMET-M",
+            quantity: 2,
+            unitPrice: 1899,
+          },
+        ],
+        pricing: {
+          subtotal: 3798,
+          shipping: 0,
+          tax: 579.36,
+          total: 3798,
+        },
+        shippingAddress: {
+          fullName: "Shriom",
+          addressLine1: "Flat 4B, Shanti Niketan Apartments",
+          city: "Pune",
+          state: "Maharashtra",
+          pincode: "411001",
+          phone: "+918261067922",
+        },
+      },
+      undefined,
+      { invoiceAttached: true }
+    );
+
+    expect(html).toContain("₹3798.00");
+    expect(html).not.toContain(">\n        ₹0.00");
+    expect(html).toContain("Pune, Maharashtra - 411001");
+  });
 });

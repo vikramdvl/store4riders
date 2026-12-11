@@ -13,7 +13,7 @@ import { PincodeService } from "../pincode/pincode.service";
 import { ShippingProviderFactory } from "../../core/shipping/ShippingProviderFactory";
 import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
-import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp } from "../../core/notifications/whatsapp";
+import { sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp, sendInvoicePdfWhatsApp } from "../../core/notifications/whatsapp";
 import { getCache, setCache } from "../../core/cache/redis";
 import { ENV } from "../../core/config/env";
 import { SettingRepository } from "../settings/setting.repository";
@@ -254,6 +254,11 @@ export class ShipmentService {
     await order.save();
 
     if (result.awb) {
+      this.notifyWhatsAppDispatchAndInvoice(order, {
+        courierName: result.courierName || "Shiprocket",
+        awb: result.awb,
+        trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl("shiprocket", result.awb),
+      });
       this.notifySnapmintTrackingIfEligible(shipment, order);
     }
 
@@ -414,11 +419,11 @@ export class ShipmentService {
     await order.save();
 
     if (result.awb) {
-      void sendOrderShippedWhatsApp(order, {
+      this.notifyWhatsAppDispatchAndInvoice(order, {
         courierName: provider.toUpperCase(),
         awb: result.awb,
         trackingUrl: shipment.trackingUrl || this.resolveProviderTrackingUrl(provider, result.awb),
-      }).catch(() => {});
+      });
       this.notifySnapmintTrackingIfEligible(shipment, order);
     }
 
@@ -477,7 +482,7 @@ export class ShipmentService {
     });
     await order.save();
 
-    void sendOrderShippedWhatsApp(order, { courierName, awb, trackingUrl }).catch(() => {});
+    this.notifyWhatsAppDispatchAndInvoice(order, { courierName, awb, trackingUrl });
     this.notifySnapmintTrackingIfEligible(shipment, order);
 
     return {
@@ -1231,6 +1236,24 @@ export class ShipmentService {
     return d;
   }
 
+  private static notifyWhatsAppDispatchAndInvoice(
+    order: any,
+    shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
+  ) {
+    void sendOrderShippedWhatsApp(order, shipmentMeta).catch(() => {});
+    if ((process.env.WHATSAPP_TEMPLATE_INVOICE_PDF || "").trim()) {
+      void (async () => {
+        try {
+          const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
+          const invoiceUrl = order?.invoiceUrl || (await InvoiceGenerator.generateAndSaveInvoice(order));
+          if (invoiceUrl) {
+            await sendInvoicePdfWhatsApp(order, invoiceUrl);
+          }
+        } catch {}
+      })();
+    }
+  }
+
   private static notifySnapmintTrackingIfEligible(shipment: any, order?: any) {
     try {
       import("../../core/payments/SnapmintWebhookService")
@@ -1308,6 +1331,13 @@ export class ShipmentService {
                 timestamp: new Date(),
               });
               await order.save();
+              if (!isReverse && !isExchangeFwd) {
+                this.notifyWhatsAppDispatchAndInvoice(order, {
+                  courierName: shipment.courierName || "Shiprocket",
+                  awb: foundAwb,
+                  trackingUrl: shipment.trackingUrl,
+                });
+              }
               this.notifySnapmintTrackingIfEligible(shipment, order);
             }
           } else {

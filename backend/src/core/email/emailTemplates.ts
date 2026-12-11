@@ -309,7 +309,7 @@ export function renderOrderConfirmedEmail(data: OrderEmailData): string {
         <strong style="color: #0f172a;">Shipping To:</strong><br>
         ${escapeEmailHtml(data.shippingAddress.fullName)}<br>
         ${escapeEmailHtml(data.shippingAddress.addressLine1)}${data.shippingAddress.addressLine2 ? `, ${escapeEmailHtml(data.shippingAddress.addressLine2)}` : ""}<br>
-        ${escapeEmailHtml(data.shippingAddress.city)}, ${escapeEmailHtml(data.shippingAddress.state)} - ${escapeEmailHtml(data.shippingAddress.postalCode)}<br>
+        ${escapeEmailHtml(data.shippingAddress.city)}, ${escapeEmailHtml(data.shippingAddress.state)}${data.shippingAddress.postalCode ? ` - ${escapeEmailHtml(data.shippingAddress.postalCode)}` : ""}<br>
         ${data.shippingAddress.phone ? `Phone: ${escapeEmailHtml(data.shippingAddress.phone)}` : ""}
       </div>
     ` : ""}
