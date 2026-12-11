@@ -5392,6 +5392,55 @@ export class OrderService {
   }
 
   /**
+   * Generates/retrieves the public S3 invoice PDF and sends it directly to the customer via WhatsApp.
+   */
+  static async adminSendInvoiceWhatsApp(orderId: string): Promise<{ sent: boolean; invoiceUrl: string }> {
+    const order = await OrderRepository.findById(orderId);
+    if (!order) {
+      throw new NotFoundError("Order");
+    }
+    if (order.status === "failed" || order.status === "pending_payment") {
+      throw new ValidationError("Invoices cannot be sent for unpaid or failed orders");
+    }
+
+    const { InvoiceGenerator } = require("../../core/utils/invoiceGenerator");
+    const invoiceUrl = await InvoiceGenerator.generateAndSaveInvoice(order);
+
+    const { sendInvoicePdfWhatsApp } = await import("../../core/notifications/whatsapp");
+    const resolvedUser = order.userId ? await UserRepository.findById(order.userId) : null;
+    const res = await sendInvoicePdfWhatsApp(order, invoiceUrl, resolvedUser);
+
+    if (!res.sent) {
+      throw new ValidationError(res.reason || "Failed to send invoice PDF on WhatsApp");
+    }
+
+    const dbOrderId = String((order as any)._id || order.id || orderId);
+    const { OrderModel } = await import("./order.model");
+    await OrderModel.findByIdAndUpdate(dbOrderId, {
+      $push: {
+        whatsappMessages: {
+          direction: "outbound",
+          text: `Invoice PDF sent on WhatsApp (#${order.orderNumber})`,
+          sender: "admin",
+          timestamp: new Date(),
+        },
+        notes: {
+          text: `[WhatsApp Invoice] Invoice PDF sent to ${order.shippingAddress?.phone || "customer"}`,
+          author: "admin",
+          timestamp: new Date(),
+        },
+      },
+    });
+
+    try {
+      const { adminEventHub } = await import("../../core/events/adminEventHub");
+      adminEventHub.publish("ORDER_UPDATED", { orderId: dbOrderId });
+    } catch {}
+
+    return { sent: true, invoiceUrl };
+  }
+
+  /**
    * Sends a free-form WhatsApp reply from Admin Order Detail and records it in whatsappMessages.
    */
   static async adminReplyWhatsAppMessage(orderId: string, messageText: string): Promise<{ sent: boolean }> {

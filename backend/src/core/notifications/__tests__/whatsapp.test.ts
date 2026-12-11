@@ -7,6 +7,7 @@ import {
   sendOrderDeliveredWhatsApp,
   sendOrderShippedWhatsApp,
   sendPaymentFailedWhatsApp,
+  sendInvoicePdfWhatsApp,
   sendWhatsAppTemplate,
 } from "../whatsapp";
 
@@ -148,5 +149,31 @@ describe("WhatsApp Template Notification Service", () => {
     expect(failRes.sent).toBe(true);
     expect(otpRes.sent).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it("sends invoice PDF document media attachment via AiSensy", async () => {
+    process.env.WHATSAPP_PROVIDER = "aisensy";
+    process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+    process.env.WHATSAPP_TEMPLATE_INVOICE_PDF = "invoice_pdf";
+
+    fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+    const res = await sendInvoicePdfWhatsApp(
+      {
+        orderNumber: "OD-S4R-303",
+        pricing: { total: 1899 },
+        shippingAddress: { fullName: "Rahul Sharma", phone: "9876543210" },
+      },
+      "https://store4riders-media.s3.ap-south-1.amazonaws.com/invoices/inv-303.pdf"
+    );
+
+    expect(res).toEqual({ sent: true, provider: "aisensy" });
+    const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(parsedBody.campaignName).toBe("invoice_pdf");
+    expect(parsedBody.templateParams).toEqual(["Rahul", "OD-S4R-303", "1899"]);
+    expect(parsedBody.media).toEqual({
+      url: "https://store4riders-media.s3.ap-south-1.amazonaws.com/invoices/inv-303.pdf",
+      filename: "Store4Riders_Invoice_OD-S4R-303.pdf",
+    });
   });
 });

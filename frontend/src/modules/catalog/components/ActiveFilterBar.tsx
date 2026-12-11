@@ -18,6 +18,10 @@ const DYNAMIC_PILL_LABELS: Array<{ code: string; label: string }> = [
   { code: "motorcycle_model", label: "MOTORCYCLE MODEL" },
   { code: "gender", label: "GENDER" },
   { code: "material", label: "MATERIAL" },
+  { code: "suitable_for_tank", label: "SUITABLE FOR TANK" },
+  { code: "convertible_in_backpack", label: "CONVERTIBLE IN BACKPACK" },
+  { code: "luggage_suitable_for_upswept_e", label: "LUGGAGE SUITABLE FOR UPSWEPT EXHAUST" },
+  { code: "magnetic_non_magnetic", label: "MAGNETIC / NON MAGNETIC" },
 ];
 
 interface ActiveFilterBarProps {

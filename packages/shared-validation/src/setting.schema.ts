@@ -45,6 +45,7 @@ export const policyPageSchema = z.object({
   summaryAlertText: z.string().optional().or(z.literal("")),
   summaryAlertType: z.enum(["info", "warning", "success", "brand"]).optional(),
   contentHtml: z.string(),
+  paymentDetails: z.record(z.string(), z.any()).optional(),
   isActive: z.boolean().optional(),
 });
 

@@ -713,6 +713,7 @@ export class ShipmentService {
         providerStatus: `Exchange Reverse Pickup scheduled via ${courierName.trim()}`,
         idempotencyKey: `exchange_rev_manual_${order._id}_${Date.now()}`,
       });
+      await ensureShipmentPartialIndexes?.();
       await shipment.save();
       return {
         shipment,
@@ -804,6 +805,7 @@ export class ShipmentService {
       totalWeight: dims.weight,
       idempotencyKey: `exchange_rev_${provider}_${order._id}_${Date.now()}`,
     });
+    await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
     return {
@@ -876,6 +878,7 @@ export class ShipmentService {
         customerShippingCharge: effectiveCodAmount,
         idempotencyKey: `exchange_fwd_manual_${order._id}_${Date.now()}`,
       });
+      await ensureShipmentPartialIndexes?.();
       await shipment.save();
 
       return {
@@ -979,6 +982,7 @@ export class ShipmentService {
       codFee: effectiveCodAmount,
       idempotencyKey: `exchange_fwd_${provider}_${order._id}_${Date.now()}`,
     });
+    await ensureShipmentPartialIndexes?.();
     await shipment.save();
 
     return {

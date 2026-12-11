@@ -2120,6 +2120,8 @@ export const CheckoutPageModule = () => {
           const product = item.product || {};
           const name = product.name || "Riding Gear";
           const price = item.price ?? product.price ?? product.specialPrice ?? product.basePrice ?? 0;
+          const mrp = Number(product.basePrice || item.originalPrice || 0);
+          const hasItemDiscount = mrp > price && price > 0;
           const itemShipFee = getItemShipFee(item);
           return (
             <div
@@ -2162,8 +2164,15 @@ export const CheckoutPageModule = () => {
                 </div>
               </div>
 
-              <div className={`${compact ? "text-xs" : "text-xs sm:text-sm"} font-bold text-slate-900 shrink-0`}>
-                {formatPrice(price * item.quantity)}
+              <div className="flex flex-col items-end shrink-0">
+                {hasItemDiscount && (
+                  <span className="text-[10px] text-slate-400 line-through">
+                    {formatPrice(mrp * item.quantity)}
+                  </span>
+                )}
+                <div className={`${compact ? "text-xs" : "text-xs sm:text-sm"} font-bold text-slate-900`}>
+                  {formatPrice(price * item.quantity)}
+                </div>
               </div>
             </div>
           );
@@ -2839,6 +2848,7 @@ export const CheckoutPageModule = () => {
                     setCurrentStep={setCurrentStep as (step: 1 | 2) => void}
                     handleContinueToPayment={handleContinueToPayment}
                     shippingCost={shippingCost}
+                    baseShippingFee={baseShippingFee}
                     freeShippingThreshold={freeThreshold}
                     savedAddresses={effectiveAddresses}
                     selectedAddressId={selectedAddressId}

@@ -550,6 +550,17 @@ export class OrderController {
     return ApiResponse.success(result, "WhatsApp confirmation message sent");
   }
 
+  static async adminSendInvoiceWhatsApp(req: NextRequest, id: string) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowedStaff = ["super_admin", "admin", "logistic", "customer_care", "order_manager", "customer_support"];
+    if (!allowedStaff.includes(role)) {
+      throw new ForbiddenError("Staff order management access required");
+    }
+    const result = await OrderService.adminSendInvoiceWhatsApp(id);
+    return ApiResponse.success(result, "Invoice PDF sent via WhatsApp");
+  }
+
   static async adminReplyWhatsApp(req: NextRequest, id: string) {
     const userId = OrderValidator.extractUserId(req);
     const role = await UserService.getRole(userId);

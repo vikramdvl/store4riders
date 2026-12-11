@@ -464,3 +464,20 @@ export function useAdminReplyWhatsApp() {
     },
   });
 }
+
+export function useAdminSendInvoiceWhatsApp() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (orderId: string) => {
+      const response = await apiClient.post(`/orders/admin/${orderId}/whatsapp-invoice`);
+      return response.data.data;
+    },
+    onSuccess: (_, orderId) => {
+      queryClient.invalidateQueries({ queryKey: ["admin-order", orderId] });
+      toast.success("Invoice PDF sent via WhatsApp");
+    },
+    onError: (error: any) => {
+      toast.error(error?.response?.data?.error || "Failed to send invoice PDF on WhatsApp");
+    },
+  });
+}

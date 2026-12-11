@@ -1418,8 +1418,8 @@ export class ProductService {
     }
     
     const dynamicAttrsMap = new Map<string, Map<string, { name: string; ids: Set<string> }>>();
-    const TRACKED_ATTRS = ['material', 'riding_style', 'gender', 'motorcycle_model'];
-    const FILTERABLE_DYNAMIC_ATTRS = ['helmet_type', 'material', 'riding_style', 'gender'] as const;
+    const TRACKED_ATTRS = ['material', 'riding_style', 'gender', 'motorcycle_model', 'suitable_for_tank', 'convertible_in_backpack', 'luggage_suitable_for_upswept_e', 'magnetic_non_magnetic'];
+    const FILTERABLE_DYNAMIC_ATTRS = ['helmet_type', 'material', 'riding_style', 'gender', 'suitable_for_tank', 'convertible_in_backpack', 'luggage_suitable_for_upswept_e', 'magnetic_non_magnetic'] as const;
     const MODEL_KEYWORDS = ['motorcycle_model', 'bike_compatibility', 'compatible_models', 'bike_model'];
 
     const activeBrands = (rawActiveFilters?.brand || []).map((b: string) => b.toLowerCase()).filter(Boolean);

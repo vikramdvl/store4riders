@@ -128,6 +128,10 @@ export function resolveCatalogAggregationParams(
   const material = searchParams.get("material") || "";
   const ridingStyle = searchParams.get("riding_style") || "";
   const gender = searchParams.get("gender") || "";
+  const suitableForTank = searchParams.get("suitable_for_tank") || "";
+  const convertibleInBackpack = searchParams.get("convertible_in_backpack") || "";
+  const luggageSuitableForUpsweptE = searchParams.get("luggage_suitable_for_upswept_e") || "";
+  const magneticNonMagnetic = searchParams.get("magnetic_non_magnetic") || "";
   const onSale = searchParams.get("onSale") || "";
 
   return {
@@ -143,6 +147,10 @@ export function resolveCatalogAggregationParams(
     material: material || undefined,
     riding_style: ridingStyle || undefined,
     gender: gender || undefined,
+    suitable_for_tank: suitableForTank || undefined,
+    convertible_in_backpack: convertibleInBackpack || undefined,
+    luggage_suitable_for_upswept_e: luggageSuitableForUpsweptE || undefined,
+    magnetic_non_magnetic: magneticNonMagnetic || undefined,
     onSale: onSale || undefined,
   };
 }

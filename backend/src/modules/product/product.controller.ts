@@ -67,6 +67,10 @@ export class ProductController {
       material: searchParams.get('material') ? searchParams.get('material')!.split(',').map(v => v.trim()).filter(Boolean) : [],
       riding_style: searchParams.get('riding_style') ? searchParams.get('riding_style')!.split(',').map(v => v.trim()).filter(Boolean) : [],
       gender: searchParams.get('gender') ? searchParams.get('gender')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      suitable_for_tank: searchParams.get('suitable_for_tank') ? searchParams.get('suitable_for_tank')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      convertible_in_backpack: searchParams.get('convertible_in_backpack') ? searchParams.get('convertible_in_backpack')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      luggage_suitable_for_upswept_e: searchParams.get('luggage_suitable_for_upswept_e') ? searchParams.get('luggage_suitable_for_upswept_e')!.split(',').map(v => v.trim()).filter(Boolean) : [],
+      magnetic_non_magnetic: searchParams.get('magnetic_non_magnetic') ? searchParams.get('magnetic_non_magnetic')!.split(',').map(v => v.trim()).filter(Boolean) : [],
     };
     
     const data = await ProductService.getAggregations(filters, category || undefined, rawActiveFilters);

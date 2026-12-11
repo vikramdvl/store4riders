@@ -652,8 +652,8 @@ export class ProductValidator {
       }
     }
 
-    // Dynamic attribute filters (helmet_type, material, riding_style, certification, gender)
-    const DYNAMIC_FILTER_PARAMS = ['helmet_type', 'material', 'riding_style', 'certification', 'gender'];
+    // Dynamic attribute filters (helmet_type, material, riding_style, certification, gender, luggage attributes)
+    const DYNAMIC_FILTER_PARAMS = ['helmet_type', 'material', 'riding_style', 'certification', 'gender', 'suitable_for_tank', 'convertible_in_backpack', 'luggage_suitable_for_upswept_e', 'magnetic_non_magnetic'];
 
     for (const paramName of DYNAMIC_FILTER_PARAMS) {
       const paramValue = searchParams.get(paramName);

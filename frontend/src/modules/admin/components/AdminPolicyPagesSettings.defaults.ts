@@ -13,6 +13,7 @@ import {
   HeartHandshake,
   Cookie,
   PhoneCall,
+  Smartphone,
   LucideIcon,
 } from "lucide-react";
 
@@ -448,6 +449,26 @@ export const OFFICIAL_PAGE_DEFINITIONS: OfficialPageDefinition[] = [
   <li><strong>Email:</strong> support@store4riders.com</li>
   <li><strong>Phone:</strong> +91 - 7263007788</li>
   <li><strong>Warehouse Hub:</strong> Pune, Maharashtra, 411001, India</li>
+</ul>`,
+  },
+  {
+    slug: "googlepay-phonepay",
+    name: "Gpay / PhonePay",
+    icon: Smartphone,
+    defaultTitle: "Store4Riders Gpay/PhonePay",
+    defaultSubtitle:
+      "Official GooglePay or PhonePe numbers, verified UPI ID, and direct Axis Bank transfer details for Store4Riders (Motohive Media Pvt. Ltd.).",
+    defaultBadge: "Verified Payment Details",
+    defaultAlert: {
+      type: "success",
+      title: "Official Motohive Media Account",
+      text: "Please verify the beneficiary name displays Motohive Media Pvt. Ltd. when transferring via UPI or Net Banking. Once completed, share your payment reference ID or screenshot with our support desk on WhatsApp to expedite order dispatch.",
+    },
+    defaultHtml: `<h2>3. Important Payment Notes</h2>
+<ul>
+  <li>Always quote your <strong>Order ID</strong> in the UPI or IMPS transfer remarks.</li>
+  <li>For manual offline payments, please share a screenshot of the successful transaction along with your Order ID via WhatsApp to our support team at <strong>+91 - 7263007788</strong>.</li>
+  <li>Never transfer funds to any personal accounts; Store4Riders only receives payments under <strong>Motohive Media Pvt. Ltd.</strong></li>
 </ul>`,
   },
 ];

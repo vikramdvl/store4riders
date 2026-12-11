@@ -369,6 +369,8 @@ export function SidebarFilters({
       if (code === 'helmet_type') label = 'HELMET TYPE';
       if (code === 'riding_style') label = 'RIDING STYLE';
       if (code === 'motorcycle_model') label = 'MOTORCYCLE MODEL';
+      if (code === 'luggage_suitable_for_upswept_e') label = 'LUGGAGE SUITABLE FOR UPSWEPT EXHAUST';
+      if (code === 'magnetic_non_magnetic') label = 'MAGNETIC / NON MAGNETIC';
 
       const safeValues = Array.isArray(values) ? values : [];
       if (code === 'gender') {

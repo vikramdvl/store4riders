@@ -71,7 +71,7 @@ export const ProductsPageModule = ({
 
   // Dynamic attribute filters
   const dynamicParams: Record<string, string> = {};
-  const DYNAMIC_FILTER_KEYS = ['helmet_type', 'material', 'riding_style', 'certification', 'gender', 'size', 'colour', 'color', 'motorcycle_model', 'inStock', 'onSale'];
+  const DYNAMIC_FILTER_KEYS = ['helmet_type', 'material', 'riding_style', 'certification', 'gender', 'suitable_for_tank', 'convertible_in_backpack', 'luggage_suitable_for_upswept_e', 'magnetic_non_magnetic', 'size', 'colour', 'color', 'motorcycle_model', 'inStock', 'onSale'];
   for (const key of DYNAMIC_FILTER_KEYS) {
     const val = searchParams.get(key);
     if (val) dynamicParams[key] = val;

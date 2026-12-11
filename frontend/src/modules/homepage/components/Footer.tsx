@@ -54,6 +54,27 @@ const DEFAULT_BOTTOM_LINKS: IFooterLink[] = [
  * - Column 4: Newsletter Subscription with editable title, subtitle, and placeholder
  * - Bottom Bar: Dynamic Copyright text (with {year} token) & editable policy links
  */
+const CANONICAL_POLICY_URL_MAP: Record<string, string> = {
+  "/privacy": "/privacy-policy-cookie-restriction-mode",
+  "/returns": "/returns-replacements-store4riders",
+  "/shipping": "/shipping-policies-store4riders",
+  "/terms": "/store4riders-conditions-of-use-and-sale",
+  "/legal": "/legal-stuff",
+  "/store-policies": "/store4riders-store-policies",
+  "/about-us": "/about-us-store4riders",
+  "/contact-us": "/contact-store4riders",
+  "/contact": "/contact-store4riders",
+  "/gpay": "/googlepay-phonepay",
+  "/google-pay": "/googlepay-phonepay",
+};
+
+const normalizePolicyLinks = (links: IFooterLink[]): IFooterLink[] =>
+  links.map((link) => {
+    const clean = (link.url || "").trim().replace(/\/+$/, "");
+    const mapped = CANONICAL_POLICY_URL_MAP[clean];
+    return mapped ? { ...link, url: mapped } : link;
+  });
+
 const NEWSLETTER_STORAGE_KEY = "s4r_newsletter_subscribed_email";
 
 export const Footer: React.FC = () => {
@@ -132,16 +153,18 @@ export const Footer: React.FC = () => {
     const extracted = footer.column2Links.filter((l) => aboutUrls.has(l.url));
     if (extracted.length > 0) rawAboutLinks = extracted;
   }
-  const aboutLinks = rawAboutLinks !== null ? rawAboutLinks : DEFAULT_ABOUT_LINKS;
+  const aboutLinks = normalizePolicyLinks(rawAboutLinks !== null ? rawAboutLinks : DEFAULT_ABOUT_LINKS);
 
   // Tab 2: EXCHANGE & REPLACEMENTS
   const exchangeTitle = footer?.column1Title?.trim() || "EXCHANGE & REPLACEMENTS";
   const hasExplicitCol1 = Array.isArray(footer?.column1Links);
-  const exchangeLinks = hasExplicitCol1
-    ? (Array.isArray(footer?.column3Links)
-        ? footer!.column1Links!
-        : footer!.column1Links!.filter((link) => !policyUrls.has(link.url)))
-    : DEFAULT_EXCHANGE_LINKS;
+  const exchangeLinks = normalizePolicyLinks(
+    hasExplicitCol1
+      ? (Array.isArray(footer?.column3Links)
+          ? footer!.column1Links!
+          : footer!.column1Links!.filter((link) => !policyUrls.has(link.url)))
+      : DEFAULT_EXCHANGE_LINKS
+  );
 
   // Tab 3: POLICIES & LEGAL
   const policiesTitle = footer?.column3Title?.trim() || "POLICIES & LEGAL";
@@ -152,16 +175,18 @@ export const Footer: React.FC = () => {
     const extracted = footer.column1Links.filter((l) => policyUrls.has(l.url));
     if (extracted.length > 0) rawPoliciesLinks = extracted;
   }
-  const policiesLinks = rawPoliciesLinks !== null ? rawPoliciesLinks : DEFAULT_POLICIES_LINKS;
+  const policiesLinks = normalizePolicyLinks(rawPoliciesLinks !== null ? rawPoliciesLinks : DEFAULT_POLICIES_LINKS);
 
   // Tab 4: SUPPORT AND SERVICES
   const supportTitle = footer?.column2Title?.trim() || "SUPPORT AND SERVICES";
   const hasExplicitCol2 = Array.isArray(footer?.column2Links);
-  const supportLinks = hasExplicitCol2
-    ? (Array.isArray(footer?.column4Links)
-        ? footer!.column2Links!
-        : footer!.column2Links!.filter((link) => !aboutUrls.has(link.url)))
-    : DEFAULT_SUPPORT_LINKS;
+  const supportLinks = normalizePolicyLinks(
+    hasExplicitCol2
+      ? (Array.isArray(footer?.column4Links)
+          ? footer!.column2Links!
+          : footer!.column2Links!.filter((link) => !aboutUrls.has(link.url)))
+      : DEFAULT_SUPPORT_LINKS
+  );
 
   // Newsletter
   const newsletterTitle = footer?.newsletterTitle?.trim() || "SUBSCRIBE US";
@@ -177,9 +202,11 @@ export const Footer: React.FC = () => {
   const rawCopyright = footer?.copyrightText?.trim() || "© {year} MotoHive Media Pvt. Ltd. (Store4Riders). All rights reserved.";
   const copyrightText = rawCopyright.replace(/\{year\}/g, currentYear);
 
-  const bottomLinks = Array.isArray(footer?.bottomLinks)
-    ? footer.bottomLinks
-    : DEFAULT_BOTTOM_LINKS;
+  const bottomLinks = normalizePolicyLinks(
+    Array.isArray(footer?.bottomLinks)
+      ? footer.bottomLinks
+      : DEFAULT_BOTTOM_LINKS
+  );
 
   const handleSubscribe = async (e: React.FormEvent) => {
     e.preventDefault();

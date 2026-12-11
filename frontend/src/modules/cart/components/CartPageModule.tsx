@@ -336,11 +336,9 @@ export const CartPageModule = () => {
                 const product = item.product || {};
                 const name = product.name || "Riding Gear";
                 const price = resolveCartItemUnitPrice(item);
-                const originalPrice =
-                  product.specialPrice && product.basePrice > product.specialPrice
-                    ? product.basePrice
-                    : item.originalPrice || price;
-                const hasDiscount = product.specialPrice || originalPrice > price;
+                const candidateOriginal = Number(product.basePrice || item.originalPrice || 0);
+                const originalPrice = candidateOriginal > price ? candidateOriginal : price;
+                const hasDiscount = originalPrice > price && price > 0;
                 const discountPercent = hasDiscount
                   ? Math.round(((originalPrice - price) / originalPrice) * 100)
                   : 0;
@@ -398,11 +396,11 @@ export const CartPageModule = () => {
                             {hasDiscount && (
                               <>
                                 <span className="text-xs text-neutral-400 line-through">
-                                  {formatPrice(originalPrice)}
+                                  {formatPrice(originalPrice * (item.quantity || 1))}
                                 </span>
                                 {discountPercent > 0 && (
-                                  <span className="bg-[#DC2626] text-white text-[9px] font-bold px-1.5 py-0.2 rounded-xs">
-                                    {discountPercent}%
+                                  <span className="bg-[#DC2626] text-white text-[9px] font-bold px-1.5 py-0.5 rounded-xs">
+                                    {discountPercent}% OFF
                                   </span>
                                 )}
                               </>

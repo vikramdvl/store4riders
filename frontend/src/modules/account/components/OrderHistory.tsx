@@ -159,55 +159,38 @@ function OrderHistoryInner() {
     }
   };
 
-  // Filtered orders (exclude unpaid/abandoned pending_payment & failed attempts from All Orders)
-  const filteredOrders = useMemo(() => {
-    const isUnpaidAttempt = (o: any) =>
-      ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
+  // Shared order classification helpers (exclude unpaid/abandoned pending_payment & failed attempts)
+  const isUnpaidAttempt = (o: any) =>
+    ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
+  const isActiveOrder = (o: any) =>
+    ["confirmed", "processing", "packed", "shipped", "in_transit", "out_for_delivery"].includes(
+      (o.status || "").toLowerCase()
+    );
+  const isDeliveredOrder = (o: any) =>
+    (o.status || "").toLowerCase() === "delivered";
+  const isExchangeOrder = (o: any) =>
+    ["return_requested", "return_approved", "return_picked", "returned"].includes(
+      (o.status || "").toLowerCase()
+    ) ||
+    Boolean(o.exchangeDetails?.stage) ||
+    getOrderExchangesList(o).length > 0;
 
-    if (activeTab === "all") {
-      return orders.filter((o) => !isUnpaidAttempt(o));
-    }
-    if (activeTab === "active") {
-      return orders.filter((o) =>
-        ["confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase())
-      );
-    }
-    if (activeTab === "delivered") {
-      return orders.filter((o) => (o.status || "").toLowerCase() === "delivered");
-    }
-    if (activeTab === "exchanges") {
-      return orders.filter(
-        (o) =>
-          ["return_requested", "return_approved", "return_picked", "returned"].includes(
-            (o.status || "").toLowerCase()
-          ) ||
-          Boolean(o.exchangeDetails?.stage) ||
-          getOrderExchangesList(o).length > 0
-      );
-    }
+  // Filtered orders
+  const filteredOrders = useMemo(() => {
+    if (activeTab === "all") return orders.filter((o) => !isUnpaidAttempt(o));
+    if (activeTab === "active") return orders.filter(isActiveOrder);
+    if (activeTab === "delivered") return orders.filter(isDeliveredOrder);
+    if (activeTab === "exchanges") return orders.filter(isExchangeOrder);
     return orders.filter((o) => !isUnpaidAttempt(o));
   }, [orders, activeTab]);
 
   // Tab counts
-  const tabCounts = useMemo(() => {
-    const isUnpaidAttempt = (o: any) =>
-      ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
-    return {
-      all: orders.filter((o) => !isUnpaidAttempt(o)).length,
-      active: orders.filter((o) =>
-        ["confirmed", "processing", "packed", "shipped"].includes((o.status || "").toLowerCase())
-      ).length,
-      delivered: orders.filter((o) => (o.status || "").toLowerCase() === "delivered").length,
-      exchanges: orders.filter(
-        (o) =>
-          ["return_requested", "return_approved", "return_picked", "returned"].includes(
-            (o.status || "").toLowerCase()
-          ) ||
-          Boolean(o.exchangeDetails?.stage) ||
-          getOrderExchangesList(o).length > 0
-      ).length,
-    };
-  }, [orders]);
+  const tabCounts = useMemo(() => ({
+    all: orders.filter((o) => !isUnpaidAttempt(o)).length,
+    active: orders.filter(isActiveOrder).length,
+    delivered: orders.filter(isDeliveredOrder).length,
+    exchanges: orders.filter(isExchangeOrder).length,
+  }), [orders]);
 
   if (isLoading) {
     return (
@@ -262,7 +245,7 @@ function OrderHistoryInner() {
       </div>
 
       {/* Horizontal Filter Tabs (Scrollable on Mobile) */}
-      {orders.length > 0 && (
+      {tabCounts.all > 0 && (
         <div
           role="tablist"
           aria-label="Filter orders by status"
@@ -304,7 +287,7 @@ function OrderHistoryInner() {
       )}
 
       {/* Zero Orders Global Empty State */}
-      {orders.length === 0 ? (
+      {tabCounts.all === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 sm:py-20 text-center px-4 bg-white rounded-2xl border border-neutral-200 shadow-xs">
           <div className="w-16 h-16 sm:w-20 sm:h-20 bg-neutral-50 rounded-full flex items-center justify-center shadow-xs mb-4 text-neutral-300 border border-neutral-100">
             <ShoppingBag size={36} strokeWidth={1.5} />
@@ -331,7 +314,7 @@ function OrderHistoryInner() {
             onClick={() => setActiveTab("all")}
             className="text-xs font-bold text-brand hover:underline uppercase tracking-wider"
           >
-            View All {orders.length} Orders
+            View All {tabCounts.all} Orders
           </button>
         </div>
       ) : (

@@ -82,6 +82,7 @@ const policyPageMongooseSchema = new Schema(
     summaryAlertText: { type: String, default: "" },
     summaryAlertType: { type: String, default: "info", enum: ["info", "warning", "success", "brand"] },
     contentHtml: { type: String, default: "" },
+    paymentDetails: { type: Schema.Types.Mixed, default: undefined },
     isActive: { type: Boolean, default: true },
   },
   { _id: false }

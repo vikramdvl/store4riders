@@ -2,22 +2,48 @@
 
 import React, { useState } from "react";
 import Image from "next/image";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Copy, Check, Download, Smartphone } from "lucide-react";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
+import { apiClient } from "@/core/api/client";
 
 export const GooglePayPhonePeModule: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  const { data: publicSettings } = useQuery({
+    queryKey: ["public-settings"],
+    queryFn: async () => {
+      const res = await apiClient.get("/settings/public");
+      return res.data?.data;
+    },
+    staleTime: 60_000,
+  });
+
+  const adminPageConfig = Array.isArray(publicSettings?.policyPages)
+    ? publicSettings.policyPages.find((p: any) => p?.slug === "googlepay-phonepay")
+    : undefined;
+
+  const hasCustomContent = Boolean(
+    adminPageConfig &&
+    typeof adminPageConfig.contentHtml === "string" &&
+    adminPageConfig.contentHtml.trim().length > 0
+  );
+
+  const pd = adminPageConfig?.paymentDetails || {};
+  const vpa = pd.vpa || "9834999284@okbizaxis";
+  const accountName = pd.accountName || "Motohive Media Pvt. Ltd.";
+
   const paymentData = {
-    phone: "9834999284",
-    vpa: "9834999284@okbizaxis",
-    accountName: "Motohive Media Pvt. Ltd.",
-    accountType: "Current account",
-    accountNumber: "916020025974548",
-    bank: "Axis Bank - APPA BALWANT CH PUNE MH",
-    ifsc: "UTIB0002840",
-    upiUri: "upi://pay?pa=9834999284@okbizaxis&pn=Motohive%20Media%20Pvt%20Ltd&cu=INR",
+    phone: pd.phone || "9834999284",
+    vpa,
+    accountName,
+    accountType: pd.accountType || "Current account",
+    accountNumber: pd.accountNumber || "916020025974548",
+    bank: pd.bank || "Axis Bank - APPA BALWANT CH PUNE MH",
+    ifsc: pd.ifsc || "UTIB0002840",
+    qrImageUrl: pd.qrImageUrl || "/images/payment/Store4Riders-UPI-details.webp",
+    upiUri: `upi://pay?pa=${encodeURIComponent(vpa)}&pn=${encodeURIComponent(accountName)}&cu=INR`,
   };
 
   const copyToClipboard = async (text: string, key: string, label: string) => {
@@ -33,11 +59,14 @@ export const GooglePayPhonePeModule: React.FC = () => {
 
   return (
     <PolicyPageLayout
-      title="Store4Riders Gpay/PhonePay"
-      subtitle="Official GooglePay or PhonePe numbers, verified UPI ID, and direct Axis Bank transfer details for Store4Riders (Motohive Media Pvt. Ltd.)."
-      badge="Verified Payment Details"
+      title={adminPageConfig?.title || "Store4Riders Gpay/PhonePay"}
+      subtitle={
+        adminPageConfig?.subtitle ||
+        "Official GooglePay or PhonePe numbers, verified UPI ID, and direct Axis Bank transfer details for Store4Riders (Motohive Media Pvt. Ltd.)."
+      }
+      badge={adminPageConfig?.badge || "Verified Payment Details"}
       badgeIcon={<Smartphone size={14} className="text-brand shrink-0" />}
-      lastUpdated="October 2026"
+      lastUpdated={adminPageConfig?.lastUpdated || "October 2026"}
       currentSlug="/googlepay-phonepay"
       summaryAlert={{
         type: "success",
@@ -142,7 +171,7 @@ export const GooglePayPhonePeModule: React.FC = () => {
         <div className="pt-2 flex flex-col items-center justify-center space-y-3">
           <div className="relative w-[280px] sm:w-[320px] aspect-[1135/1600] rounded-xl overflow-hidden border border-slate-200 shadow-xs bg-white">
             <Image
-              src="/images/payment/Store4Riders-UPI-details.webp"
+              src={paymentData.qrImageUrl}
               alt="Store4Riders UPI QR Code"
               fill
               sizes="(max-width: 640px) 280px, 320px"
@@ -152,7 +181,7 @@ export const GooglePayPhonePeModule: React.FC = () => {
             />
           </div>
           <a
-            href="/images/payment/Store4Riders-UPI-details.webp"
+            href={paymentData.qrImageUrl}
             download="Store4Riders-UPI-details.webp"
             target="_blank"
             rel="noopener noreferrer"
@@ -224,14 +253,20 @@ export const GooglePayPhonePeModule: React.FC = () => {
         </div>
       </section>
 
-      <section className="space-y-3 pt-4">
-        <h2>3. Important Payment Notes</h2>
-        <ul>
-          <li>Always quote your <strong>Order ID</strong> in the UPI or IMPS transfer remarks.</li>
-          <li>For manual offline payments, please share a screenshot of the successful transaction along with your Order ID via WhatsApp to our support team at <strong>+91 - 7263007788</strong>.</li>
-          <li>Never transfer funds to any personal accounts; Store4Riders only receives payments under <strong>Motohive Media Pvt. Ltd.</strong></li>
-        </ul>
-      </section>
+      {hasCustomContent ? (
+        <section className="space-y-3 pt-4">
+          <div dangerouslySetInnerHTML={{ __html: adminPageConfig.contentHtml }} />
+        </section>
+      ) : (
+        <section className="space-y-3 pt-4">
+          <h2>3. Important Payment Notes</h2>
+          <ul>
+            <li>Always quote your <strong>Order ID</strong> in the UPI or IMPS transfer remarks.</li>
+            <li>For manual offline payments, please share a screenshot of the successful transaction along with your Order ID via WhatsApp to our support team at <strong>+91 - 7263007788</strong>.</li>
+            <li>Never transfer funds to any personal accounts; Store4Riders only receives payments under <strong>Motohive Media Pvt. Ltd.</strong></li>
+          </ul>
+        </section>
+      )}
     </PolicyPageLayout>
   );
 };

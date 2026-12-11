@@ -22,7 +22,19 @@ import Button from "@/components/ui/Button";
 import { apiClient } from "@/core/api/client";
 import { IPolicyPageConfig } from "@store4riders/shared-types";
 import { useQueryClient } from "@tanstack/react-query";
+import { ImageUploadWebP } from "./ImageUploadWebP";
 import { OFFICIAL_PAGE_DEFINITIONS } from "./AdminPolicyPagesSettings.defaults";
+
+const DEFAULT_GPAY_PAYMENT_DETAILS = {
+  phone: "9834999284",
+  vpa: "9834999284@okbizaxis",
+  accountName: "Motohive Media Pvt. Ltd.",
+  accountType: "Current account",
+  accountNumber: "916020025974548",
+  bank: "Axis Bank - APPA BALWANT CH PUNE MH",
+  ifsc: "UTIB0002840",
+  qrImageUrl: "/images/payment/Store4Riders-UPI-details.webp",
+};
 
 const POLICY_SLUG_ALIASES: Record<string, string> = {
   returns: "returns-replacements-store4riders",
@@ -471,6 +483,104 @@ export function AdminPolicyPagesSettings() {
               />
             </div>
           </div>
+
+          {/* Payment & QR Details (only for Gpay / PhonePay page) */}
+          {activeSlug === "googlepay-phonepay" && (() => {
+            const pd = {
+              ...DEFAULT_GPAY_PAYMENT_DETAILS,
+              ...((currentPage as any).paymentDetails || {}),
+            };
+            const updatePaymentDetail = (field: string, val: string) => {
+              updateCurrentPage("paymentDetails" as any, { ...pd, [field]: val });
+            };
+            return (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                    UPI, Bank &amp; QR Code Details
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Displayed in the interactive payment cards above the rich editor content
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">GooglePay / PhonePay Number</label>
+                    <input
+                      type="text"
+                      value={pd.phone}
+                      onChange={(e) => updatePaymentDetail("phone", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Official UPI ID / VPA</label>
+                    <input
+                      type="text"
+                      value={pd.vpa}
+                      onChange={(e) => updatePaymentDetail("vpa", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Account Name</label>
+                    <input
+                      type="text"
+                      value={pd.accountName}
+                      onChange={(e) => updatePaymentDetail("accountName", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Account Type</label>
+                    <input
+                      type="text"
+                      value={pd.accountType}
+                      onChange={(e) => updatePaymentDetail("accountType", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Account Number</label>
+                    <input
+                      type="text"
+                      value={pd.accountNumber}
+                      onChange={(e) => updatePaymentDetail("accountNumber", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">IFSC Code</label>
+                    <input
+                      type="text"
+                      value={pd.ifsc}
+                      onChange={(e) => updatePaymentDetail("ifsc", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                  <div className="md:col-span-2">
+                    <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Bank Name &amp; Branch</label>
+                    <input
+                      type="text"
+                      value={pd.bank}
+                      onChange={(e) => updatePaymentDetail("bank", e.target.value)}
+                      className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg font-medium focus:outline-none focus:border-brand"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-neutral-600 mb-1">QR Code Standee Image</label>
+                  <ImageUploadWebP
+                    value={pd.qrImageUrl || ""}
+                    onChange={(url) => updatePaymentDetail("qrImageUrl", url)}
+                    label="Upload QR Code Image"
+                  />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Editor Area based on editorMode */}
           {editorMode === "visual" && (

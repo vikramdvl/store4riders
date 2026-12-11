@@ -250,7 +250,6 @@ export async function ensureShipmentPartialIndexes(): Promise<void> {
           if (
             idx.name &&
             legacyIndexNames.has(idx.name) &&
-            idx.sparse &&
             !idx.partialFilterExpression
           ) {
             await collection.dropIndex(idx.name);

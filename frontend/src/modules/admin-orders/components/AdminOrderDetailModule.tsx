@@ -19,7 +19,8 @@ import {
   useAdminResendInvoiceEmail,
   useAdminAssignWarehouse,
   useAdminSendWhatsAppConfirm,
-  useAdminReplyWhatsApp
+  useAdminReplyWhatsApp,
+  useAdminSendInvoiceWhatsApp
 } from "@/core/hooks/useAdminOrders";
 import { useWarehouses } from "@/core/hooks/useWarehouses";
 import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
@@ -137,6 +138,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   const resendInvoiceMutation = useAdminResendInvoiceEmail();
   const assignWarehouseMutation = useAdminAssignWarehouse();
   const sendWhatsAppConfirmMutation = useAdminSendWhatsAppConfirm();
+  const sendInvoiceWhatsAppMutation = useAdminSendInvoiceWhatsApp();
   const replyWhatsAppMutation = useAdminReplyWhatsApp();
   const [waReplyText, setWaReplyText] = useState("");
   const deleteOrderMutation = useAdminDeleteOrder();
@@ -1189,13 +1191,14 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                   {resendInvoiceMutation.isPending ? "Sending Email..." : "Resend Invoice via Email"}
                 </button>
 
-                {/* Button 3: WhatsApp Share */}
+                {/* Button 3: WhatsApp PDF Invoice */}
                 <button
-                  onClick={handleShareWhatsApp}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#25D366] text-white font-bold text-xs uppercase tracking-wider rounded hover:bg-[#1ebd59] transition-colors shadow-sm"
+                  onClick={() => sendInvoiceWhatsAppMutation.mutate(orderId)}
+                  disabled={sendInvoiceWhatsAppMutation.isPending}
+                  className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-[#25D366] text-white font-bold text-xs uppercase tracking-wider rounded hover:bg-[#1ebd59] transition-colors shadow-sm disabled:opacity-50"
                 >
                   <ChatBubbleLeftRightIcon className="w-4 h-4" />
-                  Send Invoice via WhatsApp
+                  {sendInvoiceWhatsAppMutation.isPending ? "Sending PDF..." : "Send Invoice via WhatsApp"}
                 </button>
 
                 {/* Button 4: Send Automated Order Confirmation Check */}

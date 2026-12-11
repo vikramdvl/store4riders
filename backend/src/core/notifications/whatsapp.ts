@@ -7,6 +7,10 @@ export interface WhatsAppTemplatePayload {
   templateName: string;
   userName?: string;
   templateParams: string[];
+  media?: {
+    url: string;
+    filename?: string;
+  };
 }
 
 export interface WhatsAppSendResult {
@@ -87,6 +91,22 @@ export async function sendWhatsAppTemplate(
             name: templateName,
             language: { code: languageCode },
             components: [
+              ...(payload.media?.url
+                ? [
+                    {
+                      type: "header",
+                      parameters: [
+                        {
+                          type: "document",
+                          document: {
+                            link: payload.media.url,
+                            filename: payload.media.filename || "Invoice.pdf",
+                          },
+                        },
+                      ],
+                    },
+                  ]
+                : []),
               {
                 type: "body",
                 parameters: payload.templateParams.map((text) => ({
@@ -134,6 +154,14 @@ export async function sendWhatsAppTemplate(
         destination: normalizedPhone,
         userName: payload.userName || "Customer",
         templateParams: payload.templateParams.map((p) => String(p)),
+        ...(payload.media?.url
+          ? {
+              media: {
+                url: payload.media.url,
+                filename: payload.media.filename || "Invoice.pdf",
+              },
+            }
+          : {}),
       }),
     });
 
@@ -277,6 +305,38 @@ export async function sendOrderVerificationWhatsApp(order: any, user?: any): Pro
     templateName,
     userName: customerName,
     templateParams: [firstName, orderNumber, itemsSummary, totalAmount],
+  });
+}
+
+/**
+ * Dispatches the Order Invoice PDF WhatsApp template (invoice_pdf) when configured in .env.
+ * Template params order: [firstName, orderNumber, orderAmount] + DOCUMENT media attachment.
+ */
+export async function sendInvoicePdfWhatsApp(
+  order: any,
+  invoiceUrl: string,
+  user?: any
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_INVOICE_PDF || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_INVOICE_PDF is not configured" };
+  }
+  if (!invoiceUrl || !/^https?:\/\//i.test(invoiceUrl)) {
+    return { sent: false, skipped: true, reason: "Valid invoice PDF URL is required" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  const totalAmount = formatInrAmount(order?.pricing?.total);
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber, totalAmount],
+    media: {
+      url: invoiceUrl,
+      filename: `Store4Riders_Invoice_${orderNumber}.pdf`,
+    },
   });
 }
 

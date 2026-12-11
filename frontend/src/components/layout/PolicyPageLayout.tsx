@@ -218,9 +218,9 @@ export function PolicyPageLayout({
       }
     : summaryAlert;
 
-  const hasCustomContent = Boolean(
-    customPage?.contentHtml && customPage.contentHtml.trim().length > 0
-  );
+  const hasCustomContent =
+    targetSlug !== "googlepay-phonepay" &&
+    Boolean(customPage?.contentHtml && customPage.contentHtml.trim().length > 0);
 
   const subPolicySlugs = new Set([
     "returns-replacements-store4riders",

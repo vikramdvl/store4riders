@@ -35,6 +35,7 @@ interface CheckoutShippingDeliveryProps {
   setCurrentStep: (step: 1 | 2) => void;
   handleContinueToPayment: () => void;
   shippingCost: number;
+  baseShippingFee?: number;
   freeShippingThreshold: number;
   savedAddresses: IUserAddress[];
   selectedAddressId: string | null;
@@ -62,6 +63,7 @@ export const CheckoutShippingDelivery = ({
   setCurrentStep,
   handleContinueToPayment,
   shippingCost,
+  baseShippingFee,
   freeShippingThreshold,
   savedAddresses,
   selectedAddressId,
@@ -143,6 +145,8 @@ export const CheckoutShippingDelivery = ({
     }
     return topTwo;
   }, [showAllAddresses, sortedAddresses, selectedAddressId]);
+
+  const hasBaseShippingFee = baseShippingFee !== undefined ? baseShippingFee > 0 : shippingCost > 0;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-5 animate-in fade-in duration-300">
@@ -714,7 +718,7 @@ export const CheckoutShippingDelivery = ({
             <span>DELIVERY METHOD</span>
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Standard delivery across India.{freeShippingThreshold > 0 ? ` Free shipping on orders above ${formatPrice(freeShippingThreshold)}.` : ""}
+            Standard delivery across India.{hasBaseShippingFee && freeShippingThreshold > 0 ? ` Free shipping on orders above ${formatPrice(freeShippingThreshold)}.` : ""}
           </p>
         </div>
 

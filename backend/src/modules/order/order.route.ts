@@ -435,6 +435,10 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminSendWhatsAppConfirm(req, routePath[1]);
   }
 
+  if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "whatsapp-invoice") {
+    return await OrderController.adminSendInvoiceWhatsApp(req, routePath[1]);
+  }
+
   if (method === "POST" && pathLen === 3 && routePath[0] === "admin" && routePath[2] === "whatsapp-reply") {
     return await OrderController.adminReplyWhatsApp(req, routePath[1]);
   }
