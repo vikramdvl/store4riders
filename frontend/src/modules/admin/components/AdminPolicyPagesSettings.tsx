@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
@@ -448,16 +449,19 @@ export function AdminPolicyPagesSettings() {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-neutral-600 mb-1">Alert Style</label>
-                <select
+                <SearchableSelect
                   value={currentPage.summaryAlertType || "info"}
-                  onChange={(e) => updateCurrentPage("summaryAlertType", e.target.value)}
-                  className="w-full text-xs p-2 bg-white border border-neutral-200 rounded-lg focus:outline-none focus:border-brand cursor-pointer"
-                >
-                  <option value="info">Info (Blue)</option>
-                  <option value="warning">Warning (Amber)</option>
-                  <option value="success">Success (Emerald)</option>
-                  <option value="brand">Brand Accent (Red)</option>
-                </select>
+                  onChange={(val) => updateCurrentPage("summaryAlertType", val)}
+                  searchable={false}
+                  ariaLabel="Alert Style"
+                  buttonClassName="!text-xs !p-2 !border-neutral-200"
+                  options={[
+                    { label: "Info (Blue)", value: "info" },
+                    { label: "Warning (Amber)", value: "warning" },
+                    { label: "Success (Emerald)", value: "success" },
+                    { label: "Brand Accent (Red)", value: "brand" },
+                  ]}
+                />
               </div>
 
               <div className="md:col-span-3">

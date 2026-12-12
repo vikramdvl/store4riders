@@ -226,7 +226,7 @@ export class AdminController {
     const { verifyToken } = await import("../../core/utils/jwt");
     let decoded: import("../../core/utils/jwt").AuthTokenPayload;
     try {
-      decoded = verifyToken(token);
+      decoded = verifyToken(token, false, "admin");
     } catch {
       throw new UnauthorizedError("Invalid or expired access token");
     }

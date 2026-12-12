@@ -7,6 +7,7 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { usePaginatedBrands, useCreateBrand, useUpdateBrand, useDeleteBrand } from "@/core/hooks/useBrands";
 import { Pagination } from "@/components/ui/Pagination";
 import { IBrand } from "@store4riders/shared-types";
@@ -559,18 +560,18 @@ export function AdminBrands() {
 
             {/* Section Filter */}
             <div className="flex items-center gap-1.5">
-              <select
+              <SearchableSelect
                 value={sectionFilter}
-                onChange={(e) => { setSectionFilter(e.target.value); setPage(1); }}
-                className="text-xs py-1 px-2.5 bg-white border border-slate-200 rounded-lg text-slate-700 font-medium focus:ring-1 focus:ring-brand focus:outline-none shadow-2xs"
-              >
-                <option value="all">All Sections</option>
-                {PRESET_MENU_GROUPS.map((grp) => (
-                  <option key={grp} value={grp}>
-                    {grp}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => { setSectionFilter(val); setPage(1); }}
+                searchable={false}
+                ariaLabel="Filter brands by section"
+                className="w-44"
+                buttonClassName="!text-xs !py-1 !px-2.5 !border-slate-200 !text-slate-700 !font-medium"
+                options={[
+                  { label: "All Sections", value: "all" },
+                  ...PRESET_MENU_GROUPS.map((grp) => ({ label: grp, value: grp })),
+                ]}
+              />
             </div>
 
             <span className="text-xs text-slate-500 font-medium ml-1">
@@ -724,20 +725,24 @@ export function AdminBrands() {
 
             <div className="flex items-center gap-1.5 ml-2 border-l border-slate-200 pl-3">
               <span className="text-slate-400">Per page:</span>
-              <select
-                value={limit}
-                onChange={(e) => {
-                  setLimit(Number(e.target.value));
+              <SearchableSelect
+                value={String(limit)}
+                onChange={(val) => {
+                  setLimit(Number(val));
                   setPage(1);
                 }}
-                className="py-1 px-2 border border-slate-200 rounded text-xs font-semibold bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand shadow-2xs"
-              >
-                <option value={10}>10</option>
-                <option value={15}>15</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
+                searchable={false}
+                ariaLabel="Brands per page"
+                className="w-20"
+                buttonClassName="!py-1 !px-2 !border-slate-200 !rounded !text-xs !font-semibold !text-slate-700"
+                options={[
+                  { label: "10", value: "10" },
+                  { label: "15", value: "15" },
+                  { label: "25", value: "25" },
+                  { label: "50", value: "50" },
+                  { label: "100", value: "100" },
+                ]}
+              />
             </div>
           </div>
 

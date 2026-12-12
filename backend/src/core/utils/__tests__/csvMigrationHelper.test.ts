@@ -4,6 +4,7 @@ import {
   buildDirectVariantUpdateSet,
   buildExistingProductUpdateDoc,
   classifyCsvHeaders,
+  formatCsvUpdateDiffs,
   mapCsvRowToProductData,
   parseColorSwatchesString,
   parseConfigurableVariationsString,
@@ -1166,5 +1167,29 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
       { sku: "AXOR-M", status: "disabled" }
     );
     expect(reEnablePatch).toEqual({ "variants.$.status": "enabled" });
+  });
+
+  it("maps hsn_code on root/variant updates and formats explicit hsnCode diff in preview", () => {
+    const mapped = mapCsvRowToProductData(
+      { sku: "AXOR-APEX-M", hsn_code: "65061090" },
+      noopFormatImg
+    );
+    expect(mapped.hsnCode).toBe("65061090");
+    expect(mapped._present.hasHsnCode).toBe(true);
+
+    const updateDoc = buildExistingProductUpdateDoc(mapped, {
+      sku: "AXOR-APEX-M",
+      hsnCode: "65061010",
+    });
+    expect(updateDoc.hsnCode).toBe("65061090");
+
+    const diffs = formatCsvUpdateDiffs({ sku: "AXOR-APEX-M", hsnCode: "65061010" }, updateDoc);
+    expect(diffs).toContain("hsnCode: 65061010 → 65061090");
+
+    const variantPatch = buildDirectVariantUpdateSet(
+      { sku: "AXOR-APEX-M-BLK", hsn_code: "65061090" },
+      noopFormatImg
+    );
+    expect(variantPatch["variants.$.hsnCode"]).toBe("65061090");
   });
 });

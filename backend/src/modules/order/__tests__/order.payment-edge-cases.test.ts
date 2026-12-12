@@ -625,7 +625,7 @@ describe("OrderService Payment & Reconciliation Edge Cases", () => {
         "ord_ref_fail",
         expect.objectContaining({
           author: "system",
-          text: expect.stringContaining("[URGENT MANUAL REFUND REQUIRED]"),
+          text: expect.stringContaining("Manual Refund Required:"),
         })
       );
       expect(addEmailJob).toHaveBeenCalledWith(

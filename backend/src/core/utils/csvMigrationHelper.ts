@@ -1415,6 +1415,9 @@ export function formatCsvUpdateDiffs(
   if (updateDoc.brand !== undefined && updateDoc.brand !== existing.brand) {
     diffs.push(`brand: ${fmt(existing.brand)} → ${updateDoc.brand}`);
   }
+  if (updateDoc.hsnCode !== undefined && updateDoc.hsnCode !== existing.hsnCode) {
+    diffs.push(`hsnCode: ${fmt(existing.hsnCode)} → ${updateDoc.hsnCode}`);
+  }
   if (updateDoc.magentoCategories !== undefined) {
     diffs.push(`categories updated`);
   }
@@ -1446,7 +1449,7 @@ export function formatCsvUpdateDiffs(
   // Catch any remaining scalar updates cleanly
   const covered = new Set([
     "sku", "name", "basePrice", "specialPrice", "qty", "stockStatus", "weight", "weightUnit",
-    "length", "breadth", "height", "dimensionUnit", "brand", "brandId", "magentoCategories",
+    "length", "breadth", "height", "dimensionUnit", "brand", "brandId", "hsnCode", "magentoCategories",
     "categorySlugs", "categoryId", "images", "variants", "attributes", "status",
   ]);
   for (const k of Object.keys(updateDoc)) {

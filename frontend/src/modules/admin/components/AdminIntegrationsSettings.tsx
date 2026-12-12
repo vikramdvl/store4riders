@@ -6,6 +6,7 @@ import { apiClient } from "@/lib/api-client";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { toast } from "sonner";
 import { LockClosedIcon, CheckCircleIcon } from "@heroicons/react/24/outline";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 export function AdminIntegrationsSettings() {
   const queryClient = useQueryClient();
@@ -174,17 +175,22 @@ export function AdminIntegrationsSettings() {
               <p className="text-xs text-neutral-500">Securely configure your payment processors.</p>
             </div>
             
-            <div className="flex items-center gap-2 bg-white px-3 py-1.5 rounded border border-neutral-300 shadow-sm">
+            <div className="flex items-center gap-2">
               <label className="text-[10px] font-bold text-neutral-500 uppercase">Environment</label>
-              <select 
-                name="paymentEnvironment"
+              <SearchableSelect
                 value={formData.paymentEnvironment || "test"}
-                onChange={handleChange}
-                className="text-sm font-bold bg-transparent focus:outline-none"
-              >
-                <option value="test">TEST MODE</option>
-                <option value="live">LIVE MODE</option>
-              </select>
+                onChange={(val) =>
+                  handleChange({ target: { name: "paymentEnvironment", value: val } } as React.ChangeEvent<HTMLInputElement>)
+                }
+                searchable={false}
+                ariaLabel="Payment Environment"
+                className="w-36"
+                buttonClassName="!px-3 !py-1.5 !border-neutral-300 !text-xs !font-bold"
+                options={[
+                  { label: "TEST MODE", value: "test" },
+                  { label: "LIVE MODE", value: "live" },
+                ]}
+              />
             </div>
           </div>
           

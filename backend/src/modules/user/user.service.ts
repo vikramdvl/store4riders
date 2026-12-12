@@ -95,6 +95,16 @@ export class UserService {
         ? await UserRepository.incrementTokenVersion(userId)
         : null;
     const nextTokenVersion = typeof incrementedVersion === "number" ? incrementedVersion : fallbackNextVersion;
+    try {
+      const mongoose = (await import("mongoose")).default;
+      if (mongoose.connection?.readyState === 1) {
+        const { RefreshTokenModel } = await import("../auth/refresh-token.model");
+        await RefreshTokenModel.updateMany(
+          { userId, revokedAt: null },
+          { $set: { revokedAt: new Date(), revokedReason: "password_changed" } }
+        ).exec();
+      }
+    } catch {}
 
     // Anchor the blacklist timestamp strictly prior to the current second so newly minted tokens (iat)
     // remain valid while prior sessions are rejected alongside the bumped tokenVersion.
@@ -438,6 +448,16 @@ export class UserService {
     if (typeof UserRepository.incrementTokenVersion === "function") {
       await UserRepository.incrementTokenVersion(targetUserId);
     }
+    try {
+      const mongoose = (await import("mongoose")).default;
+      if (mongoose.connection?.readyState === 1) {
+        const { RefreshTokenModel } = await import("../auth/refresh-token.model");
+        await RefreshTokenModel.updateMany(
+          { userId: targetUserId, revokedAt: null },
+          { $set: { revokedAt: new Date(), revokedReason: "admin_password_reset" } }
+        ).exec();
+      }
+    } catch {}
 
     const revocationTimestampMs = Math.max(0, (Math.floor(Date.now() / 1000) - 1) * 1000);
     try {

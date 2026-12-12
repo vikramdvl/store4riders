@@ -1,5 +1,6 @@
 import mongoose, { ClientSession, FilterQuery } from "mongoose";
 import { BlogPostModel, BlogCategoryModel, BlogCommentModel, BlogAuthorModel } from "./blog.model";
+import { slugify } from "@store4riders/shared-utils";
 import {
   IBlogPost,
   IBlogCategory,
@@ -474,8 +475,74 @@ export class BlogRepository {
     if (!authorId) return;
     await BlogPostModel.updateMany(
       { authorId },
-      { $set: { authorId: "" } }
+      { $set: { authorId: "__detached__" } }
     ).exec();
+  }
+
+  static async syncSeededAuthorsFromPosts(): Promise<number> {
+    const unlinkedFilter = {
+      $or: [{ authorId: { $exists: false } }, { authorId: "" }, { authorId: null }],
+    };
+    const hasUnlinked = await BlogPostModel.exists(unlinkedFilter);
+    if (!hasUnlinked) return 0;
+
+    const groups = await BlogPostModel.aggregate([
+      { $match: unlinkedFilter },
+      {
+        $project: {
+          name: {
+            $let: {
+              vars: { trimmed: { $trim: { input: { $ifNull: ["$author.name", ""] } } } },
+              in: { $cond: [{ $eq: ["$$trimmed", ""] }, "Store4Riders Team", "$$trimmed"] },
+            },
+          },
+          jobTitle: { $ifNull: ["$author.jobTitle", ""] },
+          avatar: { $ifNull: ["$author.avatar", ""] },
+          bio: { $ifNull: ["$author.bio", ""] },
+          sameAs: { $ifNull: ["$author.sameAs", []] },
+        },
+      },
+      {
+        $group: {
+          _id: { $toLower: "$name" },
+          name: { $first: "$name" },
+          jobTitle: { $max: "$jobTitle" },
+          avatar: { $max: "$avatar" },
+          bio: { $max: "$bio" },
+          sameAs: { $first: "$sameAs" },
+          postIds: { $push: "$_id" },
+        },
+      },
+    ]).exec();
+
+    let syncedAuthors = 0;
+    for (const group of groups) {
+      const displayName = String(group?.name || "Store4Riders Team").trim() || "Store4Riders Team";
+      const slug = slugify(displayName) || "store4riders-team";
+
+      let authorDoc = (await BlogAuthorModel.findOne({ slug }).lean().exec()) as unknown as IBlogAuthorProfile | null;
+      if (!authorDoc) {
+        authorDoc = await this.createAuthor({
+          name: displayName,
+          slug,
+          jobTitle: group.jobTitle || "Riding Gear Specialist",
+          avatar: group.avatar || "",
+          bio: group.bio || "",
+          sameAs: Array.isArray(group.sameAs) ? group.sameAs.filter(Boolean) : [],
+          isActive: true,
+        });
+        syncedAuthors++;
+      }
+
+      if (authorDoc?._id && Array.isArray(group.postIds) && group.postIds.length > 0) {
+        await BlogPostModel.updateMany(
+          { _id: { $in: group.postIds } },
+          { $set: { authorId: String(authorDoc._id) } }
+        ).exec();
+      }
+    }
+
+    return syncedAuthors;
   }
 
   static async countPublishedPostsByAuthorIds(): Promise<Map<string, number>> {

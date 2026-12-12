@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { StarIcon, ArrowTopRightOnSquareIcon, ArrowPathIcon, CheckCircleIcon, ExclamationTriangleIcon } from "@heroicons/react/24/solid";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { apiClient } from "@/core/api/client";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 
@@ -172,17 +173,21 @@ export function AdminGoogleReviewsSettings() {
           <div className="flex items-center gap-3 shrink-0">
             <div className="flex items-center gap-1.5 text-xs text-neutral-600 font-medium">
               <span>Fetch:</span>
-              <select
-                value={pagesToFetch}
-                onChange={(e) => setPagesToFetch(Number(e.target.value))}
+              <SearchableSelect
+                value={String(pagesToFetch)}
+                onChange={(val) => setPagesToFetch(Number(val))}
                 disabled={syncing}
-                className="h-[42px] px-2.5 py-1.5 bg-white border border-neutral-300 rounded-lg text-xs font-semibold text-neutral-800 focus:outline-none focus:ring-1 focus:ring-brand"
-              >
-                <option value={1}>1 Page (~10 reviews)</option>
-                <option value={3}>3 Pages (~30 reviews)</option>
-                <option value={5}>5 Pages (~50 reviews)</option>
-                <option value={10}>10 Pages (~100 reviews)</option>
-              </select>
+                searchable={false}
+                ariaLabel="Pages to fetch"
+                className="w-44"
+                buttonClassName="!h-[42px] !px-2.5 !py-1.5 !border-neutral-300 !text-xs !font-semibold !text-neutral-800"
+                options={[
+                  { label: "1 Page (~10 reviews)", value: "1" },
+                  { label: "3 Pages (~30 reviews)", value: "3" },
+                  { label: "5 Pages (~50 reviews)", value: "5" },
+                  { label: "10 Pages (~100 reviews)", value: "10" },
+                ]}
+              />
             </div>
 
             <Button

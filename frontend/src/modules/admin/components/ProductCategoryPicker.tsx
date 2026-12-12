@@ -22,6 +22,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 export interface SelectedItemData {
   type: "product" | "category" | "custom";
@@ -372,18 +373,19 @@ export function ProductCategoryPicker({
                 <label className="block text-[10px] font-bold text-slate-600 mb-0.5">
                   Parent Category (Optional)
                 </label>
-                <select
+                <SearchableSelect
                   value={newCatParentId}
-                  onChange={(e) => setNewCatParentId(e.target.value)}
-                  className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-2 py-1.5 rounded focus:outline-none focus:border-brand shadow-2xs cursor-pointer"
-                >
-                  <option value="">-- Create as Root Parent Category --</option>
-                  {rootCategories.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      Subcategory under {p.name}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNewCatParentId(val)}
+                  ariaLabel="Parent Category"
+                  buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-2.5 !py-1.5 !rounded"
+                  options={[
+                    { label: "-- Create as Root Parent Category --", value: "" },
+                    ...rootCategories.map((p) => ({
+                      label: `Subcategory under ${p.name}`,
+                      value: p.id,
+                    })),
+                  ]}
+                />
               </div>
 
               <div>
@@ -439,21 +441,22 @@ export function ProductCategoryPicker({
                     <label className="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">
                       1. Parent Category:
                     </label>
-                    <select
+                    <SearchableSelect
                       value={filterParentSlug}
-                      onChange={(e) => {
-                        setFilterParentSlug(e.target.value);
+                      onChange={(val) => {
+                        setFilterParentSlug(val);
                         setFilterSubSlug("");
                       }}
-                      className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-3 py-2 rounded-lg focus:outline-none focus:border-brand font-medium shadow-2xs cursor-pointer"
-                    >
-                      <option value="">-- All Categories (Entire Catalog) --</option>
-                      {rootCategories.map((p) => (
-                        <option key={p.slug} value={p.slug}>
-                          {p.name} {p.children && p.children.length > 0 ? `(${p.children.length} types)` : ""}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Parent Category Filter"
+                      buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-lg !font-medium"
+                      options={[
+                        { label: "-- All Categories (Entire Catalog) --", value: "" },
+                        ...rootCategories.map((p) => ({
+                          label: `${p.name}${p.children && p.children.length > 0 ? ` (${p.children.length} types)` : ""}`,
+                          value: p.slug,
+                        })),
+                      ]}
+                    />
                   </div>
 
                   <div>
@@ -461,25 +464,27 @@ export function ProductCategoryPicker({
                       <ChevronRight size={10} />
                       2. Subcategory:
                     </label>
-                    <select
+                    <SearchableSelect
                       value={filterSubSlug}
-                      onChange={(e) => setFilterSubSlug(e.target.value)}
+                      onChange={(val) => setFilterSubSlug(val)}
                       disabled={!filterParentSlug || subCategoriesForProductFilter.length === 0}
-                      className="w-full bg-white border border-slate-300 disabled:bg-slate-100 disabled:text-slate-400 text-slate-800 text-xs px-3 py-2 rounded-lg focus:outline-none focus:border-brand font-medium shadow-2xs cursor-pointer"
-                    >
-                      <option value="">
-                        {!filterParentSlug
-                          ? "Select a parent category first..."
-                          : subCategoriesForProductFilter.length === 0
-                          ? "No subcategories found"
-                          : "-- All Subcategories under this Parent --"}
-                      </option>
-                      {subCategoriesForProductFilter.map((sub) => (
-                        <option key={sub.slug} value={sub.slug}>
-                          {sub.name}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Subcategory Filter"
+                      buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-lg !font-medium"
+                      options={[
+                        {
+                          label: !filterParentSlug
+                            ? "Select a parent category first..."
+                            : subCategoriesForProductFilter.length === 0
+                            ? "No subcategories found"
+                            : "-- All Subcategories under this Parent --",
+                          value: "",
+                        },
+                        ...subCategoriesForProductFilter.map((sub) => ({
+                          label: sub.name,
+                          value: sub.slug,
+                        })),
+                      ]}
+                    />
                   </div>
                 </div>
 

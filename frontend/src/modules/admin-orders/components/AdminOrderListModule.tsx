@@ -314,7 +314,7 @@ export const AdminOrderListModule = () => {
       {/* Table */}
       <div className="bg-white border border-neutral-200 rounded-lg overflow-hidden shadow-sm min-h-[580px] flex flex-col justify-between">
         <div className={`overflow-x-auto transition-opacity duration-200 ${isFetching ? "opacity-60" : "opacity-100"}`}>
-          <table className="w-full text-left text-sm table-fixed">
+          <table className="w-full text-left text-sm table-auto">
             <thead className="bg-neutral-50 border-b border-neutral-200 text-neutral-500 uppercase tracking-wider text-xs font-bold">
               <tr>
                 <th className="px-4 py-3.5 w-[18%]">Order ID</th>
@@ -400,7 +400,7 @@ export const AdminOrderListModule = () => {
                           {format(new Date(order.createdAt), "hh:mm a")}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <div className="font-bold text-neutral-900 truncate">{order.shippingAddress?.fullName}</div>
                         {(order.shippingAddress?.addressLine1 || order.shippingAddress?.street) && (
                           <div 
@@ -437,7 +437,7 @@ export const AdminOrderListModule = () => {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
                         <div className="flex flex-col">
                           <span className="font-bold text-neutral-900 uppercase text-xs">
                             {order.paymentMethod === 'cod' ? 'Cash on Delivery (COD)' : 'Prepaid'}
@@ -455,7 +455,7 @@ export const AdminOrderListModule = () => {
                       <td className="px-4 py-3.5 font-bold text-neutral-900 font-mono">
                         {formatPrice(order.pricing?.total || 0)}
                       </td>
-                      <td className="px-4 py-3.5">
+                      <td className="px-4 py-3.5 whitespace-nowrap min-w-[165px]">
                         <div className="flex flex-col items-start gap-1">
                           <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold uppercase border whitespace-nowrap ${getStatusColor(order.status)}`}>
                             {getStatusLabel(order.status)}

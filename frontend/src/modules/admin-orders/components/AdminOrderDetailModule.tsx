@@ -584,7 +584,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       Order Items
                     </h2>
                     <div className="flex items-center gap-1.5">
-                      <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-black text-xs font-mono shadow-xs">
+                      <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs font-sans tabular-nums">
                         {totalUnits} {totalUnits === 1 ? "Unit" : "Total Units"}
                       </span>
                       {distinctCount > 1 && (
@@ -631,7 +631,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                           <div className="text-right shrink-0 flex flex-col items-end gap-1">
                             <div className="text-sm font-bold text-neutral-900 font-mono">{formatPrice(item.unitPrice * qty)}</div>
                             <div className="flex items-center gap-1.5">
-                              <span className="px-2 py-0.5 rounded bg-amber-500 text-white font-black text-xs font-mono shadow-xs">
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-xs font-sans tabular-nums">
                                 {qty} {qty === 1 ? "PC" : "PCS"}
                               </span>
                               {qty > 1 && (
@@ -1095,18 +1095,20 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
               )}
             </div>
             {canAdminIssueRefund && (
-              <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-950 space-y-2">
-                <p className="leading-snug font-medium">
-                  <strong>Need to send money back?</strong> Choosing <strong>Refunded</strong> above only updates the order status label — it does{" "}
-                  <strong>not</strong> return funds via {(paymentSummary?.gateway || "PayU").toUpperCase()}.
-                </p>
+              <div className="mt-3 p-3.5 bg-rose-50/70 border border-rose-200 rounded-xl text-xs text-slate-700 space-y-2.5">
+                <div>
+                  <p className="font-bold text-slate-900">Refund Money to Customer</p>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Changing the status above only updates the label. Use the button below to actually return funds via {(paymentSummary?.gateway || "PayU").toUpperCase()}.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={openRefundModal}
                   disabled={refundOrderMutation.isPending}
-                  className="w-full py-2 px-3 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-[11px] uppercase tracking-wider rounded transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-3 bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white font-bold text-xs rounded-lg transition-colors cursor-pointer tabular-nums"
                 >
-                  Issue Refund via {(paymentSummary?.gateway || "Gateway").toUpperCase()} ({formatPrice(paymentSummary?.refundableAmount || 0)})
+                  Send Refund via {(paymentSummary?.gateway || "Gateway").toUpperCase()} ({formatPrice(paymentSummary?.refundableAmount || 0)})
                 </button>
               </div>
             )}
@@ -1312,7 +1314,7 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     Dispatch Warehouse: <span className="font-bold">{assignedWarehouse?.name || "Central Warehouse"} ({originState})</span>
                   </p>
 
-                  {!isNonDispatchable && (
+                  {!isNonDispatchable && !isCustomerCare && (
                     <button
                       type="button"
                       onClick={() => pushToShiprocketMutation.mutate(orderId, {
@@ -1647,6 +1649,14 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                 <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Phone</span>
                 <span className="text-neutral-800">{order.shippingAddress?.phone}</span>
               </div>
+              {((order as any).customerEmail || (order as any).guestEmail || (order as any).userId?.email || (order as any).customer?.email || (order as any).shippingAddress?.email) && (
+                <div>
+                  <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Email</span>
+                  <span className="text-neutral-800">
+                    {(order as any).customerEmail || (order as any).guestEmail || (order as any).userId?.email || (order as any).customer?.email || (order as any).shippingAddress?.email}
+                  </span>
+                </div>
+              )}
               <div>
                 <span className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider block">Address</span>
                 <span className="text-neutral-800 block">{order.shippingAddress?.addressLine1}</span>
@@ -1947,11 +1957,22 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Link href="/admin/orders" className="p-2 border border-neutral-200 rounded hover:bg-neutral-50">
+        <button
+          type="button"
+          onClick={() => {
+            if (typeof window !== "undefined" && window.history.length > 1) {
+              router.back();
+            } else {
+              router.push("/admin/orders");
+            }
+          }}
+          className="p-2 border border-neutral-200 rounded hover:bg-neutral-50 cursor-pointer"
+          title="Go back"
+        >
           <ArrowLeftIcon className="w-5 h-5 text-neutral-600" />
-        </Link>
+        </button>
         <div>
-          <h1 className="text-2xl font-black text-neutral-900 uppercase">Order #{order.orderNumber || order.id || (order as any)._id}</h1>
+          <h1 className="text-2xl font-black text-neutral-900 uppercase tabular-nums slashed-zero tracking-tight">Order #{order.orderNumber || order.id || (order as any)._id}</h1>
           <p className="text-sm text-neutral-500 mt-1">Placed on {format(new Date(order.createdAt), "MMMM dd, yyyy 'at' hh:mm a")}</p>
         </div>
       </div>

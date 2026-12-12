@@ -2,30 +2,37 @@ import { randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import { ENV } from "../config/env";
 import type { AuthScope } from "@store4riders/shared-types";
+import {
+  ACCESS_TTL_SECONDS,
+  CUSTOMER_REFRESH_TTL_SECONDS,
+  ADMIN_REFRESH_TTL_SECONDS,
+} from "../../lib/auth/cookies";
 
 export type { AuthScope };
 export type TokenType = "access" | "refresh";
+export { ACCESS_TTL_SECONDS, CUSTOMER_REFRESH_TTL_SECONDS, ADMIN_REFRESH_TTL_SECONDS };
 
 export interface AuthTokenPayload {
   userId: string;
   scope?: AuthScope;
   tokenType?: TokenType;
   tokenVersion?: number;
+  familyId?: string;
   jti?: string;
   iat?: number;
   exp?: number;
 }
 
-const ACCESS_SECRET = ENV.JWT_ACCESS_SECRET;
-const REFRESH_SECRET = ENV.JWT_REFRESH_SECRET;
-
-export const ACCESS_TTL_SECONDS = 15 * 60; // 15 minutes
-export const CUSTOMER_REFRESH_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
-export const ADMIN_REFRESH_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+function getSecretForScope(scope: AuthScope, isRefresh: boolean): string {
+  if (scope === "admin") {
+    return isRefresh ? ENV.JWT_ADMIN_REFRESH_SECRET : ENV.JWT_ADMIN_ACCESS_SECRET;
+  }
+  return isRefresh ? ENV.JWT_REFRESH_SECRET : ENV.JWT_ACCESS_SECRET;
+}
 
 /**
  * Resolves refresh token expiry and cookie maxAge based on user role.
- * Customers stay signed in for 7 days of inactivity; staff/admin expire after 24 hours.
+ * Customers stay signed in for 7 days; staff/admin expire after 24 hours.
  */
 export const resolveAuthScope = (role?: string): AuthScope =>
   role && role !== "customer" ? "admin" : "customer";
@@ -38,31 +45,51 @@ export const getSessionConfigForRole = (role?: string) => {
 };
 
 /**
- * Generates an access token (15m) and a role-aware refresh token (7d customer / 24h admin).
+ * Generates a scope-isolated access token (15m) and refresh token (7d customer / 24h admin).
  */
-export const generateTokens = (userId: string, role?: string, tokenVersion = 0) => {
+export const generateTokens = (
+  userId: string,
+  role?: string,
+  tokenVersion = 0,
+  familyId?: string
+) => {
   const { scope, refreshExpiresIn } = getSessionConfigForRole(role);
+  const accessSecret = getSecretForScope(scope, false);
+  const refreshSecret = getSecretForScope(scope, true);
+  const resolvedFamilyId = familyId || randomUUID();
+
   const accessToken = jwt.sign(
-    { userId, scope, tokenType: "access" as const, tokenVersion, jti: randomUUID() },
-    ACCESS_SECRET,
-    { algorithm: "HS256", expiresIn: "15m" }
+    {
+      userId,
+      scope,
+      tokenType: "access" as const,
+      tokenVersion,
+      jti: randomUUID(),
+    },
+    accessSecret,
+    { algorithm: "HS256", expiresIn: ACCESS_TTL_SECONDS }
   );
   const refreshToken = jwt.sign(
-    { userId, scope, tokenType: "refresh" as const, tokenVersion, jti: randomUUID() },
-    REFRESH_SECRET,
+    {
+      userId,
+      scope,
+      tokenType: "refresh" as const,
+      tokenVersion,
+      familyId: resolvedFamilyId,
+      jti: randomUUID(),
+    },
+    refreshSecret,
     { algorithm: "HS256", expiresIn: refreshExpiresIn }
   );
 
-  return { accessToken, refreshToken };
+  return { accessToken, refreshToken, familyId: resolvedFamilyId };
 };
 
-/**
- * Verifies a JWT token.
- * @param token - The token to verify
- * @param isRefresh - Whether to check against the refresh secret
- */
-export const verifyToken = (token: string, isRefresh = false): AuthTokenPayload => {
-  const secret = isRefresh ? REFRESH_SECRET : ACCESS_SECRET;
+function verifyWithSecret(
+  token: string,
+  secret: string,
+  isRefresh: boolean
+): AuthTokenPayload {
   const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] }) as AuthTokenPayload;
   if (!decoded || typeof decoded !== "object" || typeof decoded.userId !== "string" || !decoded.userId) {
     throw new Error("Invalid token payload");
@@ -72,4 +99,32 @@ export const verifyToken = (token: string, isRefresh = false): AuthTokenPayload 
     throw new Error("Token type mismatch");
   }
   return decoded;
+}
+
+/**
+ * Verifies a JWT token against scope-specific secrets.
+ * When expectedScope is provided, only that scope's secret is accepted.
+ */
+export const verifyToken = (
+  token: string,
+  isRefresh = false,
+  expectedScope?: AuthScope
+): AuthTokenPayload => {
+  if (expectedScope) {
+    const decoded = verifyWithSecret(token, getSecretForScope(expectedScope, isRefresh), isRefresh);
+    if (decoded.scope && decoded.scope !== expectedScope) {
+      throw new Error("Token scope mismatch");
+    }
+    return decoded;
+  }
+
+  // When scope is not yet known (e.g. generic logout/rate-limit key), try customer then admin secret
+  try {
+    return verifyWithSecret(token, getSecretForScope("customer", isRefresh), isRefresh);
+  } catch (custErr: any) {
+    if (custErr?.message === "Token type mismatch") {
+      throw custErr;
+    }
+    return verifyWithSecret(token, getSecretForScope("admin", isRefresh), isRefresh);
+  }
 };

@@ -385,19 +385,23 @@ export function AdminProducts() {
               <span>Filters {hasActiveFilters ? "(Active)" : ""}</span>
             </button>
 
-            <select
-              value={limit}
-              onChange={(e) => {
-                setLimit(Number(e.target.value));
+            <SearchableSelect
+              value={String(limit)}
+              onChange={(val) => {
+                setLimit(Number(val));
                 setPage(1);
               }}
-              className="px-2.5 py-2 border border-slate-300 rounded-lg text-xs font-medium text-slate-700 bg-white"
-            >
-              <option value={10}>10 per page</option>
-              <option value={20}>20 per page</option>
-              <option value={50}>50 per page</option>
-              <option value={100}>100 per page</option>
-            </select>
+              searchable={false}
+              ariaLabel="Products per page"
+              className="w-32"
+              buttonClassName="!px-2.5 !py-2 !border-slate-300 !text-xs !font-medium !text-slate-700"
+              options={[
+                { label: "10 per page", value: "10" },
+                { label: "20 per page", value: "20" },
+                { label: "50 per page", value: "50" },
+                { label: "100 per page", value: "100" },
+              ]}
+            />
           </div>
         </div>
 
@@ -432,43 +436,45 @@ export function AdminProducts() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Attribute Set</label>
-                <select
+                <SearchableSelect
                   value={filterAttributeSet}
-                  onChange={(e) => setFilterAttributeSet(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
-                >
-                  {ATTRIBUTE_SETS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setFilterAttributeSet(val)}
+                  ariaLabel="Filter by Attribute Set"
+                  buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                  options={ATTRIBUTE_SETS.map((s) => ({ label: s, value: s }))}
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
-                <select
+                <SearchableSelect
                   value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
-                >
-                  <option value="all">Any Status</option>
-                  <option value="enabled">Enabled</option>
-                  <option value="disabled">Disabled</option>
-                </select>
+                  onChange={(val) => setFilterStatus(val)}
+                  searchable={false}
+                  ariaLabel="Filter by Status"
+                  buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                  options={[
+                    { label: "Any Status", value: "all" },
+                    { label: "Enabled", value: "enabled" },
+                    { label: "Disabled", value: "disabled" },
+                  ]}
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
-                <select
+                <SearchableSelect
                   value={filterType}
-                  onChange={(e) => setFilterType(e.target.value)}
-                  className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs"
-                >
-                  <option value="all">Any Type</option>
-                  <option value="configurable">Configurable Product</option>
-                  <option value="simple">Simple Product</option>
-                </select>
+                  onChange={(val) => setFilterType(val)}
+                  searchable={false}
+                  ariaLabel="Filter by Type"
+                  buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                  options={[
+                    { label: "Any Type", value: "all" },
+                    { label: "Configurable Product", value: "configurable" },
+                    { label: "Simple Product", value: "simple" },
+                  ]}
+                />
               </div>
 
               <div>
@@ -742,18 +748,19 @@ export function AdminProducts() {
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
               Select Brand to Export
             </label>
-            <select
+            <SearchableSelect
               value={exportBrand}
-              onChange={(e) => setExportBrand(e.target.value)}
-              className="w-full text-sm p-2.5 bg-white border border-slate-300 rounded-lg focus:outline-hidden focus:border-brand focus:ring-1 focus:ring-brand font-medium text-slate-800"
-            >
-              <option value="all">🌐 All Brands (Full Catalog Export)</option>
-              {brands.map((b) => (
-                <option key={b._id} value={b.name}>
-                  🏷️ {b.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setExportBrand(val)}
+              ariaLabel="Select Brand to Export"
+              buttonClassName="!text-sm !p-2.5 !border-slate-300 !font-medium !text-slate-800"
+              options={[
+                { label: "All Brands (Full Catalog Export)", value: "all" },
+                ...brands.map((b) => ({
+                  label: b.name,
+                  value: b.name,
+                })),
+              ]}
+            />
           </div>
 
           <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-1">

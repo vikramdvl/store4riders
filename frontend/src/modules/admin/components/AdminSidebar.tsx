@@ -182,6 +182,12 @@ const navItems: NavItem[] = [
   },
   // 9. Customer Care & Support
   { 
+    name: "Order Search", 
+    href: "/admin", 
+    icon: Search, 
+    allowedRoles: ["customer_care", "customer_support"] 
+  },
+  { 
     name: "Contact Inquiries", 
     href: "/admin?tab=inquiries", 
     icon: MessageSquare, 
@@ -191,12 +197,12 @@ const navItems: NavItem[] = [
     name: "Product Reviews", 
     href: "/admin/reviews", 
     icon: Star, 
-    allowedRoles: ["customer_care", "customer_support", "super_admin", "admin"] 
+    allowedRoles: ["super_admin", "admin"] 
   },
   { 
-    name: "Order Search", 
+    name: "All Orders", 
     href: "/admin?tab=orders", 
-    icon: Search, 
+    icon: ShoppingCart, 
     allowedRoles: ["customer_care", "customer_support"] 
   },
   { 
@@ -270,11 +276,7 @@ export function isSidebarLinkActive(
     return pathname === "/admin" && !currentTab;
   }
   if (href === "/admin?tab=inquiries") {
-    return (
-      pathname === "/admin" &&
-      (currentTab === "inquiries" ||
-        (!currentTab && (userRole === "customer_care" || userRole === "customer_support")))
-    );
+    return pathname === "/admin" && currentTab === "inquiries";
   }
   if (href === "/admin?tab=orders") {
     return pathname === "/admin" && currentTab === "orders";

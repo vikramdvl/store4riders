@@ -7,6 +7,7 @@ import {
   Trash2, AlertCircle, RefreshCw, Eye, Star, Palette 
 } from "lucide-react";
 import Button from "@/components/ui/Button";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { toast } from "sonner";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 import { normalizeExternalImageUrl, buildVariantAltText } from "@/core/utils/mediaUrlHelper";
@@ -307,8 +308,8 @@ export function VariantSettingsModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl space-y-5 max-h-[92vh] overflow-y-auto border border-slate-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-4 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-white rounded-2xl max-w-3xl w-full min-w-0 p-4 sm:p-6 shadow-2xl space-y-5 max-h-[92dvh] overflow-y-auto border border-slate-200">
         
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -941,26 +942,32 @@ export function VariantSettingsModal() {
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 Variant Status
               </label>
-              <select
+              <SearchableSelect
                 value={statusInput}
-                onChange={(e) => setStatusInput(e.target.value as "enabled" | "disabled")}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-brand"
-              >
-                <option value="enabled">Enabled (Active for sale)</option>
-                <option value="disabled">Disabled (Hidden from riders)</option>
-              </select>
+                onChange={(val) => setStatusInput(val as "enabled" | "disabled")}
+                searchable={false}
+                ariaLabel="Variant Status"
+                buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs !font-medium"
+                options={[
+                  { label: "Enabled (Active for sale)", value: "enabled" },
+                  { label: "Disabled (Hidden from riders)", value: "disabled" },
+                ]}
+              />
             </div>
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-bold text-slate-700 mb-1">Visibility Options</label>
-              <select
+              <SearchableSelect
                 value={visibilityInput}
-                onChange={(e) => setVisibilityInput(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs font-medium focus:ring-2 focus:ring-brand"
-              >
-                <option value="Catalog, Search">Catalog, Search (Searchable & Direct Access)</option>
-                <option value="Not Visible Individually">Not Visible Individually (Child of Parent Only)</option>
-              </select>
+                onChange={(val) => setVisibilityInput(val)}
+                searchable={false}
+                ariaLabel="Visibility Options"
+                buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs !font-medium"
+                options={[
+                  { label: "Catalog, Search (Searchable & Direct Access)", value: "Catalog, Search" },
+                  { label: "Not Visible Individually (Child of Parent Only)", value: "Not Visible Individually" },
+                ]}
+              />
             </div>
           </div>
         </div>

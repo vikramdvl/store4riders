@@ -16,6 +16,7 @@ import { normalizeHomepageLinkUrl } from "@store4riders/shared-utils";
 import { ReelEditorModal } from "./ReelEditorModal";
 import { ImageUploadWebP } from "./ImageUploadWebP";
 import { LinkSelectorInput } from "./LinkSelectorInput";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   Instagram,
   Video,
@@ -934,23 +935,26 @@ export function AdminInstaReelsModule() {
                   <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                     Auto Focal Alignment
                   </label>
-                  <select
+                  <SearchableSelect
                     value={socialState.bannerTop.imagePosition || "top"}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setSocialState((prev) => ({
                         ...prev,
                         bannerTop: {
                           ...prev.bannerTop,
-                          imagePosition: e.target.value as "top" | "center" | "bottom",
+                          imagePosition: val as "top" | "center" | "bottom",
                         },
                       }))
                     }
-                    className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-3 py-2 rounded-md focus:outline-none focus:border-brand shadow-2xs font-medium"
-                  >
-                    <option value="top">Top Focus (Recommended — Keeps faces, heads & helmets safe)</option>
-                    <option value="center">Center Focus (Standard)</option>
-                    <option value="bottom">Bottom Focus</option>
-                  </select>
+                    searchable={false}
+                    ariaLabel="Banner Top Auto Focal Alignment"
+                    buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-md !font-medium"
+                    options={[
+                      { label: "Top Focus (Recommended — Keeps faces, heads & helmets safe)", value: "top" },
+                      { label: "Center Focus (Standard)", value: "center" },
+                      { label: "Bottom Focus", value: "bottom" },
+                    ]}
+                  />
                 </div>
               </div>
             </div>
@@ -1084,23 +1088,26 @@ export function AdminInstaReelsModule() {
                   <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                     Auto Focal Alignment
                   </label>
-                  <select
+                  <SearchableSelect
                     value={socialState.bannerBottom.imagePosition || "top"}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       setSocialState((prev) => ({
                         ...prev,
                         bannerBottom: {
                           ...prev.bannerBottom,
-                          imagePosition: e.target.value as "top" | "center" | "bottom",
+                          imagePosition: val as "top" | "center" | "bottom",
                         },
                       }))
                     }
-                    className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-3 py-2 rounded-md focus:outline-none focus:border-brand shadow-2xs font-medium"
-                  >
-                    <option value="top">Top Focus (Recommended — Keeps faces, heads & helmets safe)</option>
-                    <option value="center">Center Focus (Standard)</option>
-                    <option value="bottom">Bottom Focus</option>
-                  </select>
+                    searchable={false}
+                    ariaLabel="Banner Bottom Auto Focal Alignment"
+                    buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-md !font-medium"
+                    options={[
+                      { label: "Top Focus (Recommended — Keeps faces, heads & helmets safe)", value: "top" },
+                      { label: "Center Focus (Standard)", value: "center" },
+                      { label: "Bottom Focus", value: "bottom" },
+                    ]}
+                  />
                 </div>
               </div>
             </div>

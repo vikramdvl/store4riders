@@ -81,7 +81,8 @@ describe("AdminUrlRedirectsManager", () => {
     fireEvent.change(sourceInput, { target: { value: "/legacy-about-page" } });
 
     const destSelect = screen.getByLabelText("Select destination page");
-    fireEvent.change(destSelect, { target: { value: "/about-us-store4riders" } });
+    fireEvent.click(destSelect);
+    fireEvent.click(screen.getByText(/About Store4Riders/i));
 
     fireEvent.click(screen.getByRole("button", { name: /Save Redirect/i }));
 

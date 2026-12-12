@@ -18,6 +18,7 @@ interface TrackingTimelineProps {
 
 const MILESTONES = [
   { status: "pending", label: "Order Confirmed", icon: ArchiveBoxIcon },
+  { status: "packed", label: "Packed & Ready", icon: ArchiveBoxIcon },
   { status: "shipped", label: "Shipped", icon: TruckIcon },
   { status: "out_for_delivery", label: "Out for Delivery", icon: MapPinIcon },
   { status: "delivered", label: "Delivered", icon: HomeIcon },
@@ -28,9 +29,10 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
 
   // Determine the highest achieved milestone index
   let currentMilestoneIndex = 0;
-  if (normalizedStatus === "delivered") currentMilestoneIndex = 3;
-  else if (normalizedStatus === "out_for_delivery" || normalizedStatus === "ndr") currentMilestoneIndex = 2;
-  else if (["shipped", "picked_up", "in_transit"].includes(normalizedStatus)) currentMilestoneIndex = 1;
+  if (normalizedStatus === "delivered") currentMilestoneIndex = 4;
+  else if (normalizedStatus === "out_for_delivery" || normalizedStatus === "ndr") currentMilestoneIndex = 3;
+  else if (["shipped", "picked_up", "in_transit"].includes(normalizedStatus)) currentMilestoneIndex = 2;
+  else if (["shipment_created", "awb_assigned", "ready_to_ship", "packed"].includes(normalizedStatus)) currentMilestoneIndex = 1;
 
   const isNdr = normalizedStatus === "ndr";
   const isCancelledOrRTO = ["cancelled", "rto_initiated", "rto_in_transit", "rto_delivered", "lost", "damaged"].includes(
@@ -43,8 +45,8 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
     <div className="flex flex-col lg:flex-row gap-8 lg:gap-12 w-full">
       
       {/* Visual Milestones */}
-      <div className="w-full lg:w-1/3 flex flex-col gap-0 border border-neutral-200 shadow-sm p-4 md:p-6 bg-white h-fit">
-        <h3 className="font-sans font-bold text-lg text-neutral-900 uppercase tracking-tight mb-6">
+      <div className="w-full lg:w-1/3 flex flex-col gap-0 border border-neutral-200 rounded-xl shadow-xs p-4 md:p-6 bg-white h-fit">
+        <h3 className="font-sans font-bold text-base text-neutral-900 uppercase tracking-tight mb-5">
           Delivery Status
         </h3>
         <div className="flex flex-col relative">
@@ -101,7 +103,7 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
                   <div className="flex flex-col items-center">
                     <div 
                       className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 z-10 transition-colors ${
-                        isAchieved ? (isCurrent ? "bg-brand text-white shadow-sm ring-4 ring-brand/10" : "bg-green-500 text-white") : "bg-neutral-100 text-neutral-400"
+                        isAchieved ? (isCurrent ? "bg-emerald-600 text-white shadow-sm ring-4 ring-emerald-500/15" : "bg-emerald-500 text-white") : "bg-neutral-100 text-neutral-400"
                       }`}
                     >
                       {isAchieved && !isCurrent ? <CheckCircleIcon className="w-5 h-5" /> : <Icon className="w-4 h-4" />}
@@ -110,7 +112,7 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
 
                   {/* Text */}
                   <div className={`flex flex-col pt-1 ${isAchieved ? "opacity-100" : "opacity-40"}`}>
-                    <span className={`font-bold text-sm uppercase ${isCurrent ? "text-brand" : "text-neutral-900"}`}>
+                    <span className={`font-bold text-sm ${isCurrent ? "text-emerald-700" : "text-neutral-900"}`}>
                       {milestone.label}
                     </span>
                     {index === 0 && (
@@ -128,14 +130,17 @@ export const TrackingTimeline: React.FC<TrackingTimelineProps> = ({ events, curr
       </div>
 
       {/* Detailed Tracking Events */}
-      <div className="w-full lg:w-2/3 border border-neutral-200 shadow-sm p-4 md:p-6 bg-white">
-        <h3 className="font-sans font-bold text-lg text-neutral-900 uppercase tracking-tight mb-6">
+      <div className="w-full lg:w-2/3 border border-neutral-200 rounded-xl shadow-xs p-4 md:p-6 bg-white">
+        <h3 className="font-sans font-bold text-base text-neutral-900 uppercase tracking-tight mb-4">
           Tracking History
         </h3>
         
         {sortedEvents.length === 0 ? (
-          <div className="text-sm text-neutral-500 py-4 italic">
-            Detailed tracking events will appear here once the courier updates the status.
+          <div className="text-xs sm:text-sm text-neutral-500 bg-neutral-50 border border-dashed border-neutral-200 rounded-xl p-6 text-center">
+            <p className="font-semibold text-neutral-700 mb-1">Awaiting Courier Scan</p>
+            <p className="text-xs text-neutral-500">
+              Detailed tracking events will appear here once the courier picks up and scans your package.
+            </p>
           </div>
         ) : (
           <div className="flex flex-col gap-6 relative">

@@ -324,4 +324,55 @@ describe("CsvValidationPreviewModal & ProductMigration workflow", () => {
       { timeout: 10000 }
     );
   }, 20000);
+
+  it("stages large CSV (>4.5MB) to S3 and polls async preview job until completed", async () => {
+    mockApiPost.mockImplementation(async (url: string) => {
+      if (url === "/migration/presigned-url") {
+        return { data: { data: { uploadUrl: "https://s3.example.com/presigned", s3Key: "migrations/large-17mb.csv" } } };
+      }
+      if (url === "/migration/preview") {
+        return { data: { data: { jobId: "preview-job-99", status: "queued" } } };
+      }
+      return { data: {} };
+    });
+    mockAxiosPut.mockResolvedValue({ status: 200 });
+    mockApiGet.mockImplementation(async (url: string) => {
+      if (url === "/migration/status/preview-job-99") {
+        return {
+          data: {
+            data: {
+              jobId: "preview-job-99",
+              state: "completed",
+              progress: 100,
+              result: SAMPLE_REPORT,
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const { container } = renderWithClient(<ProductMigration />);
+    const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+
+    const largeCsv = new File(["sku,qty\nAXOR-APEX,12"], "large-17mb.csv", { type: "text/csv" });
+    Object.defineProperty(largeCsv, "size", { value: 5 * 1024 * 1024 });
+
+    fireEvent.change(fileInput, { target: { files: [largeCsv] } });
+    fireEvent.click(screen.getByRole("button", { name: /Validate & Preview CSV/i }));
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole("heading", { name: /CSV Pre-Upload Validator & Dry-Run Preview/i })).toBeDefined();
+      },
+      { timeout: 10000 }
+    );
+
+    expect(mockAxiosPut).toHaveBeenCalledTimes(1);
+    expect(mockApiPost).toHaveBeenCalledWith("/migration/preview", {
+      s3Key: "migrations/large-17mb.csv",
+      fileName: "large-17mb.csv",
+    });
+    expect(mockApiGet).toHaveBeenCalledWith("/migration/status/preview-job-99");
+  }, 20000);
 });

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   Save,
   Eye,
@@ -3252,26 +3253,29 @@ export function AdminHomepageSectionsModule() {
                           <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                             Auto Focal Alignment (Prevents Heads & Helmets from Cropping)
                           </label>
-                          <select
+                          <SearchableSelect
                             value={sectionsState.socialMedia.bannerTop.imagePosition || "top"}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setSectionsState((prev) => ({
                                 ...prev,
                                 socialMedia: {
                                   ...prev.socialMedia,
                                   bannerTop: {
                                     ...prev.socialMedia.bannerTop,
-                                    imagePosition: e.target.value as "top" | "center" | "bottom",
+                                    imagePosition: val as "top" | "center" | "bottom",
                                   },
                                 },
                               }))
                             }
-                            className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-3 py-2 rounded-md focus:outline-none focus:border-brand shadow-2xs font-medium"
-                          >
-                            <option value="top">Top Focus (Recommended — Keeps faces, heads & helmets safe)</option>
-                            <option value="center">Center Focus (Standard)</option>
-                            <option value="bottom">Bottom Focus</option>
-                          </select>
+                            searchable={false}
+                            ariaLabel="Banner Top Auto Focal Alignment"
+                            buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-md !font-medium"
+                            options={[
+                              { label: "Top Focus (Recommended — Keeps faces, heads & helmets safe)", value: "top" },
+                              { label: "Center Focus (Standard)", value: "center" },
+                              { label: "Bottom Focus", value: "bottom" },
+                            ]}
+                          />
                         </div>
                       </div>
                     </div>
@@ -3412,26 +3416,29 @@ export function AdminHomepageSectionsModule() {
                           <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
                             Auto Focal Alignment (Prevents Heads & Helmets from Cropping)
                           </label>
-                          <select
+                          <SearchableSelect
                             value={sectionsState.socialMedia.bannerBottom.imagePosition || "top"}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setSectionsState((prev) => ({
                                 ...prev,
                                 socialMedia: {
                                   ...prev.socialMedia,
                                   bannerBottom: {
                                     ...prev.socialMedia.bannerBottom,
-                                    imagePosition: e.target.value as "top" | "center" | "bottom",
+                                    imagePosition: val as "top" | "center" | "bottom",
                                   },
                                 },
                               }))
                             }
-                            className="w-full bg-white border border-slate-300 text-slate-800 text-xs px-3 py-2 rounded-md focus:outline-none focus:border-brand shadow-2xs font-medium"
-                          >
-                            <option value="top">Top Focus (Recommended — Keeps faces, heads & helmets safe)</option>
-                            <option value="center">Center Focus (Standard)</option>
-                            <option value="bottom">Bottom Focus</option>
-                          </select>
+                            searchable={false}
+                            ariaLabel="Banner Bottom Auto Focal Alignment"
+                            buttonClassName="!border-slate-300 !text-slate-800 !text-xs !px-3 !py-2 !rounded-md !font-medium"
+                            options={[
+                              { label: "Top Focus (Recommended — Keeps faces, heads & helmets safe)", value: "top" },
+                              { label: "Center Focus (Standard)", value: "center" },
+                              { label: "Bottom Focus", value: "bottom" },
+                            ]}
+                          />
                         </div>
                       </div>
                     </div>

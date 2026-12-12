@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   useAdminReviews,
   useModerateReview,
@@ -173,21 +174,24 @@ export function AdminReviews() {
             className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-brand"
           />
         </div>
-        <select
-          value={ratingFilter ?? ""}
-          onChange={(e) => {
-            setRatingFilter(e.target.value ? Number(e.target.value) : undefined);
+        <SearchableSelect
+          value={ratingFilter !== undefined ? String(ratingFilter) : ""}
+          onChange={(val) => {
+            setRatingFilter(val ? Number(val) : undefined);
             setPage(1);
           }}
-          className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-brand"
-        >
-          <option value="">All Star Ratings</option>
-          {[5, 4, 3, 2, 1].map((r) => (
-            <option key={r} value={r}>
-              {r} Star{r > 1 ? "s" : ""}
-            </option>
-          ))}
-        </select>
+          searchable={false}
+          ariaLabel="Filter reviews by star rating"
+          className="w-full sm:w-44"
+          buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs"
+          options={[
+            { label: "All Star Ratings", value: "" },
+            ...[5, 4, 3, 2, 1].map((r) => ({
+              label: `${r} Star${r > 1 ? "s" : ""}`,
+              value: String(r),
+            })),
+          ]}
+        />
       </div>
 
       {/* Reviews List */}

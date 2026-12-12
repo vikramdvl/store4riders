@@ -9,12 +9,15 @@ import {
   type AuthScope,
 } from "../../core/utils/jwt";
 import {
-  ADMIN_ACCESS_COOKIE,
   ADMIN_REFRESH_COOKIE,
-  CUSTOMER_ACCESS_COOKIE,
   CUSTOMER_REFRESH_COOKIE,
   extractVerifiedAuth,
 } from "../../core/middlewares/auth";
+import {
+  setAuthCookies,
+  clearAuthCookies,
+  applyNoStoreHeaders,
+} from "../../lib/auth/cookies";
 import { getClientIp } from "../../core/utils/clientIp";
 import {
   assertAuthIpNotBlocked,
@@ -23,77 +26,6 @@ import {
   recordFailedLoginAttempt,
 } from "../../core/middlewares/rateLimiter";
 
-const MULTI_TENANT_PUBLIC_SUFFIXES = [".vercel.app", ".netlify.app", ".onrender.com", ".herokuapp.com"];
-
-const getRegistrableSite = (hostname: string): string => {
-  const normalized = hostname.toLowerCase();
-  if (MULTI_TENANT_PUBLIC_SUFFIXES.some((suffix) => normalized.endsWith(suffix))) {
-    return normalized;
-  }
-  const parts = normalized.split(".");
-  return parts.length <= 2 ? normalized : parts.slice(-2).join(".");
-};
-
-const getCookieOptions = (req: NextRequest, maxAge?: number) => {
-  const forwardedProto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
-  const isHttps = forwardedProto === "https" || req.nextUrl.protocol === "https:";
-  const origin = req.headers.get("origin") || "";
-  const reqHostHeader = req.headers.get("x-forwarded-host") || req.headers.get("host") || req.nextUrl.host || "";
-  const reqHostname = reqHostHeader.split(":")[0]?.toLowerCase() || "";
-
-  let isCrossSite = false;
-  if (origin && reqHostname) {
-    try {
-      const originHostname = new URL(origin).hostname.toLowerCase();
-      isCrossSite = getRegistrableSite(originHostname) !== getRegistrableSite(reqHostname);
-    } catch {}
-  }
-
-  // Same-site subdomains/localhost use Lax; genuine cross-site HTTPS (e.g. *.vercel.app) requires None + Secure
-  const sameSite: "none" | "lax" = isHttps && isCrossSite ? "none" : "lax";
-
-  return {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite,
-    path: "/",
-    ...(process.env.COOKIE_DOMAIN ? { domain: process.env.COOKIE_DOMAIN.trim() } : {}),
-    ...(typeof maxAge === "number" ? { maxAge } : {}),
-  };
-};
-
-const getCookieNamesForScope = (scope: AuthScope) =>
-  scope === "admin"
-    ? { access: ADMIN_ACCESS_COOKIE, refresh: ADMIN_REFRESH_COOKIE }
-    : { access: CUSTOMER_ACCESS_COOKIE, refresh: CUSTOMER_REFRESH_COOKIE };
-
-const setCookies = (
-  req: NextRequest,
-  res: NextResponse,
-  accessToken: string,
-  refreshToken: string,
-  maxAgeSeconds: number = CUSTOMER_REFRESH_TTL_SECONDS,
-  scope: AuthScope = "customer"
-) => {
-  const { access, refresh } = getCookieNamesForScope(scope);
-  const cookieOpts = getCookieOptions(req, maxAgeSeconds);
-  res.cookies.set(access, accessToken, cookieOpts);
-  res.cookies.set(refresh, refreshToken, cookieOpts);
-};
-
-const clearCookies = (req: NextRequest, res: NextResponse, scope?: AuthScope) => {
-  const scopesToClear: AuthScope[] = scope ? [scope] : ["customer", "admin"];
-  const expiredOpts = {
-    ...getCookieOptions(req, 0),
-    expires: new Date(0),
-  };
-
-  for (const s of scopesToClear) {
-    const { access, refresh } = getCookieNamesForScope(s);
-    res.cookies.set(access, "", expiredOpts);
-    res.cookies.set(refresh, "", expiredOpts);
-  }
-};
 
 const resolveRequestedScope = (req: NextRequest, explicit?: string): AuthScope | undefined => {
   const candidate = explicit || req.headers.get("x-auth-scope") || req.nextUrl.searchParams.get("scope");
@@ -167,8 +99,8 @@ export class AuthController {
         refreshToken: result.tokens.refreshToken,
         user: result.user,
       }, "Registered successfully", 201);
-      setCookies(req, res, result.tokens.accessToken, result.tokens.refreshToken, result.sessionMaxAgeSeconds, "customer");
-      return res;
+      setAuthCookies(req, res, result.tokens.accessToken, result.tokens.refreshToken, "customer");
+      return applyNoStoreHeaders(res);
     } catch (err: any) {
       try {
         const { AuditLogService } = await import("../audit-log/audit-log.service");
@@ -231,8 +163,8 @@ export class AuthController {
         user: result.user,
         scope: result.scope,
       }, "Logged in successfully");
-      setCookies(req, res, result.tokens.accessToken, result.tokens.refreshToken, result.sessionMaxAgeSeconds, result.scope);
-      return res;
+      setAuthCookies(req, res, result.tokens.accessToken, result.tokens.refreshToken, result.scope);
+      return applyNoStoreHeaders(res);
     } catch (err: any) {
       if (err?.statusCode === 401 || err?.statusCode === 403) {
         await recordFailedLoginAttempt(ip, validatedData.email, requestScope);
@@ -270,8 +202,8 @@ export class AuthController {
 
     if (!oldRefreshToken) {
       const res = ApiResponse.error("No refresh token", 401);
-      clearCookies(req, res, requestedScope);
-      return res;
+      clearAuthCookies(req, res, requestedScope);
+      return applyNoStoreHeaders(res);
     }
 
     try {
@@ -282,8 +214,8 @@ export class AuthController {
         refreshToken: tokens.refreshToken,
         scope: tokens.scope,
       }, "Token refreshed");
-      setCookies(req, res, tokens.accessToken, tokens.refreshToken, tokens.sessionMaxAgeSeconds, tokens.scope);
-      return res;
+      setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, tokens.scope);
+      return applyNoStoreHeaders(res);
     } catch (error: any) {
       const status = typeof error?.statusCode === "number" ? error.statusCode : 401;
       const message = error?.message || "Invalid refresh token";
@@ -292,10 +224,10 @@ export class AuthController {
         // Do not wipe valid browser cookies if another tab already refreshed and this is just a concurrent replay
         const isReplayConflict = typeof message === "string" && message.includes("already been used");
         if (!isReplayConflict) {
-          clearCookies(req, res, requestedScope);
+          clearAuthCookies(req, res, requestedScope);
         }
       }
-      return res;
+      return applyNoStoreHeaders(res);
     }
   }
 
@@ -332,7 +264,7 @@ export class AuthController {
       if (refreshToken) {
         try {
           const { verifyToken } = await import("../../core/utils/jwt");
-          const decoded = verifyToken(refreshToken, true);
+          const decoded = verifyToken(refreshToken, true, requestedScope);
           if (decoded?.userId) {
             loggedOutUserId = decoded.userId;
             if (!resolvedClearScope && decoded.scope) {
@@ -370,8 +302,8 @@ export class AuthController {
     }
 
     const res = ApiResponse.success(null, "Logged out successfully");
-    clearCookies(req, res, resolvedClearScope);
-    return res;
+    clearAuthCookies(req, res, resolvedClearScope);
+    return applyNoStoreHeaders(res);
   }
 
   static async me(req: NextRequest) {
@@ -383,22 +315,24 @@ export class AuthController {
       return ApiResponse.error("Account is disabled or not found", 401);
     }
 
-    return ApiResponse.success(
-      {
-        user: {
-          id: (user as any)._id?.toString() || user.id || userId,
-          email: user.email,
-          firstName: user.firstName,
-          lastName: user.lastName || "",
-          name: `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email,
-          role: user.role || "customer",
-          phone: user.phone || "",
-          isEmailVerified: user.isEmailVerified !== false,
-          addresses: user.addresses || [],
+    return applyNoStoreHeaders(
+      ApiResponse.success(
+        {
+          user: {
+            id: (user as any)._id?.toString() || user.id || userId,
+            email: user.email,
+            firstName: user.firstName,
+            lastName: user.lastName || "",
+            name: `${user.firstName || ""} ${user.lastName || ""}`.trim() || user.email,
+            role: user.role || "customer",
+            phone: user.phone || "",
+            isEmailVerified: user.isEmailVerified !== false,
+            addresses: user.addresses || [],
+          },
+          scope: resolveAuthScope(user.role),
         },
-        scope: resolveAuthScope(user.role),
-      },
-      "Session verified"
+        "Session verified"
+      )
     );
   }
 
@@ -440,4 +374,4 @@ export class AuthController {
   }
 }
 
-export { setCookies as setAuthCookies };
+export { setAuthCookies };

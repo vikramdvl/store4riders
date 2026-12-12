@@ -104,8 +104,8 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
 
     render(<AdminLogisticsDashboard />);
 
-    // 1. MUST show Prepaid badge
-    expect(screen.getByText(/^Prepaid$/i)).toBeDefined();
+    // 1. MUST show Prepaid • Paid badge
+    expect(screen.getByText(/Prepaid • Paid/i)).toBeDefined();
 
     // 2. MUST show active Pack button in table actions
     expect(screen.getByTitle("Pack order and send to courier")).toBeDefined();

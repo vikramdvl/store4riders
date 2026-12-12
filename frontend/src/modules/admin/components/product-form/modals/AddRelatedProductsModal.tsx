@@ -4,6 +4,7 @@ import React, { useState, useId } from "react";
 import Image from "next/image";
 import { X, Filter, ChevronLeft, ChevronRight, Box, Check, RefreshCw } from "lucide-react";
 import { useAdminProducts, IBackendProduct } from "@/core/hooks/useProducts";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 export type RelationType = "related" | "upsell" | "crosssell";
 
@@ -167,7 +168,7 @@ export function AddRelatedProductsModal({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-6 animate-in fade-in duration-200">
-      <div className="bg-white w-full max-w-6xl max-h-[92vh] rounded-xl shadow-2xl flex flex-col overflow-hidden border border-slate-200">
+      <div className="bg-white w-full max-w-6xl min-w-0 max-h-[92dvh] rounded-xl shadow-2xl flex flex-col overflow-hidden border border-slate-200">
         {/* Top Header Bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-white">
           <h2 className="text-xl font-bold text-slate-800">{modalTitle}</h2>
@@ -280,45 +281,47 @@ export function AddRelatedProductsModal({
                 {/* Attribute Set */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Attribute Set</label>
-                  <select
+                  <SearchableSelect
                     value={filterAttributeSet}
-                    onChange={(e) => setFilterAttributeSet(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
-                  >
-                    {ATTRIBUTE_SETS.map((set) => (
-                      <option key={set} value={set}>
-                        {set}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFilterAttributeSet(val)}
+                    ariaLabel="Filter by Attribute Set"
+                    buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                    options={ATTRIBUTE_SETS.map((set) => ({ label: set, value: set }))}
+                  />
                 </div>
 
                 {/* Status */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Status</label>
-                  <select
+                  <SearchableSelect
                     value={filterStatus}
-                    onChange={(e) => setFilterStatus(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
-                  >
-                    <option value="all">Any Status</option>
-                    <option value="enabled">Enabled</option>
-                    <option value="disabled">Disabled</option>
-                  </select>
+                    onChange={(val) => setFilterStatus(val)}
+                    searchable={false}
+                    ariaLabel="Filter by Status"
+                    buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                    options={[
+                      { label: "Any Status", value: "all" },
+                      { label: "Enabled", value: "enabled" },
+                      { label: "Disabled", value: "disabled" },
+                    ]}
+                  />
                 </div>
 
                 {/* Type */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Type</label>
-                  <select
+                  <SearchableSelect
                     value={filterType}
-                    onChange={(e) => setFilterType(e.target.value)}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded text-xs focus:ring-1 focus:ring-brand focus:border-brand"
-                  >
-                    <option value="all">Any Type</option>
-                    <option value="configurable">Configurable Product</option>
-                    <option value="simple">Simple Product</option>
-                  </select>
+                    onChange={(val) => setFilterType(val)}
+                    searchable={false}
+                    ariaLabel="Filter by Type"
+                    buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                    options={[
+                      { label: "Any Type", value: "all" },
+                      { label: "Configurable Product", value: "configurable" },
+                      { label: "Simple Product", value: "simple" },
+                    ]}
+                  />
                 </div>
 
                 {/* SKU */}
@@ -364,19 +367,23 @@ export function AddRelatedProductsModal({
 
           <div className="flex items-center space-x-4">
             <div className="flex items-center space-x-1.5">
-              <select
-                value={limit}
-                onChange={(e) => {
-                  setLimit(Number(e.target.value));
+              <SearchableSelect
+                value={String(limit)}
+                onChange={(val) => {
+                  setLimit(Number(val));
                   setPage(1);
                 }}
-                className="px-2 py-1 bg-white border border-slate-300 rounded text-xs font-medium"
-              >
-                <option value={10}>10 per page</option>
-                <option value={20}>20 per page</option>
-                <option value={50}>50 per page</option>
-                <option value={100}>100 per page</option>
-              </select>
+                searchable={false}
+                ariaLabel="Items per page"
+                className="w-32"
+                buttonClassName="!px-2 !py-1 !border-slate-300 !rounded !text-xs !font-medium"
+                options={[
+                  { label: "10 per page", value: "10" },
+                  { label: "20 per page", value: "20" },
+                  { label: "50 per page", value: "50" },
+                  { label: "100 per page", value: "100" },
+                ]}
+              />
             </div>
 
             <div className="flex items-center space-x-1.5 font-medium">

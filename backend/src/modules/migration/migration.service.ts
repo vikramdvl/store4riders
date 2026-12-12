@@ -1,4 +1,9 @@
-import { addExportCsvJob, addMigrationJob, MigrationJobData } from "../../core/queue/migration.queue";
+import {
+  addExportCsvJob,
+  addMigrationJob,
+  addPreviewCsvJob,
+  MigrationJobData,
+} from "../../core/queue/migration.queue";
 import { getMigrationPresignedUrl, getS3Stream } from "../../core/storage/s3";
 import { AppError } from "../../core/errors/AppError";
 import csv from "csv-parser";
@@ -66,7 +71,12 @@ export class MigrationService {
     const state = await job.getState();
     const progress = job.progress;
 
-    if (state === "completed" && !MigrationService.clearedCompletedJobs.has(String(job.id))) {
+    if (
+      state === "completed" &&
+      job.name !== "previewCSV" &&
+      job.name !== "exportCSV" &&
+      !MigrationService.clearedCompletedJobs.has(String(job.id))
+    ) {
       MigrationService.clearedCompletedJobs.add(String(job.id));
       try {
         const redisCache = await import("../../core/cache/redis");
@@ -171,6 +181,34 @@ export class MigrationService {
     return {
       filePath: resolvedFile,
       filename: result.filename || "store4riders_products.csv",
+    };
+  }
+
+  /**
+   * Starts a background CSV dry-run preview job for a large CSV staged on S3
+   */
+  static async startCsvPreview(params: {
+    s3Key: string;
+    fileName?: string;
+    adminId?: string;
+  }) {
+    if (!params.s3Key || !params.s3Key.startsWith("migrations/") || params.s3Key.includes("..")) {
+      throw new AppError("Invalid migration S3 key", 400);
+    }
+    if (params.fileName && !params.fileName.toLowerCase().endsWith(".csv")) {
+      throw new AppError("Only CSV files are allowed", 400);
+    }
+
+    const job = await addPreviewCsvJob({
+      s3Key: params.s3Key,
+      fileName: params.fileName,
+      adminId: params.adminId || "admin",
+    });
+
+    return {
+      jobId: job.id,
+      status: "queued",
+      message: "CSV preview started in background.",
     };
   }
 

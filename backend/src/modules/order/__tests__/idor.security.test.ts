@@ -283,7 +283,9 @@ describe("Cross-User IDOR, Header Spoofing & Access Control Hardening", () => {
       },
       body: JSON.stringify({ fileName: "hack.webp", fileType: "image/webp" }),
     });
-    await expect(uploadRouter(uploadReq, ["presigned-url"])).rejects.toThrow("Admin portal session required");
+    await expect(uploadRouter(uploadReq, ["presigned-url"])).rejects.toThrow(
+      /Admin portal session required|Invalid or expired access token/
+    );
 
     // 3. GET /products?scope=admin rejects unauthenticated and customer access
     const anonProductAdminReq = new NextRequest("https://api.store4riders.com/api/v1/products?scope=admin");

@@ -15,6 +15,7 @@ import { areCategorySlugsEquivalent, isLegacyNonMenuCategory } from "@/core/util
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect, type Option as SelectOption } from "@/components/ui/SearchableSelect";
 import {
   ArrowRight,
   CheckCircle2,
@@ -307,22 +308,25 @@ export function AdminUrlRedirectsManager() {
             />
           </div>
 
-          <select
+          <SearchableSelect
             value={sourceFilter}
-            onChange={(e) => {
-              setSourceFilter(e.target.value);
+            onChange={(val) => {
+              setSourceFilter(val);
               setPage(1);
             }}
-            aria-label="Filter by redirect origin"
-            className="px-3 py-2 text-xs font-semibold bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-brand cursor-pointer"
-          >
-            <option value="all">All Sources</option>
-            <option value="manual">Manual Rules</option>
-            <option value="auto_product">Auto: Product Slug</option>
-            <option value="auto_category">Auto: Category Slug</option>
-            <option value="auto_brand">Auto: Brand Slug</option>
-            <option value="auto_blog">Auto: Guide Slug</option>
-          </select>
+            searchable={false}
+            ariaLabel="Filter by redirect origin"
+            className="w-full sm:w-48 shrink-0"
+            buttonClassName="!px-3 !py-2 !text-xs !font-semibold !bg-neutral-50 !border-neutral-200"
+            options={[
+              { label: "All Sources", value: "all" },
+              { label: "Manual Rules", value: "manual" },
+              { label: "Auto: Product Slug", value: "auto_product" },
+              { label: "Auto: Category Slug", value: "auto_category" },
+              { label: "Auto: Brand Slug", value: "auto_brand" },
+              { label: "Auto: Guide Slug", value: "auto_blog" },
+            ]}
+          />
         </div>
 
         <Button
@@ -500,10 +504,10 @@ export function AdminUrlRedirectsManager() {
 
       {/* CREATE / EDIT MODAL */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-neutral-200 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-4 border-b border-neutral-100">
-              <div>
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full min-w-0 shadow-2xl border border-neutral-200 max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-6 pt-6 pb-4 border-b border-neutral-100 shrink-0">
+              <div className="min-w-0">
                 <h3 className="text-base font-bold text-slate-900">
                   {editingItem ? "Edit Page Redirect" : "New Page Redirect (301/302)"}
                 </h3>
@@ -514,13 +518,13 @@ export function AdminUrlRedirectsManager() {
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 hover:bg-neutral-100 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+            <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4 overflow-y-auto flex-1 min-h-0">
               <div>
                 <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1.5">
                   Old / Source Page Path <span className="text-red-500">*</span>
@@ -542,7 +546,9 @@ export function AdminUrlRedirectsManager() {
                 <label className="block text-xs font-bold text-neutral-700 uppercase tracking-wider mb-1.5">
                   Quick Destination Picker <span className="text-neutral-400 font-normal">(Optional)</span>
                 </label>
-                <select
+                <SearchableSelect
+                  ariaLabel="Select destination page"
+                  placeholder="-- Pick a Store Page, Category, or Policy Page --"
                   value={
                     [
                       ...STORE_CORE_PAGES,
@@ -553,44 +559,49 @@ export function AdminUrlRedirectsManager() {
                       ? formToPath
                       : ""
                   }
-                  onChange={(e) => {
-                    if (e.target.value) setFormToPath(e.target.value);
+                  onChange={(val) => {
+                    if (val) setFormToPath(val);
                   }}
-                  aria-label="Select destination page"
-                  className="w-full px-3.5 py-2.5 text-sm bg-neutral-50 border border-neutral-200 rounded-lg focus:outline-none focus:border-brand focus:bg-white font-medium"
-                >
-                  <option value="">-- Pick a Store Page, Category, or Policy Page --</option>
-                  <optgroup label="Storefront Core Pages">
-                    {STORE_CORE_PAGES.map((p) => (
-                      <option key={p.url} value={p.url}>
-                        {p.label} ({p.url})
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Policy & CMS Pages">
-                    {policyDestinations.map((p) => (
-                      <option key={p.url} value={p.url}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <optgroup label="Store Menu Categories">
-                    {menuDestinations.map((c) => (
-                      <option key={c.url} value={c.url}>
-                        {c.label} ({c.url})
-                      </option>
-                    ))}
-                  </optgroup>
-                  {customCategoryDestinations.length > 0 && (
-                    <optgroup label="Custom Categories">
-                      {customCategoryDestinations.map((c) => (
-                        <option key={c.url} value={c.url}>
-                          {c.label} ({c.url})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
+                  buttonClassName="!px-3.5 !py-2.5 !bg-neutral-50 focus:!bg-white !border-neutral-200 !rounded-lg"
+                  options={(() => {
+                    const seen = new Set<string>();
+                    const all: SelectOption[] = [
+                      ...STORE_CORE_PAGES.map<SelectOption>((p) => ({
+                        label: p.label,
+                        value: p.url,
+                        description: p.url,
+                        badge: "Store",
+                        badgeColor: "bg-slate-100 text-slate-700",
+                      })),
+                      ...policyDestinations.map<SelectOption>((p) => ({
+                        label: p.label,
+                        value: p.url,
+                        description: p.url,
+                        badge: "Policy",
+                        badgeColor: "bg-amber-50 text-amber-700",
+                      })),
+                      ...menuDestinations.map<SelectOption>((c) => ({
+                        label: c.label,
+                        value: c.url,
+                        description: c.url,
+                        badge: "Menu",
+                        badgeColor: "bg-emerald-50 text-emerald-700",
+                      })),
+                      ...customCategoryDestinations.map<SelectOption>((c) => ({
+                        label: c.label,
+                        value: c.url,
+                        description: c.url,
+                        badge: "Category",
+                        badgeColor: "bg-blue-50 text-blue-700",
+                      })),
+                    ];
+                    return all.filter((opt) => {
+                      if (seen.has(opt.value)) return false;
+                      seen.add(opt.value);
+                      return true;
+                    });
+                  })()}
+                />
               </div>
 
               <div>

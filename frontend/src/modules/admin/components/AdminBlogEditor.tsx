@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   UserCircle,
   Instagram,
@@ -1026,17 +1027,20 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
               <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
                 Select Article Category
               </label>
-              <select
-                {...register("categoryId")}
-                className="w-full text-xs p-2.5 border border-slate-300 rounded-lg focus:outline-hidden focus:border-brand bg-white text-slate-800"
-              >
-                <option value="">Select a Category</option>
-                {categories.map((c) => (
-                  <option key={c._id || c.slug} value={c._id || c.slug}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={watch("categoryId") || ""}
+                onChange={(val) => setValue("categoryId", val, { shouldDirty: true })}
+                ariaLabel="Select Article Category"
+                placeholder="Select a Category"
+                buttonClassName="!text-xs !p-2.5 !border-slate-300"
+                options={[
+                  { label: "Select a Category", value: "" },
+                  ...categories.map((c) => ({
+                    label: c.name,
+                    value: c._id || c.slug,
+                  })),
+                ]}
+              />
             </div>
           </div>
 
@@ -1346,21 +1350,21 @@ export function AdminBlogEditor({ id }: AdminBlogEditorProps) {
               <label className="block text-xs font-bold text-slate-800">
                 Select Saved Author Profile
               </label>
-              <select
+              <SearchableSelect
                 value={selectedAuthorId}
-                onChange={(e) => handleSelectCentralAuthor(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand/20 focus:border-brand"
-              >
-                <option value="">Custom / Manual Author Details (this post only)</option>
-                {centralAuthors
-                  .filter((a) => a.isActive !== false || String(a._id) === selectedAuthorId)
-                  .map((author) => (
-                    <option key={String(author._id)} value={String(author._id)}>
-                      {author.name}
-                      {author.jobTitle ? ` — ${author.jobTitle}` : ""}
-                    </option>
-                  ))}
-              </select>
+                onChange={(val) => handleSelectCentralAuthor(val)}
+                ariaLabel="Select Saved Author Profile"
+                buttonClassName="!rounded-lg !border-slate-300 !px-3 !py-2 !text-xs !font-medium !text-slate-800"
+                options={[
+                  { label: "Custom / Manual Author Details (this post only)", value: "" },
+                  ...centralAuthors
+                    .filter((a) => a.isActive !== false || String(a._id) === selectedAuthorId)
+                    .map((author) => ({
+                      label: `${author.name}${author.jobTitle ? ` — ${author.jobTitle}` : ""}`,
+                      value: String(author._id),
+                    })),
+                ]}
+              />
               {selectedAuthorId && (
                 <p className="text-[11px] text-emerald-700 font-medium">
                   Linked to central author profile. Updating this author in Blog → Authors will automatically update all linked articles.

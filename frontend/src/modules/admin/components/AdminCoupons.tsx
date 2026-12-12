@@ -20,6 +20,7 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   useCoupons,
   useCreateCoupon,
@@ -301,35 +302,43 @@ export function AdminCoupons() {
             <Filter className="w-3.5 h-3.5" />
             Status:
           </div>
-          <select
+          <SearchableSelect
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
+            onChange={(val) => {
+              setStatus(val);
               setPage(1);
             }}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
-          >
-            <option value="all">All Status</option>
-            <option value="active">Active Only</option>
-            <option value="inactive">Inactive</option>
-            <option value="expired">Expired</option>
-          </select>
+            searchable={false}
+            ariaLabel="Filter coupons by status"
+            className="w-36"
+            buttonClassName="!text-xs !border-slate-200 !px-2.5 !py-1.5 !text-slate-700"
+            options={[
+              { label: "All Status", value: "all" },
+              { label: "Active Only", value: "active" },
+              { label: "Inactive", value: "inactive" },
+              { label: "Expired", value: "expired" },
+            ]}
+          />
 
           {/* Scope Filter */}
-          <select
+          <SearchableSelect
             value={scope}
-            onChange={(e) => {
-              setScope(e.target.value);
+            onChange={(val) => {
+              setScope(val);
               setPage(1);
             }}
-            className="text-xs border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white text-slate-700 focus:outline-none focus:ring-1 focus:ring-brand"
-          >
-            <option value="all_scopes">All Scopes</option>
-            <option value="all">Storewide</option>
-            <option value="brand">Brand Specific</option>
-            <option value="category">Category Specific</option>
-            <option value="product">Product Specific</option>
-          </select>
+            searchable={false}
+            ariaLabel="Filter coupons by scope"
+            className="w-40"
+            buttonClassName="!text-xs !border-slate-200 !px-2.5 !py-1.5 !text-slate-700"
+            options={[
+              { label: "All Scopes", value: "all_scopes" },
+              { label: "Storewide", value: "all" },
+              { label: "Brand Specific", value: "brand" },
+              { label: "Category Specific", value: "category" },
+              { label: "Product Specific", value: "product" },
+            ]}
+          />
         </div>
       </div>
 
@@ -614,14 +623,17 @@ export function AdminCoupons() {
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">Discount Type</label>
-                <select
+                <SearchableSelect
                   value={formData.discountType}
-                  onChange={(e) => setFormData({ ...formData, discountType: e.target.value as "percent" | "fixed" })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand"
-                >
-                  <option value="percent">Percentage (%)</option>
-                  <option value="fixed">Flat Amount (₹)</option>
-                </select>
+                  onChange={(val) => setFormData({ ...formData, discountType: val as "percent" | "fixed" })}
+                  searchable={false}
+                  ariaLabel="Discount Type"
+                  buttonClassName="!px-3 !py-2 !border-slate-300 !text-slate-800"
+                  options={[
+                    { label: "Percentage (%)", value: "percent" },
+                    { label: "Flat Amount (₹)", value: "fixed" },
+                  ]}
+                />
               </div>
 
               <div>

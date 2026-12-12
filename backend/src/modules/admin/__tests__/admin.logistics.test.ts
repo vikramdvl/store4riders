@@ -39,6 +39,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.clearAllMocks();
     vi.mocked(PaymentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
@@ -50,6 +51,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
       skip: vi.fn().mockReturnThis(),
       limit: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     });
@@ -58,6 +60,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(0);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
@@ -78,6 +81,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
       skip: vi.fn().mockReturnThis(),
       limit: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     });
@@ -86,6 +90,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(5);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
@@ -117,6 +122,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         sort: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([]),
       })
@@ -125,11 +131,13 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         skip: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([unpaidOrder]),
       })
       .mockReturnValueOnce({
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([]),
       });
@@ -138,6 +146,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
@@ -168,11 +177,13 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         sort: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([]),
       })
       .mockReturnValueOnce({
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([confirmedButUnpaidOrder]),
       })
@@ -181,6 +192,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         skip: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([confirmedButUnpaidOrder]),
       });
@@ -189,12 +201,14 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(1);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
     vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(0);
     vi.mocked(PaymentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([{ orderId: "ord_gateway_pending_1", status: "created" }]),
     } as any);
@@ -240,11 +254,13 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         sort: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([]),
       })
       .mockReturnValueOnce({
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([pureCodOrder, capturedPrepaidOrder]),
       })
@@ -253,6 +269,7 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
         skip: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
         select: vi.fn().mockReturnThis(),
+        populate: vi.fn().mockReturnThis(),
         lean: vi.fn().mockReturnThis(),
         exec: vi.fn().mockResolvedValue([pureCodOrder, capturedPrepaidOrder]),
       });
@@ -261,12 +278,14 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(OrderModel.countDocuments).mockResolvedValue(2);
     vi.mocked(ShipmentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
     vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(0);
     vi.mocked(PaymentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([{ orderId: "ord_paid_ok", status: "captured" }]),
     } as any);

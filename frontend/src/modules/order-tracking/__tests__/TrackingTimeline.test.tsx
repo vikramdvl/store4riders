@@ -14,7 +14,7 @@ describe("TrackingTimeline — Multi-Case Shipment Status Support", () => {
     );
 
     const deliveredLabel = screen.getByText("Delivered");
-    expect(deliveredLabel).toHaveClass("text-brand");
+    expect(deliveredLabel).toHaveClass("text-emerald-700");
   });
 
   it("shows clear Return to Origin alert banner for UPPERCASE RTO_DELIVERED and RTO_IN_TRANSIT", () => {
@@ -49,6 +49,6 @@ describe("TrackingTimeline — Multi-Case Shipment Status Support", () => {
     );
 
     expect(screen.getByText(/Delivery Attempt Unsuccessful \(NDR\)/i)).toBeInTheDocument();
-    expect(screen.getByText("Out for Delivery")).toHaveClass("text-brand");
+    expect(screen.getByText("Out for Delivery")).toHaveClass("text-emerald-700");
   });
 });

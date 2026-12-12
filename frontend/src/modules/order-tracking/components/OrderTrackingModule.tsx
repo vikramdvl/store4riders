@@ -7,14 +7,33 @@ import { useOrderShipments } from "@/core/hooks/useShipments";
 import { ShipmentInfoCard } from "./ShipmentInfoCard";
 import { TrackingTimeline } from "./TrackingTimeline";
 import { formatPrice, getExchangeWindowStatus } from "@store4riders/shared-utils";
-import { useGenerateInvoice } from "@/core/hooks/useOrderActions";
+import { toast } from "sonner";
+import { apiClient } from "@/core/api/client";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { ExchangeOrderModal } from "@/modules/account/components/ExchangeOrderModal";
 
 const OrderActionsRow = ({ order }: { order: any }) => {
-  const generateInvoiceMutation = useGenerateInvoice();
+  const [isDownloadingInvoice, setIsDownloadingInvoice] = React.useState(false);
   const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const [isExchangeModalOpen, setIsExchangeModalOpen] = React.useState(false);
+
+  const handleDownloadInvoice = async () => {
+    try {
+      setIsDownloadingInvoice(true);
+      toast.loading("Generating tax invoice...", { id: "tracking-invoice" });
+      const res = await apiClient.get(`/orders/${order._id || order.id}/invoice`);
+      if (res.data?.data?.invoiceUrl) {
+        window.open(res.data.data.invoiceUrl, "_blank");
+        toast.success("Invoice opened in new tab!", { id: "tracking-invoice" });
+      } else {
+        toast.error("Failed to generate invoice", { id: "tracking-invoice" });
+      }
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Error generating invoice", { id: "tracking-invoice" });
+    } finally {
+      setIsDownloadingInvoice(false);
+    }
+  };
 
   const configuredExchangeDays =
     typeof publicSettings?.returnWindowDays === "number" ? publicSettings.returnWindowDays : undefined;
@@ -27,11 +46,12 @@ const OrderActionsRow = ({ order }: { order: any }) => {
     <>
       <div className="mt-6 flex flex-wrap gap-4 border-t border-neutral-100 pt-6">
         <button
-          onClick={() => generateInvoiceMutation.mutate(order.id || order._id)}
-          disabled={generateInvoiceMutation.isPending}
-          className="px-4 py-2 border border-neutral-300 text-neutral-800 text-xs font-bold uppercase rounded hover:bg-neutral-50 transition-colors disabled:opacity-50"
+          type="button"
+          onClick={handleDownloadInvoice}
+          disabled={isDownloadingInvoice}
+          className="px-4 py-2 border border-neutral-300 text-neutral-800 text-xs font-bold uppercase rounded hover:bg-neutral-50 transition-colors disabled:opacity-50 cursor-pointer"
         >
-          {generateInvoiceMutation.isPending ? "Generating..." : "Download Invoice"}
+          {isDownloadingInvoice ? "Generating..." : "Download Invoice"}
         </button>
 
         {order.status === "delivered" &&
@@ -125,8 +145,8 @@ export const OrderTrackingModule = ({ orderId }: { orderId: string }) => {
               <h1 className="font-sans font-black text-2xl md:text-3xl text-neutral-900 uppercase tracking-tight">
                 Track Order
               </h1>
-              <p className="text-sm text-neutral-500 font-medium mt-1">
-                Order #{order.orderNumber || order.id || (order as any)._id} • {order.items?.length || 0} items
+              <p className="text-sm text-neutral-500 font-medium mt-1 tabular-nums slashed-zero">
+                Order #{order.orderNumber || order.id || (order as any)._id} • {order.items?.length || 0} {(order.items?.length || 0) === 1 ? "item" : "items"}
               </p>
             </div>
             <div className="text-right">

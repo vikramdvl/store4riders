@@ -4,6 +4,8 @@ import { NextRequest } from "next/server";
 import { ShiprocketProvider } from "../ShiprocketProvider";
 import { DelhiveryProvider } from "../DelhiveryProvider";
 import { XpressbeesProvider } from "../XpressbeesProvider";
+import * as shippingApiClient from "../shippingApiClient";
+import { WarehouseRepository } from "../../../modules/warehouse/warehouse.repository";
 import { shippingRouter } from "../../../modules/shipping/shipping.route";
 import { ShipmentService } from "../../../modules/shipping/shipment.service";
 import { ENV } from "../../config/env";
@@ -126,6 +128,52 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
       const emptyPostRes = await shippingRouter(emptyPostReq, ["webhooks", "courier"]);
       expect(emptyPostRes.status).toBe(200);
       expect(handleSpy).toHaveBeenCalledWith("shiprocket", {}, expect.any(Object), "");
+    });
+  });
+
+  describe("Courier order_items HSN pass-through", () => {
+    it("includes trimmed hsn only when hsnCode is non-empty in ShiprocketProvider.createShipment", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(WarehouseRepository, "findDefault").mockResolvedValue({
+        shiprocketLocationId: "Store4Riders-BLR",
+      } as any);
+      const postSpy = vi.spyOn(shippingApiClient, "shippingPost").mockResolvedValue({
+        data: { shipment_id: 901, order_id: 902 },
+      } as any);
+
+      await provider.createShipment({
+        orderId: "ord_1",
+        orderNumber: "OD-1001",
+        paymentMethod: "prepaid",
+        totalAmount: 5500,
+        email: "rider@store4riders.com",
+        length: 30,
+        breadth: 25,
+        height: 25,
+        weight: 1.5,
+        shippingAddress: {
+          fullName: "Vikram Kumar",
+          phone: "9876543210",
+          addressLine1: "12 MG Road Indiranagar",
+          city: "Bengaluru",
+          state: "Karnataka",
+          pincode: "560001",
+          country: "India",
+        },
+        items: [
+          { name: "Axor Helmet", sku: "AXOR-M", quantity: 1, unitPrice: 5000, hsnCode: " 65061090 " },
+          { name: "Keychain", sku: "KEY-1", quantity: 1, unitPrice: 500, hsnCode: "   " },
+        ],
+      });
+
+      expect(postSpy).toHaveBeenCalledTimes(1);
+      const sentPayload = postSpy.mock.calls[0][1] as any;
+      expect(sentPayload.order_items).toEqual([
+        { name: "Axor Helmet", sku: "AXOR-M", units: 1, selling_price: 5000, hsn: "65061090" },
+        { name: "Keychain", sku: "KEY-1", units: 1, selling_price: 500 },
+      ]);
+      expect(sentPayload.order_items[1]).not.toHaveProperty("hsn");
     });
   });
 });

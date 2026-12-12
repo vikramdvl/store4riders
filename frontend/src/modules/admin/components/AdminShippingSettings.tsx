@@ -7,6 +7,7 @@ import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import Link from "next/link";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { useWarehouses, useSetDefaultWarehouse, useSyncShiprocketWarehouses } from "@/core/hooks/useWarehouses";
 import { CheckBadgeIcon } from "@heroicons/react/24/solid";
 import { BuildingStorefrontIcon, ArrowPathIcon } from "@heroicons/react/24/outline";
@@ -352,24 +353,30 @@ export function AdminShippingSettings() {
             </div>
 
             <div className="relative">
-              <select
+              <SearchableSelect
                 value={defaultWarehouse ? String(defaultWarehouse.id || (defaultWarehouse as any)._id) : ""}
-                onChange={(e) => handleWarehouseSelect(e.target.value)}
+                onChange={(val) => handleWarehouseSelect(val)}
                 disabled={isWarehousesLoading || setDefaultWarehouseMutation.isPending}
-                className="w-full bg-white border border-slate-300 rounded-md px-3 py-2 text-sm text-slate-900 font-semibold focus:outline-none focus:border-brand shadow-2xs cursor-pointer"
-              >
-                <option value="" disabled>
-                  {isWarehousesLoading ? "Loading warehouses..." : warehouses && warehouses.length > 0 ? "Select Primary Warehouse" : "No warehouses configured (Sync from Shiprocket or enter below)"}
-                </option>
-                {warehouses?.map((wh) => {
+                ariaLabel="Select Primary Warehouse"
+                placeholder={
+                  isWarehousesLoading
+                    ? "Loading warehouses..."
+                    : warehouses && warehouses.length > 0
+                    ? "Select Primary Warehouse"
+                    : "No warehouses configured (Sync from Shiprocket or enter below)"
+                }
+                buttonClassName="!rounded-md !px-3 !py-2 !border-slate-300 !text-sm !text-slate-900 !font-semibold"
+                options={(warehouses || []).map((wh) => {
                   const whId = String(wh.id || (wh as any)._id);
-                  return (
-                    <option key={whId} value={whId}>
-                      {wh.name} {wh.warehouseCode ? `[${wh.warehouseCode}]` : ""} — {wh.city}, {wh.state} ({wh.pincode}) {wh.shiprocketLocationId ? `• Shiprocket: "${wh.shiprocketLocationId}"` : ""} {wh.isDefault ? "★ (Current Default)" : ""}
-                    </option>
-                  );
+                  return {
+                    label: `${wh.name}${wh.warehouseCode ? ` [${wh.warehouseCode}]` : ""} — ${wh.city}, ${wh.state} (${wh.pincode})`,
+                    value: whId,
+                    description: wh.shiprocketLocationId ? `Shiprocket: "${wh.shiprocketLocationId}"` : undefined,
+                    badge: wh.isDefault ? "Default" : undefined,
+                    badgeColor: "bg-emerald-50 text-emerald-700",
+                  };
                 })}
-              </select>
+              />
             </div>
 
             <div className="text-[11px] text-slate-600 space-y-1 pt-1 border-t border-slate-200/60">

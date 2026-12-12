@@ -507,7 +507,8 @@ export class AdminService {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus")
+        .select("orderNumber createdAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus userId guestEmail")
+        .populate("userId", "email")
         .lean()
         .exec(),
       OrderModel.countDocuments(orderQuery)
@@ -564,6 +565,7 @@ export class AdminService {
         customer: {
           fullName: order.shippingAddress?.fullName || "Valued Rider",
           phone: order.shippingAddress?.phone || "",
+          email: (order.userId as any)?.email || order.guestEmail || (order.shippingAddress as any)?.email || "",
           addressLine1: order.shippingAddress?.addressLine1 || (order.shippingAddress as any)?.street || "",
           addressLine2: order.shippingAddress?.addressLine2 || "",
           city: order.shippingAddress?.city || "",

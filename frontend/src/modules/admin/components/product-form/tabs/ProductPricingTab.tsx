@@ -3,6 +3,7 @@
 import React from "react";
 import { IndianRupee, AlertCircle } from "lucide-react";
 import { useProductFormContext } from "../ProductFormContext";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 export function ProductPricingTab() {
   const {
@@ -182,14 +183,17 @@ export function ProductPricingTab() {
 
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">Stock Status</label>
-          <select
-            value={stockStatus}
-            onChange={(e) => setStockStatus(Number(e.target.value))}
-            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand"
-          >
-            <option value={1}>In Stock (1)</option>
-            <option value={0}>Out of Stock (0)</option>
-          </select>
+          <SearchableSelect
+            value={String(stockStatus)}
+            onChange={(val) => setStockStatus(Number(val))}
+            searchable={false}
+            ariaLabel="Stock Status"
+            buttonClassName="!px-3.5 !py-2.5 !border-slate-300 !text-sm"
+            options={[
+              { label: "In Stock (1)", value: "1" },
+              { label: "Out of Stock (0)", value: "0" },
+            ]}
+          />
         </div>
 
         <div>

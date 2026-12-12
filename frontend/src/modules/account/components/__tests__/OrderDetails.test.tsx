@@ -65,6 +65,17 @@ vi.mock("next/link", () => ({
   ),
 }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    refresh: vi.fn(),
+    back: vi.fn(),
+  }),
+  usePathname: () => "/account/orders/674000000000000000a58b62",
+  useSearchParams: () => new URLSearchParams(),
+}));
+
 let mockReturnWindowDays = 7;
 
 vi.mock("@/core/hooks/usePaymentSettings", () => ({

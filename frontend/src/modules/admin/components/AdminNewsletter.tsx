@@ -9,6 +9,7 @@ import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 
 const RichTextEditor = dynamic(
@@ -469,30 +470,28 @@ export function AdminNewsletter() {
                   </button>
                 </div>
               </div>
-              <select
+              <SearchableSelect
                 value={selectedTemplateId}
-                onChange={(e) => {
-                  if (!e.target.value) {
+                onChange={(val) => {
+                  if (!val) {
                     resetComposerBlank();
                     return;
                   }
                   const found = templates.find(
-                    (t) => String(t._id || t.id) === e.target.value
+                    (t) => String(t._id || t.id) === val
                   );
                   if (found) applyTemplateToComposer(found);
                 }}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-brand"
-              >
-                <option value="">-- Blank / Custom Newsletter --</option>
-                {templates.map((tpl) => {
-                  const id = String(tpl._id || tpl.id);
-                  return (
-                    <option key={id} value={id}>
-                      {tpl.name} ({tpl.category})
-                    </option>
-                  );
-                })}
-              </select>
+                ariaLabel="Select Newsletter Template"
+                buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs"
+                options={[
+                  { label: "-- Blank / Custom Newsletter --", value: "" },
+                  ...templates.map((tpl) => ({
+                    label: `${tpl.name} (${tpl.category})`,
+                    value: String(tpl._id || tpl.id),
+                  })),
+                ]}
+              />
             </div>
 
             {/* Design & Customization Controls */}
@@ -1109,16 +1108,19 @@ export function AdminNewsletter() {
           />
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
-            <select
+            <SearchableSelect
               value={tplCategory}
-              onChange={(e) => setTplCategory(e.target.value as NewsletterTemplateCategory)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
-            >
-              <option value="announcement">Announcement</option>
-              <option value="new_arrival">New Arrival</option>
-              <option value="promo">Promo / Sale</option>
-              <option value="guide">Rider Guide</option>
-            </select>
+              onChange={(val) => setTplCategory(val as NewsletterTemplateCategory)}
+              searchable={false}
+              ariaLabel="Template Category"
+              buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs"
+              options={[
+                { label: "Announcement", value: "announcement" },
+                { label: "New Arrival", value: "new_arrival" },
+                { label: "Promo / Sale", value: "promo" },
+                { label: "Rider Guide", value: "guide" },
+              ]}
+            />
           </div>
           <Input
             label="Subject *"

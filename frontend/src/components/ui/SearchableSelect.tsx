@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check, Search, X } from "lucide-react";
+
+const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface Option {
   label: string;
@@ -11,6 +13,7 @@ export interface Option {
   badge?: string;
   badgeColor?: string;
   icon?: React.ReactNode;
+  group?: string;
 }
 
 interface SearchableSelectProps {
@@ -21,6 +24,8 @@ interface SearchableSelectProps {
   placeholder?: string;
   allowCustom?: boolean;
   searchable?: boolean;
+  disabled?: boolean;
+  ariaLabel?: string;
   className?: string;
   buttonClassName?: string;
   error?: boolean;
@@ -35,10 +40,12 @@ export function SearchableSelect({
   placeholder = "Select...",
   allowCustom = false,
   searchable = true,
+  disabled = false,
+  ariaLabel,
   className = "",
   buttonClassName = "",
   error = false,
-  usePortal = false,
+  usePortal = true,
 }: SearchableSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -65,7 +72,7 @@ export function SearchableSelect({
         left: `${left}px`,
         width: `${width}px`,
         maxHeight: `${availableHeight}px`,
-        zIndex: 70,
+        zIndex: 100,
         ...(shouldDropUp
           ? { bottom: `${window.innerHeight - rect.top + 6}px` }
           : { top: `${rect.bottom + 6}px` }),
@@ -74,7 +81,7 @@ export function SearchableSelect({
   }, [usePortal]);
 
   // Auto detect dropup vs dropdown and keep portaled menu aligned within viewport
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     if (!isOpen) return;
     updateMenuPosition();
     if (!usePortal) return;
@@ -141,12 +148,16 @@ export function SearchableSelect({
       <button
         id={id}
         type="button"
+        disabled={disabled}
+        aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={() => !disabled && setIsOpen(!isOpen)}
         className={`w-full flex items-center justify-between bg-white border ${
           error ? "border-red-500 ring-1 ring-red-500" : isOpen ? "border-brand ring-1 ring-brand" : "border-slate-300 hover:border-slate-400"
-        } rounded-lg px-3 py-2 text-sm text-left transition-all focus:outline-none focus:ring-1 focus:ring-brand shadow-2xs cursor-pointer ${buttonClassName}`}
+        } rounded-lg px-3 py-2 text-sm text-left transition-all focus:outline-none focus:ring-1 focus:ring-brand shadow-2xs ${
+          disabled ? "opacity-60 cursor-not-allowed bg-slate-100" : "cursor-pointer"
+        } ${buttonClassName}`}
       >
         <div className="flex items-center gap-2 truncate min-w-0">
           {selectedOption?.icon && <span className="shrink-0">{selectedOption.icon}</span>}
@@ -168,7 +179,7 @@ export function SearchableSelect({
             ref={menuRef}
             className={`${
               usePortal
-                ? "fixed z-[70]"
+                ? "fixed z-[100]"
                 : `absolute z-50 w-full ${dropUp ? "bottom-full mb-1.5" : "top-full mt-1.5"}`
             } bg-white border border-slate-200 rounded-xl shadow-2xl overflow-hidden flex flex-col`}
             style={usePortal ? portalStyle : { maxHeight: "320px" }}
@@ -232,7 +243,7 @@ export function SearchableSelect({
                       <div className="flex items-center gap-2 min-w-0 pr-2">
                         {opt.icon && <span className="shrink-0">{opt.icon}</span>}
                         <div className="min-w-0">
-                          <span className="truncate block font-medium leading-snug">{opt.label}</span>
+                          <span className="block font-medium leading-snug break-words">{opt.label}</span>
                           {opt.description && (
                             <span className="text-[10px] text-slate-400 font-mono block truncate">
                               {opt.description}

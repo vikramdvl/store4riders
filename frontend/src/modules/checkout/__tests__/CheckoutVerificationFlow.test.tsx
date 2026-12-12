@@ -109,6 +109,10 @@ vi.mock("@/core/hooks/useIndianStates", () => ({
   useIndianStates: () => ({ data: ["Karnataka", "Maharashtra", "Delhi"], isLoading: false }),
 }));
 
+vi.mock("@/core/hooks/useProducts", () => ({
+  useProductsBySkus: () => ({ data: [] }),
+}));
+
 vi.mock("@/core/hooks/useCheckout", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/core/hooks/useCheckout")>();
   return {

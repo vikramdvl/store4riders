@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/core/api/client";
@@ -113,6 +114,7 @@ function getOrderHeaderBadge(status: string = "") {
 }
 
 export function OrderDetails({ orderId }: { orderId: string }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const payExchangeFeeMutation = usePayExchangeFee();
@@ -465,7 +467,12 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
   const orderSteps = [
     { key: "confirmed", label: "Order Placed", shortLabel: "Placed", icon: Check },
-    { key: "processing", label: "Processing", shortLabel: "Packed", icon: Package },
+    {
+      key: "processing",
+      label: statusLower === "packed" || isShipmentPackedOrBeyond ? "Packed" : "Processing",
+      shortLabel: statusLower === "packed" || isShipmentPackedOrBeyond ? "Packed" : "Processing",
+      icon: Package,
+    },
     { key: "shipped", label: "Shipped", shortLabel: "Shipped", icon: Truck },
     { key: "delivered", label: "Delivered", shortLabel: "Delivered", icon: Home },
   ];
@@ -473,13 +480,20 @@ export function OrderDetails({ orderId }: { orderId: string }) {
   return (
     <div className="flex flex-col w-full font-sans gap-4 sm:gap-5 pb-10">
       {/* 1. Desktop Back Navigation (Mobile uses sticky bar in AccountLayoutModule) */}
-      <Link
-        href="/account/orders"
-        className="hidden lg:inline-flex items-center gap-1.5 text-slate-500 hover:text-brand text-xs font-bold uppercase tracking-wider transition-colors w-fit py-1"
+      <button
+        type="button"
+        onClick={() => {
+          if (typeof window !== "undefined" && window.history.length > 1) {
+            router.back();
+          } else {
+            router.push("/account/orders");
+          }
+        }}
+        className="hidden lg:inline-flex items-center gap-1.5 text-slate-500 hover:text-brand text-xs font-bold uppercase tracking-wider transition-colors w-fit py-1 cursor-pointer"
       >
         <ArrowLeft className="w-4 h-4" />
-        <span>Back to All Orders</span>
-      </Link>
+        <span>Back to Orders</span>
+      </button>
 
       {/* 2. Top Header Card: Order ID, Status, Date & Quick Actions */}
       <div className="bg-white border border-slate-200/90 rounded-xl p-4 sm:p-6 shadow-2xs flex flex-col gap-4">
@@ -778,15 +792,6 @@ export function OrderDetails({ orderId }: { orderId: string }) {
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
               Order Progress
             </h2>
-            {isTrackable && (
-              <Link
-                href={`/account/orders/${resolvedOrderId}/tracking`}
-                className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
-              >
-                <span>Live Courier Tracking</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </Link>
-            )}
           </div>
 
           <div className="relative pt-1">
@@ -888,7 +893,13 @@ export function OrderDetails({ orderId }: { orderId: string }) {
                       </span>
                     )}
                     <span className="text-[11px] font-semibold capitalize px-2 py-0.5 rounded bg-slate-100 text-slate-800">
-                      {shStatus.replace(/_/g, " ").toLowerCase()}
+                      {shStatus === "SHIPMENT_CREATED"
+                        ? "Packed & Awaiting Pickup"
+                        : shStatus === "AWB_ASSIGNED"
+                        ? "Courier Assigned"
+                        : shStatus === "READY_TO_SHIP"
+                        ? "Ready for Pickup"
+                        : shStatus.replace(/_/g, " ").toLowerCase()}
                     </span>
                   </div>
                   {etaBadge && (

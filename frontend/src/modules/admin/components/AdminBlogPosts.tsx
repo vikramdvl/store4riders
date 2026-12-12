@@ -24,6 +24,7 @@ import {
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
 import Modal from "@/components/ui/Modal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { toast } from "sonner";
 import { apiClient } from "@/core/api/client";
 import {
@@ -268,21 +269,23 @@ export function AdminBlogPosts() {
               />
             </div>
 
-            <select
+            <SearchableSelect
               value={categorySlug}
-              onChange={(e) => {
-                setCategorySlug(e.target.value);
+              onChange={(val) => {
+                setCategorySlug(val);
                 setPage(1);
               }}
-              className="w-full sm:w-48 text-xs px-3 py-2 border border-slate-200 rounded-lg focus:outline-hidden focus:border-brand bg-white text-slate-700"
-            >
-              <option value="">All Categories</option>
-              {categories.map((c) => (
-                <option key={c.slug} value={c.slug}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              ariaLabel="Filter by blog category"
+              className="w-full sm:w-48"
+              buttonClassName="!text-xs !px-3 !py-2 !border-slate-200 !text-slate-700"
+              options={[
+                { label: "All Categories", value: "" },
+                ...categories.map((c) => ({
+                  label: c.name,
+                  value: c.slug,
+                })),
+              ]}
+            />
           </div>
         </div>
       </div>

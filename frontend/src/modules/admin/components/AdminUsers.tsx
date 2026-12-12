@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
+import { apiClient } from "@/core/api/client";
 import { 
   useAdminUsers, 
   useUpdateUserRole, 
@@ -18,9 +20,11 @@ import { adminSetStaffPasswordSchema } from "@store4riders/shared-validation";
 import { useAuthStore } from "@/stores/useAuthStore";
 import { toast } from "sonner";
 import Link from "next/link";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { 
   UserPlus, 
   Trash2, 
+  Phone,
   ShieldCheck, 
   ShieldAlert, 
   X, 
@@ -126,6 +130,7 @@ export function AdminUsers() {
   const [newStaffPassword, setNewStaffPassword] = useState("");
   const [confirmStaffPassword, setConfirmStaffPassword] = useState("");
   const [showNewStaffPassword, setShowNewStaffPassword] = useState(false);
+  const [showStaffPassword, setShowStaffPassword] = useState(false);
   const { mutate: resetStaffPassword, isPending: resettingStaffPassword } = useResetStaffPassword();
 
   // Self Email Change Modal States
@@ -137,6 +142,31 @@ export function AdminUsers() {
   const [emailOtp, setEmailOtp] = useState("");
   const { mutate: requestEmailOtp, isPending: sendingEmailOtp } = useRequestEmailChangeOtp();
   const { mutate: confirmEmailChange, isPending: confirmingEmailChange } = useConfirmEmailChange();
+
+  const queryClient = useQueryClient();
+  const [isPhoneModalOpen, setIsPhoneModalOpen] = useState(false);
+  const [newAdminPhone, setNewAdminPhone] = useState("");
+  const [updatingAdminPhone, setUpdatingAdminPhone] = useState(false);
+
+  const handleUpdateOwnPhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = newAdminPhone.trim();
+    if (!/^\d{10}$/.test(cleaned)) {
+      toast.error("Please enter a valid 10-digit mobile number");
+      return;
+    }
+    setUpdatingAdminPhone(true);
+    try {
+      await apiClient.put("/users/me", { phone: cleaned });
+      toast.success("Phone number updated successfully");
+      setIsPhoneModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update phone number");
+    } finally {
+      setUpdatingAdminPhone(false);
+    }
+  };
 
   // Queries
   const { data: staffData, isLoading: isStaffLoading } = useAdminUsers(
@@ -209,8 +239,17 @@ export function AdminUsers() {
       toast.error("First Name must be at least 2 characters long");
       return;
     }
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(staffForm.email.trim())) {
+      toast.error("Please enter a valid email address");
+      return;
+    }
     if (staffForm.password.length < 8) {
       toast.error("Password must be at least 8 characters long");
+      return;
+    }
+    if (staffForm.phone.trim() && !/^\d{10}$/.test(staffForm.phone.trim())) {
+      toast.error("Phone number must be a valid 10-digit number");
       return;
     }
 
@@ -328,18 +367,22 @@ export function AdminUsers() {
             </div>
 
             <div className="flex items-center space-x-2 w-full sm:w-auto">
-              <label className="text-sm font-medium text-slate-600">Filter Role:</label>
-              <select
+              <label className="text-sm font-medium text-slate-600 shrink-0">Filter Role:</label>
+              <SearchableSelect
                 value={staffRoleFilter}
-                onChange={(e) => { setStaffRoleFilter(e.target.value); setStaffPage(1); }}
-                className="border-slate-200 rounded-lg text-sm px-3 py-2 border outline-none bg-white text-slate-700 focus:border-brand"
-              >
-                <option value="">All Staff Roles</option>
-                <option value="super_admin">Super Admin</option>
-                <option value="admin">Administrator</option>
-                <option value="logistic">Logistics Team</option>
-                <option value="customer_care">Customer Care</option>
-              </select>
+                onChange={(val) => { setStaffRoleFilter(val); setStaffPage(1); }}
+                searchable={false}
+                ariaLabel="Filter staff role"
+                className="w-full sm:w-48"
+                buttonClassName="!border-slate-200 !py-2 !text-sm"
+                options={[
+                  { label: "All Staff Roles", value: "" },
+                  { label: "Super Admin", value: "super_admin" },
+                  { label: "Administrator", value: "admin" },
+                  { label: "Logistics Team", value: "logistic" },
+                  { label: "Customer Care", value: "customer_care" },
+                ]}
+              />
             </div>
           </div>
 
@@ -430,19 +473,19 @@ export function AdminUsers() {
 
                           <td className="px-6 py-4">
                             {canModifyRole ? (
-                              <select
+                              <SearchableSelect
                                 value={u.role}
-                                onChange={(e) => handleRoleChange(targetId, e.target.value)}
+                                onChange={(val) => handleRoleChange(targetId, val)}
                                 disabled={updatingRole}
-                                className="text-xs border border-slate-200 rounded p-1.5 font-medium text-slate-800 bg-white hover:border-slate-300 outline-none cursor-pointer"
-                              >
-                                {STAFF_ROLES.map(r => (
-                                  <option key={r.value} value={r.value}>{r.label}</option>
-                                ))}
-                                {isSuperAdmin && (
-                                  <option value="super_admin">Super Admin</option>
-                                )}
-                              </select>
+                                searchable={false}
+                                ariaLabel="Change staff role"
+                                className="w-40"
+                                buttonClassName="!text-xs !border-slate-200 !py-1.5 !px-2.5 !font-medium !text-slate-800"
+                                options={[
+                                  ...STAFF_ROLES.map((r) => ({ label: r.label, value: r.value })),
+                                  ...(isSuperAdmin ? [{ label: "Super Admin", value: "super_admin" }] : []),
+                                ]}
+                              />
                             ) : (
                               <span className={`inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold border ${roleBadge.color}`}>
                                 <RoleIcon className="w-3.5 h-3.5 mr-1" />
@@ -536,22 +579,36 @@ export function AdminUsers() {
                                   </button>
                                 </>
                               ) : isSelf && isAdminOrSuperAdmin ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEmailChangeStep("request");
-                                    setNewAdminEmail("");
-                                    setCurrentAdminPassword("");
-                                    setShowCurrentAdminPassword(false);
-                                    setEmailOtp("");
-                                    setIsEmailModalOpen(true);
-                                  }}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/15 rounded-md transition cursor-pointer"
-                                  title="Change your login email/username"
-                                >
-                                  <Mail className="w-3.5 h-3.5" />
-                                  <span>Change Email</span>
-                                </button>
+                                <div className="flex items-center justify-end gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNewAdminPhone(u.phone || "");
+                                      setIsPhoneModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition cursor-pointer"
+                                    title="Update your mobile number"
+                                  >
+                                    <Phone className="w-3.5 h-3.5" />
+                                    <span>Change Phone</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEmailChangeStep("request");
+                                      setNewAdminEmail("");
+                                      setCurrentAdminPassword("");
+                                      setShowCurrentAdminPassword(false);
+                                      setEmailOtp("");
+                                      setIsEmailModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-brand bg-brand/10 hover:bg-brand/15 rounded-md transition cursor-pointer"
+                                    title="Change your login email/username"
+                                  >
+                                    <Mail className="w-3.5 h-3.5" />
+                                    <span>Change Email</span>
+                                  </button>
+                                </div>
                               ) : (
                                 <span className="text-xs text-slate-400 font-medium italic">
                                   {isTargetSuperAdmin ? "Protected" : isSelf ? "You" : "Restricted"}
@@ -799,9 +856,9 @@ export function AdminUsers() {
       {/* MODAL 1: ADD STAFF MEMBER */}
       {/* ========================================================================= */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full overflow-hidden border border-slate-100">
-            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full min-w-0 max-h-[90dvh] flex flex-col overflow-hidden border border-slate-100">
+            <div className="px-6 py-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 shrink-0">
               <div>
                 <h3 className="font-bold text-slate-800 text-lg">Add New Staff Member</h3>
                 <p className="text-xs text-slate-500">Assign role and grant operational access</p>
@@ -814,7 +871,7 @@ export function AdminUsers() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateStaffSubmit} className="p-6 space-y-4">
+            <form onSubmit={handleCreateStaffSubmit} className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
@@ -825,7 +882,7 @@ export function AdminUsers() {
                     required
                     value={staffForm.firstName}
                     onChange={(e) => setStaffForm({ ...staffForm, firstName: e.target.value })}
-                    placeholder="e.g. Rahul"
+                    placeholder="Enter first name"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
                   />
                 </div>
@@ -837,7 +894,7 @@ export function AdminUsers() {
                     type="text"
                     value={staffForm.lastName}
                     onChange={(e) => setStaffForm({ ...staffForm, lastName: e.target.value })}
-                    placeholder="e.g. Sharma"
+                    placeholder="Enter last name"
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
                   />
                 </div>
@@ -852,7 +909,7 @@ export function AdminUsers() {
                   required
                   value={staffForm.email}
                   onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })}
-                  placeholder="e.g. logistics@store4riders.com"
+                  placeholder="name@company.com"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
                 />
               </div>
@@ -861,14 +918,24 @@ export function AdminUsers() {
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
                   Password * (Min 8 Characters)
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={staffForm.password}
-                  onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
-                  placeholder="••••••••"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type={showStaffPassword ? "text" : "password"}
+                    required
+                    value={staffForm.password}
+                    onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
+                    placeholder="Enter minimum 8 characters"
+                    className="w-full px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowStaffPassword((prev) => !prev)}
+                    aria-label={showStaffPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -879,7 +946,7 @@ export function AdminUsers() {
                   type="tel"
                   value={staffForm.phone}
                   onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
-                  placeholder="e.g. 9876543210"
+                  placeholder="Enter 10-digit mobile number"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
                 />
               </div>
@@ -888,15 +955,18 @@ export function AdminUsers() {
                 <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
                   Role Assignment *
                 </label>
-                <select
+                <SearchableSelect
                   value={staffForm.role}
-                  onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value as any })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm font-medium focus:border-brand outline-none bg-white text-slate-800"
-                >
-                  <option value="logistic">Logistics Team (Order Packing, Dispatch & Exchange)</option>
-                  <option value="customer_care">Customer Care (Order Lookup, Tracking & Cancellation)</option>
-                  <option value="admin">Administrator (Full Operations & Catalog Management)</option>
-                </select>
+                  onChange={(val) => setStaffForm({ ...staffForm, role: val as any })}
+                  searchable={false}
+                  ariaLabel="Assign staff role"
+                  buttonClassName="!border-slate-300 !py-2 !text-sm !font-medium !text-slate-800"
+                  options={[
+                    { label: "Logistics Team (Order Packing, Dispatch & Exchange)", value: "logistic" },
+                    { label: "Customer Care (Order Lookup, Tracking & Cancellation)", value: "customer_care" },
+                    { label: "Administrator (Full Operations & Catalog Management)", value: "admin" },
+                  ]}
+                />
                 <p className="text-xs text-slate-500 mt-1.5">
                   {staffForm.role === "logistic" && "Can access Orders & Shipping, update status to packed/shipped, and approve/reject exchange requests."}
                   {staffForm.role === "customer_care" && "Can lookup orders by phone/name, view payment breakdown, and cancel orders when requested by riders."}
@@ -929,8 +999,8 @@ export function AdminUsers() {
       {/* MODAL 2: DELETE USER CONFIRMATION */}
       {/* ========================================================================= */}
       {userToDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full min-w-0 max-h-[90dvh] overflow-y-auto p-6 border border-slate-100">
             <div className="flex items-center gap-3 text-red-600 mb-3">
               <div className="p-2 bg-red-100 rounded-full">
                 <AlertTriangle className="w-5 h-5" />
@@ -968,8 +1038,8 @@ export function AdminUsers() {
       {/* MODAL 3: SET / RESET STAFF PASSWORD */}
       {/* ========================================================================= */}
       {staffToResetPassword && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full min-w-0 max-h-[90dvh] overflow-y-auto p-6 border border-slate-100">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-brand/10 text-brand rounded-full">
@@ -1091,8 +1161,8 @@ export function AdminUsers() {
       {/* MODAL 4: SELF EMAIL / USERNAME CHANGE (PASSWORD + OTP VERIFIED) */}
       {/* ========================================================================= */}
       {isEmailModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-xl shadow-xl max-w-md w-full p-6 border border-slate-100">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in">
+          <div className="bg-white rounded-xl shadow-xl max-w-md w-full min-w-0 max-h-[90dvh] overflow-y-auto p-6 border border-slate-100">
             <div className="flex items-center justify-between mb-3">
               <div className="flex items-center gap-3">
                 <div className="p-2 bg-brand/10 text-brand rounded-full">
@@ -1266,6 +1336,61 @@ export function AdminUsers() {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Change Own Phone Modal */}
+      {isPhoneModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-md w-full min-w-0 max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Phone className="w-5 h-5 text-brand" />
+                <h3 className="font-bold text-slate-900">Update Mobile Number</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsPhoneModalOpen(false)}
+                className="text-slate-400 hover:text-slate-600 p-1 rounded"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateOwnPhone} className="p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 uppercase mb-1">
+                  Mobile Number *
+                </label>
+                <input
+                  type="tel"
+                  required
+                  value={newAdminPhone}
+                  onChange={(e) => setNewAdminPhone(e.target.value)}
+                  placeholder="Enter 10-digit mobile number"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:border-brand outline-none"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsPhoneModalOpen(false)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingAdminPhone}
+                  className="px-5 py-2 bg-brand text-white rounded-lg text-sm font-semibold hover:bg-brand/90 transition shadow-sm disabled:opacity-50 flex items-center gap-2"
+                >
+                  {updatingAdminPhone && (
+                    <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  )}
+                  <span>{updatingAdminPhone ? "Saving..." : "Update Phone"}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

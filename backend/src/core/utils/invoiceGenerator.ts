@@ -584,6 +584,13 @@ export class InvoiceGenerator {
           doc.font("Helvetica").text(`Rs. ${pdfPrice(totalSgst)}`, startX + 130, currentY + 22);
         }
 
+        const totalOrderDiscountSummary = (order.pricing?.couponDiscount || 0) + (order.pricing?.discount || 0);
+        if (totalOrderDiscountSummary > 0) {
+          doc.font("Helvetica-Bold").text("TOTAL DISCOUNT:", startX + 385, currentY + 5);
+          doc.font("Helvetica").fillColor("#15803d").text(`-Rs. ${pdfPrice(totalOrderDiscountSummary)}`, startX + 455, currentY + 5, { width: 50, align: "right" });
+          doc.fillColor(textColor);
+        }
+
         const finalTotal = order.pricing?.total || (totalTaxable + (isInterState ? totalIgst : (totalCgst + totalSgst)) - (order.pricing?.discount || 0));
         doc.font("Helvetica-Bold").fontSize(9.5).text("GRAND TOTAL:", startX + 340, currentY + 22);
         doc.font("Helvetica-Bold").fontSize(10).fillColor(brandRed).text(`Rs. ${pdfPrice(finalTotal)}`, startX + 430, currentY + 22, { width: 75, align: "right" });

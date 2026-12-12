@@ -221,4 +221,53 @@ describe("apiClient - Token Refresh & Session Resilience", () => {
     expect(shouldRetryQuery(0, { response: { status: 503 } })).toBe(true);
     expect(shouldRetryQuery(1, { response: { status: 503 } })).toBe(false);
   });
+
+  it("retries /auth/refresh once with a fresh CSRF token on 403 CSRF mismatch without logging out", async () => {
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValue({
+      data: { data: { csrfToken: "fresh_csrf_token" } },
+    });
+    const postSpy = vi
+      .spyOn(axios, "post")
+      .mockRejectedValueOnce({
+        response: { status: 403, data: { error: "Invalid or missing CSRF token" } },
+      })
+      .mockResolvedValueOnce({
+        data: { data: { accessToken: "access_after_csrf_retry", refreshToken: "refresh_after_csrf_retry" } },
+      });
+
+    const token = await refreshAccessToken("admin");
+    expect(token).toBe("access_after_csrf_retry");
+    expect(postSpy).toHaveBeenCalledTimes(2);
+    expect(getSpy).toHaveBeenCalled();
+    expect(useAuthStore.getState().isAuthenticated).toBe(true);
+  });
+
+  it("deduplicates concurrent refreshAccessToken calls into a single /auth/refresh request", async () => {
+    vi.spyOn(axios, "get").mockResolvedValue({
+      data: { data: { csrfToken: "csrf_1" } },
+    });
+    const postSpy = vi.spyOn(axios, "post").mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                data: { data: { accessToken: "shared_fresh_access", refreshToken: "shared_fresh_refresh" } },
+              }),
+            20
+          )
+        )
+    );
+
+    const [t1, t2, t3] = await Promise.all([
+      refreshAccessToken("admin"),
+      refreshAccessToken("admin"),
+      refreshAccessToken("admin"),
+    ]);
+
+    expect(t1).toBe("shared_fresh_access");
+    expect(t2).toBe("shared_fresh_access");
+    expect(t3).toBe("shared_fresh_access");
+    expect(postSpy).toHaveBeenCalledTimes(1);
+  });
 });

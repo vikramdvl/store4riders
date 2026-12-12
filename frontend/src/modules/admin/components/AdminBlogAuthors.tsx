@@ -516,7 +516,7 @@ export function AdminBlogAuthors() {
               {createAuthor.isPending || updateAuthor.isPending
                 ? "Saving..."
                 : editingAuthor
-                ? "Save & Sync All Articles"
+                ? "Save"
                 : "Create Author"}
             </Button>
           </div>

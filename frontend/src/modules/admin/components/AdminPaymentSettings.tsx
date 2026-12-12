@@ -6,6 +6,7 @@ import { apiClient } from "@/core/api/client";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   CreditCard,
   Sliders,
@@ -571,19 +572,22 @@ export function AdminPaymentSettings() {
                       <label className="block text-xs font-bold uppercase tracking-wider text-neutral-700 mb-1.5">
                         Advance Payment Type
                       </label>
-                      <select
-                        className="w-full border border-neutral-300 rounded-lg p-2.5 text-sm bg-white focus:ring-2 focus:ring-brand/20 focus:border-brand"
+                      <SearchableSelect
                         value={settings.codPartialPaymentType || "percentage"}
-                        onChange={(e) =>
+                        onChange={(val) =>
                           setSettings({
                             ...settings,
-                            codPartialPaymentType: e.target.value as "percentage" | "fixed",
+                            codPartialPaymentType: val as "percentage" | "fixed",
                           })
                         }
-                      >
-                        <option value="percentage">Percentage of Total Order (%)</option>
-                        <option value="fixed">Fixed Flat Advance (₹)</option>
-                      </select>
+                        searchable={false}
+                        ariaLabel="Advance Payment Type"
+                        buttonClassName="!border-neutral-300 !p-2.5 !text-sm"
+                        options={[
+                          { label: "Percentage of Total Order (%)", value: "percentage" },
+                          { label: "Fixed Flat Advance (₹)", value: "fixed" },
+                        ]}
+                      />
                     </div>
 
                     <div>
@@ -750,18 +754,22 @@ export function AdminPaymentSettings() {
 
             <div className="flex items-center gap-2">
               <span className="text-xs text-neutral-500 font-medium">Status:</span>
-              <select
+              <SearchableSelect
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="border border-neutral-300 rounded-lg px-2.5 py-1.5 text-xs bg-white text-neutral-800 focus:ring-2 focus:ring-brand/20 focus:border-brand"
-              >
-                <option value="all">All Statuses ({logs.length})</option>
-                <option value="captured">Captured (Success)</option>
-                <option value="failed">Failed / Cancelled</option>
-                <option value="pending">Pending</option>
-                <option value="created">Created</option>
-                <option value="refunded">Refunded</option>
-              </select>
+                onChange={(val) => setStatusFilter(val)}
+                searchable={false}
+                ariaLabel="Filter payment logs by status"
+                className="w-48"
+                buttonClassName="!border-neutral-300 !px-2.5 !py-1.5 !text-xs !text-neutral-800"
+                options={[
+                  { label: `All Statuses (${logs.length})`, value: "all" },
+                  { label: "Captured (Success)", value: "captured" },
+                  { label: "Failed / Cancelled", value: "failed" },
+                  { label: "Pending", value: "pending" },
+                  { label: "Created", value: "created" },
+                  { label: "Refunded", value: "refunded" },
+                ]}
+              />
             </div>
           </div>
 

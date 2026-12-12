@@ -14,6 +14,12 @@ export interface ExportCsvJobData {
   adminId: string;
 }
 
+export interface PreviewCsvJobData {
+  s3Key: string;
+  fileName?: string;
+  adminId: string;
+}
+
 export const migrationQueue = new Queue("migrationQueue", {
   connection: getQueueRedisConnection(),
 });
@@ -48,6 +54,21 @@ export async function addExportCsvJob(data: ExportCsvJobData) {
     return job;
   } catch (error) {
     logger.error("Failed to add CSV export job to queue", error);
+    throw error;
+  }
+}
+
+export async function addPreviewCsvJob(data: PreviewCsvJobData) {
+  try {
+    const job = await migrationQueue.add("previewCSV", data, {
+      attempts: 1,
+      removeOnComplete: { count: 10, age: 3600 },
+      removeOnFail: { count: 20, age: 3600 },
+    });
+    logger.info(`CSV preview job added to queue with ID: ${job.id}`);
+    return job;
+  } catch (error) {
+    logger.error("Failed to add CSV preview job to queue", error);
     throw error;
   }
 }

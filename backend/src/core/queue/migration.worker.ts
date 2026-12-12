@@ -463,6 +463,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
                   breadth: childData.breadth,
                   height: childData.height,
                   dimensionUnit: childData.dimensionUnit,
+                  ...(childData.hsnCode ? { hsnCode: childData.hsnCode } : {}),
                   status: (childData as any)._explicitUnpublish ? "disabled" : "enabled",
                   visibility: childData.visibility || "Not Visible Individually",
                   images: childData.images || []
@@ -550,6 +551,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
           breadth: childData.breadth,
           height: childData.height,
           dimensionUnit: childData.dimensionUnit,
+          ...(childData.hsnCode ? { hsnCode: childData.hsnCode } : {}),
           status: (childData as any)._explicitUnpublish ? "disabled" : "enabled",
           visibility: childData.visibility || "Not Visible Individually",
           images: childData.images?.length > 0 ? childData.images : (inlineVar?.images || []),
@@ -979,15 +981,48 @@ export async function processExportCsvJob(job: Pick<Job, "id" | "data" | "update
   };
 }
 
+export async function processPreviewCsvJob(job: Pick<Job, "id" | "data" | "updateProgress">) {
+  const { s3Key, fileName, adminId } = (job.data || {}) as {
+    s3Key?: string;
+    fileName?: string;
+    adminId?: string;
+  };
+
+  logger.info(
+    `Processing CSV preview job ${job.id} (s3Key: ${s3Key || "none"}, fileName: ${fileName || "unknown"}, adminId: ${adminId || "admin"})`
+  );
+
+  if (!s3Key) {
+    throw new Error("s3Key is required for background CSV preview");
+  }
+
+  if (mongoose.connection.readyState === 0) {
+    await connectToDatabase();
+  }
+
+  await job.updateProgress(10);
+
+  const { MigrationService } = await import("../../modules/migration/migration.service");
+  const report = await MigrationService.previewCsvMigration({ s3Key });
+
+  await job.updateProgress(100);
+  logger.info(`[Job ${job.id}] CSV preview complete (${report.totalRows} rows)`);
+
+  return report;
+}
+
 export const migrationWorker = new Worker(
   "migrationQueue",
   async (job: Job) => {
     if (job.name === "exportCSV") {
       return await processExportCsvJob(job);
     }
+    if (job.name === "previewCSV") {
+      return await processPreviewCsvJob(job);
+    }
     return await processMigrationJob(job);
   },
-  { connection }
+  { connection, concurrency: 2 }
 );
 
 migrationWorker.on("completed", (job: Job) => {

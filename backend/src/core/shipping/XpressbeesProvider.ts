@@ -63,6 +63,7 @@ export class XpressbeesProvider implements ShippingProvider {
         sku: item.sku || "SKU-DEFAULT",
         units: item.quantity,
         selling_price: item.unitPrice,
+        ...(item.hsnCode?.trim() ? { hsn: item.hsnCode.trim() } : {}),
       })),
       shipment: {
         length: input.length,

@@ -353,4 +353,28 @@ describe("BlogService", () => {
       expect(delSpy).toHaveBeenCalledWith("c_1");
     });
   });
+
+  describe("authors", () => {
+    it("should sync seeded authors from existing posts and attach article counts", async () => {
+      const syncSpy = vi.spyOn(BlogRepository, "syncSeededAuthorsFromPosts").mockResolvedValue(1);
+      vi.spyOn(BlogRepository, "findAllAuthors").mockResolvedValue([
+        {
+          _id: "auth_1",
+          name: "Store4Riders Team",
+          slug: "store4riders-team",
+          jobTitle: "Riding Gear Specialist",
+          isActive: true,
+        },
+      ]);
+      vi.spyOn(BlogRepository, "countPublishedPostsByAuthorIds").mockResolvedValue(
+        new Map([["auth_1", 52]])
+      );
+
+      const authors = await BlogService.getAllAuthors(true);
+
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      expect(authors).toHaveLength(1);
+      expect(authors[0].articleCount).toBe(52);
+    });
+  });
 });

@@ -91,7 +91,7 @@ describe("Auth Hardening, Portal Isolation & Cookie Resilience", () => {
     const reqWithCustomerBearer = new NextRequest("https://api.store4riders.com/api/v1/admin/users", {
       headers: { Authorization: `Bearer ${custTokens.accessToken}` },
     });
-    expect(() => extractAdminFromAuth(reqWithCustomerBearer)).toThrow("Admin portal session required");
+    expect(() => extractAdminFromAuth(reqWithCustomerBearer)).toThrow(/Admin portal session required|Invalid or expired access token/);
 
     // 2. When browser holds both cookies, admin extractor picks adminAccessToken and storefront extractor picks accessToken
     const dualCookieReq = new NextRequest("https://api.store4riders.com/api/v1/orders", {

@@ -7,6 +7,7 @@ import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   Plus,
   Trash2,
@@ -609,10 +610,9 @@ export function AdminFooterSettings() {
                 {/* URL Input with Safe Preset Selector */}
                 <div className="space-y-1">
                   <div className="flex gap-1.5 items-center">
-                    <select
+                    <SearchableSelect
                       value={STORE_ROUTE_PRESETS.some((p) => p.url === link.url) ? link.url : "custom"}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val !== "custom") {
                           updateLink("column1Links", idx, "url", val);
                           const matched = STORE_ROUTE_PRESETS.find((p) => p.url === val);
@@ -621,15 +621,14 @@ export function AdminFooterSettings() {
                           }
                         }
                       }}
-                      className="text-[10px] py-1 px-1.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded font-medium text-neutral-700 focus:outline-none focus:border-brand cursor-pointer shrink-0 max-w-[125px] truncate"
-                    >
-                      <option value="custom">Preset Page ▾</option>
-                      {STORE_ROUTE_PRESETS.map((p) => (
-                        <option key={p.url} value={p.url}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Column 1 preset page"
+                      className="w-[130px] shrink-0"
+                      buttonClassName="!text-[10px] !py-1 !px-1.5 !bg-neutral-100 hover:!bg-neutral-200 !border-neutral-200 !rounded !font-medium !text-neutral-700"
+                      options={[
+                        { label: "Preset Page", value: "custom" },
+                        ...STORE_ROUTE_PRESETS.map((p) => ({ label: p.label, value: p.url, description: p.url })),
+                      ]}
+                    />
 
                     <input
                       type="text"
@@ -755,10 +754,9 @@ export function AdminFooterSettings() {
                 {/* URL Input with Safe Preset Selector */}
                 <div className="space-y-1">
                   <div className="flex gap-1.5 items-center">
-                    <select
+                    <SearchableSelect
                       value={STORE_ROUTE_PRESETS.some((p) => p.url === link.url) ? link.url : "custom"}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val !== "custom") {
                           updateLink("column2Links", idx, "url", val);
                           const matched = STORE_ROUTE_PRESETS.find((p) => p.url === val);
@@ -767,15 +765,14 @@ export function AdminFooterSettings() {
                           }
                         }
                       }}
-                      className="text-[10px] py-1 px-1.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded font-medium text-neutral-700 focus:outline-none focus:border-brand cursor-pointer shrink-0 max-w-[125px] truncate"
-                    >
-                      <option value="custom">Preset Page ▾</option>
-                      {STORE_ROUTE_PRESETS.map((p) => (
-                        <option key={p.url} value={p.url}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Column 2 preset page"
+                      className="w-[130px] shrink-0"
+                      buttonClassName="!text-[10px] !py-1 !px-1.5 !bg-neutral-100 hover:!bg-neutral-200 !border-neutral-200 !rounded !font-medium !text-neutral-700"
+                      options={[
+                        { label: "Preset Page", value: "custom" },
+                        ...STORE_ROUTE_PRESETS.map((p) => ({ label: p.label, value: p.url, description: p.url })),
+                      ]}
+                    />
 
                     <input
                       type="text"
@@ -901,10 +898,9 @@ export function AdminFooterSettings() {
                 {/* URL Input with Safe Preset Selector */}
                 <div className="space-y-1">
                   <div className="flex gap-1.5 items-center">
-                    <select
+                    <SearchableSelect
                       value={STORE_ROUTE_PRESETS.some((p) => p.url === link.url) ? link.url : "custom"}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val !== "custom") {
                           updateLink("column3Links", idx, "url", val);
                           const matched = STORE_ROUTE_PRESETS.find((p) => p.url === val);
@@ -913,15 +909,14 @@ export function AdminFooterSettings() {
                           }
                         }
                       }}
-                      className="text-[10px] py-1 px-1.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded font-medium text-neutral-700 focus:outline-none focus:border-brand cursor-pointer shrink-0 max-w-[125px] truncate"
-                    >
-                      <option value="custom">Preset Page ▾</option>
-                      {STORE_ROUTE_PRESETS.map((p) => (
-                        <option key={p.url} value={p.url}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Column 3 preset page"
+                      className="w-[130px] shrink-0"
+                      buttonClassName="!text-[10px] !py-1 !px-1.5 !bg-neutral-100 hover:!bg-neutral-200 !border-neutral-200 !rounded !font-medium !text-neutral-700"
+                      options={[
+                        { label: "Preset Page", value: "custom" },
+                        ...STORE_ROUTE_PRESETS.map((p) => ({ label: p.label, value: p.url, description: p.url })),
+                      ]}
+                    />
 
                     <input
                       type="text"
@@ -1042,10 +1037,9 @@ export function AdminFooterSettings() {
                 {/* URL Input with Safe Preset Selector */}
                 <div className="space-y-1">
                   <div className="flex gap-1.5 items-center">
-                    <select
+                    <SearchableSelect
                       value={STORE_ROUTE_PRESETS.some((p) => p.url === link.url) ? link.url : "custom"}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val !== "custom") {
                           updateLink("column4Links", idx, "url", val);
                           const matched = STORE_ROUTE_PRESETS.find((p) => p.url === val);
@@ -1054,15 +1048,14 @@ export function AdminFooterSettings() {
                           }
                         }
                       }}
-                      className="text-[10px] py-1 px-1.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded font-medium text-neutral-700 focus:outline-none focus:border-brand cursor-pointer shrink-0 max-w-[125px] truncate"
-                    >
-                      <option value="custom">Preset Page ▾</option>
-                      {STORE_ROUTE_PRESETS.map((p) => (
-                        <option key={p.url} value={p.url}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Column 4 preset page"
+                      className="w-[130px] shrink-0"
+                      buttonClassName="!text-[10px] !py-1 !px-1.5 !bg-neutral-100 hover:!bg-neutral-200 !border-neutral-200 !rounded !font-medium !text-neutral-700"
+                      options={[
+                        { label: "Preset Page", value: "custom" },
+                        ...STORE_ROUTE_PRESETS.map((p) => ({ label: p.label, value: p.url, description: p.url })),
+                      ]}
+                    />
 
                     <input
                       type="text"
@@ -1233,10 +1226,9 @@ export function AdminFooterSettings() {
                 {/* URL Input with Safe Preset Selector */}
                 <div className="space-y-1">
                   <div className="flex gap-1.5 items-center">
-                    <select
+                    <SearchableSelect
                       value={STORE_ROUTE_PRESETS.some((p) => p.url === link.url) ? link.url : "custom"}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onChange={(val) => {
                         if (val !== "custom") {
                           updateLink("bottomLinks", idx, "url", val);
                           const matched = STORE_ROUTE_PRESETS.find((p) => p.url === val);
@@ -1245,15 +1237,14 @@ export function AdminFooterSettings() {
                           }
                         }
                       }}
-                      className="text-[10px] py-1 px-1.5 bg-neutral-100 hover:bg-neutral-200 border border-neutral-200 rounded font-medium text-neutral-700 focus:outline-none focus:border-brand cursor-pointer shrink-0 max-w-[125px] truncate"
-                    >
-                      <option value="custom">Preset Page ▾</option>
-                      {STORE_ROUTE_PRESETS.map((p) => (
-                        <option key={p.url} value={p.url}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
+                      ariaLabel="Bottom bar preset page"
+                      className="w-[130px] shrink-0"
+                      buttonClassName="!text-[10px] !py-1 !px-1.5 !bg-neutral-100 hover:!bg-neutral-200 !border-neutral-200 !rounded !font-medium !text-neutral-700"
+                      options={[
+                        { label: "Preset Page", value: "custom" },
+                        ...STORE_ROUTE_PRESETS.map((p) => ({ label: p.label, value: p.url, description: p.url })),
+                      ]}
+                    />
 
                     <input
                       type="text"

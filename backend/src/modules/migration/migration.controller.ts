@@ -115,8 +115,10 @@ export class MigrationController {
       throw new AppError("Only CSV files are allowed", 400);
     }
 
-    const report = await MigrationService.previewCsvMigration({ s3Key });
-    return ApiResponse.success(report, "CSV preview generated successfully");
+    const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
+    const adminId = extractAdminFromAuth(req);
+    const result = await MigrationService.startCsvPreview({ s3Key, fileName, adminId });
+    return ApiResponse.success(result, "CSV preview started in background", 202);
   }
 
   static async getStatus(req: NextRequest, jobId: string) {

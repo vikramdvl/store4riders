@@ -708,6 +708,7 @@ export class BlogService {
   // ===================== AUTHORS =====================
 
   static async getAllAuthors(includeInactive: boolean = false): Promise<IBlogAuthorProfile[]> {
+    await BlogRepository.syncSeededAuthorsFromPosts();
     const [authors, counts] = await Promise.all([
       BlogRepository.findAllAuthors(includeInactive),
       BlogRepository.countPublishedPostsByAuthorIds(),

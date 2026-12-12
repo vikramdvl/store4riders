@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { format } from "date-fns";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatPrice, getOrderExchangesList } from "@store4riders/shared-utils";
+import { resolveOrderExchangeState } from "@/modules/admin-orders/components/ExchangeWorkflowModals";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
 import { 
   XMarkIcon, 
@@ -348,10 +349,13 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
       s.includes("PACKED") ||
       evStatus.includes("AWB")
     ) {
+      const hasAwb = s.includes("AWB") || evStatus.includes("AWB");
       return {
         step: 2,
-        name: "Packed & AWB Assigned",
-        desc: "Shipment manifested & AWB assigned. Package packed at warehouse and ready for carrier pickup scan.",
+        name: hasAwb ? "Packed & AWB Assigned" : "Packed at Warehouse",
+        desc: hasAwb
+          ? "Shipment manifested & AWB assigned. Package packed at warehouse and ready for carrier pickup scan."
+          : "Package packed at warehouse. Awaiting AWB assignment and carrier pickup scan.",
         badgeColor: "bg-amber-100 text-amber-800 border-amber-200",
       };
     }
@@ -836,6 +840,63 @@ export const CustomerCareOrderModal: React.FC<CustomerCareOrderModalProps> = ({ 
                 Total Items: {order.items?.reduce((sum: number, it: any) => sum + (it.quantity || 1), 0) || 0}
               </span>
             </div>
+
+            {/* 4.5 Customer Exchange Lifecycle (if any) */}
+            {(Boolean(order.returnStatus && order.returnStatus !== "none") ||
+              Boolean(order.exchangeDetails?.stage) ||
+              getOrderExchangesList(order).length > 0) && (() => {
+              const exchangesList = getOrderExchangesList(order);
+              const entriesToRender = exchangesList.length > 0 ? exchangesList : [undefined];
+
+              return (
+                <div className="space-y-3">
+                  {entriesToRender.map((exEntry: any, exIdx: number) => {
+                    const currentExchangeId = exEntry?.exchangeId;
+                    const exState = resolveOrderExchangeState(order, 0, currentExchangeId);
+
+                    return (
+                      <div
+                        key={currentExchangeId || `cc_ex_${exIdx}`}
+                        className="bg-orange-50/70 border border-orange-200 rounded-xl p-4 space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <ArrowPathIcon className="w-4 h-4 text-orange-600" />
+                            <h4 className="text-xs font-extrabold uppercase tracking-wider text-orange-900">
+                              {entriesToRender.length > 1 ? `Customer Exchange #${exIdx + 1}` : "Customer Exchange Lifecycle"}
+                            </h4>
+                          </div>
+                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white text-orange-800 border border-orange-200 capitalize">
+                            {String(exState.stage || order.returnStatus || "Requested").replace(/_/g, " ")}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-white/80 p-3 rounded-lg border border-orange-100">
+                          <div>
+                            <span className="text-[10px] uppercase font-bold text-slate-400 block">Reason</span>
+                            <span className="font-semibold text-slate-800">{(exState as any).reason || order.returnReason || "Size / Fitment"}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase font-bold text-slate-400 block">Pickup AWB</span>
+                            <span className="font-mono font-semibold text-slate-800">{(exState as any).pickupAwb || "Pending"}</span>
+                          </div>
+                          <div>
+                            <span className="text-[10px] uppercase font-bold text-slate-400 block">Replacement AWB</span>
+                            <span className="font-mono font-semibold text-slate-800">{(exState as any).forwardAwb || "Pending"}</span>
+                          </div>
+                        </div>
+
+                        {(exState as any).notes && (
+                          <p className="text-xs text-slate-600 bg-white/70 px-3 py-2 rounded-lg border border-orange-100">
+                            <strong className="text-slate-800">Notes:</strong> {(exState as any).notes}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
 
             {order.items && order.items.length > 0 ? (
               <div className="border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-100">

@@ -32,6 +32,7 @@ import {
   buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
+  doesProductMatchCategoryFacet,
   parsePriceSeoCategory,
   resolveCanonicalCategorySlugs,
 } from "./product.category-constants";
@@ -1233,7 +1234,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v46_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v47_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1374,7 +1375,7 @@ export class ProductService {
     }
 
     const products = await ProductModel.find(baseFilters)
-      .select("name brand brandId brandSlug gender magentoCategories variants.attributes variants.stock variants.price variants.specialPrice configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
+      .select("name brand brandId brandSlug gender categoryId categorySlugs hiddenCategorySlugs magentoCategories variants.attributes variants.stock variants.price variants.specialPrice configurableVariations colorImages stockStatus allowBackorders attributes basePrice specialPrice")
       .lean()
       .exec();
 
@@ -1404,7 +1405,7 @@ export class ProductService {
     }
 
     const brandsMap = new Map<string, number>();
-    const categoriesMap = new Map<string, number>();
+    const categoriesMap = new Map<string, Set<string>>();
     const colorsMap = new Map<string, { name: string; ids: Set<string> }>();
     const sizesMap = new Map<string, { name: string; ids: Set<string> }>();
     const priceCounts: Record<string, number> = {};
@@ -1744,8 +1745,16 @@ export class ProductService {
             .map((part: string) => part.replace(new RegExp(escToken, "g"), "/").trim())
             .filter((part: string) => part && !part.toLowerCase().includes("root"));
           if (parts.length > 0) {
+            const leafName = parts[parts.length - 1];
+            const catSlug = slugify(leafName.replace(/\//g, " "));
+            if (!doesProductMatchCategoryFacet(p, catSlug)) continue;
             const cleanPath = parts.join(" > ");
-            categoriesMap.set(cleanPath, (categoriesMap.get(cleanPath) || 0) + 1);
+            let idSet = categoriesMap.get(cleanPath);
+            if (!idSet) {
+              idSet = new Set<string>();
+              categoriesMap.set(cleanPath, idSet);
+            }
+            idSet.add(productIdStr);
           }
         }
       }
@@ -1977,7 +1986,7 @@ export class ProductService {
 
     const result: any = {
       brands: Array.from(brandsMap.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
-      categories: Array.from(categoriesMap.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+      categories: Array.from(categoriesMap.entries()).map(([name, ids]) => ({ name, count: ids.size })).sort((a, b) => b.count - a.count),
       colors: Array.from(colorsMap.values()).map((entry) => ({ name: entry.name, count: entry.ids.size })).sort((a, b) => b.count - a.count),
       sizes: sortSizeEntities(
         Array.from(sizesMap.values()).map((entry) => ({ name: entry.name, count: entry.ids.size })),

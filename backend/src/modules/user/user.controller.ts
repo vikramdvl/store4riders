@@ -40,9 +40,9 @@ export class UserController {
       },
       "Password changed successfully"
     );
-    const { setAuthCookies } = await import("../auth/auth.controller");
-    setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, sessionMaxAgeSeconds, scope);
-    return res;
+    const { setAuthCookies, applyNoStoreHeaders } = await import("../../lib/auth/cookies");
+    setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, scope);
+    return applyNoStoreHeaders(res);
   }
 
   static async requestEmailChangeOtp(req: NextRequest) {
@@ -67,9 +67,9 @@ export class UserController {
       },
       "Email updated successfully"
     );
-    const { setAuthCookies } = await import("../auth/auth.controller");
-    setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, sessionMaxAgeSeconds, scope);
-    return res;
+    const { setAuthCookies, applyNoStoreHeaders } = await import("../../lib/auth/cookies");
+    setAuthCookies(req, res, tokens.accessToken, tokens.refreshToken, scope);
+    return applyNoStoreHeaders(res);
   }
 
   static async getAddresses(req: NextRequest) {

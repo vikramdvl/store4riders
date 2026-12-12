@@ -7,6 +7,7 @@ import { apiClient } from "@/core/api/client";
 import { useBrands } from "@/core/hooks/useBrands";
 import { downloadBrandProductCsv } from "@/core/utils/exportCsv";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import {
   ArrowUpTrayIcon,
   ArrowDownTrayIcon,
@@ -45,8 +46,17 @@ export function ProductMigration() {
   const [completionResult, setCompletionResult] = useState<MigrationCompletionResult | null>(null);
   const [status, setStatus] = useState<{ type: "idle" | "success" | "error"; message: string }>({ type: "idle", message: "" });
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (isValidating || isUploading) return;
     if (e.target.files && e.target.files.length > 0) {
       setFile(e.target.files[0]);
       setPreviewReport(null);
@@ -116,6 +126,47 @@ export function ProductMigration() {
     return () => clearInterval(interval);
   }, [jobId, queryClient]);
 
+  const pollPreviewJobStatus = async (previewJobId: string): Promise<CsvMigrationPreviewReport> => {
+    let consecutiveErrors = 0;
+    const MAX_CONSECUTIVE_ERRORS = 30;
+
+    while (isMountedRef.current) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (!isMountedRef.current) {
+        throw new Error("Preview cancelled.");
+      }
+
+      let terminalError: Error | null = null;
+      try {
+        const res = await apiClient.get(`/migration/status/${previewJobId}`);
+        consecutiveErrors = 0;
+        const data = res.data?.data;
+        if (!data) continue;
+
+        if (data.state === "completed") {
+          if (!data.result) {
+            terminalError = new Error("Validation preview did not return a report.");
+          } else {
+            return data.result as CsvMigrationPreviewReport;
+          }
+        } else if (data.state === "failed") {
+          terminalError = new Error(data.failedReason || "CSV validation failed in background worker.");
+        }
+      } catch (err: any) {
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
+          throw new Error(err?.response?.data?.error || err?.message || "Lost connection while validating CSV.");
+        }
+      }
+
+      if (terminalError) {
+        throw terminalError;
+      }
+    }
+
+    throw new Error("Preview cancelled.");
+  };
+
   const handleValidateAndPreview = async () => {
     if (!file) {
       setStatus({ type: "error", message: "Please select a file first." });
@@ -174,7 +225,16 @@ export function ProductMigration() {
           s3Key,
           fileName: file.name,
         });
-        report = previewRes.data?.data || null;
+        const previewData = previewRes.data?.data;
+        if (previewData?.jobId) {
+          setStatus({
+            type: "idle",
+            message: "Inspecting CSV rows in background worker (no timeout)...",
+          });
+          report = await pollPreviewJobStatus(previewData.jobId);
+        } else {
+          report = previewData || null;
+        }
       }
 
       if (!report) {
@@ -329,18 +389,20 @@ export function ProductMigration() {
           </div>
 
           <div className="flex items-center gap-2">
-            <select
+            <SearchableSelect
               value={selectedExportBrand}
-              onChange={(e) => setSelectedExportBrand(e.target.value)}
-              className="text-xs p-2.5 bg-white border border-slate-300 rounded-lg font-medium text-slate-700 min-w-[200px]"
-            >
-              <option value="all">🌐 All Brands (Full Catalog)</option>
-              {brands.map((b) => (
-                <option key={b._id} value={b.name}>
-                  🏷️ {b.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedExportBrand(val)}
+              ariaLabel="Select brand to export CSV"
+              className="min-w-[220px]"
+              buttonClassName="!text-xs !p-2.5 !border-slate-300 !font-medium !text-slate-700"
+              options={[
+                { label: "All Brands (Full Catalog)", value: "all" },
+                ...brands.map((b) => ({
+                  label: b.name,
+                  value: b.name,
+                })),
+              ]}
+            />
 
             <button
               onClick={() => downloadBrandProductCsv(selectedExportBrand)}
@@ -434,8 +496,16 @@ export function ProductMigration() {
           </div>
         </div>
         <div 
-          className="border-2 border-dashed border-gray-300 rounded-lg p-12 flex flex-col items-center justify-center cursor-pointer hover:bg-gray-50 transition-colors"
-          onClick={() => fileInputRef.current?.click()}
+          className={`border-2 border-dashed border-gray-300 rounded-lg p-12 flex flex-col items-center justify-center transition-colors ${
+            isValidating || isUploading
+              ? "cursor-not-allowed bg-gray-50 opacity-60"
+              : "cursor-pointer hover:bg-gray-50"
+          }`}
+          onClick={() => {
+            if (!isValidating && !isUploading) {
+              fileInputRef.current?.click();
+            }
+          }}
         >
           <ArrowUpTrayIcon className="w-12 h-12 text-gray-400 mb-4" />
           
@@ -451,6 +521,7 @@ export function ProductMigration() {
             ref={fileInputRef} 
             className="hidden" 
             accept=".csv"
+            disabled={isValidating || isUploading}
             onChange={handleFileChange}
           />
         </div>

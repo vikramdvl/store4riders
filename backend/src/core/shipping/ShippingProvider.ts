@@ -16,6 +16,7 @@ export interface ShipmentItem {
   sku: string;
   quantity: number;
   unitPrice: number;
+  hsnCode?: string;
 }
 
 export interface CreateShipmentInput {

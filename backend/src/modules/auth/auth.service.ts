@@ -1,7 +1,9 @@
 import bcrypt from "bcryptjs";
 import crypto from "crypto";
+import mongoose from "mongoose";
 import { UserRepository } from "../user/user.repository";
 import { UserModel } from "../user/user.model";
+import { RefreshTokenModel } from "./refresh-token.model";
 import { generateTokens, verifyToken, getSessionConfigForRole, resolveAuthScope, type AuthScope } from "../../core/utils/jwt";
 import { UnauthorizedError, ForbiddenError, ConflictError, ValidationError, NotFoundError, AppError } from "../../core/errors/AppError";
 import {
@@ -28,6 +30,48 @@ import { assertDeliverableEmail } from "../../core/utils/emailValidator";
 const REGISTER_OTP_TTL_SECONDS = 10 * 60; // 10 minutes
 const REGISTER_OTP_COOLDOWN_SECONDS = 60; // 1 minute resend cooldown
 const REGISTER_OTP_MAX_ATTEMPTS = 5;
+const REFRESH_ROTATION_GRACE_SECONDS = 60;
+
+function hashRefreshToken(token: string): string {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+function isMongoReady(): boolean {
+  return mongoose.connection?.readyState === 1;
+}
+
+async function persistRefreshTokenRecord(params: {
+  userId: string;
+  scope: AuthScope;
+  refreshToken: string;
+  familyId: string;
+  ttlSeconds: number;
+}): Promise<void> {
+  if (!isMongoReady()) return;
+  try {
+    await RefreshTokenModel.create({
+      userId: params.userId,
+      scope: params.scope,
+      tokenHash: hashRefreshToken(params.refreshToken),
+      familyId: params.familyId,
+      expiresAt: new Date(Date.now() + params.ttlSeconds * 1000),
+    });
+  } catch (err) {
+    logger.warn("Failed to persist refresh token record:", err);
+  }
+}
+
+async function revokeUserRefreshTokensInDb(userId: string, reason: string): Promise<void> {
+  if (!isMongoReady()) return;
+  try {
+    await RefreshTokenModel.updateMany(
+      { userId, revokedAt: null },
+      { $set: { revokedAt: new Date(), revokedReason: reason } }
+    );
+  } catch (err) {
+    logger.warn("Failed to revoke user refresh tokens:", err);
+  }
+}
 const REGISTER_OTP_MAX_SENDS_PER_WINDOW = 5;
 const REGISTER_OTP_SEND_WINDOW_SECONDS = 15 * 60;
 
@@ -214,7 +258,14 @@ export class AuthService {
       // Cache unavailability should not block registration
     }
     const tokens = generateTokens(userId, role, typeof (user as any).tokenVersion === "number" ? (user as any).tokenVersion : 0);
-    const { refreshMaxAgeSeconds } = getSessionConfigForRole(role);
+    const { scope, refreshMaxAgeSeconds } = getSessionConfigForRole(role);
+    await persistRefreshTokenRecord({
+      userId,
+      scope,
+      refreshToken: tokens.refreshToken,
+      familyId: tokens.familyId,
+      ttlSeconds: refreshMaxAgeSeconds,
+    });
     
     // Auto-link any past guest orders made with this verified email
     try {
@@ -276,6 +327,13 @@ export class AuthService {
     const tokenVersion = typeof (user as any).tokenVersion === "number" ? (user as any).tokenVersion : 0;
     const tokens = generateTokens(userId, role, tokenVersion);
     const { refreshMaxAgeSeconds } = getSessionConfigForRole(role);
+    await persistRefreshTokenRecord({
+      userId,
+      scope: userScope,
+      refreshToken: tokens.refreshToken,
+      familyId: tokens.familyId,
+      ttlSeconds: refreshMaxAgeSeconds,
+    });
 
     // Auto-link any past guest orders only when email is verified (or legacy pre-OTP user)
     if (user.isEmailVerified !== false) {
@@ -308,7 +366,7 @@ export class AuthService {
 
   static async refreshToken(oldToken: string, expectedScope?: AuthScope) {
     try {
-      const decoded = verifyToken(oldToken, true);
+      const decoded = verifyToken(oldToken, true, expectedScope);
 
       if (expectedScope && decoded.scope && decoded.scope !== expectedScope) {
         throw new ForbiddenError(
@@ -318,7 +376,7 @@ export class AuthService {
         );
       }
 
-      const tokenHash = crypto.createHash("sha256").update(oldToken).digest("hex");
+      const tokenHash = hashRefreshToken(oldToken);
 
       // Verify blacklisting & rotation replay protection from Redis/cache
       try {
@@ -355,6 +413,32 @@ export class AuthService {
         if (e instanceof UnauthorizedError || e instanceof ForbiddenError) throw e;
       }
 
+      // MongoDB-backed refresh token validation, rotation grace window, and reuse detection
+      let existingFamilyId = decoded.familyId;
+      if (isMongoReady()) {
+        const dbToken = await RefreshTokenModel.findOne({ tokenHash }).lean().exec() as any;
+        if (dbToken) {
+          existingFamilyId = dbToken.familyId || existingFamilyId;
+          if (dbToken.revokedAt) {
+            const withinGrace =
+              Boolean(dbToken.replacedByHash) &&
+              Boolean(dbToken.graceExpiresAt) &&
+              new Date(dbToken.graceExpiresAt).getTime() > Date.now();
+
+            if (!withinGrace) {
+              // Reuse outside grace window: revoke the entire token family
+              if (dbToken.familyId) {
+                await RefreshTokenModel.updateMany(
+                  { familyId: dbToken.familyId, revokedAt: null },
+                  { $set: { revokedAt: new Date(), revokedReason: "reuse_detected" } }
+                ).exec();
+              }
+              throw new UnauthorizedError("Refresh token has already been used");
+            }
+          }
+        }
+      }
+
       const user = await UserRepository.findById(decoded.userId);
       if (!user || user.isActive === false) {
         throw new UnauthorizedError("Account has been disabled");
@@ -375,13 +459,40 @@ export class AuthService {
         );
       }
 
-      const tokens = generateTokens(decoded.userId, role, currentTokenVersion);
+      const tokens = generateTokens(decoded.userId, role, currentTokenVersion, existingFamilyId);
       const { refreshMaxAgeSeconds } = getSessionConfigForRole(role);
       const result = { ...tokens, scope: userScope, sessionMaxAgeSeconds: refreshMaxAgeSeconds };
 
+      if (isMongoReady()) {
+        const newHash = hashRefreshToken(tokens.refreshToken);
+        const now = new Date();
+        try {
+          await RefreshTokenModel.updateOne(
+            { tokenHash, revokedAt: null },
+            {
+              $set: {
+                revokedAt: now,
+                revokedReason: "rotated",
+                replacedByHash: newHash,
+                graceExpiresAt: new Date(now.getTime() + REFRESH_ROTATION_GRACE_SECONDS * 1000),
+              },
+            }
+          ).exec();
+          await persistRefreshTokenRecord({
+            userId: decoded.userId,
+            scope: userScope,
+            refreshToken: tokens.refreshToken,
+            familyId: tokens.familyId,
+            ttlSeconds: refreshMaxAgeSeconds,
+          });
+        } catch (dbErr) {
+          logger.warn("Refresh token rotation DB update failed:", dbErr);
+        }
+      }
+
       try {
         await Promise.all([
-          setCache(`grace_rt_${tokenHash}`, result, 90),
+          setCache(`grace_rt_${tokenHash}`, result, REFRESH_ROTATION_GRACE_SECONDS),
           setCache(`bl_rt_used_${tokenHash}`, String(Date.now()), refreshMaxAgeSeconds),
         ]);
       } catch {
@@ -412,6 +523,7 @@ export class AuthService {
     } catch {
       // Cache revocation remains in place if tokenVersion update fails
     }
+    await revokeUserRefreshTokensInDb(userId, "logout");
   }
 
   static async syncUserFromLinkedOrders(userId: string, user?: any) {
@@ -636,11 +748,13 @@ export class AuthService {
       await deleteCache(resetScopeKey);
     } catch {}
     if (resetUserId) {
+      await revokeUserRefreshTokensInDb(resetUserId, "password_reset_otp");
       try {
         await deleteCache(`auth_user_state:${resetUserId}`);
       } catch {}
     }
     if (resetUserId) {
+      await revokeUserRefreshTokensInDb(resetUserId, "password_reset");
       try {
         await setCache(`blacklist:${resetUserId}`, String(Date.now()), 7 * 24 * 60 * 60);
       } catch {
@@ -707,6 +821,7 @@ export class AuthService {
 
     const resetUserId = (user as any)._id?.toString() || user.id;
     if (resetUserId) {
+      await revokeUserRefreshTokensInDb(resetUserId, "password_reset_otp");
       try {
         await deleteCache(`auth_user_state:${resetUserId}`);
       } catch {}

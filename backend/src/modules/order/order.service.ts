@@ -1008,17 +1008,22 @@ export class OrderService {
       if (err instanceof ConflictError) {
         return { refunded: false, errorMessage: err.message };
       }
-      const errMsg = err?.message || "Unknown refund failure";
+      const rawErrMsg = err?.message || "Unknown refund failure";
+      const isHtmlOrJsonParseError =
+        rawErrMsg.includes("Unexpected token") || rawErrMsg.includes("<!DOCTYPE");
+      const supportErrMsg = isHtmlOrJsonParseError
+        ? "Payment gateway returned an invalid response. Please process the refund manually from the gateway dashboard."
+        : rawErrMsg;
       logger.error(
-        `CRITICAL REFUND ALERT [${contextLabel}]: Stock exhausted after capture for order ${order?.orderNumber || orderIdStr} (Payment ${paymentIdStr}), automatic refund FAILED: ${errMsg}`
+        `CRITICAL REFUND ALERT [${contextLabel}]: Stock exhausted after capture for order ${order?.orderNumber || orderIdStr} (Payment ${paymentIdStr}), automatic refund FAILED: ${rawErrMsg}`
       );
       try {
         if (orderIdStr) {
           await OrderRepository.updateStatus(orderIdStr, "failed", {
-            failureReason: `URGENT MANUAL REFUND REQUIRED: Stock exhausted after payment capture; automatic refund failed (${errMsg})`,
+            failureReason: `URGENT MANUAL REFUND REQUIRED: Stock exhausted after payment capture; automatic refund failed (${supportErrMsg})`,
           });
           await OrderRepository.addNote(orderIdStr, {
-            text: `[URGENT MANUAL REFUND REQUIRED] Customer payment of INR ${payment?.amount || 0} captured (Ref: ${effectiveGatewayPaymentId || "N/A"}), but stock ran out and auto-refund failed: ${errMsg}`,
+            text: `Manual Refund Required: Payment of INR ${payment?.amount || 0} was captured (Ref: ${effectiveGatewayPaymentId || "N/A"}), but the item went out of stock. Automatic refund could not be completed (${supportErrMsg}).`,
             author: "system",
             timestamp: new Date(),
           });
@@ -1041,7 +1046,7 @@ export class OrderService {
           );
         }
       } catch {}
-      return { refunded: false, errorMessage: errMsg };
+      return { refunded: false, errorMessage: supportErrMsg };
     }
   }
 
@@ -3116,6 +3121,13 @@ export class OrderService {
     if (strippedOrder) {
       const escapedOrder = strippedOrder.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
       searchOr.push({ orderNumber: { $regex: escapedOrder, $options: "i" } });
+
+      // Normalize dash/space-less order searches like "ods4r2612100094" -> matches "OD-S4R-2612100094"
+      const alnumOrder = strippedOrder.replace(/[^a-zA-Z0-9]/g, "");
+      if (alnumOrder.length >= 2) {
+        const dashTolerantRegex = alnumOrder.split("").join("[-\\s]*");
+        searchOr.push({ orderNumber: { $regex: dashTolerantRegex, $options: "i" } });
+      }
     }
     if (digits.length >= 2) {
       searchOr.push({ orderNumber: { $regex: digits, $options: "i" } });
@@ -5172,7 +5184,7 @@ export class OrderService {
         continue;
       }
 
-      const orderNumber = await this.generateOrderNumber();
+      const orderNumber = loanAppId;
 
       const resolvedItems: Array<{
         productId: string;

@@ -2,18 +2,19 @@ import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { ENV } from "../config/env";
 import { timingSafeTokenCompare } from "../utils/webhookAuth";
+import {
+  CSRF_COOKIE_NAME,
+  CSRF_HEADER_NAME,
+  CSRF_TTL_SECONDS,
+  setCsrfCookie,
+} from "../../lib/auth/cookies";
 
-export const CSRF_COOKIE_NAME = "s4r_csrf";
-export const CSRF_HEADER_NAME = "x-csrf-token";
-const CSRF_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+export { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, setCsrfCookie };
+const CSRF_TTL_MS = CSRF_TTL_SECONDS * 1000;
 const STATE_CHANGING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 function getCsrfSecret(): string {
-  const secret = process.env.CSRF_SECRET || ENV.JWT_ACCESS_SECRET;
-  if (!secret) {
-    throw new Error("CSRF secret configuration is missing");
-  }
-  return secret;
+  return ENV.CSRF_SECRET;
 }
 
 /**
@@ -57,38 +58,6 @@ export function verifyCsrfToken(token?: string | null): boolean {
   return timingSafeTokenCompare(sig, expectedSig, true);
 }
 
-/**
- * Attaches the `s4r_csrf` cookie with environment-aware SameSite/Secure flags.
- */
-export function setCsrfCookie(
-  req: NextRequest,
-  res: NextResponse,
-  token: string
-): NextResponse {
-  const forwardedProto = req.headers.get("x-forwarded-proto") || "";
-  const origin = req.headers.get("origin") || "";
-  const host = req.headers.get("host") || "";
-  const isHttps =
-    forwardedProto.includes("https") ||
-    origin.startsWith("https://") ||
-    req.url.startsWith("https://");
-
-  const originHost = origin.replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
-  const isCrossSite =
-    Boolean(originHost) &&
-    Boolean(host) &&
-    originHost !== host.toLowerCase() &&
-    !(originHost.endsWith("store4riders.com") && host.toLowerCase().endsWith("store4riders.com"));
-
-  res.cookies.set(CSRF_COOKIE_NAME, token, {
-    httpOnly: true,
-    secure: isHttps,
-    sameSite: isHttps && isCrossSite ? "none" : "lax",
-    path: "/",
-    maxAge: Math.floor(CSRF_TTL_MS / 1000),
-  });
-  return res;
-}
 
 export interface CsrfValidationResult {
   valid: boolean;

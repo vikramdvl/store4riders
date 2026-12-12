@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Image from "next/image";
 import { format } from "date-fns";
 import { formatPrice } from "@store4riders/shared-utils";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 import { 
   MagnifyingGlassIcon, 
   ExclamationCircleIcon, 
@@ -46,22 +47,24 @@ export function AdminCustomerCareDashboard() {
   const router = useRouter();
   const tabParam = searchParams.get("tab");
 
-  // Primary Tab Switcher: "inquiries" (Contact Us issues) vs "orders" (Live order search & details)
-  const [mainTab, setMainTab] = useState<"inquiries" | "orders">(
-    tabParam === "orders" ? "orders" : "inquiries"
+  // Primary Tab Switcher: "search" (Order Search only), "inquiries" (Contact Us issues), "orders" (All Orders)
+  const [mainTab, setMainTab] = useState<"search" | "inquiries" | "orders">(
+    tabParam === "orders" ? "orders" : tabParam === "inquiries" ? "inquiries" : "search"
   );
 
   useEffect(() => {
     if (tabParam === "orders") {
       setMainTab("orders");
-    } else if (tabParam === "inquiries" || !tabParam) {
+    } else if (tabParam === "inquiries") {
       setMainTab("inquiries");
+    } else {
+      setMainTab("search");
     }
   }, [tabParam]);
 
-  const handleTabChange = (newTab: "inquiries" | "orders") => {
+  const handleTabChange = (newTab: "search" | "inquiries" | "orders") => {
     setMainTab(newTab);
-    router.replace(`/admin?tab=${newTab}`, { scroll: false });
+    router.replace(newTab === "search" ? "/admin" : `/admin?tab=${newTab}`, { scroll: false });
   };
 
   // Contact Us Issues State
@@ -138,10 +141,10 @@ export function AdminCustomerCareDashboard() {
     try {
       setIsSearchingOrder(true);
       const clean = orderNumber.replace(/^#/, "").trim();
-      const res = await apiClient.get("/orders/admin", {
-        params: { search: clean, limit: 1 },
+      const res = await apiClient.get("/orders/admin/suggest", {
+        params: { q: clean },
       });
-      const items = res.data?.data?.items || [];
+      const items = res.data?.data || [];
       if (items.length > 0) {
         setSelectedOrder(items[0]);
       } else {
@@ -175,13 +178,15 @@ export function AdminCustomerCareDashboard() {
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (showSuggestDropdown && activeSuggestIndex >= 0 && suggestions[activeSuggestIndex]) {
-        setSelectedOrder(suggestions[activeSuggestIndex]);
+      if (suggestions && suggestions.length > 0) {
+        const targetOrder = activeSuggestIndex >= 0 && suggestions[activeSuggestIndex]
+          ? suggestions[activeSuggestIndex]
+          : suggestions[0];
+        setSelectedOrder(targetOrder);
         setShowSuggestDropdown(false);
-      } else {
-        setDebouncedSearch(orderSearchQuery.trim());
-        setOrderPage(1);
+      } else if (orderSearchQuery.trim().length >= 2) {
         setShowSuggestDropdown(false);
+        handleInspectOrderByNumber(orderSearchQuery.trim());
       }
     } else if (e.key === "Escape") {
       setShowSuggestDropdown(false);
@@ -284,7 +289,175 @@ export function AdminCustomerCareDashboard() {
         </div>
       </div>
 
-      {/* Primary Navigation Tabs */}
+      {/* Persistent Top Order Search — Real-Time Instant Lookup */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5" ref={searchContainerRef}>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2">
+            <MagnifyingGlassIcon className="w-5 h-5 text-brand" />
+            <h2 className="text-sm sm:text-base font-bold text-slate-900">
+              Order Search
+            </h2>
+          </div>
+          <span className="text-xs text-slate-500">
+            Search by Order #, Phone, Customer Name, Email, AWB, or SKU
+          </span>
+        </div>
+
+        <div className="relative">
+          <MagnifyingGlassIcon className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            placeholder="Type Order #, Phone number, Customer name, Email, or AWB..."
+            value={orderSearchQuery}
+            onFocus={() => {
+              if (orderSearchQuery.trim().length >= 2) setShowSuggestDropdown(true);
+            }}
+            onKeyDown={handleKeyDown}
+            onChange={(e) => {
+              setOrderSearchQuery(e.target.value);
+              if (e.target.value.trim().length >= 2) {
+                setShowSuggestDropdown(true);
+                setActiveSuggestIndex(-1);
+              } else {
+                setShowSuggestDropdown(false);
+              }
+            }}
+            className="w-full pl-10 pr-20 py-3 text-sm bg-slate-50/70 border border-slate-300 rounded-xl focus:outline-none focus:bg-white focus:ring-2 focus:ring-brand/15 focus:border-brand transition-all placeholder:text-slate-400 font-medium"
+          />
+          {isSearchingOrder ? (
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 text-xs font-semibold text-brand">
+              <div className="w-3.5 h-3.5 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+              <span>Opening...</span>
+            </div>
+          ) : orderSearchQuery && (
+            <button
+              type="button"
+              onClick={() => {
+                setOrderSearchQuery("");
+                setDebouncedSearch("");
+                setShowSuggestDropdown(false);
+                setOrderPage(1);
+              }}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-1 rounded-md hover:bg-slate-200/60 transition"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+
+        {/* Real-Time Full Order Cards */}
+        {showSuggestDropdown && orderSearchQuery.trim().length >= 2 && (
+          <div className="mt-3 border-t border-slate-100 pt-3">
+            {suggestLoading ? (
+              <div className="flex items-center gap-2 text-xs text-slate-500 py-3">
+                <div className="w-4 h-4 border-2 border-brand border-t-transparent rounded-full animate-spin" />
+                <span>Searching orders in real time...</span>
+              </div>
+            ) : suggestions && suggestions.length > 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {suggestions.map((order: any, idx: number) => {
+                  const orderNum = order.orderNumber || order.id || order._id;
+                  const customerName = order.shippingAddress?.fullName || order.customer?.fullName || "Customer";
+                  const customerPhone = order.shippingAddress?.phone || order.customer?.phone || "No phone";
+                  const customerEmail = order.customer?.email || order.shippingAddress?.email || "";
+                  const itemsCount = order.items?.length || 0;
+                  const firstItemName = order.items?.[0]?.name || order.items?.[0]?.productName || "Order items";
+                  const isCod = String(order.paymentMethod || "").toLowerCase() === "cod";
+                  const orderTotal = order.pricing?.total ?? order.totalAmount ?? 0;
+                  const payStatus = order.payment?.status || order.paymentStatus;
+                  const isPaid = String(payStatus || "").toLowerCase() === "paid" || String(payStatus || "").toLowerCase() === "captured";
+
+                  return (
+                    <div
+                      key={order.id || order._id || idx}
+                      onClick={() => {
+                        setSelectedOrder(order);
+                        setShowSuggestDropdown(false);
+                      }}
+                      className={`p-4 rounded-xl border transition-all cursor-pointer bg-white hover:border-brand/50 hover:shadow-sm ${
+                        activeSuggestIndex === idx ? "border-brand ring-2 ring-brand/10" : "border-slate-200"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2 mb-2.5">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900 text-sm">#{orderNum}</span>
+                            <button
+                              type="button"
+                              onClick={(e) => handleCopy(e, String(orderNum), "Order #")}
+                              className="text-slate-400 hover:text-slate-700"
+                              title="Copy Order #"
+                            >
+                              <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            {order.createdAt ? format(new Date(order.createdAt), "dd MMM yyyy, hh:mm a") : ""}
+                          </p>
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border capitalize ${getOrderStatusBadge(order.status)}`}>
+                          {order.status || "Pending"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 mb-3 bg-slate-50/80 p-2.5 rounded-lg">
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block">Customer</span>
+                          <span className="font-semibold text-slate-900 block truncate">{customerName}</span>
+                          <span className="text-[11px] text-slate-500 block">{customerPhone}</span>
+                          {customerEmail && <span className="text-[11px] text-slate-400 block truncate">{customerEmail}</span>}
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase font-bold text-slate-400 block">Order &amp; Payment</span>
+                          <span className="font-bold text-slate-900 block">{formatPrice(orderTotal)}</span>
+                          <span className={`inline-block text-[10px] font-bold px-1.5 py-0.5 rounded mt-0.5 capitalize ${
+                            isPaid ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"
+                          }`}>
+                            {isCod ? "COD" : "Prepaid"}{payStatus ? ` • ${payStatus}` : ""}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-slate-500 truncate">
+                          {itemsCount} {itemsCount === 1 ? "item" : "items"}: <strong className="text-slate-700 font-medium">{firstItemName}</strong>
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => handleOpenWhatsApp(e, order)}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition"
+                          >
+                            WhatsApp
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedOrder(order);
+                              setShowSuggestDropdown(false);
+                            }}
+                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-brand text-white hover:bg-brand/90 transition"
+                          >
+                            Inspect
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="text-xs text-slate-500 py-3 text-center">
+                No matching orders found for &ldquo;{orderSearchQuery}&rdquo;.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Primary Navigation Tabs (hidden on dedicated Order Search view) */}
+      {mainTab !== "search" && (
       <div className="border-b border-slate-200">
         <nav className="flex items-center gap-6" aria-label="Tabs">
           <button
@@ -317,7 +490,7 @@ export function AdminCustomerCareDashboard() {
             }`}
           >
             <MagnifyingGlassIcon className="w-4 h-4" />
-            <span>Order Search &amp; Tracking</span>
+            <span>All Orders</span>
             {searchOrdersData?.totalCount !== undefined && searchOrdersData.totalCount > 0 && (
               <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold ${
                 mainTab === "orders" 
@@ -330,6 +503,7 @@ export function AdminCustomerCareDashboard() {
           </button>
         </nav>
       </div>
+      )}
 
       {/* TAB 1: CONTACT US ISSUES */}
       {mainTab === "inquiries" && (
@@ -390,38 +564,46 @@ export function AdminCustomerCareDashboard() {
                 />
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <select
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <SearchableSelect
                   value={ticketStatus}
-                  onChange={(e) => {
-                    setTicketStatus(e.target.value);
+                  onChange={(val) => {
+                    setTicketStatus(val);
                     setTicketPage(1);
                   }}
-                  className="px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand font-medium"
-                >
-                  <option value="all">All Statuses</option>
-                  <option value="open">Open</option>
-                  <option value="in_progress">In Progress</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="closed">Closed</option>
-                </select>
+                  searchable={false}
+                  ariaLabel="Filter tickets by status"
+                  className="w-36"
+                  buttonClassName="!px-3 !py-2.5 !text-xs !bg-slate-50 !border-slate-200 !rounded-xl !font-medium"
+                  options={[
+                    { label: "All Statuses", value: "all" },
+                    { label: "Open", value: "open" },
+                    { label: "In Progress", value: "in_progress" },
+                    { label: "Resolved", value: "resolved" },
+                    { label: "Closed", value: "closed" },
+                  ]}
+                />
 
-                <select
+                <SearchableSelect
                   value={ticketCategory}
-                  onChange={(e) => {
-                    setTicketCategory(e.target.value);
+                  onChange={(val) => {
+                    setTicketCategory(val);
                     setTicketPage(1);
                   }}
-                  className="px-3 py-2.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-brand font-medium"
-                >
-                  <option value="all">All Categories</option>
-                  <option value="order_issue">Order Issue</option>
-                  <option value="payment_issue">Payment Issue</option>
-                  <option value="return_exchange">Exchange</option>
-                  <option value="product_sizing">Sizing / Fitment</option>
-                  <option value="shipping_delay">Shipping Delay</option>
-                  <option value="other">Other / General</option>
-                </select>
+                  searchable={false}
+                  ariaLabel="Filter tickets by category"
+                  className="w-44"
+                  buttonClassName="!px-3 !py-2.5 !text-xs !bg-slate-50 !border-slate-200 !rounded-xl !font-medium"
+                  options={[
+                    { label: "All Categories", value: "all" },
+                    { label: "Order Issue", value: "order_issue" },
+                    { label: "Payment Issue", value: "payment_issue" },
+                    { label: "Exchange", value: "return_exchange" },
+                    { label: "Sizing / Fitment", value: "product_sizing" },
+                    { label: "Shipping Delay", value: "shipping_delay" },
+                    { label: "Other / General", value: "other" },
+                  ]}
+                />
               </div>
             </div>
           </div>
@@ -557,7 +739,7 @@ export function AdminCustomerCareDashboard() {
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
                     <ShoppingBagIcon className="w-5 h-5 text-brand" />
-                    <span>Customer Order Search &amp; Verification</span>
+                    <span>All Orders</span>
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     Look up orders by customer phone, email, order ID, AWB tracking, or product SKU.
@@ -565,177 +747,45 @@ export function AdminCustomerCareDashboard() {
                 </div>
 
                 {/* Filter Dropdowns for fine-grained control */}
-                <div className="flex items-center gap-2">
-                  <select
+                <div className="flex flex-wrap items-center gap-2">
+                  <SearchableSelect
                     value={orderStatusFilter}
-                    onChange={(e) => {
-                      setOrderStatusFilter(e.target.value);
+                    onChange={(val) => {
+                      setOrderStatusFilter(val);
                       setOrderPage(1);
                     }}
-                    className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-brand font-medium text-slate-700 shadow-2xs"
-                  >
-                    <option value="all">All Order Statuses</option>
-                    <option value="all_orders">Active / Placed Orders</option>
-                    <option value="shipped">Shipped &amp; In Transit</option>
-                    <option value="delivered">Delivered</option>
-                    <option value="failed">Failed / Dropped Checkouts</option>
-                    <option value="exchanges">Exchanges</option>
-                    <option value="cancelled">Cancelled</option>
-                  </select>
+                    searchable={false}
+                    ariaLabel="Filter orders by status"
+                    className="w-48"
+                    buttonClassName="!px-3 !py-2 !text-xs !border-slate-300 !font-medium !text-slate-700"
+                    options={[
+                      { label: "All Order Statuses", value: "all" },
+                      { label: "Active / Placed Orders", value: "all_orders" },
+                      { label: "Shipped & In Transit", value: "shipped" },
+                      { label: "Delivered", value: "delivered" },
+                      { label: "Failed / Dropped Checkouts", value: "failed" },
+                      { label: "Exchanges", value: "exchanges" },
+                      { label: "Cancelled", value: "cancelled" },
+                    ]}
+                  />
 
-                  <select
+                  <SearchableSelect
                     value={orderPaymentFilter}
-                    onChange={(e) => {
-                      setOrderPaymentFilter(e.target.value);
+                    onChange={(val) => {
+                      setOrderPaymentFilter(val);
                       setOrderPage(1);
                     }}
-                    className="px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:border-brand font-medium text-slate-700 shadow-2xs"
-                  >
-                    <option value="all">All Payments</option>
-                    <option value="cod">Cash on Delivery (COD)</option>
-                    <option value="prepaid">Prepaid (Paid Online)</option>
-                  </select>
+                    searchable={false}
+                    ariaLabel="Filter orders by payment method"
+                    className="w-48"
+                    buttonClassName="!px-3 !py-2 !text-xs !border-slate-300 !font-medium !text-slate-700"
+                    options={[
+                      { label: "All Payments", value: "all" },
+                      { label: "Cash on Delivery (COD)", value: "cod" },
+                      { label: "Prepaid (Paid Online)", value: "prepaid" },
+                    ]}
+                  />
                 </div>
-              </div>
-
-              {/* Omnisearch Input Bar with Fast Auto-Suggest */}
-              <div className="relative" ref={searchContainerRef}>
-                <MagnifyingGlassIcon className="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Omnisearch: Order # (e.g. 10023, OD-S4R), Phone, Customer Name, Email, AWB, or SKU..."
-                  value={orderSearchQuery}
-                  onFocus={() => {
-                    if (orderSearchQuery.trim().length >= 2) setShowSuggestDropdown(true);
-                  }}
-                  onKeyDown={handleKeyDown}
-                  onChange={(e) => {
-                    setOrderSearchQuery(e.target.value);
-                    if (e.target.value.trim().length >= 2) {
-                      setShowSuggestDropdown(true);
-                      setActiveSuggestIndex(-1);
-                    } else {
-                      setShowSuggestDropdown(false);
-                    }
-                  }}
-                  className="w-full pl-10 pr-20 py-2.5 text-xs sm:text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-brand/10 focus:border-brand shadow-2xs placeholder:text-slate-400 font-medium"
-                />
-                {orderSearchQuery && (
-                  <button
-                    onClick={() => {
-                      setOrderSearchQuery("");
-                      setDebouncedSearch("");
-                      setShowSuggestDropdown(false);
-                      setOrderPage(1);
-                    }}
-                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 hover:text-slate-600 px-2 py-1 rounded bg-slate-100"
-                  >
-                    Clear
-                  </button>
-                )}
-
-                {/* Fast Auto-Suggest Dropdown */}
-                {showSuggestDropdown && orderSearchQuery.trim().length >= 2 && (
-                  <div className="absolute top-full left-0 right-0 mt-1.5 z-40 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden animate-in fade-in duration-150">
-                    <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-100 flex items-center justify-between text-[11px] text-slate-500 font-bold uppercase tracking-wider">
-                      <span>Live Auto-Suggestions</span>
-                      <span className="text-[10px] text-slate-400 font-normal">
-                        {suggestLoading ? "Searching..." : `${suggestions.length} found • Press Enter for full list`}
-                      </span>
-                    </div>
-
-                    {suggestLoading ? (
-                      <div className="p-5 text-center text-xs text-slate-400 flex items-center justify-center gap-2 font-medium">
-                        <div className="w-4 h-4 border-2 border-brand border-t-transparent rounded-full animate-spin" />
-                        <span>Searching matching orders...</span>
-                      </div>
-                    ) : suggestions.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-slate-500">
-                        <p className="font-semibold text-slate-700">No instant match for &quot;{orderSearchQuery}&quot;</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">Press Enter to run comprehensive database scan</p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-                        {suggestions.map((sug: any, sIdx: number) => {
-                          const sugNum = sug.orderNumber || sug.id || sug._id;
-                          const sugCustomer = sug.shippingAddress?.fullName || sug.guestEmail || "Customer";
-                          const sugPhone = sug.shippingAddress?.phone || "";
-                          const sugCity = sug.shippingAddress?.city || "";
-                          const sugTotal = sug.pricing?.total ?? sug.totalAmount ?? 0;
-                          const isCod = String(sug.paymentMethod || "").toLowerCase() === "cod";
-                          const isHighlighted = sIdx === activeSuggestIndex;
-
-                          return (
-                            <button
-                              key={sug._id || sIdx}
-                              type="button"
-                              onClick={() => {
-                                setSelectedOrder(sug);
-                                setShowSuggestDropdown(false);
-                              }}
-                              className={`w-full text-left p-3 flex items-center justify-between gap-3 transition-colors ${
-                                isHighlighted ? "bg-slate-100" : "hover:bg-slate-50"
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <div className="w-8 h-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-400 border border-slate-200 shrink-0">
-                                  <ShoppingBagIcon className="w-4 h-4 text-slate-500" />
-                                </div>
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="font-mono font-bold text-slate-900 text-xs">
-                                      #{sugNum}
-                                    </span>
-                                    <span className={`px-2 py-0.2 rounded-full text-[9px] font-bold uppercase border ${getOrderStatusBadge(sug.status)}`}>
-                                      {sug.status?.replace(/_/g, " ")}
-                                    </span>
-                                    {isCod ? (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
-                                        COD
-                                      </span>
-                                    ) : (
-                                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                        Paid
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                                    <span className="font-medium text-slate-700">{sugCustomer}</span>
-                                    {sugPhone && <span> • {sugPhone}</span>}
-                                    {sugCity && <span> ({sugCity})</span>}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="text-right shrink-0">
-                                <span className="font-black text-slate-900 text-xs block">
-                                  {formatPrice(sugTotal)}
-                                </span>
-                                <span className="text-[10px] text-brand font-semibold hover:underline">
-                                  Quick Inspect →
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="p-2 bg-slate-50 border-t border-slate-100 text-center">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDebouncedSearch(orderSearchQuery.trim());
-                          setOrderPage(1);
-                          setShowSuggestDropdown(false);
-                        }}
-                        className="text-xs font-bold text-brand hover:underline"
-                      >
-                        Press Enter or click here to filter full table ({searchOrdersData?.totalCount || 0} results) →
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* Quick Preset Filter Chips */}

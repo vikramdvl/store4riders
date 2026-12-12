@@ -155,11 +155,10 @@ describe("Admin Blog Create / Upload / Edit / Delete Regression Suite", () => {
       expect(uploadS3Mock).toHaveBeenCalled();
     });
 
-    // Switch to Category & Tags tab and choose category
+    // Switch to Category & Tags tab and choose category via SearchableSelect
     fireEvent.click(screen.getByRole("button", { name: /Category & Tags/i }));
-    fireEvent.change(screen.getAllByRole("combobox")[0]!, {
-      target: { value: "6b03d5a0a0c1048288ea84b3" },
-    });
+    fireEvent.click(screen.getByRole("button", { name: "Select Article Category" }));
+    fireEvent.click(screen.getByRole("button", { name: /Choosing correct Riding Gear/i }));
 
     fireEvent.click(screen.getByRole("button", { name: /^Publish$/i }));
 
@@ -197,11 +196,12 @@ describe("Admin Blog Create / Upload / Edit / Delete Regression Suite", () => {
     render(<AdminBlogEditor id="post-edit-1" />);
 
     fireEvent.click(screen.getByRole("button", { name: /Category & Tags/i }));
-    const select = screen.getAllByRole("combobox")[0] as HTMLSelectElement;
-    expect(select.value).toBe("6b03d5a0a0c1048288ea84b6");
+    const categoryButton = screen.getByRole("button", { name: "Select Article Category" });
+    expect(categoryButton.textContent).toContain("Riding Gear care");
 
     // Unassign category and save
-    fireEvent.change(select, { target: { value: "" } });
+    fireEvent.click(categoryButton);
+    fireEvent.click(screen.getByRole("button", { name: /Select a Category/i }));
     fireEvent.click(screen.getByRole("button", { name: /Update/i }));
 
     await waitFor(() => {

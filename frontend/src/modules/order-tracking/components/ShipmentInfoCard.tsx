@@ -73,8 +73,14 @@ export const ShipmentInfoCard: React.FC<ShipmentInfoCardProps> = ({ shipment }) 
         {/* Status & Live ETA */}
         <div className="flex flex-col gap-1">
           <span className="text-xs font-bold text-neutral-500 uppercase tracking-wider">Current Status</span>
-          <span className="text-sm font-semibold text-neutral-900 capitalize px-2 py-0.5 bg-neutral-100 rounded inline-flex w-fit">
-            {shipment.status.replace(/_/g, " ")}
+          <span className="text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2.5 py-1 rounded-md inline-flex w-fit">
+            {String(shipment.status) === "SHIPMENT_CREATED"
+              ? "Packed & Awaiting Pickup"
+              : String(shipment.status) === "AWB_ASSIGNED"
+              ? "Courier Assigned"
+              : String(shipment.status) === "READY_TO_SHIP"
+              ? "Ready for Pickup"
+              : shipment.status.replace(/_/g, " ")}
           </span>
           {showEtd && etdDate && (
             <span className="text-xs font-semibold text-emerald-700 mt-1">

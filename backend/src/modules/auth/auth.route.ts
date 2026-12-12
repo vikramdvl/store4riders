@@ -20,6 +20,7 @@ import {
   setCsrfCookie,
   verifyCsrfToken,
 } from "../../core/middlewares/csrf";
+import { applyNoStoreHeaders } from "../../lib/auth/cookies";
 
 /**
  * @swagger
@@ -42,7 +43,7 @@ export async function authRouter(req: NextRequest, routePath: string[]): Promise
       ? existingCookie
       : generateCsrfToken();
     const res = ApiResponse.success({ csrfToken }, "CSRF token issued");
-    return setCsrfCookie(req, res, csrfToken);
+    return applyNoStoreHeaders(setCsrfCookie(req, res, csrfToken));
   }
 
   if (method === "POST" && pathLen === 1) {

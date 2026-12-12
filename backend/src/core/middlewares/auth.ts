@@ -3,10 +3,19 @@ import { verifyToken, type AuthScope, type AuthTokenPayload } from "../utils/jwt
 import { ForbiddenError, UnauthorizedError } from "../errors/AppError";
 import { getCache, setCache } from "../cache/redis";
 
-export const CUSTOMER_ACCESS_COOKIE = "accessToken";
-export const CUSTOMER_REFRESH_COOKIE = "refreshToken";
-export const ADMIN_ACCESS_COOKIE = "adminAccessToken";
-export const ADMIN_REFRESH_COOKIE = "adminRefreshToken";
+import {
+  CUSTOMER_ACCESS_COOKIE,
+  CUSTOMER_REFRESH_COOKIE,
+  ADMIN_ACCESS_COOKIE,
+  ADMIN_REFRESH_COOKIE,
+} from "../../lib/auth/cookies";
+
+export {
+  CUSTOMER_ACCESS_COOKIE,
+  CUSTOMER_REFRESH_COOKIE,
+  ADMIN_ACCESS_COOKIE,
+  ADMIN_REFRESH_COOKIE,
+};
 
 const AUTH_STATE_CACHE_TTL_SECONDS = 60;
 
@@ -62,8 +71,15 @@ export const extractAuthContext = (
 
   let decoded: AuthTokenPayload;
   try {
-    decoded = verifyToken(token, false);
-  } catch {
+    decoded = verifyToken(token, false, options?.requiredScope);
+  } catch (err: any) {
+    if (options?.requiredScope && err?.message === "Token scope mismatch") {
+      throw new ForbiddenError(
+        options.requiredScope === "admin"
+          ? "Admin portal session required"
+          : "Customer storefront session required"
+      );
+    }
     throw new UnauthorizedError("Invalid or expired access token");
   }
 
@@ -102,6 +118,13 @@ export const extractUserFromAuth = (
  */
 export const extractAdminFromAuth = (req: NextRequest): string => {
   return extractAuthContext(req, { requiredScope: "admin" }).userId;
+};
+
+/**
+ * Full verified Admin Portal authentication (JWT signature + scope + revocation + DB active/tokenVersion check).
+ */
+export const extractVerifiedAdminFromAuth = async (req: NextRequest): Promise<string> => {
+  return (await extractVerifiedAuth(req, { requiredScope: "admin" })).userId;
 };
 
 /**

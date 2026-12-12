@@ -357,26 +357,33 @@ export function ProductSpecsTab() {
                 </span>
               )}
             </div>
-            <select
+            <SearchableSelect
               value={attributeSetCode || activeTemplate}
-              onChange={(e) => setAttributeSetCode(e.target.value)}
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand"
-            >
-              {categoryCustomSpecDef && (
-                <option value="CategoryCustom">
-                  ⭐ {selectedCategoryNode?.name || "Category"} (Custom Category Template)
-                </option>
-              )}
-              <option value="Helmets">Helmets (Full Face, Modular, Visors)</option>
-              <option value="Jackets">Riding Jackets, Pants, Suits & Armor</option>
-              <option value="Gloves">Riding Gloves (Full Gauntlet, Short Cuff)</option>
-              <option value="Boots">Riding Boots & Footwear</option>
-              <option value="Saddle Bag">Bags & Luggage (Saddle, Tank, Tail Bags)</option>
-              <option value="Chain Lubes / Liquids">Chain Lubes, Oils & Bike Care</option>
-              <option value="Spares, Accessories, Exhausts">Bike Spares, Exhausts, Mounts & Guards</option>
-              <option value="Communicator">Bluetooth Communicators & Gadgets</option>
-              <option value="Default">General / Other Specifications</option>
-            </select>
+              onChange={(val) => setAttributeSetCode(val)}
+              ariaLabel="Specification Category Template"
+              buttonClassName="!px-3 !py-2 !border-slate-300 !text-xs !font-medium !text-slate-800"
+              options={[
+                ...(categoryCustomSpecDef
+                  ? [
+                      {
+                        label: `${selectedCategoryNode?.name || "Category"} (Custom Category Template)`,
+                        value: "CategoryCustom",
+                        badge: "Custom",
+                        badgeColor: "bg-emerald-50 text-emerald-700",
+                      },
+                    ]
+                  : []),
+                { label: "Helmets (Full Face, Modular, Visors)", value: "Helmets" },
+                { label: "Riding Jackets, Pants, Suits & Armor", value: "Jackets" },
+                { label: "Riding Gloves (Full Gauntlet, Short Cuff)", value: "Gloves" },
+                { label: "Riding Boots & Footwear", value: "Boots" },
+                { label: "Bags & Luggage (Saddle, Tank, Tail Bags)", value: "Saddle Bag" },
+                { label: "Chain Lubes, Oils & Bike Care", value: "Chain Lubes / Liquids" },
+                { label: "Bike Spares, Exhausts, Mounts & Guards", value: "Spares, Accessories, Exhausts" },
+                { label: "Bluetooth Communicators & Gadgets", value: "Communicator" },
+                { label: "General / Other Specifications", value: "Default" },
+              ]}
+            />
             {categoryCustomSpecDef && (attributeSetCode === "CategoryCustom" || !attributeSetCode) ? (
               <p className="text-[10px] text-emerald-600 font-medium mt-1">
                 ✓ Using custom template defined in Categories Manager ({categoryCustomSpecDef.fields?.length || 0} specs)

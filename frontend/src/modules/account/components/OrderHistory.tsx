@@ -1,7 +1,7 @@
 "use client";
 
 import React, { Suspense, useState, useMemo, useEffect } from "react";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList } from "@store4riders/shared-utils";
 import Link from "next/link";
 import Image from "next/image";
@@ -21,22 +21,38 @@ import { ExchangeOrderModal } from "./ExchangeOrderModal";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useMyOrders } from "@/core/hooks/useAccount";
 
-type FilterTab = "all" | "active" | "delivered" | "exchanges";
+type FilterTab = "all" | "processing" | "in_transit" | "delivered" | "exchanges" | "cancelled";
 
 function OrderHistoryInner() {
   const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
   const { data: publicSettings } = usePublicSettings({ staleTime: 60000 });
   const [activeTab, setActiveTab] = useState<FilterTab>("all");
   const [selectedExchangeOrder, setSelectedExchangeOrder] = useState<any | null>(null);
 
   useEffect(() => {
     const tabParam = searchParams?.get("tab");
-    if (tabParam === "exchanges") {
-      setActiveTab("exchanges");
-    } else if (!tabParam) {
+    if (tabParam === "processing" || tabParam === "in_transit" || tabParam === "delivered" || tabParam === "exchanges" || tabParam === "cancelled") {
+      setActiveTab(tabParam);
+    } else if (tabParam === "active") {
+      setActiveTab("processing");
+    } else {
       setActiveTab("all");
     }
   }, [searchParams]);
+
+  const handleTabSelect = (tabId: FilterTab) => {
+    setActiveTab(tabId);
+    const params = new URLSearchParams(searchParams?.toString() || "");
+    if (tabId === "all") {
+      params.delete("tab");
+    } else {
+      params.set("tab", tabId);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  };
 
   const { data: ordersData, isLoading, error } = useMyOrders();
   const orders: any[] = useMemo(() => (Array.isArray(ordersData) ? ordersData : []), [ordersData]);
@@ -162,10 +178,10 @@ function OrderHistoryInner() {
   // Shared order classification helpers (exclude unpaid/abandoned pending_payment & failed attempts)
   const isUnpaidAttempt = (o: any) =>
     ["pending_payment", "failed"].includes((o.status || "").toLowerCase());
-  const isActiveOrder = (o: any) =>
-    ["confirmed", "processing", "packed", "shipped", "in_transit", "out_for_delivery"].includes(
-      (o.status || "").toLowerCase()
-    );
+  const isProcessingOrder = (o: any) =>
+    ["confirmed", "processing", "packed"].includes((o.status || "").toLowerCase());
+  const isInTransitOrder = (o: any) =>
+    ["shipped", "in_transit", "out_for_delivery"].includes((o.status || "").toLowerCase());
   const isDeliveredOrder = (o: any) =>
     (o.status || "").toLowerCase() === "delivered";
   const isExchangeOrder = (o: any) =>
@@ -174,22 +190,28 @@ function OrderHistoryInner() {
     ) ||
     Boolean(o.exchangeDetails?.stage) ||
     getOrderExchangesList(o).length > 0;
+  const isCancelledOrder = (o: any) =>
+    ["cancelled", "refunded"].includes((o.status || "").toLowerCase());
 
   // Filtered orders
   const filteredOrders = useMemo(() => {
     if (activeTab === "all") return orders.filter((o) => !isUnpaidAttempt(o));
-    if (activeTab === "active") return orders.filter(isActiveOrder);
+    if (activeTab === "processing") return orders.filter(isProcessingOrder);
+    if (activeTab === "in_transit") return orders.filter(isInTransitOrder);
     if (activeTab === "delivered") return orders.filter(isDeliveredOrder);
     if (activeTab === "exchanges") return orders.filter(isExchangeOrder);
+    if (activeTab === "cancelled") return orders.filter(isCancelledOrder);
     return orders.filter((o) => !isUnpaidAttempt(o));
   }, [orders, activeTab]);
 
   // Tab counts
   const tabCounts = useMemo(() => ({
     all: orders.filter((o) => !isUnpaidAttempt(o)).length,
-    active: orders.filter(isActiveOrder).length,
+    processing: orders.filter(isProcessingOrder).length,
+    in_transit: orders.filter(isInTransitOrder).length,
     delivered: orders.filter(isDeliveredOrder).length,
     exchanges: orders.filter(isExchangeOrder).length,
+    cancelled: orders.filter(isCancelledOrder).length,
   }), [orders]);
 
   if (isLoading) {
@@ -253,9 +275,11 @@ function OrderHistoryInner() {
         >
           {[
             { id: "all", label: "All Orders", count: tabCounts.all },
-            { id: "active", label: "In Transit / Active", count: tabCounts.active },
+            { id: "processing", label: "Processing", count: tabCounts.processing },
+            { id: "in_transit", label: "In Transit", count: tabCounts.in_transit },
             { id: "delivered", label: "Delivered", count: tabCounts.delivered },
             { id: "exchanges", label: "Exchanges", count: tabCounts.exchanges },
+            { id: "cancelled", label: "Cancelled", count: tabCounts.cancelled },
           ].map(tab => {
             const isActive = activeTab === tab.id;
             return (
@@ -265,12 +289,12 @@ function OrderHistoryInner() {
                 role="tab"
                 aria-selected={isActive}
                 onClick={(e) => {
-                  setActiveTab(tab.id as FilterTab);
-                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+                  handleTabSelect(tab.id as FilterTab);
+                  e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" });
                 }}
                 className={`relative flex items-center gap-1.5 px-3.5 min-h-[40px] py-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all shrink-0 snap-start cursor-pointer border ${
                   isActive
-                    ? "bg-neutral-900 text-white border-neutral-900 shadow-xs after:content-[''] after:absolute after:inset-x-3 after:bottom-0.5 after:border-b-2 after:border-brand"
+                    ? "bg-neutral-900 text-white border-neutral-900 shadow-xs"
                     : "bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300 hover:bg-neutral-50"
                 }`}
               >
@@ -307,15 +331,12 @@ function OrderHistoryInner() {
       ) : filteredOrders.length === 0 ? (
         /* Tab Filter Empty State */
         <div className="py-12 text-center bg-white border border-neutral-200 rounded-xl p-6">
-          <p className="text-neutral-500 text-xs sm:text-sm font-medium mb-3">
-            No orders found under "{activeTab.replace("_", " & ").toUpperCase()}"
+          <p className="text-neutral-700 text-sm font-semibold mb-1">
+            No {activeTab === "in_transit" ? "in-transit" : activeTab} orders yet
           </p>
-          <button
-            onClick={() => setActiveTab("all")}
-            className="text-xs font-bold text-brand hover:underline uppercase tracking-wider"
-          >
-            View All {tabCounts.all} Orders
-          </button>
+          <p className="text-neutral-400 text-xs">
+            Orders in this category will appear here once updated.
+          </p>
         </div>
       ) : (
         /* Orders List */
@@ -454,6 +475,30 @@ function OrderHistoryInner() {
                     )}
                   </div>
 
+                  {/* Exchange Progress Strip (Clear 1-line summary for customers) */}
+                  {isUnderExchange && (
+                    <div className="w-full sm:w-auto flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium">
+                      <RefreshCw className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        {exStage === "completed"
+                          ? "Exchange completed — replacement delivered."
+                          : exStage === "replacement_dispatched"
+                          ? "Replacement shipped — on the way to you."
+                          : exStage === "qc_passed"
+                          ? "Quality check passed — preparing your replacement."
+                          : exStage === "qc_failed"
+                          ? "Quality check failed — open order for details."
+                          : exStage === "picked_up"
+                          ? "Item picked up — returning to warehouse for QC."
+                          : exStage === "approved" || exStage === "pickup_scheduled"
+                          ? "Exchange approved — reverse pickup scheduled."
+                          : exStage === "rejected"
+                          ? "Exchange request was declined."
+                          : "Exchange requested — waiting for store approval."}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Actions Group (44px min tap targets on mobile) */}
                   <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
                     {isUnderExchange ? (
@@ -464,7 +509,7 @@ function OrderHistoryInner() {
                             needsExchangeFeePay
                               ? "bg-brand hover:bg-red-800 text-white"
                               : effectiveExFeeStatus === "cod_on_replacement" && exStage !== "replacement_dispatched" && exStage !== "completed"
-                              ? "bg-blue-600 hover:bg-blue-700 text-white"
+                              ? "bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200"
                               : exStage === "replacement_dispatched"
                               ? "bg-emerald-600 hover:bg-emerald-700 text-white"
                               : "bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300"
@@ -472,16 +517,17 @@ function OrderHistoryInner() {
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${
                             needsExchangeFeePay ||
-                            (effectiveExFeeStatus === "cod_on_replacement" && exStage !== "completed") ||
                             exStage === "replacement_dispatched"
                               ? "text-white"
+                              : effectiveExFeeStatus === "cod_on_replacement" && exStage !== "completed"
+                              ? "text-indigo-600"
                               : "text-amber-600"
                           }`} />
                           <span>
                             {needsExchangeFeePay
                               ? `Pay ₹${effectiveExFee} Shipping Fee`
                               : effectiveExFeeStatus === "cod_on_replacement" && exStage !== "replacement_dispatched" && exStage !== "completed"
-                              ? `COD ₹${effectiveExFee} Approved`
+                              ? `Pay ₹${effectiveExFee} COD on Delivery`
                               : exStage === "replacement_dispatched"
                               ? "Replacement Dispatched"
                               : exStage === "qc_failed"

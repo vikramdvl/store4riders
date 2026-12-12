@@ -180,6 +180,7 @@ export class ShipmentService {
         sku: i.sku,
         quantity: i.quantity,
         unitPrice: i.unitPrice,
+        ...(i.hsnCode ? { hsnCode: i.hsnCode } : {}),
       })),
       length: finalLength,
       breadth: finalBreadth,
@@ -357,6 +358,7 @@ export class ShipmentService {
         sku: i.sku,
         quantity: i.quantity,
         unitPrice: i.unitPrice,
+        ...(i.hsnCode ? { hsnCode: i.hsnCode } : {}),
       })),
       length: finalLength,
       breadth: finalBreadth,
@@ -931,6 +933,7 @@ export class ShipmentService {
           sku: i.sku,
           quantity: i.quantity,
           unitPrice: i.unitPrice,
+          ...(i.hsnCode ? { hsnCode: i.hsnCode } : {}),
         }));
 
     const scopedTotal = scopedItems.reduce(

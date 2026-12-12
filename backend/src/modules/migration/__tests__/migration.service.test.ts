@@ -9,10 +9,12 @@ vi.mock("../../product/product.repository", () => ({
 }));
 
 const mockAddExportCsvJob = vi.fn();
+const mockAddPreviewCsvJob = vi.fn();
 const mockGetMigrationJob = vi.fn();
 vi.mock("../../../core/queue/migration.queue", () => ({
   addMigrationJob: vi.fn(),
   addExportCsvJob: (...args: any[]) => mockAddExportCsvJob(...args),
+  addPreviewCsvJob: (...args: any[]) => mockAddPreviewCsvJob(...args),
   getMigrationJob: (...args: any[]) => mockGetMigrationJob(...args),
 }));
 
@@ -128,5 +130,42 @@ describe("MigrationService async CSV export", () => {
     const status = await MigrationService.getExportJobStatus("export-job-3");
     expect(status.state).toBe("completed");
     expect(status.result.downloadUrl).toBe("/migration/export/download/export-job-3");
+  });
+});
+
+describe("MigrationService async CSV preview", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("enqueues previewCSV job for valid S3 key and fileName", async () => {
+    mockAddPreviewCsvJob.mockResolvedValue({ id: "preview-job-1" });
+
+    const res = await MigrationService.startCsvPreview({
+      s3Key: "migrations/1700000-catalog.csv",
+      fileName: "catalog.csv",
+      adminId: "admin_1",
+    });
+
+    expect(mockAddPreviewCsvJob).toHaveBeenCalledWith({
+      s3Key: "migrations/1700000-catalog.csv",
+      fileName: "catalog.csv",
+      adminId: "admin_1",
+    });
+    expect(res).toEqual({
+      jobId: "preview-job-1",
+      status: "queued",
+      message: "CSV preview started in background.",
+    });
+  });
+
+  it("rejects invalid S3 keys and non-CSV fileName in startCsvPreview", async () => {
+    await expect(
+      MigrationService.startCsvPreview({ s3Key: "migrations/../secret.csv" })
+    ).rejects.toThrow("Invalid migration S3 key");
+
+    await expect(
+      MigrationService.startCsvPreview({ s3Key: "migrations/1-bad.xlsx", fileName: "bad.xlsx" })
+    ).rejects.toThrow("Only CSV files are allowed");
   });
 });

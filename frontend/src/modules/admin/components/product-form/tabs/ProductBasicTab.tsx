@@ -760,29 +760,35 @@ export function ProductBasicTab() {
 
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">Catalog Status</label>
-          <select
+          <SearchableSelect
             value={status}
-            onChange={(e) => setStatus(e.target.value as any)}
-            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
-          >
-            <option value="published">Published (Visible to customers)</option>
-            <option value="draft">Draft (Hidden in store)</option>
-            <option value="archived">Archived</option>
-          </select>
+            onChange={(val) => setStatus(val as any)}
+            searchable={false}
+            ariaLabel="Catalog Status"
+            buttonClassName="!px-3.5 !py-2.5 !border-slate-300 !text-sm"
+            options={[
+              { label: "Published (Visible to customers)", value: "published" },
+              { label: "Draft (Hidden in store)", value: "draft" },
+              { label: "Archived", value: "archived" },
+            ]}
+          />
         </div>
 
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-1">Visibility</label>
-          <select
+          <SearchableSelect
             value={visibility}
-            onChange={(e) => setVisibility(e.target.value)}
-            className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
-          >
-            <option value="Catalog, Search">Catalog, Search (Default)</option>
-            <option value="Catalog">Catalog Only</option>
-            <option value="Search">Search Only</option>
-            <option value="Not Visible Individually">Not Visible Individually (Child variant)</option>
-          </select>
+            onChange={(val) => setVisibility(val)}
+            searchable={false}
+            ariaLabel="Product Visibility"
+            buttonClassName="!px-3.5 !py-2.5 !border-slate-300 !text-sm"
+            options={[
+              { label: "Catalog, Search (Default)", value: "Catalog, Search" },
+              { label: "Catalog Only", value: "Catalog" },
+              { label: "Search Only", value: "Search" },
+              { label: "Not Visible Individually (Child variant)", value: "Not Visible Individually" },
+            ]}
+          />
         </div>
 
         <div>
@@ -800,16 +806,20 @@ export function ProductBasicTab() {
               placeholder="e.g. 1.6 or 400"
               className="flex-1 px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand"
             />
-            <select
+            <SearchableSelect
               value={weightUnit}
-              onChange={(e) => setWeightUnit(e.target.value as any)}
-              className="w-24 px-2 py-2.5 border border-slate-300 rounded-lg text-sm bg-white font-bold"
-            >
-              <option value="kg">kg</option>
-              <option value="g">grams</option>
-              <option value="ml">ml (Liquid)</option>
-              <option value="L">Litres</option>
-            </select>
+              onChange={(val) => setWeightUnit(val as any)}
+              searchable={false}
+              ariaLabel="Weight Unit"
+              className="w-28 shrink-0"
+              buttonClassName="!px-2.5 !py-2.5 !border-slate-300 !text-sm !font-bold"
+              options={[
+                { label: "kg", value: "kg" },
+                { label: "grams", value: "g" },
+                { label: "ml (Liquid)", value: "ml" },
+                { label: "Litres", value: "L" },
+              ]}
+            />
           </div>
           <p className="text-[11px] text-slate-400 mt-1">Helmets in kg, lubes/sprays in ml, gear in grams.</p>
         </div>
@@ -898,15 +908,18 @@ export function ProductBasicTab() {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Unit</label>
-              <select
+              <SearchableSelect
                 value={dimensionUnit}
-                onChange={(e) => setDimensionUnit(e.target.value as "cm" | "in" | "mm")}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white font-semibold focus:outline-none focus:ring-2 focus:ring-brand"
-              >
-                <option value="cm">cm (Standard)</option>
-                <option value="in">inches</option>
-                <option value="mm">mm</option>
-              </select>
+                onChange={(val) => setDimensionUnit(val as "cm" | "in" | "mm")}
+                searchable={false}
+                ariaLabel="Dimension Unit"
+                buttonClassName="!px-3 !py-2 !border-slate-300 !text-sm !font-semibold"
+                options={[
+                  { label: "cm (Standard)", value: "cm" },
+                  { label: "inches", value: "in" },
+                  { label: "mm", value: "mm" },
+                ]}
+              />
             </div>
           </div>
         </div>

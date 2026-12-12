@@ -42,7 +42,14 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
   const orderNum = order.orderNumber || order.id || order._id;
   const customerName = order.shippingAddress?.fullName || order.customer?.fullName || "Guest Customer";
   const customerPhone = order.shippingAddress?.phone || order.customer?.phone || "";
-  const customerEmail = order.customerEmail || order.guestEmail || order.customer?.email || "";
+  const customerEmail =
+    order.customerEmail ||
+    order.guestEmail ||
+    order.customer?.email ||
+    order.user?.email ||
+    order.userId?.email ||
+    order.shippingAddress?.email ||
+    "";
   const cleanPhone = customerPhone.replace(/[^0-9]/g, "");
   const formattedPhone = cleanPhone.startsWith("91") ? cleanPhone : `91${cleanPhone}`;
 
@@ -201,7 +208,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
               <div>
                 <div className="font-bold text-neutral-900 text-sm">{customerName}</div>
                 {customerPhone && (
-                  <div className="text-xs text-neutral-600 font-mono mt-0.5 flex items-center gap-1">
+                  <div className="text-xs text-neutral-600 font-sans tabular-nums mt-0.5 flex items-center gap-1">
                     <span>📞 {customerPhone}</span>
                   </div>
                 )}
@@ -301,7 +308,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                   )}
                   <div className="flex justify-between font-black text-neutral-900 text-sm pt-1 border-t border-neutral-200">
                     <span>Total Amount:</span>
-                    <span className="font-mono">{total}</span>
+                    <span className="font-sans tabular-nums">{total}</span>
                   </div>
                   {isUnsettled ? (
                     <div className="flex justify-between text-red-700 font-bold text-xs pt-1 border-t border-neutral-200">
@@ -311,7 +318,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                   ) : dueOnDelivery ? (
                     <div className="flex justify-between text-amber-800 font-bold text-xs pt-0.5">
                       <span>Collect from Customer:</span>
-                      <span className="font-mono">{dueOnDelivery}</span>
+                      <span className="font-sans tabular-nums">{dueOnDelivery}</span>
                     </div>
                   ) : null}
                 </div>
@@ -322,7 +329,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                 <div className="pt-2 border-t border-neutral-200/80">
                   <div className="flex items-center justify-between text-xs">
                     <span className="text-neutral-500">AWB Tracking:</span>
-                    <span className="font-mono font-bold text-neutral-900">
+                    <span className="font-sans tabular-nums font-bold text-neutral-900">
                       {order.awb || order.trackingNumber || "Assigned"}
                     </span>
                   </div>
@@ -339,16 +346,16 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
 
             return (
               <div className="border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="bg-slate-900 text-white px-4 py-3 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="bg-slate-50 text-slate-900 px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-black uppercase tracking-wider text-white">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
                       Items to Pick &amp; Pack
                     </span>
-                    <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 font-black text-xs font-mono shadow-sm">
+                    <span className="px-2.5 py-0.5 rounded-full bg-slate-200/80 text-slate-800 font-bold text-xs font-sans tabular-nums">
                       {totalUnits} {totalUnits === 1 ? "Unit" : "Total Units"}
                     </span>
                     {distinctProducts > 1 && (
-                      <span className="text-xs text-slate-300 font-medium">
+                      <span className="text-xs text-slate-500 font-medium">
                         • {distinctProducts} Different Products
                       </span>
                     )}
@@ -382,7 +389,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                               className="object-contain p-0.5 group-hover:scale-105 transition-transform"
                               sizes="64px"
                             />
-                            <div className="absolute top-1 left-1 bg-slate-900/90 text-white font-mono font-bold text-[9px] px-1 py-0.2 rounded">
+                            <div className="absolute top-1 left-1 bg-slate-900/90 text-white font-sans tabular-nums font-bold text-[9px] px-1 py-0.2 rounded">
                               #{idx + 1}
                             </div>
                           </div>
@@ -393,7 +400,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                               <PhotoIcon className="w-4 h-4 text-slate-400 group-hover:text-brand shrink-0" />
                             </div>
                             
-                            <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 font-mono flex-wrap">
+                            <div className="flex items-center gap-2 text-xs text-slate-500 mt-1 font-sans tabular-nums flex-wrap">
                               <span>SKU: <strong className="text-slate-800">{item.sku || "N/A"}</strong></span>
                               {item.variantId && <span>• Variant: <strong className="text-slate-800">{item.variantId}</strong></span>}
                             </div>
@@ -411,18 +418,18 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                               Qty:
                             </span>
-                            <span className="px-3 py-1 rounded-lg bg-amber-500 text-white font-black text-sm font-mono shadow-sm tracking-wide">
+                            <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-800 border border-slate-200 font-bold text-xs font-sans tabular-nums tracking-wide">
                               {qty} {qty === 1 ? "PC" : "PCS"}
                             </span>
                           </div>
 
                           {/* Price */}
                           <div className="text-right">
-                            <div className="font-black text-slate-900 font-mono text-sm">
+                            <div className="font-black text-slate-900 font-sans tabular-nums text-sm">
                               {formatPrice(itemTotal)}
                             </div>
                             {qty > 1 && (
-                              <div className="text-xs text-slate-500 font-mono">
+                              <div className="text-xs text-slate-500 font-sans tabular-nums">
                                 {qty} × {formatPrice(unitPrice)}
                               </div>
                             )}
@@ -443,6 +450,7 @@ export const OrderQuickViewModal: React.FC<OrderQuickViewModalProps> = ({ order,
         <div className="px-6 py-4 border-t border-neutral-200 bg-neutral-50/80 flex items-center justify-between gap-3">
           <Link
             href={`/admin/orders/${order.id || order._id}`}
+            onClick={onClose}
             className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-neutral-700 hover:text-brand transition-colors"
           >
             <span>Open Full Order Page &amp; Invoice</span>

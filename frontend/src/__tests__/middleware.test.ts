@@ -11,7 +11,7 @@ vi.mock("@/core/utils/urlRedirects", async () => {
   };
 });
 
-import { middleware } from "../middleware";
+import { middleware } from "../proxy";
 
 function createRequest(path: string, userAgent: string, host = "store4riders.com"): NextRequest {
   return new NextRequest(`https://${host}${path}`, {

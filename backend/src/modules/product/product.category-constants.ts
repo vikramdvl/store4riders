@@ -1857,3 +1857,95 @@ export function buildOnSaleFilterCondition(): Record<string, unknown> {
     ],
   };
 }
+
+function matchesSingleCondition(
+  product: {
+    name?: string;
+    magentoCategories?: string;
+    categoryId?: unknown;
+    categorySlugs?: unknown[];
+  },
+  cond: Record<string, unknown>
+): boolean {
+  if (Array.isArray(cond.$or)) {
+    return (cond.$or as Record<string, unknown>[]).some((branch) =>
+      matchesSingleCondition(product, branch)
+    );
+  }
+
+  for (const [field, rule] of Object.entries(cond)) {
+    if (field === "name" || field === "magentoCategories") {
+      const text = String((product as Record<string, unknown>)[field] || "");
+      if (rule instanceof RegExp) {
+        if (!rule.test(text)) return false;
+      } else if (rule && typeof rule === "object" && "$not" in rule) {
+        const notRx = (rule as { $not: RegExp }).$not;
+        if (notRx instanceof RegExp && notRx.test(text)) return false;
+      }
+    } else if (field === "categorySlugs") {
+      const slugs = Array.isArray(product.categorySlugs)
+        ? product.categorySlugs.map((s) => String(s).toLowerCase().trim())
+        : [];
+      if (rule && typeof rule === "object" && "$nin" in rule) {
+        const nin = ((rule as { $nin: string[] }).$nin || []).map((s) => String(s).toLowerCase().trim());
+        if (slugs.some((s) => nin.includes(s))) return false;
+      }
+    } else if (field === "categoryId") {
+      const catId = product.categoryId ? String(product.categoryId).toLowerCase().trim() : "";
+      if (rule && typeof rule === "object" && "$nin" in rule) {
+        const nin = ((rule as { $nin: string[] }).$nin || []).map((s) => String(s).toLowerCase().trim());
+        if (catId && nin.includes(catId)) return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Verifies whether a product would actually be returned by ProductValidator's
+ * category query for `catSlug` (`categorySlugs`/`categoryId`, `hiddenCategorySlugs`,
+ * and `buildCategoryExclusionConditions`), preventing phantom category facet counts.
+ */
+export function doesProductMatchCategoryFacet(
+  product: {
+    name?: string;
+    magentoCategories?: string;
+    categoryId?: unknown;
+    categorySlugs?: unknown[];
+    hiddenCategorySlugs?: unknown[];
+  },
+  catSlug: string
+): boolean {
+  const cleanSlug = catSlug.toLowerCase().trim();
+  if (!cleanSlug) return false;
+
+  const searchSlugs = buildSearchSlugs(cleanSlug);
+  const productCatSlugs = Array.isArray(product.categorySlugs)
+    ? product.categorySlugs.map((s) => String(s).toLowerCase().trim())
+    : [];
+  const productCatId = product.categoryId ? String(product.categoryId).toLowerCase().trim() : "";
+  const matchesSlug = searchSlugs.some(
+    (s) => productCatSlugs.includes(s) || (productCatId !== "" && productCatId === s)
+  );
+  if (!matchesSlug) return false;
+
+  const hiddenSlugs = Array.isArray(product.hiddenCategorySlugs)
+    ? product.hiddenCategorySlugs.map((s) => String(s).toLowerCase().trim())
+    : [];
+  if (hiddenSlugs.length > 0) {
+    const hiddenCheckSlugs = buildHiddenCategoryCheckSlugs(cleanSlug);
+    if (hiddenCheckSlugs.some((s) => hiddenSlugs.includes(s))) {
+      return false;
+    }
+  }
+
+  const excludeConditions = buildCategoryExclusionConditions(cleanSlug);
+  for (const cond of excludeConditions) {
+    if (!matchesSingleCondition(product, cond)) {
+      return false;
+    }
+  }
+
+  return true;
+}

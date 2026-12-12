@@ -80,7 +80,9 @@ import { extractUserFromAuth } from "../../core/middlewares/auth";
  *                 type: string
  *     responses:
  *       200:
- *         description: Dry-run CSV validation report and change preview generated successfully
+ *         description: Dry-run CSV validation report and change preview generated successfully (multipart upload)
+ *       202:
+ *         description: Background CSV preview job queued (when s3Key is provided)
  *       400:
  *         description: Invalid or empty CSV file
  *

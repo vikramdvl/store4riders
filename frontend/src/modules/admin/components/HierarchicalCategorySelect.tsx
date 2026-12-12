@@ -6,6 +6,7 @@ import { getStoreNavbarCategoryTree, IStoreCategoryNode } from "@/core/utils/nav
 import { useCategoryTree } from "@/core/hooks/useCategories";
 import { apiClient } from "@/core/api/client";
 import Link from "next/link";
+import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
 export interface SelectedCategoryMeta {
   id: string;
@@ -291,18 +292,19 @@ export function HierarchicalCategorySelect({
               + Create Category
             </Link>
           </div>
-          <select
+          <SearchableSelect
             value={selectedParentId}
-            onChange={handleParentChange}
-            className="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs px-2.5 py-1.5 rounded-md focus:outline-none focus:border-brand focus:bg-white font-medium shadow-2xs cursor-pointer"
-          >
-            <option value="">-- Choose Parent (e.g. Helmets, Riding Gear) --</option>
-            {rootCategories.map((cat) => (
-              <option key={String(cat._id || cat.slug)} value={String(cat._id || cat.slug)}>
-                {cat.name} {cat.children && cat.children.length > 0 ? `(${cat.children.length} types)` : ""}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => handleParentChange({ target: { value: val } } as React.ChangeEvent<HTMLSelectElement>)}
+            ariaLabel="Parent Category"
+            buttonClassName="!bg-slate-50 !border-slate-300 !text-slate-800 !text-xs !px-2.5 !py-1.5 !rounded-md !font-medium"
+            options={[
+              { label: "-- Choose Parent (e.g. Helmets, Riding Gear) --", value: "" },
+              ...rootCategories.map((cat) => ({
+                label: `${cat.name}${cat.children && cat.children.length > 0 ? ` (${cat.children.length} types)` : ""}`,
+                value: String(cat._id || cat.slug),
+              })),
+            ]}
+          />
         </div>
 
         {/* Step 2: Subcategory (Appears when parent has children) */}
@@ -312,18 +314,19 @@ export function HierarchicalCategorySelect({
               <ChevronRight size={10} />
               Step 2: Subcategory under {parentNode.name}
             </label>
-            <select
+            <SearchableSelect
               value={selectedSubId}
-              onChange={handleSubChange}
-              className="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs px-2.5 py-1.5 rounded-md focus:outline-none focus:border-brand focus:bg-white font-medium shadow-2xs cursor-pointer"
-            >
-              <option value="">-- Choose Subcategory (e.g. Full Face, Off Road) --</option>
-              {subCategories.map((sub) => (
-                <option key={String(sub._id || sub.slug)} value={String(sub._id || sub.slug)}>
-                  {sub.name} {sub.children && sub.children.length > 0 ? `(${sub.children.length} types)` : ""}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleSubChange({ target: { value: val } } as React.ChangeEvent<HTMLSelectElement>)}
+              ariaLabel="Subcategory"
+              buttonClassName="!bg-slate-50 !border-slate-300 !text-slate-800 !text-xs !px-2.5 !py-1.5 !rounded-md !font-medium"
+              options={[
+                { label: "-- Choose Subcategory (e.g. Full Face, Off Road) --", value: "" },
+                ...subCategories.map((sub) => ({
+                  label: `${sub.name}${sub.children && sub.children.length > 0 ? ` (${sub.children.length} types)` : ""}`,
+                  value: String(sub._id || sub.slug),
+                })),
+              ]}
+            />
           </div>
         )}
 
@@ -334,18 +337,19 @@ export function HierarchicalCategorySelect({
               <ChevronRight size={10} />
               Step 3: Specific Type under {subNode.name}
             </label>
-            <select
+            <SearchableSelect
               value={selectedChildId}
-              onChange={handleChildChange}
-              className="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs px-2.5 py-1.5 rounded-md focus:outline-none focus:border-brand focus:bg-white font-medium shadow-2xs cursor-pointer"
-            >
-              <option value="">-- Choose Specific Type --</option>
-              {childCategories.map((child) => (
-                <option key={String(child._id || child.slug)} value={String(child._id || child.slug)}>
-                  {child.name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleChildChange({ target: { value: val } } as React.ChangeEvent<HTMLSelectElement>)}
+              ariaLabel="Specific Type"
+              buttonClassName="!bg-slate-50 !border-slate-300 !text-slate-800 !text-xs !px-2.5 !py-1.5 !rounded-md !font-medium"
+              options={[
+                { label: "-- Choose Specific Type --", value: "" },
+                ...childCategories.map((child) => ({
+                  label: child.name,
+                  value: String(child._id || child.slug),
+                })),
+              ]}
+            />
           </div>
         )}
 
@@ -369,28 +373,25 @@ export function HierarchicalCategorySelect({
               </span>
             </div>
 
-            <select
+            <SearchableSelect
               value={selectedProductId}
-              onChange={handleProductChange}
+              onChange={(val) => handleProductChange({ target: { value: val } } as React.ChangeEvent<HTMLSelectElement>)}
               disabled={loadingProducts}
-              className="w-full bg-slate-50 border border-slate-300 text-slate-800 text-xs px-2.5 py-1.5 rounded-md focus:outline-none focus:border-brand focus:bg-white font-medium shadow-2xs cursor-pointer disabled:opacity-60"
-            >
-              <option value="">
-                -- Entire Category: /{activeCategoryNode.slug} (Default) --
-              </option>
-              {products.map((prod) => {
-                const effectivePrice = prod.specialPrice && prod.specialPrice > 0 ? prod.specialPrice : prod.basePrice;
-                const priceFormatted = effectivePrice ? ` ₹${effectivePrice.toLocaleString("en-IN")}` : "";
-                return (
-                  <option
-                    key={String(prod._id || prod.id || prod.sku)}
-                    value={String(prod._id || prod.id || prod.sku)}
-                  >
-                    {prod.name} {prod.sku ? `(SKU: ${prod.sku})` : ""}{priceFormatted}
-                  </option>
-                );
-              })}
-            </select>
+              ariaLabel="Link a Specific Product"
+              buttonClassName="!bg-slate-50 !border-slate-300 !text-slate-800 !text-xs !px-2.5 !py-1.5 !rounded-md !font-medium"
+              options={[
+                { label: `-- Entire Category: /${activeCategoryNode.slug} (Default) --`, value: "" },
+                ...products.map((prod) => {
+                  const effectivePrice = prod.specialPrice && prod.specialPrice > 0 ? prod.specialPrice : prod.basePrice;
+                  const priceFormatted = effectivePrice ? ` ₹${effectivePrice.toLocaleString("en-IN")}` : "";
+                  return {
+                    label: `${prod.name}${priceFormatted}`,
+                    value: String(prod._id || prod.id || prod.sku),
+                    description: prod.sku ? `SKU: ${prod.sku}` : undefined,
+                  };
+                }),
+              ]}
+            />
           </div>
         )}
 

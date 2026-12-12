@@ -517,4 +517,50 @@ describe("ProductService.getAggregations — Out-of-stock variant color/size exc
     expect(hiddenCond.hiddenCategorySlugs.$nin).toContain("touring-gear");
     expect(hiddenCond.hiddenCategorySlugs.$nin).toContain("motorcycle-touring-gear");
   });
+
+  it("excludes category facet counts when product lacks matching categorySlugs, is hidden via hiddenCategorySlugs, or fails category exclusion rules", async () => {
+    mockExec.mockResolvedValue([
+      {
+        _id: "blu-1",
+        name: "BluArmor C30 Intercom",
+        brand: "BluArmor",
+        stockStatus: 1,
+        qty: 5,
+        basePrice: 10999,
+        categorySlugs: ["gadgets", "communicators", "bluetooth-intercoms"],
+        hiddenCategorySlugs: [],
+        magentoCategories: "Default Category/Gadgets/Communicators,Default Category/Motorcycle Touring Gear",
+      },
+      {
+        _id: "blu-2",
+        name: "BluArmor C50 Pro Intercom",
+        brand: "BluArmor",
+        stockStatus: 1,
+        qty: 3,
+        basePrice: 24999,
+        categorySlugs: ["gadgets", "communicators", "touring-gear"],
+        hiddenCategorySlugs: ["touring-gear"],
+        magentoCategories: "Default Category/Gadgets/Communicators,Default Category/Motorcycle Touring Gear",
+      },
+      {
+        _id: "blu-3",
+        name: "BluArmor HS1 Bluetooth Headset",
+        brand: "BluArmor",
+        stockStatus: 1,
+        qty: 4,
+        basePrice: 3999,
+        categorySlugs: ["gadgets", "communicators", "bike-accessories"],
+        hiddenCategorySlugs: [],
+        magentoCategories: "Default Category/Gadgets/Communicators,Default Category/Bike Accessories",
+      },
+    ]);
+
+    const aggs = await ProductService.getAggregations({}, undefined, { brand: ["bluarmor"] });
+    const categoryNames = aggs.categories.map((c: any) => c.name);
+
+    expect(categoryNames).toContain("Default Category > Gadgets > Communicators");
+    expect(aggs.categories.find((c: any) => c.name === "Default Category > Gadgets > Communicators")?.count).toBe(3);
+    expect(categoryNames).not.toContain("Default Category > Motorcycle Touring Gear");
+    expect(categoryNames).not.toContain("Default Category > Bike Accessories");
+  });
 });

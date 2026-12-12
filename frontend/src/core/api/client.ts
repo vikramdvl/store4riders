@@ -206,20 +206,36 @@ export async function refreshAccessToken(explicitScope?: "admin" | "customer"): 
 
       const activeRefreshToken = !current.user || currentScope === portalScope ? current.refreshToken : undefined;
 
-      const csrfToken = await getCsrfToken();
+      const sendRefreshRequest = async (csrfToken: string | null) => {
+        // Send both HttpOnly cookie and scope header/body fallback for cross-origin support
+        return axios.post(
+          `${API_URL}/auth/refresh`,
+          { refreshToken: activeRefreshToken || undefined },
+          {
+            withCredentials: true,
+            headers: {
+              "x-auth-scope": portalScope,
+              ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
+            },
+          }
+        );
+      };
 
-      // Send both HttpOnly cookie and scope header/body fallback for cross-origin support
-      const refreshResponse = await axios.post(
-        `${API_URL}/auth/refresh`,
-        { refreshToken: activeRefreshToken || undefined },
-        {
-          withCredentials: true,
-          headers: {
-            "x-auth-scope": portalScope,
-            ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
-          },
+      let csrfToken = await getCsrfToken();
+      let refreshResponse;
+      try {
+        refreshResponse = await sendRefreshRequest(csrfToken);
+      } catch (firstErr: any) {
+        const firstStatus = firstErr?.response?.status;
+        const firstMsg = String(firstErr?.response?.data?.error || "").toLowerCase();
+        if (firstStatus === 403 && firstMsg.includes("csrf")) {
+          cachedCsrfToken = null;
+          csrfToken = await getCsrfToken(true);
+          refreshResponse = await sendRefreshRequest(csrfToken);
+        } else {
+          throw firstErr;
         }
-      );
+      }
 
       const newAccessToken = refreshResponse.data?.data?.accessToken;
       const newRefreshToken = refreshResponse.data?.data?.refreshToken;
