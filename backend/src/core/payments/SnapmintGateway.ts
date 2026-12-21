@@ -36,12 +36,15 @@ export class SnapmintGateway implements PaymentGateway {
 
     const isLive = (ENV.SNAPMINT_MODE || process.env.SNAPMINT_MODE || "test").trim().toLowerCase() === "live";
 
-    // Checkout 3.0 S2S endpoints
+    // Checkout 3.0 S2S endpoints (Cardless EMI Integration Document v20250722)
     const s2sApiUrl = isLive
-      ? "https://apis.snapmint.com/api/pub/carts"
-      : "https://apis.snapmint.com/api/pub/carts"; // Sandbox (sandboxapi) is currently offline, use prod for test MID
+      ? "https://pay.snapmint.com/api/pub/carts"
+      : "https://pay.sandbox.snapmint.com/api/pub/carts";
+    const apiBaseUrl = isLive
+      ? "https://api.snapmint.com"
+      : "https://sandboxapi.snapmint.com";
 
-    return { merchantKey, merchantToken, mid, isLive, s2sApiUrl };
+    return { merchantKey, merchantToken, mid, isLive, s2sApiUrl, apiBaseUrl };
   }
 
   /**
@@ -87,59 +90,53 @@ export class SnapmintGateway implements PaymentGateway {
     }
     const cleanApiBase = rawApiUrl.replace(/\/api\/v1\/?$/, "").replace(/\/$/, "");
 
-    // Prepare line items for Snapmint risk underwriting
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new AppError("Invalid order amount for Snapmint checkout.", 400);
+    }
+
+    // Prepare line items for Snapmint risk underwriting (v20250722: unitPrice & quantity are numbers)
     const products = (order.items || []).map((item) => ({
       sku: item.sku || "SKU",
       name: (item.name || "Product").slice(0, 100),
-      quantity: String(item.quantity),
-      unitPrice: String(Number(item.unitPrice || (item as any).price || 0)),
+      quantity: Number(item.quantity || 1),
+      unitPrice: Number(item.unitPrice || (item as any).price || 0),
       itemUrl: `${cleanApiBase}/products/${(item as any).slug || item.sku || "product"}`,
       imageUrl: (item as any).image || "",
     }));
 
-    // Checkout 3.0 S2S payload (camelCase JSON, merchantPassword auth, NO checksum)
+    if (products.length === 0) {
+      throw new AppError("At least one product is required for Snapmint checkout.", 400);
+    }
+
+    const numericMid = Number(mid);
+    const parsedZip = zip.length === 6 ? Number(zip) : undefined;
+    const addressPayload =
+      addressLine1 || city || state || parsedZip
+        ? {
+            addressLine1: addressLine1 || city || "India",
+            ...(addressLine2 ? { addressLine2 } : {}),
+            ...(parsedZip && Number.isFinite(parsedZip) ? { zip: parsedZip } : {}),
+            city: city || state || "India",
+            state: state || city || "India",
+          }
+        : undefined;
+
+    const firstIpToken = String((order as any).clientIp || "").split(",")[0]?.trim() || "";
+    const normalizedIp = firstIpToken.replace(/^::ffff:/i, "");
+    const clientIp = normalizedIp && normalizedIp !== "::1" ? normalizedIp : "127.0.0.1";
+
+    // Checkout 3.0 S2S payload (v20250722: camelCase JSON, numeric merchantId & zip)
     const snapmintPayload = {
-      merchantId: mid,
-      merchantPassword: merchantToken,
+      merchantId: Number.isFinite(numericMid) && numericMid > 0 ? numericMid : mid,
+      ...(merchantToken ? { merchantPassword: merchantToken } : {}),
       merchantOrderId: orderId,
       orderValue: String(Math.round(amount)),
       mobile: phoneNumber,
-      first_name: firstName,
-      last_name: lastName,
-      full_name: `${firstName} ${lastName}`.trim(),
+      firstName,
+      lastName,
       email: email || undefined,
-      ...(fullAddress ? { address: fullAddress } : {}),
-      ...(city ? { city } : {}),
-      ...(state ? { state } : {}),
-      ...(zip ? { zip, pincode: zip } : {}),
-      ...(fullAddress || city || state || zip
-        ? {
-            shippingAddress: {
-              full_name: `${firstName} ${lastName}`.trim(),
-              address_line_1: addressLine1,
-              ...(addressLine2 ? { address_line_2: addressLine2 } : {}),
-              city,
-              state,
-              zip,
-              pincode: zip,
-              country: shipping?.country || "India",
-              phone: phoneNumber,
-            },
-            billingAddress: {
-              full_name: `${firstName} ${lastName}`.trim(),
-              address_line_1: addressLine1,
-              ...(addressLine2 ? { address_line_2: addressLine2 } : {}),
-              city,
-              state,
-              zip,
-              pincode: zip,
-              country: shipping?.country || "India",
-              phone: phoneNumber,
-            },
-          }
-        : {}),
-      ip: (order as any).clientIp || "0.0.0.0",
-      deviceType: "online",
+      ...(addressPayload ? { billingAddress: addressPayload, shippingAddress: addressPayload } : {}),
+      ip: clientIp,
       merchantConfirmationUrl: `${cleanApiBase}/api/v1/orders/webhook/snapmint/success`,
       merchantFailureUrl: `${cleanApiBase}/api/v1/orders/webhook/snapmint/failure`,
       products,
@@ -163,9 +160,23 @@ export class SnapmintGateway implements PaymentGateway {
         signal: AbortSignal.timeout(15000),
       });
 
-      const result = await response.json();
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      let result: any = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        logger.error("Snapmint V3 S2S returned non-JSON response", {
+          orderId,
+          status: response.status,
+          snippet: rawText.slice(0, 200),
+        });
+        throw new AppError(
+          `Snapmint returned an unexpected response (HTTP ${response.status}). Please verify server IP whitelisting.`,
+          response.status >= 500 ? 502 : 400
+        );
+      }
 
-      if (response.ok && result.status === "Success" && result.url) {
+      if (response.ok && result.url) {
         logger.info("Snapmint V3 S2S session created", {
           orderId,
           checkoutUrl: result.url,
@@ -180,7 +191,7 @@ export class SnapmintGateway implements PaymentGateway {
         };
       }
 
-      // Handle known error codes
+      // Handle known error codes (v20250722 p.7–8)
       const errorCode = result.code || "";
       const errorMsg = result.message || "Snapmint checkout creation failed";
 
@@ -191,10 +202,17 @@ export class SnapmintGateway implements PaymentGateway {
         );
       }
 
-      if (errorCode === "DUPLICATE_MERCHANT_OID") {
+      if (errorCode === "DUPLICATE_MERCHANT_OID" || errorCode === "DUP_MERCHANT_OID") {
         throw new AppError(
           "This order has already been submitted to Snapmint. Please use a unique order ID.",
           409
+        );
+      }
+
+      if (errorCode === "INVALID_MID") {
+        throw new AppError(
+          "Snapmint merchantId (SNAPMINT_MID) is invalid or inactive. Please verify numeric MID in backend/.env.",
+          400
         );
       }
 
@@ -275,6 +293,33 @@ export class SnapmintGateway implements PaymentGateway {
       parsed = body;
     }
 
+    // Verify SHA-512 checksum when Snapmint S2S webhook provides checksum_hash (v20250722 p.18)
+    if (parsed.checksum_hash) {
+      const merchantToken = (ENV.SNAPMINT_SECRET || process.env.SNAPMINT_SECRET || "").trim();
+      const merchantKey = (ENV.SNAPMINT_MERCHANT_ID || process.env.SNAPMINT_MERCHANT_ID || "").trim();
+      if (merchantToken && merchantKey) {
+        const hashInput = [
+          merchantToken,
+          parsed.status ?? "",
+          parsed.order_id ?? parsed.merchantOrderId ?? "",
+          parsed.order_value ?? parsed.orderValue ?? "",
+          parsed.full_name ?? "",
+          parsed.email ?? "",
+          merchantKey,
+        ].join("|");
+        const expectedHex = crypto.createHash("sha512").update(hashInput).digest("hex").toLowerCase();
+        const receivedHex = String(parsed.checksum_hash).trim().toLowerCase();
+        const expectedBuf = Buffer.from(expectedHex, "utf8");
+        const receivedBuf = Buffer.from(receivedHex, "utf8");
+        if (expectedBuf.length !== receivedBuf.length || !crypto.timingSafeEqual(expectedBuf, receivedBuf)) {
+          logger.error("Snapmint webhook checksum mismatch", {
+            orderId: parsed.order_id || parsed.merchantOrderId,
+          });
+          throw new AppError("Invalid Snapmint webhook checksum", 401);
+        }
+      }
+    }
+
     const { status, id, message, amount } = parsed;
     const resolvedOrderId =
       parsed.merchantOrderId ||
@@ -285,7 +330,13 @@ export class SnapmintGateway implements PaymentGateway {
       parsed.orderNumber ||
       "";
 
-    const resolvedPaymentId = id ? String(id) : parsed.token ? String(parsed.token) : undefined;
+    const resolvedPaymentId = id
+      ? String(id)
+      : parsed.snapmint_id !== undefined && parsed.snapmint_id !== null && String(parsed.snapmint_id).trim()
+      ? String(parsed.snapmint_id)
+      : parsed.token
+      ? String(parsed.token)
+      : undefined;
 
     if (!resolvedOrderId && !resolvedPaymentId) {
       throw new AppError("Invalid Snapmint webhook payload: missing order_id or id", 400);
@@ -312,6 +363,7 @@ export class SnapmintGateway implements PaymentGateway {
         rawStatus === "completed" ||
         rawStatus === "authorized" ||
         rawStatus === "captured" ||
+        rawStatus === "settled" ||
         rawMessage === "success" ||
         rawMessage === "authorized");
 
@@ -321,6 +373,7 @@ export class SnapmintGateway implements PaymentGateway {
       !isSuccessful &&
       (!rawStatus ||
         rawStatus === "pending" ||
+        rawStatus === "pending_status" ||
         rawStatus === "initiated" ||
         rawStatus === "in_progress" ||
         rawStatus === "in progress" ||
@@ -336,6 +389,7 @@ export class SnapmintGateway implements PaymentGateway {
       !isPending &&
       (rawStatus === "cancelled" ||
         rawStatus === "canceled" ||
+        rawStatus === "voided" ||
         rawStatus === "aborted" ||
         rawStatus === "dropped" ||
         rawStatus === "abandoned" ||
@@ -390,20 +444,24 @@ export class SnapmintGateway implements PaymentGateway {
   }
 
   /**
-   * Queries Snapmint Server-to-Server API for live transaction status.
+   * Queries Snapmint Server-to-Server Order Status API (v20250722 p.10–11).
    */
   async getPaymentStatus(gatewayOrderId: string): Promise<any> {
-    const { merchantToken, mid } = this.getCredentials();
+    const { merchantToken, apiBaseUrl } = this.getCredentials();
 
     try {
-      const response = await fetch(`https://apis.snapmint.com/api/pub/carts/${encodeURIComponent(gatewayOrderId)}`, {
-        method: "GET",
-        headers: {
-          "Accept": "application/json",
-          "Authorization": `Bearer ${merchantToken}`,
-        },
-        signal: AbortSignal.timeout(10000),
-      });
+      const response = await fetch(
+        `${apiBaseUrl}/v1/merchants/orders/order_status?order_id=${encodeURIComponent(gatewayOrderId)}`,
+        {
+          method: "GET",
+          headers: {
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${merchantToken}`,
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -411,8 +469,12 @@ export class SnapmintGateway implements PaymentGateway {
         return { status: response.status === 404 ? "not_found" : "unknown", error: errorText };
       }
 
-      const data = await response.json();
-      return data;
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      try {
+        return rawText ? JSON.parse(rawText) : {};
+      } catch {
+        return { status: "unknown", error: "Non-JSON response from Snapmint order status API" };
+      }
     } catch (error: any) {
       logger.error("Snapmint S2S status check network exception", { error: error.message });
       return { status: "network_error", error: error.message };
@@ -420,10 +482,10 @@ export class SnapmintGateway implements PaymentGateway {
   }
 
   /**
-   * Initiates full or partial refunds via Snapmint S2S Refund API.
+   * Initiates full or partial refunds via Snapmint S2S Refund API (v20250722 p.12–13).
    */
   async initiateRefund(payment: IPayment, amount?: number): Promise<RefundResult> {
-    const { merchantToken, mid } = this.getCredentials();
+    const { merchantToken, apiBaseUrl } = this.getCredentials();
 
     const refundAmount = amount !== undefined ? amount : payment.amount;
     const orderId = payment.gatewayOrderId;
@@ -435,7 +497,7 @@ export class SnapmintGateway implements PaymentGateway {
     const merchantRefundId = `ref_${orderId}_${Date.now()}`;
 
     try {
-      const response = await fetch(`https://apis.snapmint.com/api/pub/carts/${encodeURIComponent(orderId)}/refund`, {
+      const response = await fetch(`${apiBaseUrl}/v1/merchants/orders/refund_order`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -443,20 +505,27 @@ export class SnapmintGateway implements PaymentGateway {
           "Authorization": `Bearer ${merchantToken}`,
         },
         body: JSON.stringify({
-          merchantId: mid,
+          order_id: orderId,
           refund_amount: Number(refundAmount).toFixed(2),
-          refund_reference_id: merchantRefundId,
-          reason: "Customer cancellation / Order return",
+          merchant_refund_id: merchantRefundId,
         }),
         signal: AbortSignal.timeout(15000),
       });
 
-      const result = await response.json();
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      let result: any = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        logger.error("Snapmint refund returned non-JSON response", { status: response.status, snippet: rawText.slice(0, 200) });
+        return { success: false, message: `Unexpected Snapmint refund response (HTTP ${response.status})` };
+      }
 
-      if (response.ok && (result.success || result.status === "refunded" || result.status === "success")) {
+      const normalizedStatus = String(result.status || "").toLowerCase();
+      if (response.ok && (result.success || normalizedStatus === "refunded" || normalizedStatus === "success")) {
         return {
           success: true,
-          refundId: result.refund_id || merchantRefundId,
+          refundId: result.refund_id !== undefined ? String(result.refund_id) : merchantRefundId,
           message: result.message || "Snapmint refund processed successfully",
         };
       }
@@ -472,6 +541,196 @@ export class SnapmintGateway implements PaymentGateway {
         success: false,
         message: error.message || "Failed to communicate with Snapmint refund service",
       };
+    }
+  }
+
+  /**
+   * Queries Snapmint Refund Status API (v20250722 §6.4).
+   * Accepts any one of orderId, refundId, or merchantRefundId.
+   */
+  async getRefundStatus(params: {
+    orderId?: string;
+    refundId?: string;
+    merchantRefundId?: string;
+  }): Promise<any> {
+    const { merchantToken, apiBaseUrl } = this.getCredentials();
+
+    const query = new URLSearchParams();
+    if (params.orderId?.trim()) {
+      query.set("order_id", params.orderId.trim());
+    } else if (params.refundId?.trim()) {
+      query.set("refund_id", params.refundId.trim());
+    } else if (params.merchantRefundId?.trim()) {
+      query.set("merchant_refund_id", params.merchantRefundId.trim());
+    } else {
+      throw new AppError("At least one of orderId, refundId, or merchantRefundId is required.", 400);
+    }
+
+    const endpoint = `${apiBaseUrl}/v1/merchants/orders/refund_status?${query.toString()}`;
+    try {
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json",
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${merchantToken}`,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      let result: any = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new AppError(`Unexpected Snapmint refund status response (HTTP ${response.status})`, 502);
+      }
+
+      if (!response.ok) {
+        logger.error("Snapmint refund status query failed", { status: response.status, result });
+        throw new AppError(
+          result.message || `Snapmint refund status error (HTTP ${response.status})`,
+          response.status >= 500 ? 502 : response.status
+        );
+      }
+
+      return result;
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      logger.error("Snapmint refund status network error", { error: error.message });
+      throw new AppError(`Snapmint refund status unavailable: ${error.message}`, 502);
+    }
+  }
+
+  /**
+   * Checks customer eligibility via Snapmint Visibility API (v20250722 §8).
+   * Note per §8.1: For order values above 10,000, pass 10,000.
+   */
+  async checkVisibility(input: {
+    mobile: string;
+    orderValue: number;
+    fullName: string;
+    email: string;
+    shippingZip: string;
+    shippingAddressLine1: string;
+    shippingAddressLine2?: string;
+    shippingCity: string;
+    shippingState: string;
+  }): Promise<{ status: string; visible: boolean; message?: string }> {
+    const { merchantToken, apiBaseUrl } = this.getCredentials();
+
+    const phoneDigits = String(input.mobile || "").replace(/\D/g, "").slice(-10);
+    if (phoneDigits.length !== 10) {
+      throw new AppError("Mobile number must be 10 digits.", 400);
+    }
+
+    const zipDigits = String(input.shippingZip || "").replace(/\D/g, "").slice(0, 6);
+    if (zipDigits.length !== 6) {
+      throw new AppError("Shipping ZIP code must be 6 digits.", 400);
+    }
+
+    const orderVal = Number(input.orderValue);
+    if (!Number.isFinite(orderVal) || orderVal <= 0) {
+      throw new AppError("Order value must be a positive number.", 400);
+    }
+
+    // §8.1: API is designed for OV < 10000; cap at 10000 for higher carts
+    const effectiveOrderValue = Math.min(Math.round(orderVal), 10000);
+
+    const endpoint = `${apiBaseUrl}/v1/merchants/orders/check_visibility?mobile=${encodeURIComponent(phoneDigits)}`;
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Accept": "application/json",
+          "Authorization": `Bearer ${merchantToken}`,
+        },
+        body: JSON.stringify({
+          mobile: Number(phoneDigits),
+          order_value: effectiveOrderValue,
+          full_name: String(input.fullName || "").trim(),
+          email: String(input.email || "").trim(),
+          shipping_zip: Number(zipDigits),
+          shipping_address_line1: String(input.shippingAddressLine1 || "").trim(),
+          ...(input.shippingAddressLine2?.trim()
+            ? { shipping_address_line2: input.shippingAddressLine2.trim() }
+            : {}),
+          shipping_city: String(input.shippingCity || "").trim(),
+          shipping_state: String(input.shippingState || "").trim(),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      let result: any = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new AppError(`Unexpected Snapmint visibility response (HTTP ${response.status})`, 502);
+      }
+
+      if (!response.ok || String(result.status || "").toLowerCase() === "error") {
+        logger.warn("Snapmint visibility check failed", { status: response.status, result });
+        throw new AppError(
+          result.message || "Snapmint visibility check failed",
+          response.status >= 500 ? 502 : response.ok ? 400 : response.status
+        );
+      }
+
+      return {
+        status: String(result.status || "success"),
+        visible: Boolean(result.visible),
+        ...(result.message ? { message: String(result.message) } : {}),
+      };
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      logger.error("Snapmint visibility network error", { error: error.message });
+      throw new AppError(`Snapmint visibility service unavailable: ${error.message}`, 502);
+    }
+  }
+
+  /**
+   * Fetches available EMI plans via Snapmint Plans API (v20250722 §9).
+   * Uses v2 on sandbox and v1 on production per §9.1.
+   */
+  async getMerchantPlans(): Promise<any> {
+    const { merchantToken, mid, isLive, apiBaseUrl } = this.getCredentials();
+
+    const plansPath = isLive ? "/v1/public/merchant_plans" : "/v2/public/merchant_plans";
+    const endpoint = `${apiBaseUrl}${plansPath}?merchant_id=${encodeURIComponent(mid)}`;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json",
+          "token": merchantToken,
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const rawText = typeof response.text === "function" ? await response.text() : JSON.stringify(await response.json());
+      let result: any = {};
+      try {
+        result = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        throw new AppError(`Unexpected Snapmint plans response (HTTP ${response.status})`, 502);
+      }
+
+      if (!response.ok || String(result.status || "").toLowerCase() === "error") {
+        logger.error("Snapmint plans fetch failed", { status: response.status, result });
+        throw new AppError(
+          result.message || "Failed to fetch Snapmint EMI plans",
+          response.status >= 500 ? 502 : response.ok ? 400 : response.status
+        );
+      }
+
+      return result;
+    } catch (error: any) {
+      if (error instanceof AppError) throw error;
+      logger.error("Snapmint plans network error", { error: error.message });
+      throw new AppError(`Snapmint plans service unavailable: ${error.message}`, 502);
     }
   }
 }

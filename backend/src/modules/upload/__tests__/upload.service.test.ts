@@ -1,11 +1,31 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { NextRequest } from "next/server";
 import sharp from "sharp";
 import { UploadService } from "../upload.service";
+import { UploadController } from "../upload.controller";
 import * as s3Module from "../../../core/storage/s3";
+import * as authModule from "../../../core/middlewares/auth";
+import * as permModule from "../../../core/middlewares/permission";
 
 vi.mock("../../../core/storage/s3", () => ({
-  getPresignedUrl: vi.fn().mockResolvedValue("https://s3.amazonaws.com/store4riders/uploads/presigned.webp"),
+  getPresignedUrl: vi.fn().mockResolvedValue(
+    "https://store4riders.s3.ap-south-2.amazonaws.com/uploads/1797764297470-helmet.webp?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=abc123"
+  ),
   uploadBufferToS3: vi.fn().mockImplementation(async (_buf, name) => `https://s3.amazonaws.com/store4riders/uploads/${name}`),
+  buildPublicMediaUrl: vi.fn().mockImplementation((key: string) => `https://d2zuvpvc0pfkya.cloudfront.net/${key.replace(/^\/+/, "")}`),
+  extractS3KeyFromUrl: vi.fn().mockImplementation((url: string) => {
+    const match = url.match(/^https:\/\/[^/]+\.s3\.[^/]+\.amazonaws\.com\/(.+)$/i);
+    return match?.[1] ? decodeURIComponent(match[1].split("?")[0] || "") : null;
+  }),
+}));
+
+vi.mock("../../../core/middlewares/auth", () => ({
+  extractAdminFromAuth: vi.fn().mockReturnValue("admin-user-1"),
+  extractUserFromAuth: vi.fn().mockReturnValue("admin-user-1"),
+}));
+
+vi.mock("../../../core/middlewares/permission", () => ({
+  checkPermission: vi.fn().mockResolvedValue(undefined),
 }));
 
 describe("UploadService — Robust WebP & Quality Engine", () => {
@@ -91,6 +111,27 @@ describe("UploadService — Robust WebP & Quality Engine", () => {
       expect(uploaded.skippedRecompression).toBe(false);
       expect(uploaded.s3Url).toContain(".webp");
       expect(s3Module.uploadBufferToS3).toHaveBeenCalled();
+    });
+  });
+
+  describe("UploadController.getPresignedUrl", () => {
+    it("returns both the signed S3 PUT url and a CloudFront publicUrl", async () => {
+      const req = new NextRequest("https://api.store4riders.com/api/v1/upload/presigned-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileName: "helmet.webp", fileType: "image/webp" }),
+      });
+
+      const res = await UploadController.getPresignedUrl(req);
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(authModule.extractAdminFromAuth).toHaveBeenCalledWith(req);
+      expect(permModule.checkPermission).toHaveBeenCalled();
+      expect(body.data.url).toContain("X-Amz-Signature=abc123");
+      expect(body.data.publicUrl).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1797764297470-helmet.webp"
+      );
     });
   });
 });

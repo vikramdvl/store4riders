@@ -62,4 +62,63 @@ export class PaymentController {
       return ApiResponse.error(err.message, statusCode);
     }
   }
+
+  static async getSnapmintPlans() {
+    try {
+      const { SnapmintGateway } = await import("../../core/payments/SnapmintGateway");
+      const gateway = new SnapmintGateway();
+      const plans = await gateway.getMerchantPlans();
+      return ApiResponse.success(plans, "Snapmint EMI plans fetched");
+    } catch (err: any) {
+      const statusCode = err?.statusCode || 500;
+      return ApiResponse.error(err?.message || "Failed to fetch Snapmint EMI plans", statusCode);
+    }
+  }
+
+  static async checkSnapmintVisibility(req: NextRequest) {
+    try {
+      const { z } = await import("zod");
+      const schema = z.object({
+        mobile: z.string().min(10).max(15),
+        orderValue: z.number().positive(),
+        fullName: z.string().min(1).max(120),
+        email: z.string().email().max(200),
+        shippingZip: z.string().min(6).max(10),
+        shippingAddressLine1: z.string().min(1).max(300),
+        shippingAddressLine2: z.string().max(300).optional(),
+        shippingCity: z.string().min(1).max(100),
+        shippingState: z.string().min(1).max(100),
+      });
+      const body = schema.parse(await req.json());
+      const { SnapmintGateway } = await import("../../core/payments/SnapmintGateway");
+      const gateway = new SnapmintGateway();
+      const result = await gateway.checkVisibility(body);
+      return ApiResponse.success(result, "Snapmint visibility checked");
+    } catch (err: any) {
+      const statusCode = err?.name === "ZodError" ? 400 : err?.statusCode || 500;
+      return ApiResponse.error(
+        err?.name === "ZodError" ? "Invalid visibility check payload" : err?.message || "Visibility check failed",
+        statusCode
+      );
+    }
+  }
+
+  static async getSnapmintRefundStatus(req: NextRequest) {
+    try {
+      const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
+      extractAdminFromAuth(req);
+      const { searchParams } = new URL(req.url);
+      const orderId = searchParams.get("orderId") || searchParams.get("order_id") || undefined;
+      const refundId = searchParams.get("refundId") || searchParams.get("refund_id") || undefined;
+      const merchantRefundId =
+        searchParams.get("merchantRefundId") || searchParams.get("merchant_refund_id") || undefined;
+      const { SnapmintGateway } = await import("../../core/payments/SnapmintGateway");
+      const gateway = new SnapmintGateway();
+      const result = await gateway.getRefundStatus({ orderId, refundId, merchantRefundId });
+      return ApiResponse.success(result, "Snapmint refund status fetched");
+    } catch (err: any) {
+      const statusCode = err?.statusCode || 500;
+      return ApiResponse.error(err?.message || "Failed to fetch Snapmint refund status", statusCode);
+    }
+  }
 }

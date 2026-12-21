@@ -15,6 +15,7 @@ import {
   getPreferredInStockColor,
   toCatalogCdnWebpUrl,
   preloadImageUrls,
+  normalizeExternalImageUrl,
 } from "../mediaUrlHelper";
 
 describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
@@ -724,6 +725,30 @@ describe("mediaUrlHelper - Enterprise Gallery & Color Swapping", () => {
       expect(thumb).toBe(
         "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg"
       );
+    });
+
+    it("rewrites private active-bucket S3 /uploads/* URLs to CloudFront while keeping presigned URLs intact", () => {
+      const directS3Upload =
+        "https://store4riders.s3.ap-south-2.amazonaws.com/uploads/1797764297470-LS2_FF320_STREAM_II_TRON_GLOSS_BLACK_RED.webp";
+      expect(normalizeExternalImageUrl(directS3Upload)).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1797764297470-LS2_FF320_STREAM_II_TRON_GLOSS_BLACK_RED.webp?v=2"
+      );
+
+      const pathStyleUpload =
+        "https://s3.ap-south-2.amazonaws.com/store4riders/uploads/1797764297470-helmet.webp";
+      expect(normalizeExternalImageUrl(pathStyleUpload)).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/1797764297470-helmet.webp?v=2"
+      );
+
+      const legacyBucketUpload =
+        "https://store4riders-media.s3.ap-south-1.amazonaws.com/uploads/old%20photo.webp";
+      expect(normalizeExternalImageUrl(legacyBucketUpload)).toBe(
+        "https://d2zuvpvc0pfkya.cloudfront.net/uploads/old%20photo.webp?v=2"
+      );
+
+      const presignedUpload =
+        "https://store4riders.s3.ap-south-2.amazonaws.com/uploads/1797764297470-helmet.webp?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=deadbeef";
+      expect(normalizeExternalImageUrl(presignedUpload)).toBe(presignedUpload);
     });
   });
 });

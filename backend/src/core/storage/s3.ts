@@ -92,6 +92,28 @@ export const getS3Stream = async (s3Key: string): Promise<Readable> => {
 };
 
 /**
+ * Returns the configured public CloudFront/CDN base URL without trailing slashes.
+ */
+export const getPublicCdnBaseUrl = (): string =>
+  (
+    process.env.CDN_URL?.trim() ||
+    process.env.NEXT_PUBLIC_CDN_URL?.trim() ||
+    "https://d2zuvpvc0pfkya.cloudfront.net"
+  ).replace(/\/+$/, "");
+
+/**
+ * Builds a public CloudFront/CDN URL for an S3 object key.
+ */
+export const buildPublicMediaUrl = (s3Key: string): string => {
+  const encodedKey = s3Key
+    .replace(/^\/+/, "")
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/");
+  return `${getPublicCdnBaseUrl()}/${encodedKey}`;
+};
+
+/**
  * Directly uploads a binary buffer to S3 or local self-hosted public storage.
  * Ensures images are 100% saved on Store4Riders infrastructure with zero broken links.
  */
@@ -117,8 +139,7 @@ export const uploadBufferToS3 = async (
       });
 
       await s3Client.send(command);
-      const cdnBase = process.env.CDN_URL?.trim() || process.env.NEXT_PUBLIC_CDN_URL?.trim() || "https://d2zuvpvc0pfkya.cloudfront.net";
-      return `${cdnBase}/${s3Key}`;
+      return buildPublicMediaUrl(s3Key);
     } catch (err: any) {
       logger.warn({ err: err.message }, "S3 direct upload failed; saving to self-hosted local public storage");
     }
@@ -197,11 +218,7 @@ export const uploadCsvExportAndGetDownloadUrl = async (
  */
 export const extractS3KeyFromUrl = (url?: string): string | null => {
   if (!url || !url.startsWith("http")) return null;
-  const cdnBase = (
-    process.env.CDN_URL?.trim() ||
-    process.env.NEXT_PUBLIC_CDN_URL?.trim() ||
-    "https://d2zuvpvc0pfkya.cloudfront.net"
-  ).replace(/\/$/, "");
+  const cdnBase = getPublicCdnBaseUrl();
 
   if (url.startsWith(`${cdnBase}/`)) {
     return decodeURIComponent(url.slice(cdnBase.length + 1).split("?")[0] || "");

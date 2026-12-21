@@ -2104,7 +2104,8 @@ export class OrderService {
         snapStatus === "success" ||
         snapStatus === "completed" ||
         snapStatus === "authorized" ||
-        snapStatus === "captured";
+        snapStatus === "captured" ||
+        snapStatus === "settled";
       isNotInitiated =
         !isSuccess &&
         (snapStatus === "not_initiated" || snapStatus === "not_found" || snapStatus === "initiated");
@@ -2113,6 +2114,7 @@ export class OrderService {
         !isNotInitiated &&
         (snapStatus === "cancelled" ||
           snapStatus === "canceled" ||
+          snapStatus === "voided" ||
           snapStatus === "aborted" ||
           snapStatus === "dropped" ||
           snapStatus === "abandoned" ||
@@ -2124,13 +2126,16 @@ export class OrderService {
         !isCancelled &&
         (!snapStatus ||
           snapStatus === "pending" ||
+          snapStatus === "pending_status" ||
           snapStatus === "in_progress" ||
           snapStatus === "in progress" ||
           snapStatus === "processing" ||
           snapStatus === "awaited" ||
           snapStatus === "unknown" ||
           snapStatus === "network_error");
-      gatewayPaymentId = String(snapPayload?.id || snapPayload?.payment_id || snapPayload?.token || "");
+      gatewayPaymentId = String(
+        snapPayload?.snapmint_id ?? snapPayload?.id ?? snapPayload?.payment_id ?? snapPayload?.token ?? ""
+      );
 
       const snapAmtRaw = snapPayload?.orderValue ?? snapPayload?.order_value ?? snapPayload?.amount;
       if (isSuccess && expectedAmount && snapAmtRaw !== undefined && snapAmtRaw !== "") {

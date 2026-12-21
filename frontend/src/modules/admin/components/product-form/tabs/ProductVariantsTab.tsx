@@ -1,7 +1,7 @@
 "use client";
 
 import { parseColorToBackground } from "@/modules/product-detail/components/ProductDetailPageModule";
-import { buildVariantAltText } from "@/core/utils/mediaUrlHelper";
+import { buildVariantAltText, normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 import React, { useState, useMemo } from "react";
 import Image from "next/image";
@@ -510,7 +510,7 @@ export function ProductVariantsTab() {
                   {/* Visual: Photo if uploaded, otherwise Color Swatch Circle */}
                   {photoUrl ? (
                     <div className="relative w-6 h-6 rounded-md overflow-hidden border border-slate-200 shrink-0 shadow-2xs">
-                      <Image src={photoUrl} alt={c} fill sizes="24px" className="object-cover" />
+                      <Image src={normalizeExternalImageUrl(photoUrl)} alt={c} fill referrerPolicy="no-referrer" sizes="24px" className="object-cover" />
                     </div>
                   ) : (
                     <button
@@ -791,7 +791,7 @@ export function ProductVariantsTab() {
                         >
                           {v.imageUrl ? (
                             <>
-                              <Image src={v.imageUrl} alt={v.altText || "Variant"} fill sizes="44px" className="object-cover" />
+                              <Image src={normalizeExternalImageUrl(v.imageUrl)} alt={v.altText || "Variant"} fill referrerPolicy="no-referrer" sizes="44px" className="object-cover" />
                               <div className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-emerald-500 border border-white" />
                             </>
                           ) : (

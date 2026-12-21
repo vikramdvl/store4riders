@@ -7,6 +7,7 @@ import {
   ChevronRight, Palette, Tag
 } from "lucide-react";
 import Button from "@/components/ui/Button";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { parseColorToBackground } from "@/modules/product-detail/components/ProductDetailPageModule";
 
 export interface PreviewImage {
@@ -187,9 +188,10 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
             <div className="relative aspect-square w-full bg-[#f8f8f8] flex items-center justify-center overflow-hidden">
               {baseImage?.url ? (
                 <Image
-                  src={baseImage.url}
+                  src={normalizeExternalImageUrl(baseImage.url)}
                   alt={baseImage.altText || name || "Catalog Cover"}
                   fill
+                  referrerPolicy="no-referrer"
                   sizes="280px"
                   className="object-contain mix-blend-multiply p-2 transition-transform duration-300 group-hover:scale-105"
                 />
@@ -264,7 +266,7 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
                     }`}
                     title={img.isBase ? "Current Catalog Cover" : "Click to set as Catalog Cover"}
                   >
-                    <Image src={img.url} alt="Thumbnail" fill sizes="48px" className="object-cover" />
+                    <Image src={normalizeExternalImageUrl(img.url)} alt="Thumbnail" fill referrerPolicy="no-referrer" sizes="48px" className="object-cover" />
                     {img.isBase && (
                       <div className="absolute inset-0 bg-brand/20 flex items-center justify-center">
                         <Check size={14} className="text-brand drop-shadow-sm stroke-[3]" />
@@ -361,9 +363,10 @@ export const StorefrontCardPreview: React.FC<StorefrontCardPreviewProps> = ({
             {/* Swapped Photo Preview */}
             <div className="relative w-28 h-28 bg-[#f8f8f8] rounded-lg shrink-0 border border-slate-200 overflow-hidden flex items-center justify-center shadow-inner mx-auto sm:mx-0">
               <Image
-                src={activeColorImage}
+                src={normalizeExternalImageUrl(activeColorImage)}
                 alt={activeColorData ? `${name} - ${activeColorData.color}` : "Swapped Preview"}
                 fill
+                referrerPolicy="no-referrer"
                 sizes="112px"
                 className="object-contain mix-blend-multiply p-1.5"
               />

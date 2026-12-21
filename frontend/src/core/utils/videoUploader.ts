@@ -1,4 +1,5 @@
 import axios from "axios";
+import { normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 import { apiClient } from "../api/client";
 
 export interface VideoUploadProgressCallback {
@@ -28,12 +29,13 @@ export async function uploadVideoToS3(
   const fileType = file.type || "video/mp4";
 
   // 1. Request presigned URL from backend
-  const res = await apiClient.post<{ data: { url: string } }>("/upload/presigned-url", {
+  const res = await apiClient.post<{ data: { url: string; publicUrl?: string } }>("/upload/presigned-url", {
     fileName: file.name,
     fileType,
   });
 
   const presignedUrl = res.data.data.url;
+  const publicUrl = res.data.data.publicUrl;
   if (!presignedUrl) {
     throw new Error("Did not receive a presigned URL from the server");
   }
@@ -51,6 +53,6 @@ export async function uploadVideoToS3(
     },
   });
 
-  // 3. Return clean public URL
-  return presignedUrl.split("?")[0];
+  // 3. Return clean public CloudFront URL (never persist direct private S3 URLs)
+  return publicUrl || normalizeLegacyMediaUrl(presignedUrl.split("?")[0]);
 }

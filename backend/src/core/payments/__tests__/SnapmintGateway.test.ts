@@ -66,24 +66,28 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       // Verify S2S request format
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const [url, options] = fetchSpy.mock.calls[0]!;
-      expect(url).toBe("https://apis.snapmint.com/api/pub/carts");
+      expect(url).toBe("https://pay.sandbox.snapmint.com/api/pub/carts");
       expect(options!.method).toBe("POST");
 
       const body = JSON.parse(options!.body as string);
-      expect(body.merchantId).toBe("2025");
+      expect(body.merchantId).toBe(2025);
       expect(body.merchantPassword).toBe("WiG-6A3P");
       expect(body.merchantOrderId).toBe("ORD-2026-0001");
       expect(body.orderValue).toBe("45000");
       expect(body.mobile).toBe("9876543210");
-      expect(body.full_name).toBe("Vikram Kumar");
-      expect(body.address).toBe("123 Riders Lane");
-      expect(body.city).toBe("Bengaluru");
-      expect(body.state).toBe("Karnataka");
-      expect(body.zip).toBe("560001");
-      expect(body.shippingAddress.address_line_1).toBe("123 Riders Lane");
-      expect(body.billingAddress.pincode).toBe("560001");
+      expect(body.firstName).toBe("Vikram");
+      expect(body.lastName).toBe("Kumar");
+      expect(body.shippingAddress).toEqual({
+        addressLine1: "123 Riders Lane",
+        zip: 560001,
+        city: "Bengaluru",
+        state: "Karnataka",
+      });
+      expect(body.billingAddress).toEqual(body.shippingAddress);
       expect(body.products).toHaveLength(1);
       expect(body.products[0].sku).toBe("HLMT-AGV-K6");
+      expect(body.products[0].unitPrice).toBe(45000);
+      expect(body.products[0].quantity).toBe(1);
       expect(body.merchantConfirmationUrl).toContain("/webhook/snapmint/success");
       expect(body.merchantFailureUrl).toContain("/webhook/snapmint/failure");
 
@@ -337,13 +341,84 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       expect(result.success).toBe(true);
       expect(result.refundId).toBe("snap_ref_777");
 
-      // Verify refund request
+      // Verify refund request (v20250722 p.12)
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       const [url, options] = fetchSpy.mock.calls[0]!;
-      expect(url).toContain("/refund");
+      expect(url).toBe("https://sandboxapi.snapmint.com/v1/merchants/orders/refund_order");
       const body = JSON.parse(options!.body as string);
-      expect(body.merchantId).toBe("2025");
+      expect(body.order_id).toBe("ORD-2026-0001");
       expect(body.refund_amount).toBe("15000.00");
+      expect(body.merchant_refund_id).toMatch(/^ref_ORD-2026-0001_/);
+
+      fetchSpy.mockRestore();
+    });
+
+    it("should call v20250722 order_status endpoint with query param order_id", async () => {
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            status: "success",
+            order_status: "CAPTURED",
+            order_id: "ORD-2026-0001",
+            snapmint_id: 2497,
+          }),
+      } as any);
+
+      const status = await gateway.getPaymentStatus("ORD-2026-0001");
+      expect(status.order_status).toBe("CAPTURED");
+      expect(status.snapmint_id).toBe(2497);
+      const [url, options] = fetchSpy.mock.calls[0]!;
+      expect(url).toBe("https://sandboxapi.snapmint.com/v1/merchants/orders/order_status?order_id=ORD-2026-0001");
+      expect((options!.headers as any).Authorization).toBe("Bearer WiG-6A3P");
+      fetchSpy.mockRestore();
+    });
+
+    it("should verify SHA-512 checksum_hash and accept snapmint_id on v20250722 webhooks", async () => {
+      const crypto = await import("crypto");
+      const payload: any = {
+        status: "success",
+        order_id: "ORD-2026-0001",
+        order_value: 45000,
+        full_name: "Vikram Kumar",
+        email: "rider@store4riders.com",
+        snapmint_id: 2392821,
+      };
+      payload.checksum_hash = crypto
+        .createHash("sha512")
+        .update(
+          `WiG-6A3P|${payload.status}|${payload.order_id}|${payload.order_value}|${payload.full_name}|${payload.email}|nLRGPKDo`
+        )
+        .digest("hex");
+
+      const valid = await gateway.handleWebhook({}, JSON.stringify(payload));
+      expect(valid.event).toBe("payment.captured");
+      expect(valid.id).toBe("2392821");
+
+      await expect(
+        gateway.handleWebhook({}, JSON.stringify({ ...payload, order_value: 1 }))
+      ).rejects.toThrow("Invalid Snapmint webhook checksum");
+    });
+
+    it("should normalize x-forwarded-for IP, reject empty products, and handle non-JSON 403 responses", async () => {
+      await expect(gateway.createOrder({ ...mockOrder, items: [] }, 45000)).rejects.toThrow(
+        "At least one product is required"
+      );
+
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({ url: "https://pay.sandbox.snapmint.com?id=1&token=t" }),
+      } as any);
+      await gateway.createOrder({ ...mockOrder, clientIp: "::ffff:103.21.58.10, 10.0.0.1" }, 45000);
+      const sentBody = JSON.parse(fetchSpy.mock.calls[0]![1]!.body as string);
+      expect(sentBody.ip).toBe("103.21.58.10");
+
+      fetchSpy.mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        text: async () => "<html>403 Forbidden</html>",
+      } as any);
+      await expect(gateway.createOrder(mockOrder, 45000)).rejects.toThrow(/IP whitelisting/i);
 
       fetchSpy.mockRestore();
     });
@@ -386,6 +461,77 @@ describe("SnapmintGateway — Checkout 3.0 S2S Integration", () => {
       );
       expect(refundEvent.event).toBe("refund.processed");
       expect(refundEvent.payload.amount).toBe(15000);
+    });
+  });
+
+  describe("v20250722 Optional APIs (Refund Status, Visibility, Plans)", () => {
+    it("should query refund_status API with order_id and Bearer token (§6.4)", async () => {
+      await expect(gateway.getRefundStatus({})).rejects.toThrow(/At least one/);
+
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            status: "Success",
+            order_id: "ORD-2026-0001",
+            order_status: "REFUNDED",
+            refund_array: [{ refund_id: 129, refund_amount: 10000, status: "completed" }],
+          }),
+      } as any);
+
+      const res = await gateway.getRefundStatus({ orderId: "ORD-2026-0001" });
+      expect(res.order_status).toBe("REFUNDED");
+      const [url, options] = fetchSpy.mock.calls[0]!;
+      expect(url).toBe("https://sandboxapi.snapmint.com/v1/merchants/orders/refund_status?order_id=ORD-2026-0001");
+      expect((options!.headers as any).Authorization).toBe("Bearer WiG-6A3P");
+      fetchSpy.mockRestore();
+    });
+
+    it("should call check_visibility with numeric mobile/zip and cap order_value at 10000 (§8)", async () => {
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () => JSON.stringify({ status: "success", visible: true }),
+      } as any);
+
+      const res = await gateway.checkVisibility({
+        mobile: "+91 7069251357",
+        orderValue: 45000,
+        fullName: "John Doe",
+        email: "john@snapmint.com",
+        shippingZip: "395006",
+        shippingAddressLine1: "Flat 101, Sector 123",
+        shippingCity: "Mumbai",
+        shippingState: "Maharashtra",
+      });
+
+      expect(res).toEqual({ status: "success", visible: true });
+      const [url, options] = fetchSpy.mock.calls[0]!;
+      expect(url).toBe("https://sandboxapi.snapmint.com/v1/merchants/orders/check_visibility?mobile=7069251357");
+      const body = JSON.parse(options!.body as string);
+      expect(body.mobile).toBe(7069251357);
+      expect(body.order_value).toBe(10000);
+      expect(body.shipping_zip).toBe(395006);
+      fetchSpy.mockRestore();
+    });
+
+    it("should call merchant_plans v2 on sandbox with token header (§9)", async () => {
+      const fetchSpy = vi.spyOn(global, "fetch").mockResolvedValue({
+        ok: true,
+        text: async () =>
+          JSON.stringify({
+            status: "Success",
+            merchant_id: 2025,
+            plans: [{ tenure: 2, dp_rate: 0.333333, dp_type: "fixed", min_order_value: 10, max_order_value: 200000 }],
+          }),
+      } as any);
+
+      const res = await gateway.getMerchantPlans();
+      expect(res.status).toBe("Success");
+      expect(res.plans).toHaveLength(1);
+      const [url, options] = fetchSpy.mock.calls[0]!;
+      expect(url).toBe("https://sandboxapi.snapmint.com/v2/public/merchant_plans?merchant_id=2025");
+      expect((options!.headers as any).token).toBe("WiG-6A3P");
+      fetchSpy.mockRestore();
     });
   });
 });

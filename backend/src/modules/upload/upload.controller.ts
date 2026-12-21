@@ -11,6 +11,8 @@ import { ApiResponse } from "../../core/response/ApiResponse";
 import { extractAdminFromAuth } from "../../core/middlewares/auth";
 import { checkPermission } from "../../core/middlewares/permission";
 import { PermissionAction } from "../../core/config/permissions";
+import { normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
+import { buildPublicMediaUrl, extractS3KeyFromUrl } from "../../core/storage/s3";
 import { UserService } from "../user/user.service";
 
 const BROWSER_USER_AGENT =
@@ -26,7 +28,9 @@ export class UploadController {
     await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     const { fileName, fileType } = await UploadValidator.validatePresignedUrl(req);
     const url = await UploadService.generatePresignedUrl(fileName, fileType);
-    return ApiResponse.success({ url }, "Presigned URL generated successfully");
+    const s3Key = extractS3KeyFromUrl(url);
+    const publicUrl = s3Key ? buildPublicMediaUrl(s3Key) : normalizeLegacyMediaUrl(url.split("?")[0]);
+    return ApiResponse.success({ url, publicUrl }, "Presigned URL generated successfully");
   }
 
   static async directUpload(req: NextRequest) {

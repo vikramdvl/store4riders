@@ -8,6 +8,7 @@
  */
 
 import axios from "axios";
+import { normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
 import { apiClient } from "../api/client";
 
 export interface CompressionResult {
@@ -145,19 +146,20 @@ export async function compressImageToWebP(
 export async function uploadImageToS3(file: File): Promise<string> {
   // 1. Attempt S3 direct upload via Presigned URL
   try {
-    const res = await apiClient.post<{ data: { url: string } }>("/upload/presigned-url", {
+    const res = await apiClient.post<{ data: { url: string; publicUrl?: string } }>("/upload/presigned-url", {
       fileName: file.name,
       fileType: file.type || "image/webp",
     });
 
     const presignedUrl = res.data?.data?.url;
+    const publicUrl = res.data?.data?.publicUrl;
     if (presignedUrl) {
       await axios.put(presignedUrl, file, {
         headers: {
           "Content-Type": file.type || "image/webp",
         },
       });
-      return presignedUrl.split("?")[0];
+      return publicUrl || normalizeLegacyMediaUrl(presignedUrl.split("?")[0]);
     }
   } catch (s3Err) {
     // 2. Fallback to server-side direct upload if S3 direct PUT fails or credentials are missing

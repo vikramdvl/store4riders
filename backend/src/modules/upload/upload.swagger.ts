@@ -25,6 +25,20 @@
  *     responses:
  *       200:
  *         description: Presigned URL generated successfully
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 data:
+ *                   type: object
+ *                   properties:
+ *                     url:
+ *                       type: string
+ *                       description: Short-lived signed S3 PUT URL for direct browser upload
+ *                     publicUrl:
+ *                       type: string
+ *                       description: Public CloudFront CDN URL to persist and render after upload
  *
  * /upload/scrape-url:
  *   post:

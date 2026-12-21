@@ -355,9 +355,10 @@ export function VariantSettingsModal() {
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
                 <div className="relative w-24 h-24 shrink-0 rounded-xl overflow-hidden border-2 border-brand shadow-sm bg-slate-100">
                   <Image
-                    src={imageUrl}
+                    src={normalizeExternalImageUrl(imageUrl)}
                     alt={altText || "Variant"}
                     fill
+                    referrerPolicy="no-referrer"
                     sizes="96px"
                     className="object-cover"
                   />
@@ -546,9 +547,10 @@ export function VariantSettingsModal() {
                               title={img.altText || "Gallery photo"}
                             >
                               <Image
-                                src={img.url}
+                                src={normalizeExternalImageUrl(img.url)}
                                 alt={img.altText || "Gallery"}
                                 fill
+                                referrerPolicy="no-referrer"
                                 sizes="80px"
                                 className="object-cover group-hover:scale-105 transition-transform"
                               />
