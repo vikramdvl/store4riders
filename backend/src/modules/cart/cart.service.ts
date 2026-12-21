@@ -486,12 +486,46 @@ export class CartService {
             const user = await UserRepository.findById(userId);
             if (!user?.phone) continue;
 
-            const recentConfirmedOrder = await OrderModel.exists({
-              userId,
-              status: { $in: ["confirmed", "processing", "packed", "shipped", "delivered"] },
-              createdAt: { $gte: cart.updatedAt },
+            const cartUpdatedDate =
+              cart.updatedAt instanceof Date ? cart.updatedAt : new Date(cart.updatedAt);
+            const userIdentifiers: Record<string, any>[] = [{ userId }];
+            const rawPhone = String(user.phone || "").trim();
+            const phoneDigits = rawPhone.replace(/\D/g, "");
+            const last10 = phoneDigits.length >= 10 ? phoneDigits.slice(-10) : "";
+            if (last10) {
+              const phoneVariants = Array.from(
+                new Set([rawPhone, last10, `91${last10}`, `+91${last10}`].filter(Boolean))
+              );
+              userIdentifiers.push({ "shippingAddress.phone": { $in: phoneVariants } });
+            } else if (rawPhone) {
+              userIdentifiers.push({ "shippingAddress.phone": rawPhone });
+            }
+
+            const userEmail = String(user.email || "").trim().toLowerCase();
+            if (userEmail) {
+              userIdentifiers.push({ customerEmail: userEmail });
+              userIdentifiers.push({ guestEmail: userEmail });
+              userIdentifiers.push({ "shippingAddress.email": userEmail });
+            }
+
+            // Skip if customer already entered checkout/payment (ANY order status: pending_payment,
+            // failed, confirmed, etc.) since cart was last updated, or recently got payment_failed WA.
+            const recentCheckoutOrOrder = await OrderModel.exists({
+              $and: [
+                { $or: userIdentifiers },
+                {
+                  $or: [
+                    { createdAt: { $gte: cartUpdatedDate } },
+                    {
+                      paymentFailedWaSentAt: {
+                        $gte: new Date(cartUpdatedDate.getTime() - 60 * 60 * 1000),
+                      },
+                    },
+                  ],
+                },
+              ],
             });
-            if (recentConfirmedOrder) continue;
+            if (recentCheckoutOrOrder) continue;
 
             const claimed = await CartRepository.claimAbandonedReminder(cartId, cart.updatedAt, field);
             if (!claimed) continue;

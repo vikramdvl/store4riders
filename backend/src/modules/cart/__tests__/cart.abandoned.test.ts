@@ -64,7 +64,9 @@ describe("CartService.processAbandonedCartReminders", () => {
     });
 
     vi.spyOn(OrderModel, "exists").mockImplementation((query: any) => {
-      if (query?.userId === "user_ordered") return Promise.resolve({ _id: "ord_done" } as any);
+      const idClauses = query?.$and?.[0]?.$or || [];
+      const hasOrderedUser = idClauses.some((c: any) => c?.userId === "user_ordered");
+      if (hasOrderedUser) return Promise.resolve({ _id: "ord_done" } as any);
       return Promise.resolve(null);
     });
 
@@ -84,5 +86,62 @@ describe("CartService.processAbandonedCartReminders", () => {
     expect(sendSpy).toHaveBeenCalledTimes(2);
     // Transient network error on cart_2 must release claim for retry
     expect(releaseSpy).toHaveBeenCalledWith("cart_2", "abandonedReminder2SentAt");
+  });
+
+  it("queries ALL order statuses (including failed and pending_payment), guest phone/email matches, and recent paymentFailedWaSentAt before sending abandoned cart reminder", async () => {
+    const cartUpdated = new Date(Date.now() - 2 * 60 * 60 * 1000);
+
+    vi.spyOn(CartRepository, "findAbandonedCartsForReminder1").mockResolvedValue([
+      {
+        _id: "cart_failed_checkout",
+        userId: "user_failed",
+        updatedAt: cartUpdated,
+        items: [{ productId: "p1", quantity: 1, product: { name: "Axor Helmet" } }],
+      },
+    ]);
+    vi.spyOn(CartRepository, "findAbandonedCartsForReminder2").mockResolvedValue([]);
+    vi.spyOn(UserRepository, "findById").mockResolvedValue({
+      _id: "user_failed",
+      firstName: "Rohan",
+      phone: "+91 9876543210",
+      email: "Rohan@Example.com",
+    } as any);
+
+    const existsSpy = vi
+      .spyOn(OrderModel, "exists")
+      .mockResolvedValue({ _id: "ord_failed_1" } as any);
+    const claimSpy = vi.spyOn(CartRepository, "claimAbandonedReminder");
+    const sendSpy = vi.spyOn(whatsapp, "sendAbandonedCartWhatsApp");
+
+    const metrics = await CartService.processAbandonedCartReminders();
+
+    expect(metrics).toEqual({ checked: 1, reminder1Sent: 0, reminder2Sent: 0 });
+    expect(claimSpy).not.toHaveBeenCalled();
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    const calledQuery = existsSpy.mock.calls[0][0] as any;
+    // Must NOT restrict status only to confirmed/delivered orders
+    expect(calledQuery.status).toBeUndefined();
+    const idClauses = calledQuery.$and[0].$or;
+    expect(idClauses).toEqual([
+      { userId: "user_failed" },
+      {
+        "shippingAddress.phone": {
+          $in: ["+91 9876543210", "9876543210", "919876543210", "+919876543210"],
+        },
+      },
+      { customerEmail: "rohan@example.com" },
+      { guestEmail: "rohan@example.com" },
+      { "shippingAddress.email": "rohan@example.com" },
+    ]);
+    const timeClauses = calledQuery.$and[1].$or;
+    expect(timeClauses).toEqual([
+      { createdAt: { $gte: cartUpdated } },
+      {
+        paymentFailedWaSentAt: {
+          $gte: new Date(cartUpdated.getTime() - 60 * 60 * 1000),
+        },
+      },
+    ]);
   });
 });
