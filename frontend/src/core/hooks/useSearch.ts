@@ -40,10 +40,16 @@ export interface ScopedSuggestion {
   brand?: string;
 }
 
+export interface SearchSuggestBrandLink {
+  name: string;
+  slug: string;
+}
+
 export interface SearchSuggestResponse {
   products: SearchSuggestProduct[];
   categories: SearchSuggestCategory[];
   brands: string[];
+  brandLinks?: SearchSuggestBrandLink[];
   scopedSuggestions?: ScopedSuggestion[];
   redirect?: {
     url: string;

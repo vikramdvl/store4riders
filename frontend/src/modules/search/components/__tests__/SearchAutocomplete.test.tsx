@@ -100,8 +100,30 @@ describe("SearchAutocomplete", () => {
     const productLink = screen.getByText("Axor Apex Venomous Helmet").closest("a");
     expect(productLink?.getAttribute("href")).toBe("/axor-apex-venomous-helmet");
 
-    fireEvent.click(screen.getByRole("button", { name: /Brand:\s*Axor/i }));
-    expect(mockPush).toHaveBeenCalledWith("/search?q=axor&brand=Axor");
+    const brandLink = screen.getByRole("link", { name: /Brand:\s*Axor/i });
+    expect(brandLink.getAttribute("href")).toBe("/brands/axor");
+  });
+
+  it("uses canonical brandLinks slug when provided and falls back to slugified brand name", () => {
+    mockSuggestData = {
+      ...mockSuggestData,
+      brands: ["Raida Gears", "Axor Helmets"],
+      brandLinks: [{ name: "Raida Gears", slug: "raida" }],
+    };
+
+    render(<SearchAutocomplete isLight />);
+    const input = screen.getByPlaceholderText("Search catalog...");
+    fireEvent.change(input, { target: { value: "raida" } });
+
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+
+    const raidaLink = screen.getByRole("link", { name: /Brand:\s*Raida Gears/i });
+    expect(raidaLink.getAttribute("href")).toBe("/brands/raida");
+
+    const axorLink = screen.getByRole("link", { name: /Brand:\s*Axor Helmets/i });
+    expect(axorLink.getAttribute("href")).toBe("/brands/axor-helmets");
   });
 
   it("routes scoped suggestion and keyboard ArrowDown + Enter selection properly", () => {
@@ -118,13 +140,13 @@ describe("SearchAutocomplete", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(mockPush).toHaveBeenCalledWith("/axor-apex-venomous-helmet");
 
-    // Re-open and test brand suggestion click
+    // Verify brand suggestion links directly to the brand page
     fireEvent.change(input, { target: { value: "axor" } });
     act(() => {
       vi.advanceTimersByTime(300);
     });
-    fireEvent.click(screen.getByRole("button", { name: /Brand:\s*Axor/i }));
-    expect(mockPush).toHaveBeenCalledWith("/search?q=axor&brand=Axor");
+    const brandLink = screen.getByRole("link", { name: /Brand:\s*Axor/i });
+    expect(brandLink.getAttribute("href")).toBe("/brands/axor");
   });
 
   it("displays matched SKU badge when backend returns matchedSku", () => {

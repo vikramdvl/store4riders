@@ -16,9 +16,10 @@ import {
   useSearchSuggestions,
   SearchSuggestProduct,
   SearchSuggestCategory,
+  SearchSuggestBrandLink,
   ScopedSuggestion,
 } from "@/core/hooks/useSearch";
-import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { resolveActiveSpecialPrice, slugify } from "@store4riders/shared-utils";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 function normalizeRoutePath(slugOrUrl: string): string {
@@ -126,6 +127,7 @@ const SuggestionRedirectBanner: React.FC<{
 const SuggestionTaxonomyChips: React.FC<{
   categories: SearchSuggestCategory[];
   brands: string[];
+  brandLinks?: SearchSuggestBrandLink[];
   scopedSuggestions: ScopedSuggestion[];
   debouncedQuery: string;
   onSelectLink: () => void;
@@ -134,6 +136,7 @@ const SuggestionTaxonomyChips: React.FC<{
 }> = ({
   categories,
   brands,
+  brandLinks,
   scopedSuggestions,
   debouncedQuery,
   onSelectLink,
@@ -143,6 +146,14 @@ const SuggestionTaxonomyChips: React.FC<{
   if (categories.length === 0 && brands.length === 0) {
     return null;
   }
+
+  const resolveBrandHref = (brandName: string): string => {
+    const matched = brandLinks?.find(
+      (b) => b.name.trim().toLowerCase() === brandName.trim().toLowerCase()
+    );
+    const slug = (matched?.slug || slugify(brandName)).trim().toLowerCase();
+    return slug ? `/brands/${encodeURIComponent(slug)}` : buildSearchUrl(brandName);
+  };
 
   return (
     <div
@@ -168,10 +179,10 @@ const SuggestionTaxonomyChips: React.FC<{
         </Link>
       ))}
       {brands.slice(0, 2).map((brandName) => (
-        <button
+        <Link
           key={brandName}
-          type="button"
-          onClick={() => onSubmitScope(debouncedQuery, undefined, brandName)}
+          href={resolveBrandHref(brandName)}
+          onClick={onSelectLink}
           className={
             isMobile
               ? "inline-flex items-center px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200/60 transition-colors cursor-pointer"
@@ -180,7 +191,7 @@ const SuggestionTaxonomyChips: React.FC<{
         >
           <span className="text-[10px] text-slate-400 font-semibold mr-1">Brand:</span>
           <span>{brandName}</span>
-        </button>
+        </Link>
       ))}
     </div>
   );
@@ -516,6 +527,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
   const products = (data?.products || []).filter((p) => p.inStock);
   const categories = data?.categories || [];
   const brands = data?.brands || [];
+  const brandLinks = data?.brandLinks || [];
   const scopedSuggestions = data?.scopedSuggestions || [];
   const hasResults =
     products.length > 0 ||
@@ -623,6 +635,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
               <SuggestionTaxonomyChips
                 categories={categories}
                 brands={brands}
+                brandLinks={brandLinks}
                 scopedSuggestions={scopedSuggestions}
                 debouncedQuery={debouncedQuery}
                 onSelectLink={handleProductClick}
@@ -784,6 +797,7 @@ export const SearchAutocomplete: React.FC<SearchAutocompleteProps> = ({
               <SuggestionTaxonomyChips
                 categories={categories}
                 brands={brands}
+                brandLinks={brandLinks}
                 scopedSuggestions={scopedSuggestions}
                 debouncedQuery={debouncedQuery}
                 onSelectLink={handleProductClick}

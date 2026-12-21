@@ -15,7 +15,7 @@ import { NotFoundError } from "../../core/errors/AppError";
 import { getCache, setCache } from "../../core/cache/redis";
 import { logger } from "../../core/utils/logger";
 
-import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import { resolveActiveSpecialPrice, slugify } from "@store4riders/shared-utils";
 
 const TRENDING_SEARCH_CACHE_KEY = "search_trending_v1";
 const TRENDING_SEARCH_TTL = 900; // 15 minutes
@@ -220,6 +220,7 @@ export class SearchService {
         products: [],
         categories: [],
         brands: [],
+        brandLinks: [],
         scopedSuggestions: [],
         redirect: null,
         isCorrected: false,
@@ -819,10 +820,43 @@ export class SearchService {
       });
     }
 
+    let brandLinks: Array<{ name: string; slug: string }> = matchedBrands.map((b) => ({
+      name: b,
+      slug: slugify(b),
+    }));
+    if (matchedBrands.length > 0) {
+      try {
+        const { BrandModel } = await import("../brand/brand.model");
+        const candidateDocs = await BrandModel.find({
+          isDeleted: { $ne: true },
+          isActive: { $ne: false },
+          $or: matchedBrands.map((b) => ({
+            name: { $regex: new RegExp(`^${b.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&")}$`, "i") },
+          })),
+        })
+          .select("name slug")
+          .lean()
+          .exec();
+        const slugByName = new Map<string, string>();
+        for (const doc of candidateDocs as any[]) {
+          if (doc?.name && doc?.slug) {
+            slugByName.set(String(doc.name).trim().toLowerCase(), String(doc.slug).trim().toLowerCase());
+          }
+        }
+        brandLinks = matchedBrands.map((b) => ({
+          name: b,
+          slug: slugByName.get(b.trim().toLowerCase()) || slugify(b),
+        }));
+      } catch {
+        // Fallback to slugified brand names when BrandModel lookup is unavailable
+      }
+    }
+
     const responsePayload = {
       products: productHits,
       categories: matchedCategories,
       brands: matchedBrands,
+      brandLinks,
       scopedSuggestions,
       redirect: redirectMatch,
       isCorrected,
