@@ -574,6 +574,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
               ...(Object.keys(extraAttrs).length > 0 ? { extraAttributes: extraAttrs } : {}),
               price: v.price ?? existingProduct.basePrice,
               specialPrice: v.specialPrice !== undefined && v.specialPrice !== null ? v.specialPrice : "",
+              specialPriceFromDate: formatDateForInput(v.specialPriceFromDate),
+              specialPriceToDate: formatDateForInput(v.specialPriceToDate),
               stock: v.stock ?? 0,
               imageUrl: primaryVariantImg,
               altText: primaryVariantAlt,
@@ -1331,11 +1333,24 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             }))
           : (vUrl ? [{ id: crypto.randomUUID(), url: vUrl, altText: vAlt }] : []);
 
+        const hasVarSpecial =
+          v.specialPrice !== "" && v.specialPrice !== undefined && v.specialPrice !== null;
+
         return {
           id: v.id || crypto.randomUUID(),
           sku: v.sku.trim(),
           price: v.price !== "" ? Number(v.price) : Number(basePrice),
-          specialPrice: (v.specialPrice !== "" && v.specialPrice !== undefined && v.specialPrice !== null) ? Number(v.specialPrice) : null,
+          specialPrice: hasVarSpecial ? Number(v.specialPrice) : null,
+          specialPriceFromDate: !hasVarSpecial
+            ? null
+            : v.specialPriceFromDate
+              ? new Date(v.specialPriceFromDate).toISOString()
+              : undefined,
+          specialPriceToDate: !hasVarSpecial
+            ? null
+            : v.specialPriceToDate
+              ? new Date(v.specialPriceToDate).toISOString()
+              : undefined,
           stock: v.stock !== "" ? Number(v.stock) : 0,
           imageUrl: vUrl,
           altText: vAlt,

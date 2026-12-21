@@ -3,6 +3,7 @@ import {
   isSpecialPriceDateRangeActive,
   maskExpiredProductPricing,
   resolveActiveSpecialPrice,
+  stripSpecialPriceFromConfigurableVariations,
 } from "../pricing";
 import { doesProductMatchPriceRange, resolveProductPricingSummary } from "../catalog-filters";
 import { resolveCartItemUnitPrice } from "../format";
@@ -138,5 +139,51 @@ describe("Date-aware specialPrice pricing helpers", () => {
         product: expiredProduct,
       })
     ).toBe(6250);
+  });
+
+  it("falls back per-field to parent dates so partial variant dates cannot bypass parent expiry", () => {
+    const parentDates = {
+      specialPriceFromDate: "2023-06-19T00:00:00.000Z",
+      specialPriceToDate: "2023-06-21T00:00:00.000Z",
+    };
+
+    // Variant specifies only fromDate; must still inherit parent's expired toDate
+    expect(
+      resolveActiveSpecialPrice(
+        {
+          basePrice: 1850,
+          specialPrice: 1461.5,
+          specialPriceFromDate: "2026-12-01T00:00:00.000Z",
+        },
+        now,
+        parentDates
+      )
+    ).toBeUndefined();
+
+    // Variant specifies an explicit future toDate; overrides parent's expired toDate
+    expect(
+      resolveActiveSpecialPrice(
+        {
+          basePrice: 1850,
+          specialPrice: 1461.5,
+          specialPriceToDate: "2027-01-01T00:00:00.000Z",
+        },
+        now,
+        { specialPriceFromDate: "2026-12-01T00:00:00.000Z", specialPriceToDate: "2023-06-21T00:00:00.000Z" }
+      )
+    ).toBe(1461.5);
+  });
+
+  it("strips special_price tokens from configurableVariations for all or targeted SKUs", () => {
+    const raw =
+      "sku=A-1,price=1850,special_price=1461.5,special_from_date=2023-06-19,special_to_date=2023-06-21,qty=5,color=Black|sku=B-2,price=2850,special_price=2172.5,qty=3,color=Red,altText=Bag, Hi-Viz";
+
+    expect(stripSpecialPriceFromConfigurableVariations(raw)).toBe(
+      "sku=A-1,price=1850,qty=5,color=Black|sku=B-2,price=2850,qty=3,color=Red,altText=Bag, Hi-Viz"
+    );
+
+    expect(stripSpecialPriceFromConfigurableVariations(raw, new Set(["a-1"]))).toBe(
+      "sku=A-1,price=1850,qty=5,color=Black|sku=B-2,price=2850,special_price=2172.5,qty=3,color=Red,altText=Bag, Hi-Viz"
+    );
   });
 });

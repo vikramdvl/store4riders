@@ -219,7 +219,14 @@ export function ProductVariantsTab() {
   };
 
   const handleClearAllSpecialPrices = () => {
-    setVariants((prev) => prev.map((item) => ({ ...item, specialPrice: "" })));
+    setVariants((prev) =>
+      prev.map((item) => ({
+        ...item,
+        specialPrice: "",
+        specialPriceFromDate: "",
+        specialPriceToDate: "",
+      }))
+    );
     toast.success(`Cleared Special Price on all ${variants.length} variants!`);
   };
 

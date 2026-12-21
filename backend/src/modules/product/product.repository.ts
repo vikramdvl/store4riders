@@ -335,6 +335,26 @@ export class ProductRepository {
         if (newSpecialPrice !== undefined && Number.isFinite(Number(newSpecialPrice)) && Number(newSpecialPrice) > 0) {
           v.specialPrice = Number(newSpecialPrice);
         }
+        if (data.specialPriceFromDate !== undefined) {
+          if (!data.specialPriceFromDate) {
+            v.specialPriceFromDate = undefined;
+          } else {
+            const parsedFrom = new Date(data.specialPriceFromDate);
+            if (!Number.isNaN(parsedFrom.getTime())) {
+              v.specialPriceFromDate = parsedFrom;
+            }
+          }
+        }
+        if (data.specialPriceToDate !== undefined) {
+          if (!data.specialPriceToDate) {
+            v.specialPriceToDate = undefined;
+          } else {
+            const parsedTo = new Date(data.specialPriceToDate);
+            if (!Number.isNaN(parsedTo.getTime())) {
+              v.specialPriceToDate = parsedTo;
+            }
+          }
+        }
         if (newStock !== undefined && newStock !== "" && Number.isFinite(Number(newStock))) {
           v.stock = Number(newStock);
         } else if (data.stockStatus !== undefined && Number(data.stockStatus) === 0) {

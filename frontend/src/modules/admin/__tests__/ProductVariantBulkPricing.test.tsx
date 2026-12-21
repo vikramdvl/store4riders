@@ -143,4 +143,66 @@ describe("Admin Product Pricing & Variants Bulk Price Helpers", () => {
     fireEvent.click(screen.getByRole("button", { name: /Clear All/i }));
     expect(variantsState.map((v) => v.specialPrice)).toEqual(["", "", ""]);
   });
+
+  it("ProductPricingTab warns when parent specialPrice is cleared while undated variants remain discounted", () => {
+    let variantsState: any[] = [
+      { id: "v1", sku: "RRWBC-XXL-Orange", color: "Orange", size: "XXL", price: 1049, specialPrice: 828.71, stock: 5 },
+      { id: "v2", sku: "RRWBC-M-Black", color: "Black", size: "M", price: 689, specialPrice: "", stock: 5 },
+    ];
+    const setVariants = vi.fn((updater: any) => {
+      variantsState = typeof updater === "function" ? updater(variantsState) : updater;
+    });
+
+    useProductFormContextMock.mockReturnValue({
+      hasAttemptedSubmit: false,
+      basePrice: 689,
+      setBasePrice: vi.fn(),
+      specialPrice: "",
+      setSpecialPrice: vi.fn(),
+      specialPriceFromDate: "",
+      setSpecialPriceFromDate: vi.fn(),
+      specialPriceToDate: "",
+      setSpecialPriceToDate: vi.fn(),
+      mapPrice: "",
+      setMapPrice: vi.fn(),
+      msrpPrice: "",
+      setMsrpPrice: vi.fn(),
+      stockStatus: 1,
+      setStockStatus: vi.fn(),
+      qty: 10,
+      setQty: vi.fn(),
+      outOfStockQty: 0,
+      setOutOfStockQty: vi.fn(),
+      minCartQty: 1,
+      setMinCartQty: vi.fn(),
+      maxCartQty: "",
+      setMaxCartQty: vi.fn(),
+      notifyOnStockBelow: 2,
+      setNotifyOnStockBelow: vi.fn(),
+      allowBackorders: false,
+      setAllowBackorders: vi.fn(),
+      taxClassName: "Taxable Goods (GST 18%)",
+      setTaxClassName: vi.fn(),
+      isCustomTaxRate: false,
+      setIsCustomTaxRate: vi.fn(),
+      customTaxRateInput: "",
+      setCustomTaxRateInput: vi.fn(),
+      hsnCode: "8714",
+      setHsnCode: vi.fn(),
+      shippingFee: "",
+      setShippingFee: vi.fn(),
+      variants: variantsState,
+      setVariants,
+      existingProduct: { basePrice: 689 },
+      setActiveTab: vi.fn(),
+    });
+
+    render(<ProductPricingTab />);
+
+    expect(screen.getByText(/1 variant still have a Special Price set/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Clear Special Price on All 1 Variants/i }));
+    expect(variantsState[0].specialPrice).toBe("");
+    expect(variantsState[0].specialPriceFromDate).toBe("");
+    expect(variantsState[0].specialPriceToDate).toBe("");
+  });
 });

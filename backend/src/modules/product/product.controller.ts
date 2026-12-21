@@ -198,11 +198,24 @@ export class ProductController {
         "sku",
         "basePrice",
         "specialPrice",
+        "specialPriceFromDate",
+        "specialPriceToDate",
         "stockStatus",
         "status",
         "brand",
         "categoryId",
       ]);
+      const prevVariants: any[] = Array.isArray(prevProduct?.variants) ? prevProduct.variants : [];
+      const nextVariants: any[] = Array.isArray((validatedData as any)?.variants)
+        ? (validatedData as any).variants
+        : prevVariants;
+      const prevVarSpecialCount = prevVariants.filter((v) => Number(v?.specialPrice) > 0).length;
+      const nextVarSpecialCount = nextVariants.filter((v) => Number(v?.specialPrice) > 0).length;
+      const prevVarDateCount = prevVariants.filter((v) => Boolean(v?.specialPriceToDate)).length;
+      const nextVarDateCount = nextVariants.filter((v) => Boolean(v?.specialPriceToDate)).length;
+      const variantPricingChanged =
+        Array.isArray((validatedData as any)?.variants) &&
+        (prevVarSpecialCount !== nextVarSpecialCount || prevVarDateCount !== nextVarDateCount);
       await AuditLogService.record({
         category: "ADMIN",
         action: "PRODUCT_UPDATED",
@@ -210,6 +223,18 @@ export class ProductController {
         actorUserId,
         resource: { type: "Product", id, label: (product as any).sku || (product as any).name || id },
         changes: diff,
+        ...(variantPricingChanged
+          ? {
+              metadata: {
+                variantPricing: {
+                  prevVariantSpecialCount: prevVarSpecialCount,
+                  nextVariantSpecialCount: nextVarSpecialCount,
+                  prevVariantWithEndDateCount: prevVarDateCount,
+                  nextVariantWithEndDateCount: nextVarDateCount,
+                },
+              },
+            }
+          : {}),
         req,
         message: `Updated product ${(product as any).name || ""} (${(product as any).sku || id})`,
       });

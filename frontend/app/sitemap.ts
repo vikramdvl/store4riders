@@ -132,16 +132,17 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
   ];
 
-  const [catJson, brandJson, prodSitemapJson, blogPostsJson, blogCatsJson] = await Promise.all([
+  const [catJson, brandJson, prodSitemapJson, blogSitemapJson, blogCatsJson] = await Promise.all([
     fetchJson(`${normalizedApi}/categories/tree?mode=nav`),
     fetchJson(`${normalizedApi}/brands`),
     fetchJson(`${normalizedApi}/products/sitemap`),
-    fetchJson(`${normalizedApi}/blog/posts?limit=100`),
+    fetchJson(`${normalizedApi}/blog/sitemap`),
     fetchJson(`${normalizedApi}/blog/categories`),
   ]);
 
-  // Graceful fallback if frontend is deployed before backend /products/sitemap is live
+  // Graceful fallback if frontend is deployed before backend sitemap endpoints are live
   const prodJson = prodSitemapJson ?? (await fetchJson(`${normalizedApi}/products?limit=100`));
+  const blogPostsJson = blogSitemapJson ?? (await fetchJson(`${normalizedApi}/blog/posts?limit=100`));
 
   // 2. Dynamic Categories
   const categoryRoutes: MetadataRoute.Sitemap = [];
@@ -247,7 +248,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       if (p.slug) {
         guideRoutes.push({
           url: `${baseUrl}/guides/post/${p.slug}`,
-          lastModified: safeDate(p.updatedAt || p.publishedDate, now),
+          lastModified: safeDate(p.updatedAt || p.publishedAt || p.publishedDate, now),
           changeFrequency: "monthly",
           priority: 0.75,
         });

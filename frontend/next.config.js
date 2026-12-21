@@ -139,15 +139,15 @@ const nextConfig = {
               ]
             : []),
           {
-            key: 'Content-Security-Policy-Report-Only',
+            key: 'Content-Security-Policy',
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://googleads.g.doubleclick.net https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://checkout.razorpay.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://*.doubleclick.net https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://checkout.razorpay.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-              "img-src 'self' data: blob: https://d2zuvpvc0pfkya.cloudfront.net https://*.amazonaws.com https://cdn.shopify.com https://*.google-analytics.com https://*.googletagmanager.com https://googleads.g.doubleclick.net https://www.google.com https://www.google.co.in https://*.googleusercontent.com https://www.facebook.com https://*.cdninstagram.com https://*.fbcdn.net https://*.payu.in https://*.payu.com",
+              "img-src 'self' data: blob: https://d2zuvpvc0pfkya.cloudfront.net https://*.amazonaws.com https://cdn.shopify.com https://flagcdn.com https://images.unsplash.com https://i.ytimg.com https://*.google-analytics.com https://analytics.google.com https://*.googletagmanager.com https://www.googletagmanager.com https://*.doubleclick.net https://www.google.com https://www.google.co.in https://*.googleusercontent.com https://www.facebook.com https://*.cdninstagram.com https://*.fbcdn.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "font-src 'self' data: https://fonts.gstatic.com",
-              "connect-src 'self' https://api.store4riders.com https://*.store4riders.com http://localhost:4000 https://*.amazonaws.com https://d2zuvpvc0pfkya.cloudfront.net https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://googleads.g.doubleclick.net https://www.google.com https://www.facebook.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
-              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.googletagmanager.com https://www.facebook.com https://googleads.g.doubleclick.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "connect-src 'self' https://api.store4riders.com https://*.store4riders.com http://localhost:4000 https://*.amazonaws.com https://d2zuvpvc0pfkya.cloudfront.net https://*.google-analytics.com https://www.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://*.googletagmanager.com https://www.googletagmanager.com https://*.doubleclick.net https://www.googleadservices.com https://www.google.com https://www.google.co.in https://www.facebook.com https://connect.facebook.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://www.googletagmanager.com https://www.facebook.com https://*.doubleclick.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "form-action 'self' https://www.facebook.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "base-uri 'self'",
               "object-src 'none'",
@@ -159,10 +159,6 @@ const nextConfig = {
       {
         source: '/checkout/:path*',
         headers: [
-          {
-            key: 'Content-Security-Policy',
-            value: "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
-          },
           {
             key: 'Cache-Control',
             value: 'no-store, no-cache, must-revalidate, private',

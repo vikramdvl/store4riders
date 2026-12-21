@@ -14,6 +14,11 @@ export class BlogController {
     return ApiResponse.paginated(result.items, result.totalCount, result.page, result.limit);
   }
 
+  static async getSitemap(_req: NextRequest) {
+    const entries = await BlogService.getSitemapEntries();
+    return ApiResponse.success(entries, "Blog sitemap entries fetched successfully");
+  }
+
   static async getPostBySlug(req: NextRequest, slug: string) {
     const post = await BlogService.getPostBySlug(slug, true);
     return ApiResponse.success(post, "Blog post fetched successfully");

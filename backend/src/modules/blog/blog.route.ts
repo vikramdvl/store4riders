@@ -27,6 +27,20 @@ export async function blogRouter(req: NextRequest, routePath: string[]): Promise
     return await BlogController.getPageSeo(req);
   }
 
+  /**
+   * @swagger
+   * /api/v1/blog/sitemap:
+   *   get:
+   *     summary: Get lightweight published blog post slugs and timestamps for sitemap generation
+   *     tags: [Blog]
+   *     responses:
+   *       200:
+   *         description: Blog sitemap entries fetched successfully
+   */
+  if (method === "GET" && pathLen === 1 && routePath[0] === "sitemap") {
+    return await BlogController.getSitemap(req);
+  }
+
   // GET /api/v1/blog/posts -> public list
   if (method === "GET" && pathLen === 1 && routePath[0] === "posts") {
     return await BlogController.getPublicPosts(req);

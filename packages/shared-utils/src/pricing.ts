@@ -130,9 +130,42 @@ export function isSpecialPriceDateRangeActive(
   return true;
 }
 
+const SPECIAL_PRICE_CONFIG_TOKEN_RE =
+  /^\s*(?:special_?price(?:_(?:from|to)_date)?|special_(?:from|to)_date)\s*=/i;
+
+/**
+ * Removes special_price / special_*_date tokens from a legacy Magento `configurableVariations`
+ * string while preserving all other fields (sku, price, qty, color, size, image, altText).
+ * When `targetSkusLower` is provided, only entries matching those variant SKUs are stripped.
+ */
+export function stripSpecialPriceFromConfigurableVariations(
+  raw: string,
+  targetSkusLower?: Set<string>
+): string {
+  if (!raw || typeof raw !== "string") return raw;
+  return raw
+    .split("|")
+    .map((group) => {
+      if (targetSkusLower && targetSkusLower.size > 0) {
+        const skuMatch = group.match(/(?:^|,)\s*sku\s*=\s*([^,|]+)/i);
+        const groupSku = skuMatch ? skuMatch[1].trim().toLowerCase() : "";
+        if (!groupSku || !targetSkusLower.has(groupSku)) {
+          return group;
+        }
+      }
+      return group
+        .split(",")
+        .filter((token) => !SPECIAL_PRICE_CONFIG_TOKEN_RE.test(token))
+        .join(",");
+    })
+    .filter(Boolean)
+    .join("|");
+}
+
 /**
  * Returns the active special price if > 0, strictly below positive basePrice,
- * and inside the active [fromDate, toDate] window (with optional parent fallback dates).
+ * and inside the active [fromDate, toDate] window (with per-field parent fallback dates
+ * matching MongoDB's `$ifNull` filter semantics).
  * Returns undefined otherwise.
  */
 export function resolveActiveSpecialPrice(
@@ -149,14 +182,10 @@ export function resolveActiveSpecialPrice(
     return undefined;
   }
 
-  const hasOwnDates =
-    hasExplicitDateValue(input.specialPriceFromDate) ||
-    hasExplicitDateValue(input.specialPriceToDate);
-
-  const effectiveFrom = hasOwnDates
+  const effectiveFrom = hasExplicitDateValue(input.specialPriceFromDate)
     ? input.specialPriceFromDate
     : fallbackDates?.specialPriceFromDate;
-  const effectiveTo = hasOwnDates
+  const effectiveTo = hasExplicitDateValue(input.specialPriceToDate)
     ? input.specialPriceToDate
     : fallbackDates?.specialPriceToDate;
 

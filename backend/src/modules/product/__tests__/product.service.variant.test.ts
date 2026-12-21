@@ -430,4 +430,145 @@ describe("ProductService Variant SpecialPrice, Cache & Relations (Isolated)", ()
 
     await ProductService.deleteProduct(String((created as any)._id));
   });
+
+  it("clears unchanged stale undated variant specialPrices and strips configurableVariations tokens when clearing an expired parent window", async () => {
+    const product = await ProductService.createProduct({
+      name: "Trap Jacket",
+      sku: "TRAP-JKT",
+      slug: "trap-jacket",
+      description: "Test trap jacket",
+      basePrice: 6450,
+      specialPrice: 4700.5,
+      specialPriceFromDate: "2023-06-19T00:00:00.000Z" as any,
+      specialPriceToDate: "2023-06-21T00:00:00.000Z" as any,
+      productType: "configurable",
+      status: "published",
+      configurableVariations:
+        "sku=TRAP-JKT-M,price=6250,special_price=4700.5,qty=5,size=M|sku=TRAP-JKT-L,price=6250,special_price=4700.5,qty=5,size=L",
+      variants: [
+        {
+          id: "trap-m",
+          sku: "TRAP-JKT-M",
+          price: 6250,
+          specialPrice: 4700.5,
+          stock: 5,
+          attributes: { size: "M" },
+        },
+        {
+          id: "trap-l",
+          sku: "TRAP-JKT-L",
+          price: 6250,
+          specialPrice: 4700.5,
+          stock: 5,
+          attributes: { size: "L" },
+        },
+      ],
+    });
+
+    // Admin clears parent specialPrice + dates while forgetting to clear variant M, and clears variant L
+    const updated = await ProductService.updateProduct(String((product as any)._id), {
+      specialPrice: null as any,
+      specialPriceFromDate: null as any,
+      specialPriceToDate: null as any,
+      variants: [
+        {
+          id: "trap-m",
+          sku: "TRAP-JKT-M",
+          price: 6250,
+          specialPrice: 4700.5,
+          stock: 5,
+          attributes: { size: "M" },
+        },
+        {
+          id: "trap-l",
+          sku: "TRAP-JKT-L",
+          price: 6250,
+          specialPrice: null as any,
+          stock: 5,
+          attributes: { size: "L" },
+        },
+      ],
+    });
+
+    // Both stale variants are cleared cleanly with NO hidden variant end date stamped
+    expect(updated.variants![0].specialPrice).toBeNull();
+    expect(updated.variants![0].specialPriceToDate).toBeUndefined();
+    expect(updated.variants![1].specialPrice).toBeNull();
+    expect(updated.configurableVariations).not.toContain("special_price=");
+
+    const storefrontAfter = await ProductService.getProductBySlug("trap-jacket");
+    expect(storefrontAfter.variants![0].specialPrice).toBeUndefined();
+    expect(storefrontAfter.variants![1].specialPrice).toBeUndefined();
+
+    // Future sale works cleanly on the parent date window (variant inherits from parent)
+    const futureSale = await ProductService.updateProduct(String((product as any)._id), {
+      specialPrice: 5499,
+      specialPriceFromDate: "2026-12-20T00:00:00.000Z" as any,
+      specialPriceToDate: "2027-01-31T00:00:00.000Z" as any,
+      variants: [
+        {
+          id: "trap-m",
+          sku: "TRAP-JKT-M",
+          price: 6250,
+          specialPrice: 5499,
+          stock: 5,
+          attributes: { size: "M" },
+        },
+        {
+          id: "trap-l",
+          sku: "TRAP-JKT-L",
+          price: 6250,
+          specialPrice: null as any,
+          stock: 5,
+          attributes: { size: "L" },
+        },
+      ],
+    });
+    expect(futureSale.variants![0].specialPriceToDate).toBeUndefined();
+
+    const storefrontFuture = await ProductService.getProductBySlug("trap-jacket");
+    expect(storefrontFuture.variants![0].specialPrice).toBe(5499);
+
+    await ProductService.deleteProduct(String((product as any)._id));
+  });
+
+  it("clears stale undated variant specialPrices during partial API updates omitting variants", async () => {
+    const product = await ProductService.createProduct({
+      name: "Partial Update Jacket",
+      sku: "PARTIAL-JKT",
+      slug: "partial-update-jacket",
+      description: "Test partial update",
+      basePrice: 6450,
+      specialPrice: 4700.5,
+      specialPriceFromDate: "2023-06-19T00:00:00.000Z" as any,
+      specialPriceToDate: "2023-06-21T00:00:00.000Z" as any,
+      productType: "configurable",
+      status: "published",
+      configurableVariations: "sku=PARTIAL-JKT-M,price=6250,special_price=4700.5,qty=5,size=M",
+      variants: [
+        {
+          id: "part-m",
+          sku: "PARTIAL-JKT-M",
+          price: 6250,
+          specialPrice: 4700.5,
+          stock: 5,
+          attributes: { size: "M" },
+        },
+      ],
+    });
+
+    const updated = await ProductService.updateProduct(String((product as any)._id), {
+      specialPrice: null as any,
+      specialPriceFromDate: null as any,
+      specialPriceToDate: null as any,
+    });
+
+    expect(updated.variants![0].specialPrice).toBeNull();
+    expect(updated.variants![0].specialPriceToDate).toBeUndefined();
+    expect(updated.configurableVariations).not.toContain("special_price=");
+    const storefrontView = await ProductService.getProductBySlug("partial-update-jacket");
+    expect(storefrontView.variants![0].specialPrice).toBeUndefined();
+
+    await ProductService.deleteProduct(String((product as any)._id));
+  });
 });

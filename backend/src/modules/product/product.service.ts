@@ -25,6 +25,8 @@ import {
   normalizeColorCompareKey,
   maskExpiredProductPricing,
   resolveActiveSpecialPrice,
+  isSpecialPriceDateRangeActive,
+  stripSpecialPriceFromConfigurableVariations,
 } from "@store4riders/shared-utils";
 import {
   resolveFuzzySearchTerms,
@@ -2254,6 +2256,12 @@ export class ProductService {
             if (v.attributes.colour) v.attributes.colour = cleanCol;
           }
         }
+        if (v.specialPriceFromDate !== undefined) {
+          v.specialPriceFromDate = parseDateOrNull(v.specialPriceFromDate) as any;
+        }
+        if (v.specialPriceToDate !== undefined) {
+          v.specialPriceToDate = parseDateOrNull(v.specialPriceToDate) as any;
+        }
       });
     }
 
@@ -2566,6 +2574,21 @@ export class ProductService {
     }
 
     if (Array.isArray(data.variants)) {
+      const existingVariants: any[] = Array.isArray(existingDoc.variants) ? existingDoc.variants : [];
+      const existingVarById = new Map<string, any>();
+      const existingVarBySku = new Map<string, any>();
+      for (const ev of existingVariants) {
+        if (ev?.id) existingVarById.set(String(ev.id).trim(), ev);
+        if (ev?.sku) existingVarBySku.set(String(ev.sku).trim().toLowerCase(), ev);
+      }
+
+      const prevParentFrom = existingDoc.specialPriceFromDate;
+      const prevParentTo = existingDoc.specialPriceToDate;
+      const wasParentWindowExpired =
+        Boolean(prevParentTo) && !isSpecialPriceDateRangeActive(prevParentFrom, prevParentTo, new Date());
+      const isClearingParentToDate = data.specialPriceToDate === null;
+
+      const clearedVariantSkusLower = new Set<string>();
       data.variants.forEach((v: any) => {
         if (v.color && typeof v.color === "string" && v.color.includes(".")) {
           v.color = v.color.replace(/\./g, " ").replace(/\s+/g, " ").trim();
@@ -2578,7 +2601,105 @@ export class ProductService {
             if (v.attributes.colour) v.attributes.colour = cleanCol;
           }
         }
+
+        const matchedExisting =
+          (v.id ? existingVarById.get(String(v.id).trim()) : undefined) ||
+          (v.sku ? existingVarBySku.get(String(v.sku).trim().toLowerCase()) : undefined);
+
+        if (v.specialPriceFromDate !== undefined) {
+          v.specialPriceFromDate = parseDateOrNull(v.specialPriceFromDate) as any;
+        } else if (matchedExisting?.specialPriceFromDate !== undefined && Number(v.specialPrice) > 0) {
+          v.specialPriceFromDate = matchedExisting.specialPriceFromDate;
+        }
+
+        if (v.specialPriceToDate !== undefined) {
+          v.specialPriceToDate = parseDateOrNull(v.specialPriceToDate) as any;
+        } else if (matchedExisting?.specialPriceToDate !== undefined && Number(v.specialPrice) > 0) {
+          v.specialPriceToDate = matchedExisting.specialPriceToDate;
+        }
+
+        const nextVarSp = Number(v.specialPrice) || 0;
+        const prevVarSp = Number(matchedExisting?.specialPrice) || 0;
+        if (nextVarSp > 0) {
+          // Guard against the admin edit trap without stamping hidden variant dates:
+          // when clearing an already-expired parent window, clear unchanged stale undated
+          // variant specialPrices so they never resurrect as permanent sales or block future sales.
+          if (
+            wasParentWindowExpired &&
+            isClearingParentToDate &&
+            !v.specialPriceToDate &&
+            matchedExisting &&
+            prevVarSp === nextVarSp
+          ) {
+            v.specialPrice = null;
+            if (v.sku) {
+              clearedVariantSkusLower.add(String(v.sku).trim().toLowerCase());
+            }
+          }
+        } else if (v.sku) {
+          clearedVariantSkusLower.add(String(v.sku).trim().toLowerCase());
+        }
       });
+
+      if (
+        typeof existingDoc.configurableVariations === "string" &&
+        /special_?price=/i.test(existingDoc.configurableVariations) &&
+        data.configurableVariations === undefined
+      ) {
+        const nextParentSp =
+          data.specialPrice !== undefined ? Number(data.specialPrice) || 0 : Number(existingDoc.specialPrice) || 0;
+        const anyVariantHasSp = data.variants.some((v: any) => (Number(v?.specialPrice) || 0) > 0);
+        const nextConfigVar =
+          !anyVariantHasSp && nextParentSp <= 0
+            ? stripSpecialPriceFromConfigurableVariations(existingDoc.configurableVariations)
+            : clearedVariantSkusLower.size > 0
+              ? stripSpecialPriceFromConfigurableVariations(
+                  existingDoc.configurableVariations,
+                  clearedVariantSkusLower
+                )
+              : existingDoc.configurableVariations;
+        if (nextConfigVar !== existingDoc.configurableVariations) {
+          data.configurableVariations = nextConfigVar;
+        }
+      }
+    } else if (
+      data.specialPriceToDate === null &&
+      existingDoc.specialPriceToDate &&
+      !isSpecialPriceDateRangeActive(existingDoc.specialPriceFromDate, existingDoc.specialPriceToDate, new Date()) &&
+      Array.isArray(existingDoc.variants) &&
+      existingDoc.variants.some((v: any) => (Number(v?.specialPrice) || 0) > 0 && !v?.specialPriceToDate)
+    ) {
+      const clearedVariantSkusLower = new Set<string>();
+      data.variants = existingDoc.variants.map((v: any) => {
+        if ((Number(v?.specialPrice) || 0) > 0 && !v?.specialPriceToDate) {
+          if (v?.sku) clearedVariantSkusLower.add(String(v.sku).trim().toLowerCase());
+          return {
+            ...v,
+            specialPrice: null,
+          };
+        }
+        return v;
+      });
+      if (
+        typeof existingDoc.configurableVariations === "string" &&
+        /special_?price=/i.test(existingDoc.configurableVariations) &&
+        data.configurableVariations === undefined &&
+        clearedVariantSkusLower.size > 0
+      ) {
+        const nextParentSp =
+          data.specialPrice !== undefined ? Number(data.specialPrice) || 0 : Number(existingDoc.specialPrice) || 0;
+        const anyVariantHasSp = data.variants.some((v: any) => (Number(v?.specialPrice) || 0) > 0);
+        const nextConfigVar =
+          !anyVariantHasSp && nextParentSp <= 0
+            ? stripSpecialPriceFromConfigurableVariations(existingDoc.configurableVariations)
+            : stripSpecialPriceFromConfigurableVariations(
+                existingDoc.configurableVariations,
+                clearedVariantSkusLower
+              );
+        if (nextConfigVar !== existingDoc.configurableVariations) {
+          data.configurableVariations = nextConfigVar;
+        }
+      }
     }
 
     product = await ProductRepository.update(realId, data);
@@ -3219,10 +3340,16 @@ export class ProductService {
         const rawVarAttrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
         const attrs = Object.entries(rawVarAttrs).map(([k, val]) => `${k}=${val}`).join(",");
         const specialPart = v.specialPrice && Number(v.specialPrice) > 0 ? `,special_price=${v.specialPrice}` : "";
+        const specialFromPart = v.specialPriceFromDate
+          ? `,special_from_date=${new Date(v.specialPriceFromDate).toISOString().split("T")[0]}`
+          : "";
+        const specialToPart = v.specialPriceToDate
+          ? `,special_to_date=${new Date(v.specialPriceToDate).toISOString().split("T")[0]}`
+          : "";
         const statusPart = v.status === "disabled" ? ",status=0" : "";
         const imgPart = v.imageUrl ? `,image=${v.imageUrl}` : "";
         const altPart = (v.altText || v.images?.[0]?.altText) ? `,altText=${v.altText || v.images?.[0]?.altText}` : "";
-        return `sku=${v.sku},price=${v.price}${specialPart},qty=${v.stock}${statusPart}${attrs ? ',' + attrs : ''}${imgPart}${altPart}`;
+        return `sku=${v.sku},price=${v.price}${specialPart}${specialFromPart}${specialToPart},qty=${v.stock}${statusPart}${attrs ? ',' + attrs : ''}${imgPart}${altPart}`;
       }).join("|") || p.configurableVariations || "";
 
       const cleanCustomSpecs = Array.isArray((p as any).customSpecs)
@@ -3339,8 +3466,8 @@ export class ProductService {
             `${p.slug}-${slugify(v.sku)}`,
             v.price ?? p.basePrice,
             v.specialPrice || "",
-            "", // special_from_date
-            "", // special_to_date
+            v.specialPriceFromDate ? new Date(v.specialPriceFromDate).toISOString().split("T")[0] : "",
+            v.specialPriceToDate ? new Date(v.specialPriceToDate).toISOString().split("T")[0] : "",
             v.weight || p.weight || "",
             (v as any).weightUnit || (p as any).weightUnit || "kg",
             (v as any).length || (p as any).length || "",

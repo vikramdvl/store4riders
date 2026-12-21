@@ -3,6 +3,7 @@
 import React from "react";
 import { IndianRupee, AlertCircle, ArrowRight } from "lucide-react";
 import { toast } from "sonner";
+import { getIstTodayUtcMidnight } from "@store4riders/shared-utils";
 import { useProductFormContext } from "../ProductFormContext";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
 
@@ -60,9 +61,41 @@ export function ProductPricingTab() {
       : 0;
 
   const hasSpecialPrice = specialPrice !== "" && Number(specialPrice) > 0;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getIstTodayUtcMidnight().toISOString().slice(0, 10);
   const isSpecialPriceExpired = Boolean(hasSpecialPrice && specialPriceToDate && specialPriceToDate < todayStr);
   const isSpecialPriceScheduled = Boolean(hasSpecialPrice && specialPriceFromDate && specialPriceFromDate > todayStr);
+  const variantsWithSpecialPriceCount = hasVariants
+    ? variants.filter((v) => v.specialPrice !== "" && v.specialPrice !== undefined && v.specialPrice !== null && Number(v.specialPrice) > 0).length
+    : 0;
+  const undatedVariantsWithSpecialPriceCount = hasVariants
+    ? variants.filter(
+        (v) =>
+          v.specialPrice !== "" &&
+          v.specialPrice !== undefined &&
+          v.specialPrice !== null &&
+          Number(v.specialPrice) > 0 &&
+          !v.specialPriceToDate
+      ).length
+    : 0;
+  const showOrphanVariantDiscountWarning =
+    variantsWithSpecialPriceCount > 0 &&
+    ((!hasSpecialPrice && !specialPriceToDate && undatedVariantsWithSpecialPriceCount > 0) ||
+      Boolean(specialPriceToDate && specialPriceToDate < todayStr && undatedVariantsWithSpecialPriceCount > 0));
+
+  const handleClearAllVariantSpecialPrices = () => {
+    if (!setVariants || variantsWithSpecialPriceCount === 0) return;
+    setVariants((prev) =>
+      prev.map((item) => ({
+        ...item,
+        specialPrice: "",
+        specialPriceFromDate: "",
+        specialPriceToDate: "",
+      }))
+    );
+    toast.success(
+      `Cleared Special Price on ${variantsWithSpecialPriceCount} variant(s). Click Save to apply.`
+    );
+  };
 
   const handleSyncMatchingVariantPrices = () => {
     if (!setVariants || matchingPrevBaseCount === 0) return;
@@ -138,6 +171,29 @@ export function ProductPricingTab() {
             className="w-full px-3.5 py-2.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand focus:border-transparent"
           />
         </div>
+
+        {showOrphanVariantDiscountWarning && (
+          <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+            <span className="flex items-start gap-2 leading-relaxed">
+              <AlertCircle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>
+                  {undatedVariantsWithSpecialPriceCount} variant
+                  {undatedVariantsWithSpecialPriceCount === 1 ? "" : "s"} still have a Special Price set.
+                </strong>{" "}
+                Clearing the parent Special Price or To Date does <strong>not</strong> clear variant Special Prices —
+                undated variants become active sales immediately unless cleared.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleClearAllVariantSpecialPrices}
+              className="px-2.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              Clear Special Price on All {variantsWithSpecialPriceCount} Variants
+            </button>
+          </div>
+        )}
 
         {hasVariants && (
           <div className="md:col-span-2 flex flex-wrap items-start justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">

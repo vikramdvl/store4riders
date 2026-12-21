@@ -213,6 +213,24 @@ export class BlogRepository {
     return BlogPostModel.countDocuments({ categorySlug, status: "published" }).exec();
   }
 
+  /**
+   * Fetches lightweight published blog post slugs and timestamps for XML sitemap generation.
+   */
+  static async findSitemapEntries(): Promise<
+    Array<{ slug: string; updatedAt?: Date; publishedAt?: Date }>
+  > {
+    return BlogPostModel.find({
+      status: "published",
+      slug: { $exists: true, $ne: "" },
+    })
+      .select("slug updatedAt publishedAt")
+      .sort({ publishedAt: -1 })
+      .lean()
+      .exec() as unknown as Promise<
+      Array<{ slug: string; updatedAt?: Date; publishedAt?: Date }>
+    >;
+  }
+
   // ===================== CATEGORIES =====================
 
   static async findAllCategories(includeInactive: boolean = false): Promise<IBlogCategory[]> {

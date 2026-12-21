@@ -138,6 +138,25 @@ export class BlogService {
     return result;
   }
 
+  /**
+   * Returns lightweight, Redis-cached published blog post slugs and timestamps for sitemap.xml.
+   */
+  static async getSitemapEntries(): Promise<
+    Array<{ slug: string; updatedAt?: Date | string; publishedAt?: Date | string }>
+  > {
+    const cacheKey = "blog_sitemap_entries";
+    const cached = await getCache<
+      Array<{ slug: string; updatedAt?: Date | string; publishedAt?: Date | string }>
+    >(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const entries = await BlogRepository.findSitemapEntries();
+    await setCache(cacheKey, entries, BLOG_DETAIL_TTL);
+    return entries;
+  }
+
   static async getPostBySlug(slug: string, incrementView: boolean = true): Promise<IBlogPost> {
     if (!slug) throw new ValidationError("Blog slug is required");
 

@@ -2,6 +2,8 @@
 
 import React from "react";
 import { Eye, Save, AlertCircle } from "lucide-react";
+import { toast } from "sonner";
+import { getIstTodayUtcMidnight } from "@store4riders/shared-utils";
 import Button from "@/components/ui/Button";
 import Modal from "@/components/ui/Modal";
 import { StorefrontCardPreview } from "@/modules/admin/components/StorefrontCardPreview";
@@ -19,8 +21,10 @@ export function ProductReviewModal() {
     brand,
     basePrice,
     specialPrice,
+    specialPriceToDate,
     images,
     variants,
+    setVariants,
     setPrimaryImage,
     setVariantImageModalIndex,
     categoryId,
@@ -32,6 +36,40 @@ export function ProductReviewModal() {
     updateProduct,
     executeSave,
   } = useProductFormContext();
+
+  const hasParentSpecial = specialPrice !== "" && specialPrice !== null && Number(specialPrice) > 0;
+  const todayStr = getIstTodayUtcMidnight().toISOString().slice(0, 10);
+  const variantsWithSpecialCount = Array.isArray(variants)
+    ? variants.filter(
+        (v) => v.specialPrice !== "" && v.specialPrice !== undefined && v.specialPrice !== null && Number(v.specialPrice) > 0
+      ).length
+    : 0;
+  const undatedVariantsWithSpecialCount = Array.isArray(variants)
+    ? variants.filter(
+        (v) =>
+          v.specialPrice !== "" &&
+          v.specialPrice !== undefined &&
+          v.specialPrice !== null &&
+          Number(v.specialPrice) > 0 &&
+          !v.specialPriceToDate
+      ).length
+    : 0;
+  const hasOrphanVariantSpecialRisk =
+    undatedVariantsWithSpecialCount > 0 &&
+    (!hasParentSpecial || !specialPriceToDate || specialPriceToDate < todayStr);
+
+  const handleClearAllVariantSpecialPrices = () => {
+    if (!setVariants || variantsWithSpecialCount === 0) return;
+    setVariants((prev) =>
+      prev.map((v) => ({
+        ...v,
+        specialPrice: "",
+        specialPriceFromDate: "",
+        specialPriceToDate: "",
+      }))
+    );
+    toast.success(`Cleared Special Price on ${variantsWithSpecialCount} variant(s).`);
+  };
 
   return (
     <Modal
@@ -119,6 +157,30 @@ export function ProductReviewModal() {
             }}
           />
         </div>
+
+        {hasOrphanVariantSpecialRisk && (
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900">
+            <span className="flex items-start gap-2">
+              <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                <strong>
+                  {undatedVariantsWithSpecialCount} variant
+                  {undatedVariantsWithSpecialCount === 1 ? "" : "s"} still have a Special Price set.
+                </strong>{" "}
+                {!hasParentSpecial && !specialPriceToDate
+                  ? "With parent Special Price and To Date empty, these variants will be live-discounted immediately."
+                  : "Make sure these variant discounts are intentional before saving."}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={handleClearAllVariantSpecialPrices}
+              className="px-2.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold transition-colors cursor-pointer shrink-0"
+            >
+              Clear All ({variantsWithSpecialCount}) Variant Special Prices
+            </button>
+          </div>
+        )}
 
         {!isFormValid && (
           <div className="flex items-center gap-2 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800">

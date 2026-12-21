@@ -29,6 +29,8 @@ export interface ProductVariant {
   extraAttributes?: Record<string, string>;
   price: number | "";
   specialPrice?: number | "";
+  specialPriceFromDate?: string;
+  specialPriceToDate?: string;
   stock: number | "";
   imageUrl?: string;
   altText?: string;
