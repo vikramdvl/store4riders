@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { isProductInStock, meiliClient } from "../../core/search/meilisearch";
 import { CategoryRepository } from "../category/category.repository";
 import {
@@ -824,7 +825,7 @@ export class SearchService {
       name: b,
       slug: slugify(b),
     }));
-    if (matchedBrands.length > 0) {
+    if (matchedBrands.length > 0 && mongoose.connection.readyState === 1) {
       try {
         const { BrandModel } = await import("../brand/brand.model");
         const candidateDocs = await BrandModel.find({

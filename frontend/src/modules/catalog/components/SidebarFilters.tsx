@@ -268,26 +268,94 @@ export function SidebarFilters({
       ? brandBaseAggregations.categories
       : aggregations?.categories;
 
-  const CATEGORIES = rawCategoriesList
-    ? rawCategoriesList.slice(0, 30).map((c: any) => {
-        const rawParts = c.name.split('>');
-        const parts = rawParts.map((p: string) => p.trim()).filter((p: string) => 
-          !p.toLowerCase().includes('root') && !p.toLowerCase().includes('default category')
-        );
-        const displayName = parts.length > 0 ? parts[parts.length - 1] : rawParts[rawParts.length - 1].trim();
-        const indent = Math.max(0, parts.length - 1) * 12; // increased indent for visual hierarchy
-        const toCatSlug = (val: string) => slugify(val.replace(/\//g, " "));
-        const fullSlug = parts.length > 0 ? parts.map((p: string) => toCatSlug(p)).join('/') : toCatSlug(displayName);
-        return { 
-          fullName: c.name, 
-          displayName,
-          slug: toCatSlug(displayName), 
-          fullSlug,
-          count: c.count,
-          indent
-        };
-      })
-    : [];
+  const CATEGORIES = useMemo(() => {
+    if (!rawCategoriesList || rawCategoriesList.length === 0) return [];
+
+    const toCatSlug = (val: string) => slugify(val.replace(/\//g, " "));
+    type CategoryNode = {
+      fullName: string;
+      displayName: string;
+      slug: string;
+      fullSlug: string;
+      count: number;
+      indent: number;
+      pathKey: string;
+      pathParts: string[];
+      children: CategoryNode[];
+    };
+
+    const nodeByKey = new Map<string, CategoryNode>();
+    const allNodes: CategoryNode[] = [];
+
+    for (const c of rawCategoriesList.slice(0, 30)) {
+      const rawParts = String(c?.name || "").split(">");
+      const parts = rawParts
+        .map((p: string) => p.trim())
+        .filter((p: string) => p && !p.toLowerCase().includes("root") && !p.toLowerCase().includes("default category"));
+      const displayName = parts.length > 0 ? parts[parts.length - 1] : rawParts[rawParts.length - 1].trim();
+      const pathParts = parts.length > 0 ? parts.map((p: string) => p.toLowerCase()) : [displayName.toLowerCase()];
+      const pathKey = pathParts.join(" > ");
+      const fullSlug = parts.length > 0 ? parts.map((p: string) => toCatSlug(p)).join("/") : toCatSlug(displayName);
+
+      if (nodeByKey.has(pathKey)) continue;
+
+      const node: CategoryNode = {
+        fullName: c.name,
+        displayName,
+        slug: toCatSlug(displayName),
+        fullSlug,
+        count: Number(c.count) || 0,
+        indent: 0,
+        pathKey,
+        pathParts,
+        children: [],
+      };
+      nodeByKey.set(pathKey, node);
+      allNodes.push(node);
+    }
+
+    const roots: CategoryNode[] = [];
+    for (const node of allNodes) {
+      let parentNode: CategoryNode | undefined;
+      for (let len = node.pathParts.length - 1; len >= 1; len--) {
+        const candidateKey = node.pathParts.slice(0, len).join(" > ");
+        const found = nodeByKey.get(candidateKey);
+        if (found) {
+          parentNode = found;
+          break;
+        }
+      }
+      if (parentNode) {
+        parentNode.children.push(node);
+      } else {
+        roots.push(node);
+      }
+    }
+
+    const compareNodes = (a: CategoryNode, b: CategoryNode) =>
+      b.count !== a.count ? b.count - a.count : a.displayName.localeCompare(b.displayName);
+
+    const flattened: Omit<CategoryNode, "children" | "pathKey" | "pathParts">[] = [];
+    const visit = (nodes: CategoryNode[], depth: number) => {
+      nodes.sort(compareNodes);
+      for (const n of nodes) {
+        flattened.push({
+          fullName: n.fullName,
+          displayName: n.displayName,
+          slug: n.slug,
+          fullSlug: n.fullSlug,
+          count: n.count,
+          indent: depth * 12,
+        });
+        if (n.children.length > 0) {
+          visit(n.children, depth + 1);
+        }
+      }
+    };
+
+    visit(roots, 0);
+    return flattened;
+  }, [rawCategoriesList]);
     
   const activeCategories = parseCsvParam(currentCategory || null);
   const activeBrands = parseCsvParam(currentBrandParam || null);

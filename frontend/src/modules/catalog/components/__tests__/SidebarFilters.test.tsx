@@ -389,4 +389,58 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
       mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }
   });
+
+  it("groups nested category facets under their actual parent instead of mixing by global count", () => {
+    currentRouteParams = { brandSlug: "ls2-helmets" };
+    currentPathname = "/brands/ls2-helmets";
+    currentSearchParams = new URLSearchParams();
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        categories: [
+          { name: "Motorcycle Helmets", count: 18 },
+          { name: "Motorcycle Helmets > Full Face Helmets", count: 16 },
+          { name: "Riding Gear", count: 13 },
+          { name: "Motorcycle Helmets > LS2 FF320 Stream II", count: 10 },
+          { name: "Riding Gear > Riding Jackets", count: 6 },
+          { name: "Riding Gear > Riding Jackets > LS2 Riding Jackets", count: 6 },
+          { name: "Motorcycle Helmets > Full Face Helmets > LS2 FF800 Storm II", count: 6 },
+          { name: "Motorcycle Helmets > Full Face Helmets > Premium Full Face Helmets", count: 6 },
+        ] as any,
+      },
+    });
+
+    try {
+      render(<SidebarFilters variant="sidebar" />);
+      const catToggle = screen.getByRole("button", { name: /^Category$/i });
+      fireEvent.click(catToggle);
+
+      const expectedOrder = [
+        "Motorcycle Helmets",
+        "Full Face Helmets",
+        "LS2 FF800 Storm II",
+        "Premium Full Face Helmets",
+        "LS2 FF320 Stream II",
+        "Riding Gear",
+        "Riding Jackets",
+        "LS2 Riding Jackets",
+      ];
+      const labels = expectedOrder.map((name) => screen.getByText(name).closest("label")!);
+      for (let i = 0; i < labels.length - 1; i++) {
+        expect(
+          labels[i].compareDocumentPosition(labels[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+      expect(labels[0].style.paddingLeft).toBe("0px");
+      expect(labels[1].style.paddingLeft).toBe("12px");
+      expect(labels[2].style.paddingLeft).toBe("24px");
+      expect(labels[4].style.paddingLeft).toBe("12px");
+      expect(labels[5].style.paddingLeft).toBe("0px");
+      expect(labels[6].style.paddingLeft).toBe("12px");
+      expect(labels[7].style.paddingLeft).toBe("24px");
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
+  });
 });
