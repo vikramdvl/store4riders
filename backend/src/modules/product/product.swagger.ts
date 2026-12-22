@@ -26,6 +26,24 @@
    *         schema:
    *           type: string
    *         description: Sort field (e.g. price,-createdAt)
+   *       - in: query
+   *         name: scope
+   *         schema:
+   *           type: string
+   *           enum: [admin]
+   *         description: Set to `admin` (with admin auth) to include out-of-stock, draft, archived, and hidden-category products
+   *       - in: query
+   *         name: status
+   *         schema:
+   *           type: string
+   *           enum: [all, enabled, published, draft, archived, disabled]
+   *         description: Admin-only catalog status filter (strictly `status`; does not overlap with `stockStatus`)
+   *       - in: query
+   *         name: stock
+   *         schema:
+   *           type: string
+   *           enum: [all, in_stock, out_of_stock, backorder]
+   *         description: Admin-only inventory availability filter (`scope=admin` required)
    *     responses:
    *       200:
    *         description: A list of products

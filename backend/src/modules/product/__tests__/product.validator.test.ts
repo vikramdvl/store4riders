@@ -409,4 +409,65 @@ describe('ProductValidator', () => {
     expect(materialRx.test('Mesh, Leather')).toBe(true);
     expect(materialRx.test('Faux Leather')).toBe(false);
   });
+
+  it('should filter admin status strictly by catalog status without overlapping stockStatus', () => {
+    const enabledReq = createMockReq('http://localhost/api/products?scope=admin&status=enabled');
+    const enabledSerialized = JSON.stringify(ProductValidator.validateListQuery(enabledReq).filters);
+    expect(enabledSerialized).toContain('"published"');
+    expect(enabledSerialized).not.toContain('stockStatus');
+
+    const disabledReq = createMockReq('http://localhost/api/products?scope=admin&status=disabled');
+    const disabledAnd = (ProductValidator.validateListQuery(disabledReq).filters as any).$and as any[];
+    expect(disabledAnd).toEqual(
+      expect.arrayContaining([{ status: { $in: ['draft', 'archived'] } }])
+    );
+    expect(JSON.stringify(disabledAnd)).not.toContain('stockStatus');
+
+    const draftReq = createMockReq('http://localhost/api/products?scope=admin&status=draft');
+    const draftAnd = (ProductValidator.validateListQuery(draftReq).filters as any).$and as any[];
+    expect(draftAnd).toEqual(expect.arrayContaining([{ status: 'draft' }]));
+
+    const archivedReq = createMockReq('http://localhost/api/products?scope=admin&status=archived');
+    const archivedAnd = (ProductValidator.validateListQuery(archivedReq).filters as any).$and as any[];
+    expect(archivedAnd).toEqual(expect.arrayContaining([{ status: 'archived' }]));
+  });
+
+  it('should support separate admin stock filter (in_stock, out_of_stock, backorder) and ignore it on storefront', () => {
+    const inStockReq = createMockReq('http://localhost/api/products?scope=admin&stock=in_stock');
+    const inStockAnd = (ProductValidator.validateListQuery(inStockReq).filters as any).$and as any[];
+    expect(
+      inStockAnd.some(
+        (cond: any) =>
+          Array.isArray(cond?.$or) &&
+          cond.$or.some((sub: any) => sub['variants.stock']?.$gt === 0) &&
+          cond.$or.some(
+            (sub: any) =>
+              Array.isArray(sub?.$and) &&
+              sub.$and.some((c: any) => c['variants.0']?.$exists === false) &&
+              sub.$and.some((c: any) => c.stockStatus?.$ne === 0) &&
+              sub.$and.some((c: any) => c.qty?.$gt === 0)
+          )
+      )
+    ).toBe(true);
+
+    const oosReq = createMockReq('http://localhost/api/products?scope=admin&stock=out_of_stock');
+    const oosAnd = (ProductValidator.validateListQuery(oosReq).filters as any).$and as any[];
+    expect(
+      oosAnd.some(
+        (cond: any) =>
+          Array.isArray(cond?.$and) &&
+          cond.$and.some((c: any) => c.allowBackorders?.$ne === true) &&
+          cond.$and.some((c: any) => Array.isArray(c?.$or))
+      )
+    ).toBe(true);
+
+    const backorderReq = createMockReq('http://localhost/api/products?scope=admin&stock=backorder');
+    const backorderAnd = (ProductValidator.validateListQuery(backorderReq).filters as any).$and as any[];
+    expect(backorderAnd).toEqual(expect.arrayContaining([{ allowBackorders: true }]));
+
+    // Storefront must ignore admin-only stock=out_of_stock parameter
+    const storefrontReq = createMockReq('http://localhost/api/products?stock=out_of_stock');
+    const storefrontSerialized = JSON.stringify(ProductValidator.validateListQuery(storefrontReq).filters);
+    expect(storefrontSerialized).not.toContain('allowBackorders":{"$ne":true}');
+  });
 });

@@ -184,4 +184,26 @@ describe("AdminService - Dashboard Revenue & Order Stats Guards", () => {
     const chart = await AdminService.getRevenueChart();
     expect(chart).toEqual([{ date: "2026-12-01", revenue: 3500 }]);
   });
+
+  it("counts out-of-stock parent products using the shared AdminProducts stock filter (excluding backorders and child variants)", async () => {
+    mockCandidateOrders([]);
+    mockPayments([]);
+    vi.mocked(ProductModel.countDocuments)
+      .mockResolvedValueOnce(166 as any)
+      .mockResolvedValueOnce(28 as any);
+
+    const stats = await AdminService.getDashboardStats("admin");
+
+    expect(stats.products).toBe(166);
+    expect(stats.outOfStockCount).toBe(28);
+    expect(stats.lowStockCount).toBe(28);
+
+    const oosQuery = vi.mocked(ProductModel.countDocuments).mock.calls[1][0] as any;
+    expect(oosQuery.$and).toBeDefined();
+    const serialized = JSON.stringify(oosQuery);
+    expect(serialized).toContain('"allowBackorders":{"$ne":true}');
+    expect(serialized).toContain('"visibility":{"$ne":"1"}');
+    expect(serialized).toContain('"variants.0":{"$exists":true}');
+    expect(serialized).toContain('"variants.0":{"$exists":false}');
+  });
 });

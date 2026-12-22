@@ -2197,21 +2197,35 @@ export class ProductService {
     qty?: number;
     variants?: any[];
     allowBackorders?: boolean;
+    prevQty?: number;
+    prevHasInStockVariant?: boolean;
+    prevStockStatus?: number;
   }): number | undefined {
     if (params.allowBackorders) return params.stockStatus;
     const variants = Array.isArray(params.variants) ? params.variants : [];
     if (variants.length > 0) {
       const hasAnyAvailableVariant = variants.some((v: any) => (Number(v?.stock) || 0) > 0);
       if (!hasAnyAvailableVariant) return 0;
+      if (params.prevHasInStockVariant === false && params.prevStockStatus === 0) {
+        return 1;
+      }
       return params.stockStatus;
     }
     if (
       params.qty !== undefined &&
       params.qty !== null &&
-      Number.isFinite(Number(params.qty)) &&
-      Number(params.qty) <= 0
+      Number.isFinite(Number(params.qty))
     ) {
-      return 0;
+      if (Number(params.qty) <= 0) {
+        return 0;
+      }
+      const wasOutOfStockByQty =
+        typeof params.prevQty === "number" &&
+        Number.isFinite(params.prevQty) &&
+        params.prevQty <= 0;
+      if (wasOutOfStockByQty && params.prevStockStatus === 0) {
+        return 1;
+      }
     }
     return params.stockStatus;
   }
@@ -2772,6 +2786,16 @@ export class ProductService {
         : typeof (existingDoc as any).qty === "number"
           ? (existingDoc as any).qty
           : undefined;
+    const prevVariants = Array.isArray(existingDoc.variants) ? existingDoc.variants : [];
+    const prevQty =
+      typeof (existingDoc as any).qty === "number" ? (existingDoc as any).qty : undefined;
+    const prevHasInStockVariant =
+      prevVariants.length > 0
+        ? prevVariants.some((v: any) => (Number(v?.stock) || 0) > 0)
+        : prevQty !== undefined
+          ? prevQty > 0
+          : undefined;
+
     const effectiveStockStatus =
       data.stockStatus !== undefined ? Number(data.stockStatus) : existingDoc.stockStatus;
     const nextStockStatus = this.resolveEffectiveStockStatus({
@@ -2779,6 +2803,9 @@ export class ProductService {
       qty: effectiveQty,
       variants: effectiveVariants,
       allowBackorders: effectiveAllowBackorders,
+      prevQty,
+      prevHasInStockVariant,
+      prevStockStatus: existingDoc.stockStatus,
     });
     if (nextStockStatus !== undefined && nextStockStatus !== existingDoc.stockStatus) {
       data.stockStatus = nextStockStatus;

@@ -76,6 +76,7 @@
      * /admin/dashboard/stats:
      *   get:
      *     summary: Get dashboard KPI stats
+     *     description: Returns order, revenue, customer, product, and accurate parent-level out-of-stock counts (`outOfStockCount`, mirrored on `lowStockCount` for backwards compatibility).
      *     tags: [Admin]
      *     security:
      *       - bearerAuth: []

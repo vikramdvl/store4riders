@@ -152,11 +152,11 @@ export function AdminDashboard() {
           badgeClass="bg-[#EEF2FF] text-[#4338CA]"
         />
         <KpiCard
-          title="Low Stock Products"
-          value={statsLoading ? "..." : (stats?.lowStockCount || 0).toLocaleString()}
-          icon={<AlertCircle className={`w-4 h-4 ${stats?.lowStockCount > 0 ? "text-rose-600" : "text-zinc-700"}`} />}
-          badge={stats?.lowStockCount > 0 ? "Restock" : "Healthy"}
-          badgeClass={stats?.lowStockCount > 0 ? "bg-[#FEE2E2] text-[#DC2626]" : "bg-[#DCFCE7] text-[#15803D]"}
+          title="Out of Stock Products"
+          value={statsLoading ? "..." : (stats?.outOfStockCount ?? stats?.lowStockCount ?? 0).toLocaleString()}
+          icon={<AlertCircle className={`w-4 h-4 ${(stats?.outOfStockCount ?? stats?.lowStockCount ?? 0) > 0 ? "text-rose-600" : "text-zinc-700"}`} />}
+          badge={(stats?.outOfStockCount ?? stats?.lowStockCount ?? 0) > 0 ? "Restock" : "Healthy"}
+          badgeClass={(stats?.outOfStockCount ?? stats?.lowStockCount ?? 0) > 0 ? "bg-[#FEE2E2] text-[#DC2626]" : "bg-[#DCFCE7] text-[#15803D]"}
         />
       </div>
 
@@ -325,7 +325,7 @@ export function AdminDashboard() {
               </Link>
 
               <Link
-                href="/admin/products"
+                href="/admin/products?stock=out_of_stock"
                 className="py-3 flex items-center justify-between group hover:bg-zinc-100/60 -mx-2 px-2 rounded-lg transition-colors"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -334,8 +334,8 @@ export function AdminDashboard() {
                   </span>
                   <span className="text-xs font-medium text-zinc-700 group-hover:text-zinc-950 truncate">Out of Stock Items</span>
                 </div>
-                <span className={`tabular-nums text-xs font-bold px-2.5 py-0.5 rounded-md border shrink-0 ${(stats?.lowStockCount ?? 0) > 0 ? "text-rose-700 bg-rose-50 border-rose-200/70" : "text-zinc-700 bg-zinc-100 border-zinc-200"}`}>
-                  {statsLoading ? "..." : (stats?.lowStockCount ?? 0).toLocaleString()}
+                <span className={`tabular-nums text-xs font-bold px-2.5 py-0.5 rounded-md border shrink-0 ${(stats?.outOfStockCount ?? stats?.lowStockCount ?? 0) > 0 ? "text-rose-700 bg-rose-50 border-rose-200/70" : "text-zinc-700 bg-zinc-100 border-zinc-200"}`}>
+                  {statsLoading ? "..." : (stats?.outOfStockCount ?? stats?.lowStockCount ?? 0).toLocaleString()}
                 </span>
               </Link>
             </div>

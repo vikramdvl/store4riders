@@ -58,6 +58,10 @@ const ATTRIBUTE_SETS = [
 export function AdminProducts() {
   const searchParams = useSearchParams();
   const categoryParam = searchParams.get("category") || searchParams.get("categoryId") || "";
+  const rawStockParam = (searchParams.get("stock") || "").toLowerCase();
+  const stockParam = ["in_stock", "out_of_stock", "backorder"].includes(rawStockParam)
+    ? rawStockParam
+    : "";
 
   const { data: brands = [] } = useBrands();
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
@@ -73,6 +77,7 @@ export function AdminProducts() {
   const [filterSku, setFilterSku] = useState("");
   const [filterAttributeSet, setFilterAttributeSet] = useState("All Attribute Sets");
   const [filterStatus, setFilterStatus] = useState("all");
+  const [filterStock, setFilterStock] = useState(stockParam || "all");
   const [filterType, setFilterType] = useState("all");
   const [filterPriceFrom, setFilterPriceFrom] = useState("");
   const [filterPriceTo, setFilterPriceTo] = useState("");
@@ -148,21 +153,28 @@ export function AdminProducts() {
     sku?: string;
     attributeSet?: string;
     status?: string;
+    stock?: string;
     productType?: string;
     priceFrom?: number;
     priceTo?: number;
   }>({
     category: categoryParam || undefined,
+    stock: stockParam && stockParam !== "all" ? stockParam : undefined,
   });
 
-  // Sync category param if URL changes
+  // Sync category and stock params if URL changes
   useEffect(() => {
-    if (categoryParam) {
-      setFilterCategory(categoryParam);
-      setAppliedFilters((prev) => ({ ...prev, category: categoryParam }));
+    if (categoryParam || stockParam) {
+      if (categoryParam) setFilterCategory(categoryParam);
+      if (stockParam) setFilterStock(stockParam);
+      setAppliedFilters((prev) => ({
+        ...prev,
+        ...(categoryParam ? { category: categoryParam } : {}),
+        ...(stockParam && stockParam !== "all" ? { stock: stockParam } : {}),
+      }));
       setPage(1);
     }
-  }, [categoryParam]);
+  }, [categoryParam, stockParam]);
 
   const { data, isLoading, isFetching } = useAdminProducts({
     page,
@@ -172,6 +184,7 @@ export function AdminProducts() {
     sku: appliedFilters.sku,
     attributeSet: appliedFilters.attributeSet !== "All Attribute Sets" ? appliedFilters.attributeSet : undefined,
     status: appliedFilters.status !== "all" ? appliedFilters.status : undefined,
+    stock: appliedFilters.stock !== "all" ? appliedFilters.stock : undefined,
     productType: appliedFilters.productType !== "all" ? appliedFilters.productType : undefined,
     priceFrom: appliedFilters.priceFrom,
     priceTo: appliedFilters.priceTo,
@@ -226,6 +239,7 @@ export function AdminProducts() {
       sku: filterSku.trim() || undefined,
       attributeSet: filterAttributeSet !== "All Attribute Sets" ? filterAttributeSet : undefined,
       status: filterStatus !== "all" ? filterStatus : undefined,
+      stock: filterStock !== "all" ? filterStock : undefined,
       productType: filterType !== "all" ? filterType : undefined,
       priceFrom: filterPriceFrom ? parseFloat(filterPriceFrom) : undefined,
       priceTo: filterPriceTo ? parseFloat(filterPriceTo) : undefined,
@@ -237,6 +251,7 @@ export function AdminProducts() {
     setFilterSku("");
     setFilterAttributeSet("All Attribute Sets");
     setFilterStatus("all");
+    setFilterStock("all");
     setFilterType("all");
     setFilterPriceFrom("");
     setFilterPriceTo("");
@@ -249,6 +264,7 @@ export function AdminProducts() {
     Boolean(appliedFilters.sku) ||
     Boolean(appliedFilters.attributeSet) ||
     Boolean(appliedFilters.status) ||
+    Boolean(appliedFilters.stock) ||
     Boolean(appliedFilters.productType) ||
     appliedFilters.priceFrom !== undefined ||
     appliedFilters.priceTo !== undefined;
@@ -418,7 +434,25 @@ export function AdminProducts() {
                   options={[
                     { label: "Any Status", value: "all" },
                     { label: "Enabled", value: "enabled" },
-                    { label: "Disabled", value: "disabled" },
+                    { label: "Draft", value: "draft" },
+                    { label: "Archived", value: "archived" },
+                  ]}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Stock</label>
+                <SearchableSelect
+                  value={filterStock}
+                  onChange={(val) => setFilterStock(val)}
+                  searchable={false}
+                  ariaLabel="Filter by Stock"
+                  buttonClassName="!px-2.5 !py-1.5 !border-slate-300 !rounded !text-xs"
+                  options={[
+                    { label: "Any Stock", value: "all" },
+                    { label: "In Stock", value: "in_stock" },
+                    { label: "Out of Stock", value: "out_of_stock" },
+                    { label: "Backorder", value: "backorder" },
                   ]}
                 />
               </div>
@@ -461,7 +495,7 @@ export function AdminProducts() {
                 />
               </div>
 
-              <div className="sm:col-span-2 flex items-end justify-end space-x-2 pt-2">
+              <div className="sm:col-span-2 lg:col-span-3 flex items-end justify-end space-x-2 pt-2">
                 <button
                   type="button"
                   onClick={handleResetFilters}
@@ -526,16 +560,50 @@ export function AdminProducts() {
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">SKU</th>
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Price</th>
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Status</th>
+                  <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Stock</th>
                   <th className="px-4 py-3 font-semibold uppercase tracking-wider text-[11px]">Type</th>
                   <th className="sticky right-0 z-10 bg-[#3E3835] px-4 py-3 font-semibold uppercase tracking-wider text-[11px] text-right shadow-[-4px_0_8px_-4px_rgba(0,0,0,0.2)]">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
                 {data?.items?.map((product) => {
-                  const isProductDisabled =
-                    product.status === "draft" ||
-                    product.status === "archived" ||
-                    product.stockStatus === 0;
+                  const catalogStatusLabel =
+                    product.status === "draft"
+                      ? "Draft"
+                      : product.status === "archived"
+                        ? "Archived"
+                        : "Enabled";
+                  const catalogStatusClass =
+                    product.status === "draft"
+                      ? "bg-amber-100 text-amber-800"
+                      : product.status === "archived"
+                        ? "bg-slate-200 text-slate-700"
+                        : "bg-emerald-100 text-emerald-800";
+
+                  const hasVariants = Array.isArray(product.variants) && product.variants.length > 0;
+                  const inStockVariants = hasVariants
+                    ? product.variants!.filter((v) => (Number(v?.stock) || 0) > 0)
+                    : [];
+                  const totalQty = hasVariants
+                    ? inStockVariants.reduce((sum, v) => sum + (Number(v?.stock) || 0), 0)
+                    : typeof product.qty === "number"
+                      ? product.qty
+                      : 0;
+                  const isBackorder = product.allowBackorders === true;
+                  const isInStock = hasVariants
+                    ? inStockVariants.length > 0
+                    : product.stockStatus !== 0 && totalQty > 0;
+                  const stockLabel = isBackorder
+                    ? "Backorder"
+                    : isInStock
+                      ? "In Stock"
+                      : "Out of Stock";
+                  const stockClass = isBackorder
+                    ? "bg-blue-100 text-blue-800"
+                    : isInStock
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-rose-100 text-rose-800";
+                  const hasStaleParentOosFlag = hasVariants && isInStock && product.stockStatus === 0;
 
                   return (
                     <tr key={product._id} className="group hover:bg-slate-50/70 transition-colors">
@@ -604,14 +672,31 @@ export function AdminProducts() {
 
                       <td className="px-4 py-3">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold ${
-                            !isProductDisabled
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-slate-200 text-slate-700"
-                          }`}
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold ${catalogStatusClass}`}
                         >
-                          {!isProductDisabled ? "Enabled" : "Disabled"}
+                          {catalogStatusLabel}
                         </span>
+                      </td>
+
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold ${stockClass}`}
+                        >
+                          {stockLabel}
+                        </span>
+                        <div className="text-[10.5px] text-slate-500 mt-0.5">
+                          {hasVariants
+                            ? `${totalQty} qty (${inStockVariants.length}/${product.variants!.length} var.)`
+                            : `${totalQty} qty`}
+                        </div>
+                        {hasStaleParentOosFlag && (
+                          <div
+                            className="text-[10px] text-amber-700 font-medium mt-0.5"
+                            title="One or more variants are in stock, but the parent stockStatus flag is 0"
+                          >
+                            Parent flag: OOS
+                          </div>
+                        )}
                       </td>
 
                       <td className="px-4 py-3 text-slate-600 capitalize">

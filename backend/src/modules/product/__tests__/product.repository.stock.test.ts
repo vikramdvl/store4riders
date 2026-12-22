@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const {
   productStore,
   deletedCacheKeys,
+  clearProductCachesCalls,
+  indexedProducts,
   simulateRaceZeroModified,
   mockFindOne,
   mockUpdateOne,
@@ -10,6 +12,8 @@ const {
 } = vi.hoisted(() => {
   const productStore: any[] = [];
   const deletedCacheKeys: string[] = [];
+  const clearProductCachesCalls: boolean[] = [];
+  const indexedProducts: any[] = [];
   const simulateRaceZeroModified = { value: false };
 
   const matchesSimpleFilter = (doc: any, filter: Record<string, any>): boolean => {
@@ -102,15 +106,16 @@ const {
     return chain;
   });
 
-  const mockFindOneAndUpdate = vi.fn((filter: any, update: any) => {
+  const mockFindOneAndUpdate = vi.fn((filter: any, update: any, options?: any) => {
     const chain: any = {
       select: vi.fn(() => chain),
       lean: vi.fn(() => chain),
       exec: vi.fn(async () => {
         const doc = productStore.find((d) => matchesSimpleFilter(d, filter));
         if (!doc) return null;
+        const snapshotBefore = structuredClone(doc);
         applyUpdate(doc, filter, update);
-        return structuredClone(doc);
+        return options?.new === false ? snapshotBefore : structuredClone(doc);
       }),
     };
     return chain;
@@ -119,6 +124,8 @@ const {
   return {
     productStore,
     deletedCacheKeys,
+    clearProductCachesCalls,
+    indexedProducts,
     simulateRaceZeroModified,
     mockFindOne,
     mockUpdateOne,
@@ -138,6 +145,15 @@ vi.mock("../../../core/cache/redis", () => ({
   deleteCache: vi.fn(async (key: string) => {
     deletedCacheKeys.push(key);
   }),
+  clearProductCaches: vi.fn(async (preserveDetails: boolean = false) => {
+    clearProductCachesCalls.push(preserveDetails);
+  }),
+}));
+
+vi.mock("../../../core/search/meilisearch", () => ({
+  indexProduct: vi.fn(async (doc: any) => {
+    indexedProducts.push(doc);
+  }),
 }));
 
 import { ProductRepository } from "../product.repository";
@@ -147,7 +163,11 @@ describe("ProductRepository.decrementStock & incrementStock (Live Stock Edge Cas
     vi.clearAllMocks();
     productStore.length = 0;
     deletedCacheKeys.length = 0;
+    clearProductCachesCalls.length = 0;
+    indexedProducts.length = 0;
     simulateRaceZeroModified.value = false;
+    delete process.env.MEILISEARCH_HOST;
+    delete process.env.MEILISEARCH_KEY;
   });
 
   it("matches embedded variant case-insensitively with whitespace trimming and uses exact DB key for atomic update", async () => {
@@ -299,5 +319,84 @@ describe("ProductRepository.decrementStock & incrementStock (Live Stock Edge Cas
     simulateRaceZeroModified.value = true;
     const ok = await ProductRepository.decrementStock("simple_race_1", undefined, 1);
     expect(ok).toBe(false);
+  });
+
+  it("restores parent stockStatus=1 when incrementStock restocks a linked child product", async () => {
+    productStore.push(
+      {
+        _id: "parent_conf_oos",
+        slug: "sprocket-kit-parent",
+        sku: "SPK-PARENT",
+        productType: "configurable",
+        configurableVariations: "sku=SPK-CHILD-1,size=Standard",
+        qty: 0,
+        stockStatus: 0,
+        allowBackorders: false,
+        variants: [],
+      },
+      {
+        _id: "child_oos",
+        slug: "spk-child-1",
+        sku: "SPK-CHILD-1",
+        productType: "simple",
+        qty: 0,
+        stockStatus: 0,
+        allowBackorders: false,
+        variants: [],
+      }
+    );
+
+    await ProductRepository.incrementStock("parent_conf_oos", "SPK-CHILD-1", 3);
+    expect(productStore[1].qty).toBe(3);
+    expect(productStore[1].stockStatus).toBe(1);
+    expect(productStore[0].stockStatus).toBe(1);
+  });
+
+  it("invalidates listing caches on parent updateBySku only when stock/status fields change", async () => {
+    productStore.push({
+      _id: "parent_sku_1",
+      slug: "chain-kit-sku-1",
+      sku: "KIT-100",
+      qty: 5,
+      stockStatus: 1,
+      status: "published",
+      variants: [],
+    });
+
+    await ProductRepository.updateBySku("KIT-100", { metaTitle: "Updated SEO" });
+    expect(deletedCacheKeys).not.toContain("products_out_of_stock_legacy_cfg_ids_v1");
+
+    await ProductRepository.updateBySku("kit-100", { qty: 0, stockStatus: 0 });
+    expect(deletedCacheKeys).toContain("products_out_of_stock_legacy_cfg_ids_v1");
+  });
+
+  it("triggers fire-and-forget Meilisearch indexProduct on stock 1->0 and 0->1 flips without failing checkout", async () => {
+    process.env.MEILISEARCH_HOST = "http://localhost:7700";
+    process.env.MEILISEARCH_KEY = "test-key";
+
+    productStore.push({
+      _id: "simple_sync_1",
+      slug: "chain-lube-sync",
+      sku: "LUBE-SYNC-1",
+      productType: "simple",
+      qty: 1,
+      stockStatus: 1,
+      allowBackorders: false,
+      variants: [],
+    });
+
+    const ok = await ProductRepository.decrementStock("simple_sync_1", undefined, 1);
+    expect(ok).toBe(true);
+    expect(productStore[0].stockStatus).toBe(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(indexedProducts.some((p) => p._id === "simple_sync_1" && p.stockStatus === 0)).toBe(true);
+
+    indexedProducts.length = 0;
+    await ProductRepository.incrementStock("simple_sync_1", undefined, 2);
+    expect(productStore[0].stockStatus).toBe(1);
+
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(indexedProducts.some((p) => p._id === "simple_sync_1" && p.stockStatus === 1)).toBe(true);
   });
 });

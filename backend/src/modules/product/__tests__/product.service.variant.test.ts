@@ -571,4 +571,77 @@ describe("ProductService Variant SpecialPrice, Cache & Relations (Isolated)", ()
 
     await ProductService.deleteProduct(String((product as any)._id));
   });
+
+  it("auto-flips stockStatus 0->1 when restocking from zero, while preserving manual stockStatus=0 overrides", async () => {
+    // 1. Simple product restock: qty 0 -> 5 while form still sends stockStatus: 0
+    const simpleProd = await ProductService.createProduct({
+      name: "Simple Sprocket Kit",
+      sku: "SPK-SIMPLE-1",
+      slug: "simple-sprocket-kit",
+      description: "Simple kit",
+      basePrice: 2500,
+      productType: "simple",
+      status: "published",
+      qty: 0,
+      stockStatus: 0,
+    });
+    expect(simpleProd.stockStatus).toBe(0);
+
+    const restockedSimple = await ProductService.updateProduct(String((simpleProd as any)._id), {
+      qty: 5,
+      stockStatus: 0,
+    });
+    expect(restockedSimple.stockStatus).toBe(1);
+
+    // 2. Manual OOS override: qty stays 5, admin deliberately switches stockStatus 1 -> 0
+    const manuallyOos = await ProductService.updateProduct(String((simpleProd as any)._id), {
+      qty: 5,
+      stockStatus: 0,
+    });
+    expect(manuallyOos.stockStatus).toBe(0);
+
+    // 3. Variant product restock: all variants 0 -> one variant > 0 while form sends stockStatus: 0
+    const varProd = await ProductService.createProduct({
+      name: "Configurable Chain Kit",
+      sku: "SPK-CONF-1",
+      slug: "configurable-chain-kit",
+      description: "Configurable kit",
+      basePrice: 3000,
+      productType: "configurable",
+      status: "published",
+      stockStatus: 0,
+      variants: [
+        { id: "v1", sku: "SPK-CONF-1-A", price: 3000, stock: 0, attributes: { size: "Standard" } },
+      ],
+    });
+    expect(varProd.stockStatus).toBe(0);
+
+    const restockedVar = await ProductService.updateProduct(String((varProd as any)._id), {
+      stockStatus: 0,
+      variants: [
+        { id: "v1", sku: "SPK-CONF-1-A", price: 3000, stock: 4, attributes: { size: "Standard" } },
+      ],
+    });
+    expect(restockedVar.stockStatus).toBe(1);
+
+    // 4. Manual OOS override on variant product that already has in-stock variant
+    const manualVarOos = await ProductService.updateProduct(String((varProd as any)._id), {
+      stockStatus: 0,
+      variants: [
+        { id: "v1", sku: "SPK-CONF-1-A", price: 3000, stock: 4, attributes: { size: "Standard" } },
+      ],
+    });
+    expect(manualVarOos.stockStatus).toBe(0);
+
+    // 5. Backorder-enabled product keeps explicit stockStatus unchanged
+    const backorderProd = await ProductService.updateProduct(String((simpleProd as any)._id), {
+      allowBackorders: true,
+      qty: 0,
+      stockStatus: 1,
+    });
+    expect(backorderProd.stockStatus).toBe(1);
+
+    await ProductService.deleteProduct(String((simpleProd as any)._id));
+    await ProductService.deleteProduct(String((varProd as any)._id));
+  });
 });

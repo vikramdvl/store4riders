@@ -114,6 +114,7 @@ export interface UseProductsParams {
   sort?: string;
   scope?: string;
   status?: string;
+  stock?: string;
   attributeSet?: string;
   attributeSetCode?: string;
   productType?: string;
@@ -168,6 +169,7 @@ export async function fetchProductsPage(params?: UseProductsParams): Promise<Pag
   if (params?.sort) queryParams.append("sort", params.sort);
   if (params?.scope) queryParams.append("scope", params.scope);
   if (params?.status) queryParams.append("status", params.status);
+  if (params?.stock) queryParams.append("stock", params.stock);
   if (params?.attributeSet) queryParams.append("attributeSet", params.attributeSet);
   if (params?.attributeSetCode) queryParams.append("attributeSetCode", params.attributeSetCode);
   if (params?.productType) queryParams.append("productType", params.productType);

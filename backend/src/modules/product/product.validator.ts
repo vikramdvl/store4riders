@@ -76,6 +76,54 @@ export class ProductValidator {
   }
 
   /**
+   * Builds the admin-only MongoDB filter matching products with no available inventory
+   * (excluding backorder-enabled products). Shared by ProductValidator and AdminService
+   * so the Dashboard Out of Stock count matches the Admin Products Stock filter.
+   */
+  static buildAdminOutOfStockFilter(): Record<string, unknown> {
+    return {
+      $and: [
+        { allowBackorders: { $ne: true } },
+        {
+          $or: [
+            {
+              $and: [
+                { "variants.0": { $exists: true } },
+                { variants: { $not: { $elemMatch: { stock: { $gt: 0 } } } } },
+              ],
+            },
+            {
+              $and: [
+                { "variants.0": { $exists: false } },
+                {
+                  $or: [
+                    { stockStatus: 0 },
+                    { qty: { $lte: 0 } },
+                    { qty: { $exists: false } },
+                    { qty: null },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  /**
+   * Builds the admin-only filter hiding standalone child variants in parent-level views.
+   */
+  static buildAdminParentOnlyFilter(): Record<string, unknown> {
+    return {
+      $and: [
+        { visibility: { $ne: "1" } },
+        { visibility: { $not: /^not\s*visible\s*individually$/i } },
+      ],
+    };
+  }
+
+  /**
    * Validates the query parameters for listing products.
    * 
    * @param {NextRequest} req - The incoming HTTP request.
@@ -137,7 +185,7 @@ export class ProductValidator {
         ]
       });
     } else {
-      // Admin-specific status filter (All, Enabled/Published, Disabled/Draft, Archived)
+      // Admin-specific status filter (strictly Catalog Status — never conflated with stockStatus)
       const statusParam = searchParams.get("status");
       if (statusParam && statusParam !== "all") {
         const s = statusParam.toLowerCase();
@@ -145,18 +193,40 @@ export class ProductValidator {
           andConditions.push({
             $or: [
               { status: "published" },
-              { status: { $exists: false }, stockStatus: { $ne: 0 } }
+              { status: { $exists: false } },
+              { status: null },
             ]
           });
-        } else if (s === "disabled" || s === "draft") {
-          andConditions.push({
-            $or: [
-              { status: { $in: ["draft", "archived"] } },
-              { stockStatus: 0 }
-            ]
-          });
+        } else if (s === "draft") {
+          andConditions.push({ status: "draft" });
         } else if (s === "archived") {
           andConditions.push({ status: "archived" });
+        } else if (s === "disabled") {
+          andConditions.push({ status: { $in: ["draft", "archived"] } });
+        }
+      }
+
+      // Admin-specific stock filter (All, In Stock, Out of Stock, Backorder)
+      const stockParam = searchParams.get("stock");
+      if (stockParam && stockParam !== "all") {
+        const st = stockParam.toLowerCase();
+        if (st === "in_stock" || st === "instock") {
+          andConditions.push({
+            $or: [
+              { "variants.stock": { $gt: 0 } },
+              {
+                $and: [
+                  { "variants.0": { $exists: false } },
+                  { stockStatus: { $ne: 0 } },
+                  { qty: { $gt: 0 } },
+                ],
+              },
+            ],
+          });
+        } else if (st === "out_of_stock" || st === "outofstock") {
+          andConditions.push(ProductValidator.buildAdminOutOfStockFilter());
+        } else if (st === "backorder") {
+          andConditions.push({ allowBackorders: true });
         }
       }
 
@@ -200,12 +270,7 @@ export class ProductValidator {
       const parentOnlyParam = searchParams.get("parentOnly");
       // Strictly hide standalone child variants ("Not Visible Individually" or "1") in All Products
       if (parentOnlyParam !== "false") {
-        andConditions.push({
-          $and: [
-            { visibility: { $ne: "1" } },
-            { visibility: { $not: /^not\s*visible\s*individually$/i } }
-          ]
-        });
+        andConditions.push(ProductValidator.buildAdminParentOnlyFilter());
       }
       if (nameParam) {
         andConditions.push({

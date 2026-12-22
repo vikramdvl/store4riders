@@ -288,13 +288,29 @@ export class ProductRepository {
     const updatePayload = Object.keys(rawUpdateFields).length > 0 ? { $set: rawUpdateFields } : {};
 
     // 1. Try finding and updating as a parent product
+    const shouldInvalidateListingCache =
+      Object.keys(rawUpdateFields).length > 0 &&
+      (
+        "stockStatus" in rawUpdateFields ||
+        "qty" in rawUpdateFields ||
+        "stock" in rawUpdateFields ||
+        "status" in rawUpdateFields ||
+        "allowBackorders" in rawUpdateFields ||
+        "visibility" in rawUpdateFields
+      );
+
     let query =
       Object.keys(updatePayload).length > 0
         ? ProductModel.findOneAndUpdate({ sku: cleanSku }, updatePayload, { new: true })
         : ProductModel.findOne({ sku: cleanSku });
     if (session) query.session(session);
     let product = await query.lean().exec() as unknown as IProduct | null;
-    if (product) return product;
+    if (product) {
+      if (shouldInvalidateListingCache) {
+        this.invalidateListingCachesOnStockTransition();
+      }
+      return product;
+    }
 
     // 2. Try case-insensitive parent match
     const escapedSku = cleanSku.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
@@ -305,7 +321,12 @@ export class ProductRepository {
         : ProductModel.findOne(regexFilter);
     if (session) query.session(session);
     product = await query.lean().exec() as unknown as IProduct | null;
-    if (product) return product;
+    if (product) {
+      if (shouldInvalidateListingCache) {
+        this.invalidateListingCachesOnStockTransition();
+      }
+      return product;
+    }
 
     // 3. Try finding by child variant SKU
     const parentQuery = ProductModel.findOne({
@@ -439,6 +460,39 @@ export class ProductRepository {
   }
 
   /**
+   * Async fire-and-forget Meilisearch sync after a stock transition (in-stock <-> out-of-stock)
+   * so checkout latency and transaction safety are never impacted if Meilisearch is unavailable.
+   */
+  private static syncSearchIndexAfterStockFlip(productId: string, session?: any): void {
+    if (!productId) return;
+    if (!process.env.MEILISEARCH_HOST || !process.env.MEILISEARCH_KEY) return;
+
+    const runSync = () => {
+      Promise.all([
+        ProductModel.findOne({ _id: productId }).lean().exec(),
+        import("../../core/search/meilisearch"),
+      ])
+        .then(([freshDoc, searchMod]) => {
+          if (freshDoc && typeof searchMod.indexProduct === "function") {
+            return searchMod.indexProduct(freshDoc);
+          }
+        })
+        .catch(() => {});
+    };
+
+    if (session) {
+      // Wait briefly so the surrounding transaction commits (or rolls back) before reading committed DB truth.
+      const timer = setTimeout(runSync, 250);
+      if (typeof (timer as any)?.unref === "function") {
+        (timer as any).unref();
+      }
+      return;
+    }
+
+    runSync();
+  }
+
+  /**
    * Resolves a linked standalone child product document when a parent configurable product
    * stores its variants as child documents (matching ProductService.getProductBySlug).
    */
@@ -523,6 +577,7 @@ export class ProductRepository {
             .session(session || null)
             .exec();
           this.invalidateListingCachesOnStockTransition();
+          this.syncSearchIndexAfterStockFlip(targetId, session);
         }
       }
       this.invalidateSingleProductCache(targetId, product.slug);
@@ -587,6 +642,7 @@ export class ProductRepository {
                 .session(session || null)
                 .exec();
               this.invalidateListingCachesOnStockTransition();
+              this.syncSearchIndexAfterStockFlip(productId, session);
             }
           }
           this.invalidateSingleProductCache(productId, product.slug);
@@ -622,6 +678,7 @@ export class ProductRepository {
                   .session(session || null)
                   .exec();
                 this.invalidateListingCachesOnStockTransition();
+                this.syncSearchIndexAfterStockFlip(productId, session);
               }
             }
           }
@@ -656,6 +713,7 @@ export class ProductRepository {
         if (!matched) return;
 
         const { matchKey, matchValue } = matched;
+        const hadAnyInStockVariant = product.variants.some((v: any) => (Number(v.stock) || 0) > 0);
 
         await ProductModel.updateOne(
           {
@@ -671,6 +729,9 @@ export class ProductRepository {
           .exec();
         this.invalidateSingleProductCache(productId, product.slug);
         this.invalidateListingCachesOnStockTransition();
+        if (product.stockStatus === 0 || !hadAnyInStockVariant) {
+          this.syncSearchIndexAfterStockFlip(productId, session);
+        }
         return;
       }
 
@@ -686,26 +747,46 @@ export class ProductRepository {
         )
           .session(session || null)
           .exec();
+        if (product.stockStatus !== 1) {
+          await ProductModel.updateOne(
+            { _id: productId },
+            { $set: { stockStatus: 1 } }
+          )
+            .session(session || null)
+            .exec();
+        }
         this.invalidateSingleProductCache(childId, linkedChild.slug);
         this.invalidateSingleProductCache(productId, product.slug);
         this.invalidateListingCachesOnStockTransition();
+        if (linkedChild.stockStatus === 0) {
+          this.syncSearchIndexAfterStockFlip(childId, session);
+        }
+        if (product.stockStatus === 0) {
+          this.syncSearchIndexAfterStockFlip(productId, session);
+        }
         return;
       }
     }
 
-    const updated = (await ProductModel.findOneAndUpdate(
+    const previous = (await ProductModel.findOneAndUpdate(
       { _id: productId },
       {
         $inc: { qty: quantity },
         $set: { stockStatus: 1 },
       },
-      { new: true, session: session || null }
+      { new: false, session: session || null }
     )
-      .select("slug")
+      .select("slug stockStatus qty")
       .lean()
       .exec()) as any;
-    this.invalidateSingleProductCache(productId, updated?.slug);
+    this.invalidateSingleProductCache(productId, previous?.slug);
     this.invalidateListingCachesOnStockTransition();
+    if (
+      previous &&
+      (previous.stockStatus === 0 || (typeof previous.qty === "number" && previous.qty <= 0))
+    ) {
+      this.syncSearchIndexAfterStockFlip(productId, session);
+    }
   }
 
   static async incrementSalesCount(productId: string, quantity: number, session?: any): Promise<boolean> {

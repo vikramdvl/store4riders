@@ -232,6 +232,12 @@ export class AdminService {
     const unsettledIdExclusion =
       unsettledPaymentOrderIds.length > 0 ? { _id: { $nin: unsettledPaymentOrderIds } } : {};
 
+    const { ProductValidator } = await import("../product/product.validator");
+    const parentOnlyFilter = ProductValidator.buildAdminParentOnlyFilter();
+    const outOfStockFilter = {
+      $and: [parentOnlyFilter, ProductValidator.buildAdminOutOfStockFilter()],
+    };
+
     const [totalOrders, customers, products, lowStockCount, pendingFulfillments, activeShipments, revenueResult, partialRefundMap] = await Promise.all([
       OrderModel.countDocuments({
         status: { $nin: ["failed", "pending_payment", "pending"] },
@@ -239,7 +245,7 @@ export class AdminService {
       }),
       isLogisticRole ? Promise.resolve(0) : UserModel.countDocuments({ role: "customer" }),
       ProductModel.countDocuments(),
-      ProductModel.countDocuments({ stockStatus: 0 }),
+      ProductModel.countDocuments(outOfStockFilter),
       OrderModel.countDocuments({
         status: { $in: ["confirmed", "processing", "packed"] },
         ...unsettledIdExclusion,
@@ -294,6 +300,7 @@ export class AdminService {
       customers,
       products,
       lowStockCount,
+      outOfStockCount: lowStockCount,
       pendingFulfillments,
       activeShipments,
     };
