@@ -255,6 +255,9 @@ describe("Browse Riding Gear — Hot Categories Random Selection & Exclusions", 
     const serialized = JSON.stringify(filter);
     expect(serialized).toContain("$elemMatch");
     expect(serialized).not.toContain("images.0.url");
+    expect(serialized).toContain('"qty":{"$gt":0}');
+    expect(serialized).toContain('"variants.0":{"$exists":false}');
+    expect(serialized).not.toContain('"stockStatus":{"$gt":0}');
 
     const descriptors = buildBrowseGearCategoryDescriptors([]);
     const labels = descriptors.map((d) => d.label);

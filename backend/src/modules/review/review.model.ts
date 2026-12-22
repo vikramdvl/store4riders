@@ -39,6 +39,7 @@ const storeReviewSchema = new Schema<IStoreReview>(
     author: { type: String, required: true },
     rating: { type: Number, required: true, min: 1, max: 5 },
     date: { type: String, required: true },
+    isoDate: { type: Date, index: true },
     text: { type: String, required: true },
     link: { type: String },
     avatarUrl: { type: String },
@@ -50,6 +51,7 @@ const storeReviewSchema = new Schema<IStoreReview>(
 );
 
 storeReviewSchema.index({ isActive: 1, createdAt: -1 });
+storeReviewSchema.index({ isActive: 1, isoDate: -1, createdAt: -1 });
 
 export const StoreReviewModel =
   mongoose.models.StoreReview || mongoose.model<IStoreReview>("StoreReview", storeReviewSchema);

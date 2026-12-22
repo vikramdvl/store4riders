@@ -201,14 +201,14 @@ export class ReviewRepository {
     if (random) {
       return StoreReviewModel.aggregate([
         { $match: matchConditions },
-        { $sort: { createdAt: -1 } },
+        { $sort: { isoDate: -1, createdAt: -1 } },
         { $limit: Math.max(limit, 100) },
         { $sample: { size: limit } },
       ]).exec() as unknown as IStoreReview[];
     }
 
     return StoreReviewModel.find(matchConditions)
-      .sort({ createdAt: -1 })
+      .sort({ isoDate: -1, createdAt: -1 })
       .limit(limit)
       .lean()
       .exec() as unknown as IStoreReview[];
@@ -246,6 +246,7 @@ export class ReviewRepository {
               author: r.author,
               rating: typeof r.rating === "number" ? r.rating : 5,
               date: r.date || "Recently",
+              ...(r.isoDate ? { isoDate: r.isoDate } : {}),
               text: r.text || "",
               link: r.link,
               avatarUrl: r.avatarUrl,

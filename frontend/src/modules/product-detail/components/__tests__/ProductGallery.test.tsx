@@ -176,4 +176,27 @@ describe("ProductGallery — Swipe, Thumbnails & Cross-Device Zoom", () => {
     expect(blackThumbImg.getAttribute("src")).toBe("/no-image.svg");
     expect(redThumbImg.getAttribute("src")).toBe("/no-image.svg");
   });
+
+  it("renders external vendor CloudFront images verbatim without rewriting to store4riders CDN", () => {
+    const vendorUrl =
+      "https://d32yu5nuptb5qv.cloudfront.net/products/SCX-1/original/product_1752415144_7809344.webp";
+    const s3Url =
+      "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/m/a/maddog_scout-x_auxiliary_lights_1__1.jpg";
+    const mixedImages: ProductImage[] = [
+      { url: vendorUrl, altText: "MadDog Scout X Hero" },
+      { url: s3Url, altText: "MadDog Scout X Angle 2" },
+    ];
+
+    render(<ProductGallery images={mixedImages} productTitle="MadDog Scout X Auxiliary light set" />);
+
+    const heroAndThumb = screen.getAllByAltText("MadDog Scout X Hero") as HTMLImageElement[];
+    expect(heroAndThumb.length).toBeGreaterThanOrEqual(2);
+    expect(heroAndThumb[0].getAttribute("src")).toBe(vendorUrl);
+    expect(heroAndThumb[1].getAttribute("src")).toBe(vendorUrl);
+
+    const angle2Thumb = screen.getByAltText("MadDog Scout X Angle 2") as HTMLImageElement;
+    expect(angle2Thumb.getAttribute("src")).toBe(
+      "https://d2zuvpvc0pfkya.cloudfront.net/catalog/product/m/a/maddog_scout-x_auxiliary_lights_1__1.webp?v=2"
+    );
+  });
 });

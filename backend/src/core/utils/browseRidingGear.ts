@@ -244,9 +244,15 @@ export function buildEligibleBrowseGearFilter(excludeDefaultGear: boolean = true
     },
     {
       $or: [
-        { stockStatus: { $gt: 0 } },
         { allowBackorders: true },
         { "variants.stock": { $gt: 0 } },
+        {
+          $and: [
+            { "variants.0": { $exists: false } },
+            { stockStatus: { $ne: 0 } },
+            { qty: { $gt: 0 } },
+          ],
+        },
       ],
     },
     {

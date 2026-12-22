@@ -30,6 +30,7 @@ export interface IStoreReview {
   author: string;
   rating: number;
   date: string;
+  isoDate?: Date | string;
   text: string;
   link?: string;
   avatarUrl?: string;

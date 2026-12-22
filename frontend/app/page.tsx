@@ -5,6 +5,10 @@ import { buildOrganizationSchema } from "@/core/utils/seo-schema";
 import { getCachedHomepageServerData } from "@/core/utils/serverHomepageCache";
 import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
 import { resolveActiveSpecialPrice } from "@store4riders/shared-utils";
+import {
+  buildTouringGearApiQueryString,
+  parseTouringGearQuery,
+} from "@/modules/homepage/utils/touringGearQuery";
 
 export const dynamic = "force-dynamic";
 
@@ -113,6 +117,7 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function Home() {
   let backendProducts: any[] = [];
   let browseGearProducts: any[] = [];
+  let touringGearProducts: any[] = [];
   let storeSettings: any = null;
   let homepageConfig: any = null;
   let storeReviews: any[] = [];
@@ -129,6 +134,7 @@ export default async function Home() {
       const resultPayload = {
         backendProducts: [] as any[],
         browseGearProducts: [] as any[],
+        touringGearProducts: [] as any[],
         storeSettings: null as any,
         homepageConfig: null as any,
         storeReviews: [] as any[],
@@ -175,6 +181,37 @@ export default async function Home() {
         resultPayload.homepageConfig = hConfig.value;
       }
 
+      const configuredTouring = resultPayload.homepageConfig?.sections?.touringGear;
+      const configuredTouringItems = Array.isArray(configuredTouring?.items)
+        ? configuredTouring.items.slice(0, 4)
+        : [];
+      const pinnedTouringCount = configuredTouringItems.filter(
+        (slot: any) => Boolean(slot && slot.name && (slot.imageUrl || slot.productUrl))
+      ).length;
+      if (pinnedTouringCount < 4) {
+        const touringQuery = parseTouringGearQuery(configuredTouring?.seeMoreLink, 4);
+        if (touringQuery) {
+          try {
+            const touringRes = await fetch(
+              `${fetchUrl}?${buildTouringGearApiQueryString(touringQuery)}`,
+              {
+                cache: "no-store",
+                signal: AbortSignal.timeout(3500),
+              }
+            );
+            if (touringRes.ok) {
+              const touringData = await touringRes.json();
+              const rawTouringItems = touringData?.data?.items || [];
+              resultPayload.touringGearProducts = Array.isArray(rawTouringItems)
+                ? rawTouringItems.map(slimHomepageProduct)
+                : [];
+            }
+          } catch {
+            // Keep touringGearProducts empty rather than substituting unrelated products
+          }
+        }
+      }
+
       if (reviewsResult.status === "fulfilled" && reviewsResult.value.ok) {
         const rData = await reviewsResult.value.json();
         resultPayload.storeReviews = rData?.data || [];
@@ -185,6 +222,7 @@ export default async function Home() {
 
     backendProducts = cachedData.backendProducts;
     browseGearProducts = cachedData.browseGearProducts;
+    touringGearProducts = cachedData.touringGearProducts || [];
     storeSettings = cachedData.storeSettings;
     homepageConfig = cachedData.homepageConfig;
     storeReviews = cachedData.storeReviews;
@@ -253,6 +291,7 @@ export default async function Home() {
       <HomepageModule
         backendProducts={backendProducts}
         browseGearProducts={browseGearProducts}
+        touringGearProducts={touringGearProducts}
         homepageConfig={homepageConfig || undefined}
         storeReviews={storeReviews}
       />

@@ -30,6 +30,7 @@ import {
   mergeBrowseRidingGearSlots,
   resolveBrowseProductRating,
 } from "./utils/browseGearSlots";
+import { parseTouringGearQuery } from "./utils/touringGearQuery";
 
 /**
  * HomepageModule Component
@@ -41,11 +42,13 @@ import {
 export const HomepageModule: React.FC<{
   backendProducts?: any[];
   browseGearProducts?: any[];
+  touringGearProducts?: any[];
   homepageConfig?: IHomepageConfig;
   storeReviews?: any[];
 }> = ({
   backendProducts = [],
   browseGearProducts = [],
+  touringGearProducts = [],
   homepageConfig: initialHomepageConfig,
   storeReviews = [],
 }) => {
@@ -281,28 +284,72 @@ export const HomepageModule: React.FC<{
     resolveConfiguredRating: resolveConfiguredItemRating,
   });
 
-  // Filter backend products for touring and adventure riding gear
-  const matchedTouring = (backendProductsList || []).filter((p: any) => {
-    const catStr = (p.magentoCategories || "").toLowerCase();
-    const nameStr = (p.name || "").toLowerCase();
-    return (
-      catStr.includes("touring") || 
-      nameStr.includes("touring") || 
-      catStr.includes("adventure") || 
-      nameStr.includes("adventure") ||
-      catStr.includes("luggage") ||
-      catStr.includes("bag") ||
-      catStr.includes("boot") ||
-      nameStr.includes("waterproof")
-    );
-  });
+  // Support Admin Panel custom touring gear item assignments and link-aware auto-curation
+  const configuredTouringItems = homepageConfig?.sections?.touringGear?.items;
+  const configuredTouringList = Array.isArray(configuredTouringItems) ? configuredTouringItems : [];
+  const allTouringSlotsPinned =
+    configuredTouringList.slice(0, 4).filter(isPinnedBrowseSlot).length >= 4;
 
-  // Ensure we always have 4 real products, pulling from the rest of backendProducts if needed
-  const finalTouringList = matchedTouring.length >= 4 
-    ? matchedTouring.slice(0, 4) 
-    : [...matchedTouring, ...(backendProductsList || []).filter((p: any) => !matchedTouring.some((m: any) => m._id === p._id))].slice(0, 4);
+  const touringSeeMoreLink = normalizeHomepageLinkUrl(
+    homepageConfig?.sections?.touringGear?.seeMoreLink,
+    "/products?q=touring"
+  );
+  const initialTouringSeeMoreLink = normalizeHomepageLinkUrl(
+    initialHomepageConfig?.sections?.touringGear?.seeMoreLink,
+    "/products?q=touring"
+  );
+  const touringQuery = React.useMemo(
+    () => parseTouringGearQuery(touringSeeMoreLink, 4),
+    [touringSeeMoreLink]
+  );
 
-  const touringProducts: BrowseProductData[] = finalTouringList.length > 0 
+  const hasMatchingServerTouring =
+    Array.isArray(touringGearProducts) &&
+    touringGearProducts.length > 0 &&
+    touringSeeMoreLink === initialTouringSeeMoreLink;
+
+  const { data: clientTouringData } = useProducts(
+    {
+      category: touringQuery?.category,
+      search: touringQuery?.search,
+      limit: touringQuery?.limit ?? 4,
+    },
+    {
+      enabled: Boolean(touringQuery) && !allTouringSlotsPinned && !hasMatchingServerTouring,
+    }
+  );
+
+  // When the See More link targets a specific category or search (e.g. /gadgets),
+  // strictly display products from that backend query and never substitute unrelated items.
+  const matchedTouring = touringQuery
+    ? (hasMatchingServerTouring ? touringGearProducts : (clientTouringData?.items || []))
+    : (backendProductsList || []).filter((p: any) => {
+        const catStr = (p.magentoCategories || "").toLowerCase();
+        const nameStr = (p.name || "").toLowerCase();
+        return (
+          catStr.includes("touring") ||
+          nameStr.includes("touring") ||
+          catStr.includes("adventure") ||
+          nameStr.includes("adventure") ||
+          catStr.includes("luggage") ||
+          catStr.includes("bag") ||
+          catStr.includes("boot") ||
+          nameStr.includes("waterproof")
+        );
+      });
+
+  const finalTouringList = touringQuery
+    ? matchedTouring.slice(0, 4)
+    : matchedTouring.length >= 4
+      ? matchedTouring.slice(0, 4)
+      : [
+          ...matchedTouring,
+          ...(backendProductsList || []).filter(
+            (p: any) => !matchedTouring.some((m: any) => m._id === p._id)
+          ),
+        ].slice(0, 4);
+
+  const touringProducts: BrowseProductData[] = finalTouringList.length > 0
     ? finalTouringList.map((p: any, idx: number) => {
         let effectivePrice = p.basePrice || 0;
         if (effectivePrice === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
@@ -335,18 +382,16 @@ export const HomepageModule: React.FC<{
       })
     : [];
 
-  // Support Admin Panel custom touring gear item assignments
-  const configuredTouringItems = homepageConfig?.sections?.touringGear?.items;
-  const hasConfiguredTouring = Array.isArray(configuredTouringItems) && configuredTouringItems.some((it: any) => it?.name && (it?.imageUrl || it?.productUrl));
+  const hasConfiguredTouring = configuredTouringList.some(isPinnedBrowseSlot);
 
   const finalTouringProducts: BrowseProductData[] = hasConfiguredTouring
     ? Array.from({ length: 4 }, (_, idx) => {
-        const configured = configuredTouringItems?.[idx];
-        if (configured && configured.name && (configured.imageUrl || configured.productUrl)) {
+        const configured = configuredTouringList[idx];
+        if (configured && isPinnedBrowseSlot(configured)) {
           return {
             id: configured.id || `custom-touring-${idx + 1}`,
             category: (configured.category || "TOURING GEAR").toUpperCase(),
-            name: configured.name,
+            name: configured.name || "",
             priceFormatted: configured.priceFormatted || "₹ 0",
             imageUrl: configured.imageUrl || "/no-image.svg",
             rating: resolveConfiguredItemRating(configured),
@@ -354,7 +399,7 @@ export const HomepageModule: React.FC<{
           };
         }
         return touringProducts[idx] || touringProducts[0];
-      })
+      }).filter((item): item is BrowseProductData => Boolean(item))
     : touringProducts;
 
   // Curate real products for the 4 Category Showcase cards (supports Admin Panel custom images & links)
@@ -558,7 +603,7 @@ export const HomepageModule: React.FC<{
         productUrl,
       };
     });
-  }, [backendProductsList]);
+  }, [backendProductsList, homepageConfig]);
 
   const hasServerReviews = Array.isArray(storeReviews) && storeReviews.length > 0;
   const { data: storeReviewsQuery } = useStoreReviews({
@@ -661,7 +706,7 @@ export const HomepageModule: React.FC<{
           products={finalTouringProducts}
           showSeeMore={true}
           seeMoreText={homepageConfig?.sections?.touringGear?.seeMoreText || "SEE MORE"}
-          seeMoreLink={normalizeHomepageLinkUrl(homepageConfig?.sections?.touringGear?.seeMoreLink, "/products?q=touring")}
+          seeMoreLink={touringSeeMoreLink}
           mobileLayout="grid"
         />
 

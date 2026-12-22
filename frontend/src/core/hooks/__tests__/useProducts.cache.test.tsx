@@ -2,12 +2,14 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useProductBySlug, IBackendProduct } from "../useProducts";
+import { useProductBySlug, useCreateProduct, useUpdateProduct, IBackendProduct } from "../useProducts";
 import { apiClient } from "../../api/client";
 
 vi.mock("../../api/client", () => ({
   apiClient: {
     get: vi.fn(),
+    post: vi.fn(),
+    put: vi.fn(),
   },
 }));
 
@@ -72,5 +74,34 @@ describe("useProductBySlug — Cache Poisoning Guard", () => {
     expect(
       (queryClient.getQueryData(["product", "axor-apex-helmet"]) as IBackendProduct)?.description
     ).toContain("ECE 22.06");
+  });
+
+  it("uses extended 60s timeout on product create and update mutations for external image mirroring", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { _id: "p2", slug: "new-item" }, message: "Product created successfully" },
+    } as any);
+    vi.mocked(apiClient.put).mockResolvedValueOnce({
+      data: {
+        data: { _id: "p2", slug: "new-item" },
+        message:
+          "Product updated successfully — 1 external image could not be copied to CloudFront (original link kept): External image exceeds maximum allowed size (15 MB).",
+      },
+    } as any);
+
+    const onCreateWarning = vi.fn();
+    const createHook = renderHook(() => useCreateProduct({ onMediaWarning: onCreateWarning }), {
+      wrapper: createWrapper(),
+    });
+    await createHook.result.current.mutateAsync({ name: "New Item" });
+    expect(apiClient.post).toHaveBeenCalledWith("/products", { name: "New Item" }, { timeout: 60000 });
+    expect(onCreateWarning).not.toHaveBeenCalled();
+
+    const onUpdateWarning = vi.fn();
+    const updateHook = renderHook(() => useUpdateProduct({ onMediaWarning: onUpdateWarning }), {
+      wrapper: createWrapper(),
+    });
+    await updateHook.result.current.mutateAsync({ id: "p2", data: { name: "Updated Item" } });
+    expect(apiClient.put).toHaveBeenCalledWith("/products/p2", { name: "Updated Item" }, { timeout: 60000 });
+    expect(onUpdateWarning).toHaveBeenCalledWith(expect.stringContaining("15 MB"));
   });
 });

@@ -58,6 +58,12 @@ import {
   parseCsvNumber,
   parseCsvStockStatus,
 } from "../../core/utils/csvMigrationHelper";
+import {
+  createMirrorContext,
+  MediaMirrorWarning,
+  mirrorExternalImageUrl,
+  mirrorProductMediaUrls,
+} from "../../core/utils/externalMediaMirror";
 import { logger } from "../../core/utils/logger";
 import { getBrandLookupTerms, matchesBrandFilter, resolveBrandAliasMatch } from "../../core/utils/brandQuery";
 import {
@@ -1121,7 +1127,7 @@ export class ProductService {
     const limit = Math.min(16, Math.max(1, options.limit ?? 8));
     const excludeIds = options.excludeIds || [];
     const excludeSlugs = options.excludeSlugs || [];
-    const poolCacheKey = "products_browse_gear_pool_v3";
+    const poolCacheKey = "products_browse_gear_pool_v4";
 
     let pools = (await getCache(poolCacheKey)) as BrowseGearCategoryPool[] | null;
 
@@ -2179,7 +2185,34 @@ export class ProductService {
     return { available: true };
   }
 
-  static async createProduct(data: Partial<IProduct>): Promise<IProduct> {
+  private static resolveEffectiveStockStatus(params: {
+    stockStatus?: number;
+    qty?: number;
+    variants?: any[];
+    allowBackorders?: boolean;
+  }): number | undefined {
+    if (params.allowBackorders) return params.stockStatus;
+    const variants = Array.isArray(params.variants) ? params.variants : [];
+    if (variants.length > 0) {
+      const hasAnyAvailableVariant = variants.some((v: any) => (Number(v?.stock) || 0) > 0);
+      if (!hasAnyAvailableVariant) return 0;
+      return params.stockStatus;
+    }
+    if (
+      params.qty !== undefined &&
+      params.qty !== null &&
+      Number.isFinite(Number(params.qty)) &&
+      Number(params.qty) <= 0
+    ) {
+      return 0;
+    }
+    return params.stockStatus;
+  }
+
+  static async createProduct(
+    data: Partial<IProduct>,
+    options?: { onMediaWarnings?: (warnings: MediaMirrorWarning[]) => void }
+  ): Promise<IProduct> {
     if (data.specialPriceFromDate !== undefined) {
       data.specialPriceFromDate = parseDateOrNull(data.specialPriceFromDate) as any;
     }
@@ -2265,8 +2298,16 @@ export class ProductService {
       });
     }
 
+    const effectiveStockStatus = this.resolveEffectiveStockStatus({
+      stockStatus: data.stockStatus,
+      qty: data.qty,
+      variants: data.variants,
+      allowBackorders: data.allowBackorders,
+    });
+
     const productData = {
       ...data,
+      ...(effectiveStockStatus !== undefined ? { stockStatus: effectiveStockStatus } : {}),
       slug,
       categorySlugs,
       ...(categoryIds.length > 0 ? { categoryIds } : {}),
@@ -2275,7 +2316,12 @@ export class ProductService {
 
     let product;
     try {
-      product = await ProductRepository.create(productData);
+      const mirrorCtx = createMirrorContext({ context: "ProductService.createProduct" });
+      const mirroredProductData = await mirrorProductMediaUrls(productData, mirrorCtx);
+      if (mirrorCtx.warnings.length > 0) {
+        options?.onMediaWarnings?.(mirrorCtx.warnings);
+      }
+      product = await ProductRepository.create(mirroredProductData);
     } catch (err: any) {
       if (err.code === 11000) {
         if (err.keyPattern?.sku) {
@@ -2463,7 +2509,11 @@ export class ProductService {
     };
   }
 
-  static async updateProduct(id: string, data: Partial<IProduct>): Promise<IProduct> {
+  static async updateProduct(
+    id: string,
+    data: Partial<IProduct>,
+    options?: { onMediaWarnings?: (warnings: MediaMirrorWarning[]) => void }
+  ): Promise<IProduct> {
     if (data.specialPriceFromDate !== undefined) {
       data.specialPriceFromDate = parseDateOrNull(data.specialPriceFromDate) as any;
     }
@@ -2702,7 +2752,39 @@ export class ProductService {
       }
     }
 
-    product = await ProductRepository.update(realId, data);
+    const effectiveAllowBackorders =
+      data.allowBackorders !== undefined ? Boolean(data.allowBackorders) : Boolean(existingDoc.allowBackorders);
+    const effectiveVariants = Array.isArray(data.variants)
+      ? data.variants
+      : Array.isArray(existingDoc.variants)
+        ? existingDoc.variants
+        : [];
+    const effectiveQty =
+      data.qty !== undefined
+        ? Number(data.qty)
+        : typeof (existingDoc as any).qty === "number"
+          ? (existingDoc as any).qty
+          : undefined;
+    const effectiveStockStatus =
+      data.stockStatus !== undefined ? Number(data.stockStatus) : existingDoc.stockStatus;
+    const nextStockStatus = this.resolveEffectiveStockStatus({
+      stockStatus: effectiveStockStatus,
+      qty: effectiveQty,
+      variants: effectiveVariants,
+      allowBackorders: effectiveAllowBackorders,
+    });
+    if (nextStockStatus !== undefined && nextStockStatus !== existingDoc.stockStatus) {
+      data.stockStatus = nextStockStatus;
+    } else if (nextStockStatus !== undefined && data.stockStatus !== undefined) {
+      data.stockStatus = nextStockStatus;
+    }
+
+    const mirrorCtx = createMirrorContext({ context: "ProductService.updateProduct" });
+    const mirroredUpdateData = await mirrorProductMediaUrls(data, mirrorCtx);
+    if (mirrorCtx.warnings.length > 0) {
+      options?.onMediaWarnings?.(mirrorCtx.warnings);
+    }
+    product = await ProductRepository.update(realId, mirroredUpdateData);
     } catch (err: any) {
       if (err.code === 11000) {
         if (err.keyPattern?.sku) {
@@ -2812,6 +2894,7 @@ export class ProductService {
             const { ProductModel } = await import("./product.model");
             const canReadExistingProduct =
               mongoose.connection?.readyState === 1 && typeof ProductModel?.findOne === "function";
+            const csvMirrorCtx = createMirrorContext({ context: "ProductService.bulkUpdateFromCsv" });
 
             for (let i = 0; i < rows.length; i++) {
               const row = rows[i];
@@ -3005,8 +3088,13 @@ export class ProductService {
                 "Size chart",
               ]);
               if (rawSizeChart) {
-                updateData.sizeChart = rawSizeChart;
-                updateData.size_chart = rawSizeChart;
+                const mirroredSizeChart = await mirrorExternalImageUrl(
+                  rawSizeChart,
+                  `${updateData.name || lookupSku} Size Chart`,
+                  csvMirrorCtx
+                );
+                updateData.sizeChart = mirroredSizeChart;
+                updateData.size_chart = mirroredSizeChart;
               }
 
               const rawColorSwatches = getCol(["color_swatches", "colorSwatches", "ColorSwatches"]);

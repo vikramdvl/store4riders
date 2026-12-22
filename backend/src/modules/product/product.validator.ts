@@ -339,11 +339,17 @@ export class ProductValidator {
 
     const inStock = searchParams.get("inStock");
     if (inStock === "true" || inStock === "1") {
-      andConditions.push({ 
+      andConditions.push({
         $or: [
-          { stockStatus: { $gt: 0 } },
           { allowBackorders: true },
-          { "variants.stock": { $gt: 0 } }
+          { "variants.stock": { $gt: 0 } },
+          {
+            $and: [
+              { "variants.0": { $exists: false } },
+              { stockStatus: { $ne: 0 } },
+              { qty: { $gt: 0 } }
+            ]
+          }
         ]
       });
     }

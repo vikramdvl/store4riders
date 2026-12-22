@@ -20,7 +20,7 @@ import { getClientIp } from "../../core/utils/clientIp";
  *       - in: query
  *         name: random
  *         schema: { type: boolean, default: false }
- *         description: Shuffle and sample reviews randomly (sets Cache-Control no-store)
+ *         description: Shuffle and sample randomly from fresh 4+ star reviews (last 60 days when at least 10 qualify, or most recent 20 otherwise). Sets Cache-Control no-store.
  *       - in: query
  *         name: exclude
  *         schema: { type: string }

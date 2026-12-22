@@ -454,5 +454,29 @@ describe("PDP Size Selection & Flipkart-Style Validation Popup", () => {
       expect(resolveProductInitialSize(legacyHelmet, "White/Red", "S")).toBe("");
       expect(resolveProductInitialColor(legacyHelmet, "White/Red")).toBe("White/Red");
     });
+
+    it("disables Add to Cart and shows restocking when availableStock is 0 even if stockStatus is stale (1)", () => {
+      render(
+        <StickyFooterBar
+          productName="Cramster Rage Bionic Knee Guards"
+          productImage="https://example.com/knee-guard.jpg"
+          priceFormatted="₹3,099"
+          unitPrice={3099}
+          colors={[]}
+          sizes={[]}
+          selectedColor=""
+          selectedSize=""
+          availableStock={0}
+          stockStatus={1}
+          allowBackorders={false}
+          onAddToCart={vi.fn()}
+        />
+      );
+
+      expect(screen.queryByRole("button", { name: /add to cart/i })).not.toBeInTheDocument();
+      const restockingButtons = screen.getAllByRole("button", { name: /restocking/i });
+      expect(restockingButtons.length).toBeGreaterThan(0);
+      restockingButtons.forEach((btn) => expect(btn).toBeDisabled());
+    });
   });
 });

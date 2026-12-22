@@ -153,7 +153,13 @@ export class ProductController {
 
   static async create(req: NextRequest) {
     const validatedData = await ProductValidator.validateCreate(req);
-    const product = await ProductService.createProduct(validatedData as any);
+    const { formatMediaMirrorWarningMessage } = await import("../../core/utils/externalMediaMirror");
+    let mediaWarnings: Array<{ url: string; reason: string }> = [];
+    const product = await ProductService.createProduct(validatedData as any, {
+      onMediaWarnings: (warnings) => {
+        mediaWarnings = warnings;
+      },
+    });
     try {
       const { extractUserFromAuth } = await import("../../core/middlewares/auth");
       const actorUserId = extractUserFromAuth(req);
@@ -178,17 +184,24 @@ export class ProductController {
         message: `Created product ${(product as any).name || ""} (${(product as any).sku || productId})`,
       });
     } catch {}
-    return ApiResponse.success(product, "Product created successfully", 201);
+    const message = formatMediaMirrorWarningMessage("Product created successfully", mediaWarnings);
+    return ApiResponse.success(product, message, 201);
   }
 
   static async update(req: NextRequest, id: string) {
     const validatedData = await ProductValidator.validateUpdate(req);
+    const { formatMediaMirrorWarningMessage } = await import("../../core/utils/externalMediaMirror");
     let prevProduct: Record<string, any> | null = null;
     try {
       const { ProductRepository } = await import("./product.repository");
       prevProduct = await ProductRepository.findById(id);
     } catch {}
-    const product = await ProductService.updateProduct(id, validatedData as any);
+    let mediaWarnings: Array<{ url: string; reason: string }> = [];
+    const product = await ProductService.updateProduct(id, validatedData as any, {
+      onMediaWarnings: (warnings) => {
+        mediaWarnings = warnings;
+      },
+    });
     try {
       const { extractUserFromAuth } = await import("../../core/middlewares/auth");
       const actorUserId = extractUserFromAuth(req);
@@ -239,7 +252,8 @@ export class ProductController {
         message: `Updated product ${(product as any).name || ""} (${(product as any).sku || id})`,
       });
     } catch {}
-    return ApiResponse.success(product, "Product updated successfully");
+    const message = formatMediaMirrorWarningMessage("Product updated successfully", mediaWarnings);
+    return ApiResponse.success(product, message);
   }
 
   static async delete(req: NextRequest, id: string) {

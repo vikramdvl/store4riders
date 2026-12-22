@@ -804,6 +804,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
         onAddToCart={handleAddToCart}
         minQty={effectiveMinAddQty}
         maxStock={maxAddableQty}
+        availableStock={availableStock}
         stockStatus={product.stockStatus}
         allowBackorders={product.allowBackorders}
         googleRating={publicSettings?.googleRating}

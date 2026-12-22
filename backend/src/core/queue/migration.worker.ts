@@ -24,6 +24,11 @@ import {
 } from "../utils/csvMigrationHelper";
 import { BrandMatchCandidate } from "../utils/brandQuery";
 import {
+  createMirrorContext,
+  mirrorProductMediaUrls,
+  mirrorVariantUpdateSet,
+} from "../utils/externalMediaMirror";
+import {
   buildSearchSlugs,
   CategoryDocLike,
   isPriceSeoCategorySlug,
@@ -346,6 +351,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
   // S3 Image URL Formatter (shared helper)
   const formatImageUrl = createCsvImageUrlFormatter();
+  const mirrorCtx = createMirrorContext({ context: `migrationWorker:${job.id}` });
 
   // Case-insensitive lookup map for simples rows
   const simplesLowerMap = new Map<string, any>();
@@ -435,9 +441,10 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
 
       if (Object.keys(updateVariantFields).length > 0) {
         try {
+          const mirroredVariantFields = await mirrorVariantUpdateSet(updateVariantFields, mirrorCtx);
           await ProductModel.updateOne(
             { "variants.sku": canonicalVariantSku },
-            { $set: updateVariantFields }
+            { $set: mirroredVariantFields }
           );
           addRevalidatedSlug(parentDoc?.slug);
           updatedVariantsCount++;
@@ -453,7 +460,7 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
         addChildSkuFlag(sku);
         affectedParentSkus.add(parentInDb.sku);
 
-        const childData = mapRowToProduct(row);
+        const childData = await mirrorProductMediaUrls(mapRowToProduct(row), mirrorCtx);
         const childPrice = childData.basePrice > 0 ? childData.basePrice : (parentInDb.basePrice || 0);
 
         try {
@@ -704,6 +711,11 @@ export async function processMigrationJob(job: Pick<Job, "id" | "data" | "update
     const mappedSimple = mapRowToProduct(simpRow);
     if (oldSkuVal) (mappedSimple as any)._oldSku = oldSkuVal;
     finalParentProducts.push(mappedSimple);
+  }
+
+  // Mirror any external third-party product/variant/colorImages URLs to Store4Riders S3 + CloudFront
+  for (let i = 0; i < finalParentProducts.length; i++) {
+    finalParentProducts[i] = await mirrorProductMediaUrls(finalParentProducts[i], mirrorCtx);
   }
 
   logger.info(`Job ${job.id}: Mapped ${finalParentProducts.length} root products to upsert, ${updatedVariantsCount} variants directly updated, ${skippedGarbageCount} garbage rows safely rejected.`);

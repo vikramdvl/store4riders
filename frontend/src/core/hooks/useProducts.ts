@@ -484,11 +484,15 @@ export function usePrefetchProductAggregations() {
   );
 }
 
-export function useCreateProduct() {
+export function useCreateProduct(options?: { onMediaWarning?: (message: string) => void }) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: any) => {
-      const response = await apiClient.post("/products", data);
+      const response = await apiClient.post("/products", data, { timeout: 60000 });
+      const msg: string = response.data?.message || "";
+      if (msg.includes("could not be copied to CloudFront")) {
+        options?.onMediaWarning?.(msg);
+      }
       return response.data.data;
     },
     onSuccess: (created) => {
@@ -503,7 +507,7 @@ export function useCreateProduct() {
   });
 }
 
-export function useUpdateProduct() {
+export function useUpdateProduct(options?: { onMediaWarning?: (message: string) => void }) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
@@ -514,7 +518,11 @@ export function useUpdateProduct() {
       data: any;
       skipProductDetailInvalidate?: boolean;
     }) => {
-      const response = await apiClient.put(`/products/${id}`, data);
+      const response = await apiClient.put(`/products/${id}`, data, { timeout: 60000 });
+      const msg: string = response.data?.message || "";
+      if (msg.includes("could not be copied to CloudFront")) {
+        options?.onMediaWarning?.(msg);
+      }
       return response.data.data;
     },
     onSuccess: (updated, variables) => {

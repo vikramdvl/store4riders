@@ -404,11 +404,12 @@ export class ProductRepository {
           v.sku = String(data.sku).trim();
         }
 
-        // Recalculate parent's overall stockStatus based on all child variants
+        // Recalculate parent's overall stockStatus based on child variants
         const hasAnyStock = parent.variants.some((item: any) => (item.stock || 0) > 0);
-        parent.stockStatus = hasAnyStock ? 1 : 0;
+        parent.stockStatus = hasAnyStock || parent.allowBackorders ? 1 : 0;
 
         await parent.save({ session: session || undefined });
+        this.invalidateListingCachesOnStockTransition();
         return parent.toObject() as unknown as IProduct;
       }
     }
@@ -424,6 +425,17 @@ export class ProductRepository {
     if (slug) {
       deleteCache(`product_slug_v7_${slug}`).catch(() => {});
     }
+  }
+
+  private static invalidateListingCachesOnStockTransition(): void {
+    deleteCache("products_out_of_stock_legacy_cfg_ids_v1").catch(() => {});
+    import("../../core/cache/redis")
+      .then((mod) => {
+        if (typeof mod.clearProductCaches === "function") {
+          return mod.clearProductCaches(true);
+        }
+      })
+      .catch(() => {});
   }
 
   /**
@@ -510,6 +522,7 @@ export class ProductRepository {
           await ProductModel.updateOne({ _id: targetId }, { $set: { stockStatus: 0 } })
             .session(session || null)
             .exec();
+          this.invalidateListingCachesOnStockTransition();
         }
       }
       this.invalidateSingleProductCache(targetId, product.slug);
@@ -573,6 +586,7 @@ export class ProductRepository {
               await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } })
                 .session(session || null)
                 .exec();
+              this.invalidateListingCachesOnStockTransition();
             }
           }
           this.invalidateSingleProductCache(productId, product.slug);
@@ -585,6 +599,32 @@ export class ProductRepository {
       if (linkedChild) {
         const decremented = await this.decrementSimpleProductStock(linkedChild, quantity, session);
         if (decremented) {
+          if (!product.allowBackorders) {
+            const declaredSkus = extractChildSkusFromConfigurableVariations(
+              product.configurableVariations
+            );
+            if (declaredSkus.length > 0 && typeof ProductModel.find === "function") {
+              const siblings = (await ProductModel.find({ sku: { $in: declaredSkus } })
+                .session(session || null)
+                .select("stockStatus qty status")
+                .lean()
+                .exec()) as any[];
+              const anySiblingInStock =
+                Array.isArray(siblings) &&
+                siblings.some(
+                  (c: any) =>
+                    c?.status !== "archived" &&
+                    c?.stockStatus !== 0 &&
+                    (typeof c?.qty !== "number" || c.qty > 0)
+                );
+              if (Array.isArray(siblings) && siblings.length > 0 && !anySiblingInStock) {
+                await ProductModel.updateOne({ _id: productId }, { $set: { stockStatus: 0 } })
+                  .session(session || null)
+                  .exec();
+                this.invalidateListingCachesOnStockTransition();
+              }
+            }
+          }
           this.invalidateSingleProductCache(productId, product.slug);
         }
         return decremented;
@@ -630,6 +670,7 @@ export class ProductRepository {
           .session(session || null)
           .exec();
         this.invalidateSingleProductCache(productId, product.slug);
+        this.invalidateListingCachesOnStockTransition();
         return;
       }
 
@@ -647,6 +688,7 @@ export class ProductRepository {
           .exec();
         this.invalidateSingleProductCache(childId, linkedChild.slug);
         this.invalidateSingleProductCache(productId, product.slug);
+        this.invalidateListingCachesOnStockTransition();
         return;
       }
     }
@@ -663,6 +705,7 @@ export class ProductRepository {
       .lean()
       .exec()) as any;
     this.invalidateSingleProductCache(productId, updated?.slug);
+    this.invalidateListingCachesOnStockTransition();
   }
 
   static async incrementSalesCount(productId: string, quantity: number, session?: any): Promise<boolean> {

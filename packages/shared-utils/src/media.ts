@@ -49,3 +49,52 @@ export function normalizeLegacyMediaUrl(rawUrl?: string | null): string {
 
   return url;
 }
+
+/**
+ * Converts common third-party image viewer/share links (Google Images redirect,
+ * Google Drive, Dropbox, Imgur single-image page) into direct downloadable image URLs.
+ * Shared across frontend rendering and backend image mirroring.
+ */
+export function resolveDirectExternalImageUrl(rawUrl?: string | null): string {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  let url = rawUrl.trim().replace(/^["']|["']$/g, "");
+  if (!url) return "";
+
+  // 1. Google Images redirect: extract actual imgurl parameter
+  if (url.includes("google.") && url.includes("/imgres")) {
+    try {
+      const parsed = new URL(url);
+      const imgurl = parsed.searchParams.get("imgurl");
+      if (imgurl) {
+        url = decodeURIComponent(imgurl);
+      }
+    } catch {
+      // Keep as-is
+    }
+  }
+
+  // 2. Google Drive share links -> direct high-speed image stream
+  const gDriveMatch = url.match(
+    /(?:drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=view&)?id=))([a-zA-Z0-9_-]+)/i
+  );
+  if (gDriveMatch && gDriveMatch[1]) {
+    return `https://lh3.googleusercontent.com/d/${gDriveMatch[1]}`;
+  }
+
+  // 3. Dropbox share links -> direct raw file
+  if (url.includes("dropbox.com")) {
+    if (url.includes("?dl=0")) {
+      url = url.replace("?dl=0", "?raw=1");
+    } else if (!url.includes("?raw=1") && !url.includes("&raw=1")) {
+      url = `${url}${url.includes("?") ? "&" : "?"}raw=1`;
+    }
+  }
+
+  // 4. Imgur page links -> direct image
+  const imgurMatch = url.match(/^https?:\/\/(?:www\.)?imgur\.com\/([a-zA-Z0-9]+)$/i);
+  if (imgurMatch && imgurMatch[1] && !["a", "gallery"].includes(imgurMatch[1])) {
+    return `https://i.imgur.com/${imgurMatch[1]}.jpg`;
+  }
+
+  return url;
+}

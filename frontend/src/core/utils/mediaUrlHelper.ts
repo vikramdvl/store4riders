@@ -1,4 +1,8 @@
-import { normalizeColorCompareKey, normalizeLegacyMediaUrl } from "@store4riders/shared-utils";
+import {
+  normalizeColorCompareKey,
+  normalizeLegacyMediaUrl,
+  resolveDirectExternalImageUrl,
+} from "@store4riders/shared-utils";
 
 export interface VideoEmbedInfo {
   type: "youtube" | "vimeo" | "video" | "iframe";
@@ -21,47 +25,9 @@ export function normalizeExternalImageUrl(rawUrl?: string | null): string {
   let url = rawUrl.trim().replace(/^["']|["']$/g, "");
   if (!url) return "";
   url = normalizeLegacyMediaUrl(url);
+  url = resolveDirectExternalImageUrl(url);
 
-  // 1. Google Images redirect: extract actual imgurl parameter
-  if (url.includes("google.") && url.includes("/imgres")) {
-    try {
-      const parsed = new URL(url);
-      const imgurl = parsed.searchParams.get("imgurl");
-      if (imgurl) {
-        url = decodeURIComponent(imgurl);
-      }
-    } catch {
-      // Keep as-is
-    }
-  }
-
-  // 2. Google Drive share links -> direct high-speed image stream
-  // Examples:
-  // - https://drive.google.com/file/d/1A2B3C.../view?usp=sharing
-  // - https://drive.google.com/open?id=1A2B3C...
-  // - https://drive.google.com/uc?id=1A2B3C...
-  const gDriveMatch = url.match(/(?:drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=view&)?id=))([a-zA-Z0-9_-]+)/i);
-  if (gDriveMatch && gDriveMatch[1]) {
-    const fileId = gDriveMatch[1];
-    return `https://lh3.googleusercontent.com/d/${fileId}`;
-  }
-
-  // 3. Dropbox share links -> direct raw file
-  if (url.includes("dropbox.com")) {
-    if (url.includes("?dl=0")) {
-      url = url.replace("?dl=0", "?raw=1");
-    } else if (!url.includes("?raw=1") && !url.includes("&raw=1")) {
-      url = `${url}${url.includes("?") ? "&" : "?"}raw=1`;
-    }
-  }
-
-  // 4. Imgur page links -> direct image
-  const imgurMatch = url.match(/^https?:\/\/(?:www\.)?imgur\.com\/([a-zA-Z0-9]+)$/i);
-  if (imgurMatch && imgurMatch[1] && !["a", "gallery"].includes(imgurMatch[1])) {
-    return `https://i.imgur.com/${imgurMatch[1]}.jpg`;
-  }
-
-  // 5. Upgrade http to https where applicable to avoid browser Mixed Content Blocking
+  // Upgrade http to https where applicable to avoid browser Mixed Content Blocking
   if (url.startsWith("http://") && !url.includes("localhost") && !url.includes("127.0.0.1")) {
     url = url.replace("http://", "https://");
   }

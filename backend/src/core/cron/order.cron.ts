@@ -66,4 +66,23 @@ export function initCronJobs() {
       logger.warn("Automatic Instagram sync cron job failed:", error?.message);
     }
   });
+
+  // 4. Run once daily at 03:00 AM IST to auto-sync the newest Google Store Reviews via SerpApi.
+  // Uses 1 page (~10 newest reviews, 1 credit/day ≈ 30 credits/month) and a distributed lock
+  // so multi-worker PM2 deployments never double-spend SerpApi credits.
+  cron.schedule("0 3 * * *", async () => {
+    if (!process.env.SERPAPI_KEY) return;
+    try {
+      const { setCacheIfAbsent } = await import("../cache/redis");
+      const acquired = await setCacheIfAbsent("cron_lock_google_reviews_sync", "1", 60 * 60);
+      if (!acquired) return;
+
+      logger.info("Running automatic daily Google Reviews sync cron job (SerpApi, newestFirst)...");
+      const { ReviewService } = await import("../../modules/review/review.service");
+      const saved = await ReviewService.syncGoogleReviews(undefined, 1);
+      logger.info(`Cron Job Complete: Google Reviews synced (${saved.length} active reviews saved).`);
+    } catch (error: any) {
+      logger.warn("Automatic Google Reviews sync cron job failed:", error?.message);
+    }
+  });
 }

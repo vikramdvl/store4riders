@@ -1858,7 +1858,7 @@ export function AdminHomepageSectionsModule() {
                         Assigned Touring Products (4 Slots)
                       </label>
                       <p className="text-[10px] text-slate-500">
-                        Assign specific products or leave empty to automatically curate from the touring catalog.
+                        Assign specific products or leave empty to automatically curate from the See More destination link above.
                       </p>
                     </div>
                     <button

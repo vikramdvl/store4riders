@@ -37,6 +37,7 @@ interface StickyFooterBarProps {
   onBuyNow?: (color: string, size: string, qty?: number) => boolean | void;
   minQty?: number;
   maxStock?: number | null;
+  availableStock?: number | null;
   stockStatus?: number;
   allowBackorders?: boolean;
 }
@@ -93,6 +94,7 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
   onBuyNow,
   minQty = 1,
   maxStock,
+  availableStock = null,
   stockStatus = 1,
   allowBackorders = false,
 }) => {
@@ -249,12 +251,13 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
 
   const isOutOfStock = React.useMemo(() => {
     if (allowBackorders) return false;
+    if (availableStock === 0) return true;
     if (hasColors && activeColor && disabledColors.includes(activeColor)) return true;
     if (isAllSizesOutOfStock) return true;
     if (hasSizes && activeSize && disabledSizes.includes(activeSize)) return true;
     if (!hasColors && !hasSizes) return stockStatus === 0;
     return false;
-  }, [allowBackorders, hasColors, hasSizes, activeColor, activeSize, disabledColors, disabledSizes, isAllSizesOutOfStock, stockStatus]);
+  }, [allowBackorders, availableStock, hasColors, hasSizes, activeColor, activeSize, disabledColors, disabledSizes, isAllSizesOutOfStock, stockStatus]);
 
   const setIsPDP = useUIStore((state) => state.setIsPDP);
   const setCurrentProductName = useUIStore((state) => state.setCurrentProductName);

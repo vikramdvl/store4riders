@@ -8,6 +8,104 @@ import { logger } from "../../core/utils/logger";
 
 const BROWSER_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+export const MAX_EXTERNAL_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB safety cap
+const MAX_EXTERNAL_REDIRECTS = 3;
+
+function isRedirectStatus(status?: number): boolean {
+  return typeof status === "number" && (status === 301 || status === 302 || status === 303 || status === 307 || status === 308);
+}
+
+/**
+ * Fetches an external URL while manually validating every HTTP redirect hop
+ * against `assertSafeExternalUrl` to prevent redirect-based SSRF attacks.
+ */
+export async function fetchSafeExternalResponse(
+  initialUrl: string,
+  options: {
+    headers?: Record<string, string>;
+    timeoutMs?: number;
+    maxRedirects?: number;
+  } = {}
+): Promise<{ response: Response; finalUrl: string }> {
+  const maxRedirects = options.maxRedirects ?? MAX_EXTERNAL_REDIRECTS;
+  const timeoutMs = options.timeoutMs ?? 15000;
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    await assertSafeExternalUrl(currentUrl);
+    const response = await fetch(currentUrl, {
+      headers: options.headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (!isRedirectStatus(response.status)) {
+      return { response, finalUrl: currentUrl };
+    }
+
+    const location = response.headers.get("location");
+    if (!location) {
+      return { response, finalUrl: currentUrl };
+    }
+    if (hop === maxRedirects) {
+      throw new AppError("Too many redirects while fetching external image URL", 400);
+    }
+
+    currentUrl = new URL(location, currentUrl).href;
+  }
+
+  throw new AppError("Too many redirects while fetching external image URL", 400);
+}
+
+/**
+ * Validates `content-type` and reads the response body with a strict byte cap
+ * so oversized or non-image remote payloads never spike server memory.
+ */
+export async function readExternalImageBuffer(
+  response: Response,
+  maxBytes = MAX_EXTERNAL_IMAGE_BYTES
+): Promise<Buffer> {
+  const contentType = (response.headers?.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  if (contentType && !contentType.startsWith("image/") && contentType !== "application/octet-stream") {
+    throw new AppError(`Target URL returned non-image content-type: ${contentType}`, 400);
+  }
+
+  const rawContentLength = response.headers?.get("content-length");
+  if (rawContentLength) {
+    const contentLength = Number(rawContentLength);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      throw new AppError(`External image exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`, 400);
+    }
+  }
+
+  const body = (response as any)?.body;
+  if (body && typeof body.getReader === "function") {
+    const reader = body.getReader();
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      totalBytes += chunk.length;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new AppError(`External image exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`, 400);
+      }
+      chunks.push(chunk);
+    }
+
+    return Buffer.concat(chunks, totalBytes);
+  }
+
+  const arrayBuf = await response.arrayBuffer();
+  const buffer = Buffer.from(arrayBuf);
+  if (buffer.length > maxBytes) {
+    throw new AppError(`External image exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`, 400);
+  }
+  return buffer;
+}
 
 function isPrivateOrReservedIp(ip: string): boolean {
   const normalized = ip.replace(/^::ffff:/i, "").toLowerCase();
@@ -356,25 +454,25 @@ export class UploadService {
           continue;
         }
 
-        // Fetch binary with realistic headers and referer to bypass hotlink blockers
-        let response = await fetch(item.url, {
+        // Fetch binary with realistic headers, referer, and SSRF-safe manual redirect checks
+        let { response } = await fetchSafeExternalResponse(item.url, {
           headers: {
             "User-Agent": BROWSER_USER_AGENT,
             Referer: parsed.origin,
             Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
           },
-          signal: AbortSignal.timeout(15000), // 15s timeout per image
+          timeoutMs: 15000, // 15s timeout per image
         });
 
         // If origin referer was rejected (e.g. 403 hotlink protection), retry without Referer
         if (!response.ok) {
-          response = await fetch(item.url, {
+          ({ response } = await fetchSafeExternalResponse(item.url, {
             headers: {
               "User-Agent": BROWSER_USER_AGENT,
               Accept: "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
             },
-            signal: AbortSignal.timeout(15000),
-          });
+            timeoutMs: 15000,
+          }));
         }
 
         if (!response.ok) {
@@ -385,8 +483,7 @@ export class UploadService {
           continue;
         }
 
-        const arrayBuf = await response.arrayBuffer();
-        const inputBuffer = Buffer.from(arrayBuf);
+        const inputBuffer = await readExternalImageBuffer(response, MAX_EXTERNAL_IMAGE_BYTES);
         const originalSize = inputBuffer.length;
 
         // Inspect image with sharp

@@ -71,8 +71,17 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
   const { data: brands = [] } = useBrands();
   const createBrand = useCreateBrand();
   const { data: categoryTree = [] } = useCategoryTree();
-  const createProduct = useCreateProduct();
-  const updateProduct = useUpdateProduct();
+  const mediaWarningRef = React.useRef<string | null>(null);
+  const createProduct = useCreateProduct({
+    onMediaWarning: (msg) => {
+      mediaWarningRef.current = msg;
+    },
+  });
+  const updateProduct = useUpdateProduct({
+    onMediaWarning: (msg) => {
+      mediaWarningRef.current = msg;
+    },
+  });
 
   // If edit mode, load product data
   const { data: existingProduct, isLoading: isLoadingProduct } = useProductBySlug(
@@ -1387,20 +1396,29 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       faqs: faqs.filter((f) => f.question.trim() && f.answer.trim()),
     };
 
+    mediaWarningRef.current = null;
     try {
       if (mode === "create") {
         await createProduct.mutateAsync(payload);
         if (typeof window !== "undefined") {
           localStorage.removeItem(DRAFT_STORAGE_KEY);
         }
-        toast.success("Product created successfully!");
+        if (mediaWarningRef.current) {
+          toast.warning(mediaWarningRef.current, { duration: 10000 });
+        } else {
+          toast.success("Product created successfully!");
+        }
         setIsReviewModalOpen(false);
         router.push("/admin/products");
       } else {
         const id = existingProduct?._id || (existingProduct as any)?.id || initialSlugOrId;
         if (!id) throw new Error("Product ID not found for update");
         await updateProduct.mutateAsync({ id, data: payload });
-        toast.success("Product updated successfully!");
+        if (mediaWarningRef.current) {
+          toast.warning(mediaWarningRef.current, { duration: 10000 });
+        } else {
+          toast.success("Product updated successfully!");
+        }
         setIsReviewModalOpen(false);
         router.push("/admin/products");
       }

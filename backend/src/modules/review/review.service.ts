@@ -6,8 +6,141 @@ import { logger } from "../../core/utils/logger";
 import { getCache, setCache, deleteCache, clearReviewCaches, clearProductCaches } from "../../core/cache/redis";
 
 const REVIEW_CACHE_TTL = 1800; // 30 minutes (invalidated instantly on review write/sync)
-const STORE_REVIEWS_POOL_KEY = "reviews_store_pool_v2";
+const STORE_REVIEWS_POOL_KEY = "reviews_store_pool_v3";
 const STORE_REVIEWS_POOL_LIMIT = 100;
+const STORE_REVIEWS_SCAN_LIMIT = 1000;
+const FRESH_STORE_REVIEWS_MAX_AGE_DAYS = 60;
+const FRESH_STORE_REVIEWS_MIN_RATING = 4;
+const FRESH_STORE_REVIEWS_MIN_RECENT_COUNT = 10;
+const FRESH_STORE_REVIEWS_FALLBACK_LIMIT = 20;
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+const RELATIVE_UNIT_MS: Record<string, number> = {
+  second: 1000,
+  sec: 1000,
+  minute: 60 * 1000,
+  min: 60 * 1000,
+  hour: 60 * 60 * 1000,
+  hr: 60 * 60 * 1000,
+  day: MS_PER_DAY,
+  week: 7 * MS_PER_DAY,
+  wk: 7 * MS_PER_DAY,
+  month: 30 * MS_PER_DAY,
+  mo: 30 * MS_PER_DAY,
+  year: 365 * MS_PER_DAY,
+  yr: 365 * MS_PER_DAY,
+};
+
+function toValidTimestampMs(value?: Date | string | null): number | null {
+  if (!value) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(String(value));
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Resolves a store review's approximate publish timestamp in milliseconds.
+ * Prefers exact `isoDate`, then parses SerpApi relative or absolute `date` strings
+ * anchored to `updatedAt` / `createdAt` (never newer than `nowMs`).
+ */
+export function parseStoreReviewTimestampMs(
+  review: Partial<IStoreReview>,
+  nowMs: number = Date.now()
+): number | null {
+  const isoMs = toValidTimestampMs(review.isoDate);
+  if (isoMs !== null) {
+    return isoMs;
+  }
+
+  const rawDate = typeof review.date === "string" ? review.date.trim() : "";
+  if (!rawDate) {
+    return null;
+  }
+
+  const storedAnchor = toValidTimestampMs(review.updatedAt) ?? toValidTimestampMs(review.createdAt);
+  const anchorMs = storedAnchor !== null ? Math.min(storedAnchor, nowMs) : nowMs;
+  const normalized = rawDate.toLowerCase().replace(/^edited\s+/i, "").trim();
+
+  if (/^(just now|today|moments? ago|a moment ago|recently)$/.test(normalized)) {
+    return anchorMs;
+  }
+  if (normalized === "yesterday") {
+    return anchorMs - MS_PER_DAY;
+  }
+  if (normalized === "in the last week") {
+    return anchorMs - 7 * MS_PER_DAY;
+  }
+
+  const relMatch = normalized.match(
+    /^(a|an|\d+)\s+(second|sec|minute|min|hour|hr|day|week|wk|month|mo|year|yr)s?\s+ago$/
+  );
+  if (relMatch) {
+    const count = relMatch[1] === "a" || relMatch[1] === "an" ? 1 : parseInt(relMatch[1], 10);
+    const unitMs = RELATIVE_UNIT_MS[relMatch[2]];
+    if (Number.isFinite(count) && unitMs) {
+      return anchorMs - count * unitMs;
+    }
+  }
+
+  // Avoid treating a bare 4-digit year (e.g. "2026") as Jan 1 of that year
+  if (/^\d{4}$/.test(normalized)) {
+    return null;
+  }
+
+  const parsedAbsolute = Date.parse(rawDate);
+  return Number.isFinite(parsedAbsolute) ? parsedAbsolute : null;
+}
+
+/**
+ * Selects the fresh randomization pool for storefront displays:
+ * - Only reviews rated 4+ stars.
+ * - Uses reviews from the last 60 days when at least 10 qualify.
+ * - Otherwise falls back to the most recent 20 reviews with a 4+ rating.
+ */
+export function selectFreshStoreReviewPool(
+  pool: IStoreReview[],
+  nowMs: number = Date.now()
+): IStoreReview[] {
+  const cutoffMs = nowMs - FRESH_STORE_REVIEWS_MAX_AGE_DAYS * MS_PER_DAY;
+  const maxFutureMs = nowMs + MS_PER_DAY;
+
+  const ratedEntries = pool
+    .filter((review) => {
+      const rating = Number(review.rating);
+      return Number.isFinite(rating) && rating >= FRESH_STORE_REVIEWS_MIN_RATING;
+    })
+    .map((review) => {
+      const reviewMs = parseStoreReviewTimestampMs(review, nowMs);
+      const createdMs = toValidTimestampMs(review.createdAt) ?? 0;
+      return { review, reviewMs, createdMs };
+    });
+
+  ratedEntries.sort((a, b) => {
+    const aHasDate = a.reviewMs !== null;
+    const bHasDate = b.reviewMs !== null;
+    if (aHasDate && bHasDate && a.reviewMs !== b.reviewMs) {
+      return (b.reviewMs as number) - (a.reviewMs as number);
+    }
+    if (aHasDate !== bHasDate) {
+      return aHasDate ? -1 : 1;
+    }
+    return b.createdMs - a.createdMs;
+  });
+
+  const withinLast60Days = ratedEntries.filter(
+    (entry) =>
+      entry.reviewMs !== null &&
+      entry.reviewMs >= cutoffMs &&
+      entry.reviewMs <= maxFutureMs
+  );
+
+  if (withinLast60Days.length >= FRESH_STORE_REVIEWS_MIN_RECENT_COUNT) {
+    return withinLast60Days.map((entry) => entry.review);
+  }
+
+  return ratedEntries
+    .slice(0, FRESH_STORE_REVIEWS_FALLBACK_LIMIT)
+    .map((entry) => entry.review);
+}
 
 /**
  * @class ReviewService
@@ -114,11 +247,11 @@ export class ReviewService {
     random: boolean = false,
     excludeIds: string[] = []
   ): Promise<IStoreReview[]> {
-    // Fast-path: serve both random and filtered store review requests from a cached 100-item pool
+    // Fast-path: serve both random and non-random store review requests from a cached pool
     if (limit <= STORE_REVIEWS_POOL_LIMIT) {
       let pool = (await getCache(STORE_REVIEWS_POOL_KEY)) as IStoreReview[] | null;
       if (!Array.isArray(pool) || pool.length === 0) {
-        pool = await ReviewRepository.getStoreReviews(STORE_REVIEWS_POOL_LIMIT, false, []);
+        pool = await ReviewRepository.getStoreReviews(STORE_REVIEWS_SCAN_LIMIT, false, []);
         if (pool.length === 0 && process.env.SERPAPI_KEY) {
           try {
             logger.info("Store reviews collection is empty in DB. Auto-syncing from Google via SerpApi...");
@@ -132,10 +265,14 @@ export class ReviewService {
         }
       }
 
+      // Randomized storefront displays sample strictly from fresh 4+ star reviews
+      // (last 60 days when at least 10 qualify, or most recent 20 otherwise).
+      const candidatePool = random ? selectFreshStoreReviewPool(pool) : pool;
+
       const excludeSet = new Set(excludeIds.map((id) => String(id)));
       const filtered = excludeSet.size > 0
-        ? pool.filter((r: any) => !excludeSet.has(String(r._id || "")) && !excludeSet.has(String(r.externalId || "")))
-        : pool;
+        ? candidatePool.filter((r: any) => !excludeSet.has(String(r._id || "")) && !excludeSet.has(String(r.externalId || "")))
+        : candidatePool;
 
       if (random && filtered.length > 1) {
         const shuffled = [...filtered];
@@ -207,7 +344,7 @@ export class ReviewService {
     logger.info(`Fetching up to ${maxPages} page(s) of Google Reviews from SerpApi`);
 
     for (let p = 0; p < maxPages; p++) {
-      let url = `https://serpapi.com/search.json?engine=google_maps_reviews&data_id=0x3bc2c00d5a48819f:0xd4b529549919577c&api_key=${resolvedKey}`;
+      let url = `https://serpapi.com/search.json?engine=google_maps_reviews&data_id=0x3bc2c00d5a48819f:0xd4b529549919577c&sort_by=newestFirst&api_key=${resolvedKey}`;
       if (nextToken) {
         url += `&next_page_token=${encodeURIComponent(nextToken)}`;
       }
@@ -248,17 +385,25 @@ export class ReviewService {
       throw new NotFoundError("No reviews returned from SerpApi for this location");
     }
 
-    const mapped = allReviews.map((r: any, idx: number) => ({
-      author: r.user?.name || "Customer",
-      rating: typeof r.rating === "number" ? r.rating : 5,
-      date: r.date || "Recently",
-      text: r.snippet || r.extracted_snippet?.original || "",
-      link: r.link || r.share_link || "https://www.google.com/search?q=Store4Riders+Pune#lrd=0x3bc2c00d5a48819f:0xd4b529549919577c,1,,,,",
-      avatarUrl: r.user?.thumbnail || undefined,
-      source: "google" as const,
-      externalId: r.review_id || `google-rev-${(r.user?.name || "customer").toLowerCase().replace(/[^a-z0-9]/g, "-")}-${idx}`,
-      isActive: true,
-    }));
+    const mapped = allReviews.map((r: any, idx: number) => {
+      const rawIsoDate = r.iso_date || r.iso_date_of_last_edit;
+      const parsedIsoDate = rawIsoDate ? new Date(rawIsoDate) : undefined;
+      const isoDate =
+        parsedIsoDate && !Number.isNaN(parsedIsoDate.getTime()) ? parsedIsoDate : undefined;
+
+      return {
+        author: r.user?.name || "Customer",
+        rating: typeof r.rating === "number" ? r.rating : 5,
+        date: r.date || "Recently",
+        ...(isoDate ? { isoDate } : {}),
+        text: r.snippet || r.extracted_snippet?.original || "",
+        link: r.link || r.share_link || "https://www.google.com/search?q=Store4Riders+Pune#lrd=0x3bc2c00d5a48819f:0xd4b529549919577c,1,,,,",
+        avatarUrl: r.user?.thumbnail || undefined,
+        source: "google" as const,
+        externalId: r.review_id || `google-rev-${(r.user?.name || "customer").toLowerCase().replace(/[^a-z0-9]/g, "-")}-${idx}`,
+        isActive: true,
+      };
+    });
 
     const saved = await ReviewRepository.saveStoreReviews(mapped);
     logger.info(`Successfully saved ${saved.length} store reviews to database across ${maxPages} page(s)`);
