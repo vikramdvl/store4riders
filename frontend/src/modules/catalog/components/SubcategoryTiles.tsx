@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { usePathname, useRouter } from "next/navigation";
 import { Shield } from "lucide-react";
 
@@ -272,7 +272,7 @@ export const SubcategoryTiles: React.FC<SubcategoryTilesProps> = ({
               {/* Tile Image Card */}
               <div className="relative w-full aspect-square rounded-xl sm:rounded-2xl overflow-hidden bg-[#f5f5f5] border border-slate-200/80 shadow-2xs transition-all duration-300 group-hover:scale-105 group-hover:shadow-md group-hover:border-slate-300 will-change-transform flex items-center justify-center p-1.5 sm:p-2">
                 {resolvedImage ? (
-                  <Image
+                  <CdnImage
                     src={resolvedImage}
                     alt={item.name}
                     fill

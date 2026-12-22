@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import { Search, X, Check, Loader2 } from "lucide-react";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 interface ProductOption {
   sku: string;
@@ -126,7 +127,7 @@ export function MultiSkuAutocomplete({ value, onChange, placeholder }: MultiSkuA
                   className={`w-full text-left p-2 flex items-center gap-3 hover:bg-slate-50 transition-colors border-b border-slate-50 last:border-0 ${isSelected ? 'bg-brand/5' : ''}`}
                 >
                   <div className="w-8 h-8 rounded bg-slate-100 flex-shrink-0 overflow-hidden relative">
-                    {opt.imageUrl && <img src={opt.imageUrl} alt={opt.name || opt.sku} className="w-full h-full object-cover" />}
+                    {opt.imageUrl && <img src={normalizeExternalImageUrl(opt.imageUrl)} alt={opt.name || opt.sku} className="w-full h-full object-cover" />}
                   </div>
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-bold text-slate-900 truncate">{opt.sku}</p>

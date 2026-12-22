@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { revalidateStorefrontPaths } from "@/core/utils/revalidateStorefront";
 import {
   Plus,
@@ -339,7 +339,7 @@ export function AdminBlogPosts() {
                       <div className="flex items-center gap-3">
                         <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-100 shrink-0 border border-slate-200">
                           {post.featuredImage ? (
-                            <Image
+                            <CdnImage
                               src={post.featuredImage}
                               alt={post.title}
                               fill

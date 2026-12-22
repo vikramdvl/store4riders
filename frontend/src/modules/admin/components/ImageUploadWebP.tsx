@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { UploadCloud, CheckCircle2, Trash2, Loader2, RefreshCw, Link as LinkIcon } from "lucide-react";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 import { toast } from "sonner";
@@ -158,7 +158,7 @@ export function ImageUploadWebP({
         <div className="relative group rounded-xl border border-slate-200 bg-slate-50 overflow-hidden shadow-xs">
           {/* Preview Image */}
           <div className={`relative w-full ${aspectRatio} bg-slate-100`}>
-            <Image
+            <CdnImage
               src={value}
               alt={label || "Uploaded image"}
               fill

@@ -443,4 +443,66 @@ describe("SidebarFilters — Attribute Filters, Active Tags & Clear", () => {
       mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
     }
   });
+
+  it("renders brand filter options alphabetically without truncating past 15 brands", () => {
+    mockUseProductAggregations.mockReturnValue({
+      isLoading: false,
+      data: {
+        ...MOCK_AGGREGATIONS.data,
+        brands: [
+          { name: "Raida Gears", count: 28 },
+          { name: "Biking Brotherhood", count: 17 },
+          { name: "Solace Gears", count: 15 },
+          { name: "Rs Taichi", count: 14 },
+          { name: "LS2 Helmets", count: 13 },
+          { name: "Tvs Racing Performance Gear", count: 13 },
+          { name: "Scala Gears", count: 11 },
+          { name: "Furygan", count: 5 },
+          { name: "Alpinestars", count: 4 },
+          { name: "Axor Helmets", count: 4 },
+          { name: "DSG", count: 3 },
+          { name: "Forma Boots", count: 3 },
+          { name: "Invictus", count: 2 },
+          { name: "Knox", count: 2 },
+          { name: "Macna", count: 2 },
+          { name: "Rynox", count: 1 },
+          { name: "Viaterra", count: 1 },
+        ],
+      },
+    });
+
+    try {
+      render(<SidebarFilters variant="sidebar" />);
+      const brandToggle = screen.getByRole("button", { name: /^Brand$/i });
+      fireEvent.click(brandToggle);
+
+      const expectedOrder = [
+        "Alpinestars",
+        "Axor Helmets",
+        "Biking Brotherhood",
+        "DSG",
+        "Forma Boots",
+        "Furygan",
+        "Invictus",
+        "Knox",
+        "LS2 Helmets",
+        "Macna",
+        "Raida Gears",
+        "Rs Taichi",
+        "Rynox",
+        "Scala Gears",
+        "Solace Gears",
+        "Tvs Racing Performance Gear",
+        "Viaterra",
+      ];
+      const labels = expectedOrder.map((name) => screen.getByText(name).closest("label")!);
+      for (let i = 0; i < labels.length - 1; i++) {
+        expect(
+          labels[i].compareDocumentPosition(labels[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    } finally {
+      mockUseProductAggregations.mockReturnValue(MOCK_AGGREGATIONS);
+    }
+  });
 });

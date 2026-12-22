@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import Link from "next/link";
 import { apiClient } from "@/core/api/client";
 import { useCategoryTree, useCreateCategory } from "@/core/hooks/useCategories";
@@ -586,7 +586,7 @@ export function ProductCategoryPicker({
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div className="relative w-9 h-9 bg-slate-100 rounded overflow-hidden shrink-0 border border-slate-200">
-                              <Image
+                              <CdnImage
                                 src={thumb}
                                 alt={prod.name}
                                 fill

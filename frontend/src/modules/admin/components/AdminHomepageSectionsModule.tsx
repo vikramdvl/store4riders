@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SearchableSelect } from "@/components/ui/SearchableSelect";
@@ -1333,7 +1333,7 @@ export function AdminHomepageSectionsModule() {
                     {/* Left stack */}
                     <div className="flex flex-col gap-1.5 h-full">
                       <div className="relative flex-1 bg-slate-900 rounded overflow-hidden group">
-                        <Image
+                        <CdnImage
                           src={sectionsState.featuredCategories.helmets.imageUrl}
                           alt="Helmets"
                           fill
@@ -1345,7 +1345,7 @@ export function AdminHomepageSectionsModule() {
                         </span>
                       </div>
                       <div className="relative flex-1 bg-slate-900 rounded overflow-hidden group">
-                        <Image
+                        <CdnImage
                           src={sectionsState.featuredCategories.gloves.imageUrl}
                           alt="Gloves"
                           fill
@@ -1360,7 +1360,7 @@ export function AdminHomepageSectionsModule() {
 
                     {/* Right tall */}
                     <div className="relative h-full bg-slate-900 rounded overflow-hidden group">
-                      <Image
+                      <CdnImage
                         src={sectionsState.featuredCategories.jackets.imageUrl}
                         alt="Jackets"
                         fill
@@ -1512,7 +1512,7 @@ export function AdminHomepageSectionsModule() {
                               {/* Thumbnail and Details */}
                               <div className="flex items-start gap-2.5">
                                 <div className="relative w-14 h-14 bg-slate-100 rounded border border-slate-200 shrink-0 overflow-hidden p-1">
-                                  <Image
+                                  <CdnImage
                                     src={slot.imageUrl || "/no-image.svg"}
                                     alt={slot.name || `Slot ${idx + 1}`}
                                     fill
@@ -1740,7 +1740,7 @@ export function AdminHomepageSectionsModule() {
                           className="w-[140px] shrink-0 flex flex-col space-y-1"
                         >
                           <div className="relative aspect-square w-full bg-[#f4f4f4] rounded-lg overflow-hidden flex items-center justify-center">
-                            <Image
+                            <CdnImage
                               src={image}
                               alt={title}
                               fill
@@ -1917,7 +1917,7 @@ export function AdminHomepageSectionsModule() {
                             <div className="space-y-2">
                               <div className="flex items-start gap-2.5">
                                 <div className="relative w-14 h-14 bg-slate-100 rounded border border-slate-200 shrink-0 overflow-hidden p-1">
-                                  <Image
+                                  <CdnImage
                                     src={item.imageUrl || "/no-image.svg"}
                                     alt={item.name || `Slot ${idx + 1}`}
                                     fill
@@ -2160,7 +2160,7 @@ export function AdminHomepageSectionsModule() {
                         <div className="bg-white border border-slate-200/90 rounded-lg p-2.5 flex items-start gap-3 shadow-2xs">
                           <div className="relative w-16 h-16 bg-[#f4f4f4] rounded shrink-0 overflow-hidden flex items-center justify-center border border-slate-100">
                             {card.imageUrl ? (
-                              <Image
+                              <CdnImage
                                 src={card.imageUrl}
                                 alt={card.title || "Preview"}
                                 fill
@@ -2539,7 +2539,7 @@ export function AdminHomepageSectionsModule() {
                           <div className="space-y-2">
                             <div className="flex items-start gap-2.5">
                               <div className="relative w-14 h-14 bg-slate-100 rounded border border-slate-200 shrink-0 overflow-hidden p-1">
-                                <Image
+                                <CdnImage
                                   src={item.imageUrl || "/no-image.svg"}
                                   alt={item.name || `Slot ${idx + 1}`}
                                   fill
@@ -3000,7 +3000,7 @@ export function AdminHomepageSectionsModule() {
                         {/* Thumbnail Container (9:16) */}
                         <div className="relative aspect-[9/16] w-full bg-slate-900 overflow-hidden">
                           {reel.thumbnailUrl ? (
-                            <Image
+                            <CdnImage
                               src={reel.thumbnailUrl}
                               alt={reel.title || `Reel ${idx + 1}`}
                               fill

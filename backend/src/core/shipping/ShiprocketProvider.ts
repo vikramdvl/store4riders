@@ -645,7 +645,7 @@ export class ShiprocketProvider implements ShippingProvider {
 
     if (cleanAwb) {
       try {
-        await shippingPost(`${this.baseUrl}/orders/cancel/awb`, {
+        await shippingPost(`${this.baseUrl}/orders/cancel/shipment/awbs`, {
           awbs: [cleanAwb]
         }, {
           headers: { Authorization: `Bearer ${token}` },

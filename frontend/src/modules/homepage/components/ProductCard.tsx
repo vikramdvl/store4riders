@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import CdnImage from "@/components/ui/CdnImage";
 import { HeroProductCardData } from "../types/homepage.types";
@@ -27,6 +27,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   className = "",
 }) => {
   const [intentPrefetch, setIntentPrefetch] = useState(false);
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [product.imageUrl]);
 
   return (
     <Link
@@ -40,11 +45,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       {/* Clean Square Image Thumbnail */}
       <div className="relative w-20 h-20 md:w-24 md:h-24 rounded-xl overflow-hidden bg-neutral-100 flex-shrink-0 shadow-inner">
         <CdnImage
-          src={product.imageUrl}
+          src={imgFailed ? "/no-image.svg" : product.imageUrl || "/no-image.svg"}
           alt={product.title}
           fill
           sizes="(max-width: 1024px) 1px, 100px"
           loading="lazy"
+          onError={() => setImgFailed(true)}
           className="object-cover group-hover:scale-105 transition-transform duration-300 will-change-transform"
         />
       </div>

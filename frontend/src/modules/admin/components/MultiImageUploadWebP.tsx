@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { UploadCloud, Trash2, ArrowLeft, ArrowRight, Loader2, Plus } from "lucide-react";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 import { toast } from "sonner";
@@ -175,7 +175,7 @@ export function MultiImageUploadWebP({
               }`}
             >
               <div className={`relative w-full ${aspectRatio} bg-slate-100`}>
-                <Image
+                <CdnImage
                   src={url}
                   alt={`Image ${idx + 1}`}
                   fill

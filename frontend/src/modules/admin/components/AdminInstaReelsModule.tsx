@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import Link from "next/link";
 import {
   useHomepageConfig,
@@ -401,7 +401,7 @@ export function AdminInstaReelsModule() {
         <div className="flex items-center gap-3.5">
           <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-[#FF5429] bg-slate-900 shrink-0">
             {socialState.profileAvatarUrl ? (
-              <Image
+              <CdnImage
                 src={socialState.profileAvatarUrl}
                 alt="Instagram Profile"
                 fill
@@ -664,7 +664,7 @@ export function AdminInstaReelsModule() {
                 {/* Thumbnail Container (9:16 aspect ratio) */}
                 <div className="relative aspect-[9/16] w-full bg-slate-900 overflow-hidden">
                   {reel.thumbnailUrl ? (
-                    <Image
+                    <CdnImage
                       src={reel.thumbnailUrl}
                       alt={reel.title || `Reel ${idx + 1}`}
                       fill

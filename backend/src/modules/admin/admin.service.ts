@@ -516,10 +516,8 @@ export class AdminService {
         }).select("orderId").lean().exec();
         const issueIds = issueShipments.map((s) => s.orderId);
         andConditions.push({
-          $or: [
-            { status: { $in: ["return_requested", ...UNSETTLED_ORDER_STATUSES] } },
-            ...(issueIds.length > 0 ? [{ _id: { $in: issueIds } }] : [])
-          ]
+          _id: { $in: issueIds },
+          status: { $nin: [...UNSETTLED_ORDER_STATUSES] },
         });
       }
     } else {

@@ -2,7 +2,8 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 import { IInstagramReel } from "@store4riders/shared-types";
 import { isDirectVideoUrl } from "@store4riders/shared-utils";
 import { apiClient } from "@/core/api/client";
@@ -176,7 +177,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
           <>
             {/* Poster Underlay - Ensures 0ms black-frame flicker while video is buffering */}
             {reel.thumbnailUrl && (
-              <Image
+              <CdnImage
                 src={reel.thumbnailUrl}
                 alt={reel.title || "Reel"}
                 fill
@@ -190,7 +191,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               ref={videoRef}
               src={isActive || isNearActive ? effectiveVideoUrl : undefined}
               preload={isActive || isNext ? "auto" : isNearActive ? "metadata" : "none"}
-              poster={reel.thumbnailUrl}
+              poster={reel.thumbnailUrl ? normalizeExternalImageUrl(reel.thumbnailUrl) : undefined}
               autoPlay={isActive}
               playsInline
               disablePictureInPicture
@@ -238,7 +239,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
         ) : (
           <div className="w-full h-full relative flex items-center justify-center bg-black">
             {reel.thumbnailUrl && (
-              <Image
+              <CdnImage
                 src={reel.thumbnailUrl}
                 alt={reel.title || "Reel"}
                 fill
@@ -288,7 +289,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
           {/* Avatar with Story Ring */}
           <div className="relative w-8 h-8 rounded-full p-[1.5px] bg-gradient-to-tr from-[#f09433] via-[#dc2743] to-[#bc1888] shrink-0">
             <div className="w-full h-full rounded-full overflow-hidden bg-neutral-900 relative">
-              <Image
+              <CdnImage
                 src={profileAvatarUrl || "/favicon.png"}
                 alt="Store4Riders Logo"
                 fill

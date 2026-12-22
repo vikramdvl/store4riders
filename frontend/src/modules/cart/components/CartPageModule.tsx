@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useProductsBySkus } from "@/core/hooks/useProducts";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { useRouter } from "next/navigation";
 import { useCartStore } from "@/stores/useCartStore";
 import { useAuthStore } from "@/stores/useAuthStore";
@@ -657,7 +657,7 @@ export const CartPageModule = () => {
                           className="flex items-center gap-3 p-3 bg-neutral-50 border border-neutral-200 rounded-sm hover:border-neutral-300 transition-colors"
                         >
                           <div className="relative w-14 h-14 bg-white rounded-xs border border-neutral-100 flex-shrink-0 overflow-hidden">
-                            <Image src={img} alt={rec.name} fill sizes="56px" className="object-contain" />
+                            <CdnImage src={img} alt={rec.name} fill sizes="56px" className="object-contain" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <Link

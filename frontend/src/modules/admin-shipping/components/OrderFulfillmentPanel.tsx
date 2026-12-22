@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { 
   XMarkIcon, 
   TruckIcon, 
@@ -608,7 +608,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                             >
                               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                                 <div className="relative w-10 h-10 bg-slate-50 border border-slate-200 rounded-md shrink-0 overflow-hidden p-0.5">
-                                  <Image
+                                  <CdnImage
                                     src={imgUrl}
                                     alt={item.name || "Product"}
                                     fill

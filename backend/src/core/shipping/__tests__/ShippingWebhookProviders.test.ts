@@ -240,7 +240,7 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
       expect(res).toBe(true);
       expect(postSpy).toHaveBeenNthCalledWith(
         1,
-        expect.stringContaining("/orders/cancel/awb"),
+        expect.stringContaining("/orders/cancel/shipment/awbs"),
         { awbs: ["AWB123"] },
         expect.any(Object)
       );

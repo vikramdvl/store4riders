@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { useHomepageConfig, useUpdateHeroAndSeo } from "@/core/hooks/useHomepage";
 import { MultiImageUploadWebP } from "./MultiImageUploadWebP";
 import { ImageUploadWebP } from "./ImageUploadWebP";
@@ -949,7 +949,7 @@ export function AdminHeroSeoModule() {
                         <div className="flex items-start gap-3">
                           {/* Thumbnail */}
                           <div className="relative w-12 h-12 bg-slate-100 rounded-md overflow-hidden shrink-0 border border-slate-200">
-                            <Image
+                            <CdnImage
                               src={card.imageUrl || "/no-image.svg"}
                               alt={card.title}
                               fill
@@ -1108,7 +1108,7 @@ export function AdminHeroSeoModule() {
                     className="w-36 bg-white/95 backdrop-blur-md rounded-lg p-2.5 shadow-lg border border-white/50 flex flex-col items-center text-center space-y-1.5"
                   >
                     <div className="relative w-16 h-16 rounded-md overflow-hidden bg-slate-100">
-                      <Image
+                      <CdnImage
                         src={card.imageUrl || "/no-image.svg"}
                         alt={card.title}
                         fill

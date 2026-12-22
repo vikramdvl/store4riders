@@ -15,7 +15,7 @@ import {
   findExchangeForOrderItem,
 } from "@store4riders/shared-utils";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import {
   ArrowLeft,
   Package,
@@ -1667,7 +1667,7 @@ export function OrderDetails({ orderId }: { orderId: string }) {
 
                 const imageNode = (
                   <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-slate-50 border border-slate-200/80 rounded-lg shrink-0 flex items-center justify-center p-1 overflow-hidden">
-                    <Image
+                    <CdnImage
                       src={itemImg}
                       alt={itemName}
                       fill

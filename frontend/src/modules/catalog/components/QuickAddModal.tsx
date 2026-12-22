@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { 
   XMarkIcon, 
   ShoppingBagIcon, 
@@ -493,7 +493,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         <div className="relative p-4 sm:p-5 border-b border-neutral-100 flex items-start gap-3 sm:gap-4 bg-neutral-50/60">
           {/* Product Thumbnail */}
           <div className="relative w-18 h-18 sm:w-20 sm:h-20 bg-white rounded-xl border border-neutral-200/80 p-1 shrink-0 overflow-hidden shadow-2xs">
-            <Image
+            <CdnImage
               src={currentImage}
               alt={product.name}
               fill

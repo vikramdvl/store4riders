@@ -2,7 +2,7 @@
 
 import React, { useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { useRouter } from "next/navigation";
 import { ChevronDownIcon } from "@heroicons/react/24/outline";
 import { NavItem } from "../../types/homepage.types";
@@ -264,7 +264,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                         >
                                           {link.logoUrl ? (
                                             <div className="w-11 h-6 flex items-center justify-center shrink-0 mt-0.5">
-                                              <Image 
+                                              <CdnImage 
                                                 src={link.logoUrl} 
                                                 alt={link.label} 
                                                 width={44} 
@@ -275,7 +275,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                             </div>
                                           ) : link.imageUrl ? (
                                             <div className="relative w-6 h-6 rounded-md overflow-hidden shrink-0 mt-0.5 border border-neutral-200/80 bg-neutral-100">
-                                              <Image 
+                                              <CdnImage 
                                                 src={link.imageUrl} 
                                                 alt={link.label} 
                                                 fill 
@@ -318,7 +318,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                 href={item.megaMenuFeatured.bannerImage.href}
                                 className="relative w-full h-full min-h-[250px] rounded-xl overflow-hidden group flex-1 cursor-pointer"
                               >
-                                <Image
+                                <CdnImage
                                   src={item.megaMenuFeatured.bannerImage.imageUrl}
                                   alt={item.megaMenuFeatured.bannerImage.altText || "Promotional Banner"}
                                   fill
@@ -335,7 +335,7 @@ export const NavDesktopLinks: React.FC<NavDesktopLinksProps> = ({
                                   >
                                     <div className="relative w-full aspect-square bg-neutral-100 rounded-lg overflow-hidden flex items-center justify-center">
                                       {feat.imageUrl ? (
-                                        <Image 
+                                        <CdnImage 
                                           src={feat.imageUrl}
                                           alt={feat.name}
                                           fill

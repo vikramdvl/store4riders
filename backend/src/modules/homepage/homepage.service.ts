@@ -16,6 +16,7 @@ import {
 } from "@store4riders/shared-types";
 import {
   normalizeHomepageLinkUrl,
+  normalizeLegacyMediaUrl,
   resolveCategoryShowcaseDefaultUrl,
   getInstagramEmbedUrl,
   isDirectVideoUrl,
@@ -173,10 +174,11 @@ export class HomepageService {
       config.hero.showOverlay = isHeroOverlayEnabled;
       const normalizedHeroCtaLink = normalizeHomepageLinkUrl(config.hero.ctaLink, "/products");
       config.hero.ctaLink = normalizedHeroCtaLink;
+      const normMedia = (u?: string) => (typeof u === "string" && u.trim() ? normalizeLegacyMediaUrl(u) : u);
 
       if (!config.hero.slides || config.hero.slides.length === 0) {
         const bgImgs = config.hero.bgImages && config.hero.bgImages.length > 0
-          ? config.hero.bgImages
+          ? config.hero.bgImages.map((img) => normMedia(img) || img)
           : ["/heropic1.jpg", "/heropic2.jpg"];
 
         config.hero.slides = bgImgs.map((img, idx) => ({
@@ -192,7 +194,7 @@ export class HomepageService {
         // Ensure every slide has defaults and respects overlay toggle without altering admin images
         config.hero.slides = config.hero.slides.map((s, idx) => ({
           id: s.id || `slide-${idx + 1}`,
-          imageUrl: s.imageUrl,
+          imageUrl: normMedia(s.imageUrl) || s.imageUrl,
           title: s.title ?? config.hero.title ?? "RIDING GEAR THAT KEEPS YOU SAFE",
           subtitle: s.subtitle ?? config.hero.subtitle ?? "BROWSE THE COLLECTION",
           ctaText: s.ctaText ?? config.hero.ctaText ?? "Shop Now",
@@ -207,12 +209,18 @@ export class HomepageService {
 
       if (Array.isArray(config.hero.featuredCards)) {
         config.hero.featuredCards = config.hero.featuredCards.map((card) =>
-          card?.ctaUrl
-            ? { ...card, ctaUrl: normalizeHomepageLinkUrl(card.ctaUrl, "/products") }
+          card
+            ? {
+                ...card,
+                ...(card.imageUrl ? { imageUrl: normMedia(card.imageUrl) || card.imageUrl } : {}),
+                ...(card.ctaUrl ? { ctaUrl: normalizeHomepageLinkUrl(card.ctaUrl, "/products") } : {}),
+              }
             : card
         );
       }
     }
+
+    const normMediaUrl = (u?: string) => (typeof u === "string" && u.trim() ? normalizeLegacyMediaUrl(u) : u);
 
     if (config.sections?.topBanner?.linkUrl) {
       config.sections.topBanner = {
@@ -225,12 +233,15 @@ export class HomepageService {
       const fc = config.sections.featuredCategories;
       if (fc.helmets) {
         fc.helmets.linkUrl = normalizeHomepageLinkUrl(fc.helmets.linkUrl, "/motorcycle-helmets");
+        if (fc.helmets.imageUrl) fc.helmets.imageUrl = normMediaUrl(fc.helmets.imageUrl) || fc.helmets.imageUrl;
       }
       if (fc.gloves) {
         fc.gloves.linkUrl = normalizeHomepageLinkUrl(fc.gloves.linkUrl, "/riding-gear/riding-gloves");
+        if (fc.gloves.imageUrl) fc.gloves.imageUrl = normMediaUrl(fc.gloves.imageUrl) || fc.gloves.imageUrl;
       }
       if (fc.jackets) {
         fc.jackets.linkUrl = normalizeHomepageLinkUrl(fc.jackets.linkUrl, "/riding-gear/riding-jackets");
+        if (fc.jackets.imageUrl) fc.jackets.imageUrl = normMediaUrl(fc.jackets.imageUrl) || fc.jackets.imageUrl;
       }
     }
 
@@ -239,8 +250,14 @@ export class HomepageService {
         config.sections.browseCategories = {
           ...config.sections.browseCategories,
           items: config.sections.browseCategories.items.map((item) =>
-            item?.productUrl
-              ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+            item
+              ? {
+                  ...item,
+                  ...(item.imageUrl ? { imageUrl: normMediaUrl(item.imageUrl) || item.imageUrl } : {}),
+                  ...(item.productUrl
+                    ? { productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+                    : {}),
+                }
               : item
           ),
         };
@@ -256,8 +273,14 @@ export class HomepageService {
         config.sections.ridersFavourites = {
           ...config.sections.ridersFavourites,
           items: config.sections.ridersFavourites.items.map((item) =>
-            item?.productUrl
-              ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+            item
+              ? {
+                  ...item,
+                  ...(item.imageUrl ? { imageUrl: normMediaUrl(item.imageUrl) || item.imageUrl } : {}),
+                  ...(item.productUrl
+                    ? { productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+                    : {}),
+                }
               : item
           ),
         };
@@ -279,6 +302,7 @@ export class HomepageService {
               : card.guideLinkUrl;
             return {
               ...card,
+              ...(card.imageUrl ? { imageUrl: normMediaUrl(card.imageUrl) || card.imageUrl } : {}),
               linkUrl: normalizedLinkUrl,
               ...(normalizedGuideLinkUrl !== undefined ? { guideLinkUrl: normalizedGuideLinkUrl } : {}),
             };
@@ -306,8 +330,14 @@ export class HomepageService {
           ...(Array.isArray(config.sections.touringGear.items)
             ? {
                 items: config.sections.touringGear.items.map((item) =>
-                  item?.productUrl
-                    ? { ...item, productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+                  item
+                    ? {
+                        ...item,
+                        ...(item.imageUrl ? { imageUrl: normMediaUrl(item.imageUrl) || item.imageUrl } : {}),
+                        ...(item.productUrl
+                          ? { productUrl: normalizeHomepageLinkUrl(item.productUrl, "/products") }
+                          : {}),
+                      }
                     : item
                 ),
               }
@@ -319,6 +349,13 @@ export class HomepageService {
         if (config.sections.socialMedia.bannerTop) {
           config.sections.socialMedia.bannerTop = {
             ...config.sections.socialMedia.bannerTop,
+            ...(config.sections.socialMedia.bannerTop.imageUrl
+              ? {
+                  imageUrl:
+                    normMediaUrl(config.sections.socialMedia.bannerTop.imageUrl) ||
+                    config.sections.socialMedia.bannerTop.imageUrl,
+                }
+              : {}),
             linkUrl: normalizeHomepageLinkUrl(
               config.sections.socialMedia.bannerTop.linkUrl,
               resolveCategoryShowcaseDefaultUrl(config.sections.socialMedia.bannerTop) ||
@@ -329,12 +366,26 @@ export class HomepageService {
         if (config.sections.socialMedia.bannerBottom) {
           config.sections.socialMedia.bannerBottom = {
             ...config.sections.socialMedia.bannerBottom,
+            ...(config.sections.socialMedia.bannerBottom.imageUrl
+              ? {
+                  imageUrl:
+                    normMediaUrl(config.sections.socialMedia.bannerBottom.imageUrl) ||
+                    config.sections.socialMedia.bannerBottom.imageUrl,
+                }
+              : {}),
             linkUrl: normalizeHomepageLinkUrl(
               config.sections.socialMedia.bannerBottom.linkUrl,
               resolveCategoryShowcaseDefaultUrl(config.sections.socialMedia.bannerBottom) ||
                 "/motorcycle-bags-bike-luggage"
             ),
           };
+        }
+        if (Array.isArray(config.sections.socialMedia.reels)) {
+          config.sections.socialMedia.reels = config.sections.socialMedia.reels.map((reel) =>
+            reel && reel.thumbnailUrl
+              ? { ...reel, thumbnailUrl: normMediaUrl(reel.thumbnailUrl) || reel.thumbnailUrl }
+              : reel
+          );
         }
       }
     }

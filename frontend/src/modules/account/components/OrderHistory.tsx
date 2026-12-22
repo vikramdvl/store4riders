@@ -4,7 +4,7 @@ import React, { Suspense, useState, useMemo, useEffect } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { formatPrice, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderExchangesList } from "@store4riders/shared-utils";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { 
   Package, 
   Truck, 
@@ -409,7 +409,7 @@ function OrderHistoryInner() {
                   
                   {/* Thumbnail */}
                   <div className="relative w-16 h-16 sm:w-20 sm:h-20 bg-neutral-50 border border-neutral-100 rounded-lg shrink-0 flex items-center justify-center p-1.5 overflow-hidden">
-                    <Image 
+                    <CdnImage 
                       src={productImg} 
                       alt={itemName} 
                       fill 

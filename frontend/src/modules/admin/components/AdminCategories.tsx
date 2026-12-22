@@ -13,7 +13,7 @@ import Link from "next/link";
 import { RichTextEditor } from "@/components/ui/RichTextEditor";
 import { SearchableSelect, Option } from "@/components/ui/SearchableSelect";
 import { cleanRichContent, normalizeRichHtmlForSave } from "@/core/utils/cleanRichContent";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { toast } from "sonner";
 import { compressImageToWebP, uploadImageToS3 } from "@/core/utils/imageCompressor";
 import { ISpecFieldDefinition } from "@store4riders/shared-types";
@@ -902,7 +902,7 @@ export const AdminCategories = () => {
             {/* Thumbnail / Clean Icon */}
             {category.image ? (
               <div className="relative w-8 h-8 rounded-lg overflow-hidden bg-slate-100 shrink-0 border border-slate-200 shadow-2xs">
-                <Image src={category.image} alt={category.name} fill sizes="32px" className="object-cover" />
+                <CdnImage src={category.image} alt={category.name} fill sizes="32px" className="object-cover" />
               </div>
             ) : depth === 0 ? (
               <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center shrink-0">
@@ -1896,7 +1896,7 @@ export const AdminCategories = () => {
               </div>
               {cardImageUrl && (
                 <div className="relative w-12 h-12 rounded-xl overflow-hidden border border-slate-200 bg-white shrink-0 shadow-2xs">
-                  <Image src={cardImageUrl} alt="Thumbnail preview" fill sizes="48px" className="object-contain p-1" />
+                  <CdnImage src={cardImageUrl} alt="Thumbnail preview" fill sizes="48px" className="object-contain p-1" />
                 </div>
               )}
             </div>
@@ -1989,7 +1989,7 @@ export const AdminCategories = () => {
                         </span>
                         {displayImage ? (
                           <div className="relative w-7 h-7 rounded-lg overflow-hidden bg-slate-100 shrink-0 border border-slate-200">
-                            <Image src={displayImage} alt={displayName} fill sizes="28px" className="object-contain p-0.5" />
+                            <CdnImage src={displayImage} alt={displayName} fill sizes="28px" className="object-contain p-0.5" />
                           </div>
                         ) : (
                           <div className="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">

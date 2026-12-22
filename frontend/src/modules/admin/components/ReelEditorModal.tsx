@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { IInstagramReel } from "@store4riders/shared-types";
 import { ImageUploadWebP } from "./ImageUploadWebP";
 import { uploadVideoToS3 } from "@/core/utils/videoUploader";
@@ -402,7 +402,7 @@ export function ReelEditorModal({
                       }`}
                       title={preset.label}
                     >
-                      <Image
+                      <CdnImage
                         src={preset.url}
                         alt={preset.label}
                         fill

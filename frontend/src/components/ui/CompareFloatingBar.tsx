@@ -2,7 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { usePathname } from "next/navigation";
 import { Scale, X, ArrowRight } from "lucide-react";
 import { useCompareStore, MAX_COMPARE_ITEMS } from "@/stores/useCompareStore";
@@ -34,7 +34,7 @@ export function CompareFloatingBar() {
                 className="relative w-10 h-10 rounded-lg bg-white overflow-hidden border border-neutral-700 shrink-0 group"
                 title={item.name}
               >
-                <Image
+                <CdnImage
                   src={item.imageUrl || "/no-image.svg"}
                   alt={item.name}
                   fill

@@ -1267,7 +1267,7 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v49_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const cacheKey = `aggs_v50_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -2065,7 +2065,14 @@ export class ProductService {
     }
 
     const result: any = {
-      brands: Array.from(brandsMap.entries()).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
+      brands: Array.from(brandsMap.entries())
+        .map(([name, count]) => ({ name, count }))
+        .sort((a, b) =>
+          a.name.trim().localeCompare(b.name.trim(), undefined, {
+            sensitivity: "base",
+            numeric: true,
+          })
+        ),
       categories: Array.from(categoriesMap.entries()).map(([name, ids]) => ({ name, count: ids.size })).sort((a, b) => b.count - a.count),
       colors: Array.from(colorsMap.values()).map((entry) => ({ name: entry.name, count: entry.ids.size })).sort((a, b) => b.count - a.count),
       sizes: sortSizeEntities(

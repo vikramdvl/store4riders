@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -248,7 +249,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                           >
                                             {link.logoUrl ? (
                                               <div className="w-10 h-5 flex items-center justify-center shrink-0">
-                                                <Image
+                                                <CdnImage
                                                   src={link.logoUrl}
                                                   alt={link.label}
                                                   width={40}
@@ -259,7 +260,7 @@ export const NavMobileDrawer: React.FC<NavMobileDrawerProps> = ({
                                               </div>
                                             ) : link.imageUrl ? (
                                               <div className="relative w-5 h-5 rounded overflow-hidden shrink-0 border border-neutral-200/80 bg-neutral-100">
-                                                <Image
+                                                <CdnImage
                                                   src={link.imageUrl}
                                                   alt={link.label}
                                                   fill

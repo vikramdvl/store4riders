@@ -364,26 +364,22 @@ export function SidebarFilters({
 
   const BRANDS = useMemo(() => {
     if (!aggregations?.brands) return [];
-    const list = aggregations.brands
-      .slice(0, 15)
-      .map((b: any) => ({ name: b.name, short: b.name, count: b.count }));
+    const list = aggregations.brands.map((b: any) => ({ name: b.name, short: b.name, count: b.count }));
     for (const activeBrand of activeBrands) {
       const targetSlug = slugify(activeBrand.trim().toLowerCase());
       const alreadyShown = list.some(
         (b: any) => b.name.trim().toLowerCase() === activeBrand.trim().toLowerCase() || slugify(b.name.trim().toLowerCase()) === targetSlug
       );
       if (!alreadyShown) {
-        const fromFull = aggregations.brands.find(
-          (b: any) => b.name.trim().toLowerCase() === activeBrand.trim().toLowerCase() || slugify(b.name.trim().toLowerCase()) === targetSlug
-        );
-        list.push(
-          fromFull
-            ? { name: fromFull.name, short: fromFull.name, count: fromFull.count }
-            : { name: activeBrand, short: activeBrand, count: 0 }
-        );
+        list.push({ name: activeBrand, short: activeBrand, count: 0 });
       }
     }
-    return list;
+    return [...list].sort((a: any, b: any) =>
+      String(a?.name || "").trim().localeCompare(String(b?.name || "").trim(), undefined, {
+        sensitivity: "base",
+        numeric: true,
+      })
+    );
   }, [aggregations?.brands, activeBrands]);
     
   const SIZES = useMemo(() => {

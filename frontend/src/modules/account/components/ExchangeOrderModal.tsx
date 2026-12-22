@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { formatPrice, findExchangeForOrderItem } from "@store4riders/shared-utils";
 import { useRequestReturn } from "@/core/hooks/useOrderActions";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
@@ -383,7 +383,7 @@ export const ExchangeOrderModal: React.FC<ExchangeOrderModalProps> = ({
                     />
 
                     <div className="relative w-12 h-12 bg-white border border-neutral-200 rounded-lg shrink-0 overflow-hidden p-1">
-                      <Image
+                      <CdnImage
                         src={itemImg}
                         alt={item.name || "Product"}
                         fill

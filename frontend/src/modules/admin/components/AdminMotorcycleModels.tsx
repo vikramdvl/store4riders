@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState, useEffect } from "react";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import Link from "next/link";
 import {
   Bike,
@@ -500,7 +500,7 @@ export function AdminMotorcycleModels() {
                       </div>
                       <div className="relative w-10 h-10 rounded-lg border border-slate-200 overflow-hidden bg-slate-50 shrink-0">
                         {prod.image ? (
-                          <Image src={prod.image} alt={prod.name} fill sizes="40px" className="object-cover" />
+                          <CdnImage src={prod.image} alt={prod.name} fill sizes="40px" className="object-cover" />
                         ) : (
                           <Package size={16} className="m-auto text-slate-300 h-full" />
                         )}

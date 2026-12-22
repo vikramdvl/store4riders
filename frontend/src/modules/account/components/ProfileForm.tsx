@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import CdnImage from "@/components/ui/CdnImage";
 import { useSearchParams } from "next/navigation";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -508,7 +508,7 @@ function ProfileHubInner() {
 
           <div className="flex items-center gap-3">
             <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-lg bg-slate-50 border border-slate-100 shrink-0 overflow-hidden">
-              <Image
+              <CdnImage
                 src={latestOrderImg}
                 alt={latestFirstItem?.name || "Ordered product"}
                 fill
