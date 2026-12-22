@@ -85,6 +85,13 @@ export interface ILogisticsOrder {
     provider?: string;
     courierName?: string;
     status?: string;
+    providerStatus?: string;
+    issueDetail?: {
+      message?: string;
+      providerState?: string;
+      location?: string;
+      timestamp?: string;
+    };
     trackingUrl?: string;
     labelUrl?: string;
     pickupScheduledDate?: string;
@@ -94,6 +101,11 @@ export interface ILogisticsOrder {
 }
 
 export interface ILogisticsStatsData {
+  earliestOrderDate?: string | null;
+  appliedDateRange?: {
+    fromDate: string | null;
+    toDate: string | null;
+  };
   last24Summary: {
     totalOrders: number;
     newOrders: number;
@@ -118,6 +130,7 @@ export interface ILogisticsStatsData {
     inTransitTotal?: number;
     outForDelivery?: number;
     outForDeliveryTotal?: number;
+    deliveredTotal?: number;
     deliveredToday?: number;
     deliveredTodayTotal?: number;
     exceptions?: number;
@@ -138,19 +151,23 @@ export interface GetLogisticsStatsParams {
   limit?: number;
   status?: string;
   search?: string;
+  fromDate?: string;
+  toDate?: string;
 }
 
 export function useAdminLogisticsStats(params: GetLogisticsStatsParams = {}) {
-  const { page = 1, limit = 10, status = "ALL", search = "" } = params;
+  const { page = 1, limit = 10, status = "ALL", search = "", fromDate = "", toDate = "" } = params;
 
   return useQuery<ILogisticsStatsData>({
-    queryKey: ["admin", "logistics-stats", { page, limit, status, search }],
+    queryKey: ["admin", "logistics-stats", { page, limit, status, search, fromDate, toDate }],
     queryFn: async () => {
       const searchParams = new URLSearchParams();
       if (page) searchParams.set("page", String(page));
       if (limit) searchParams.set("limit", String(limit));
       if (status && status !== "ALL") searchParams.set("status", status);
       if (search) searchParams.set("search", search);
+      if (fromDate) searchParams.set("fromDate", fromDate);
+      if (toDate) searchParams.set("toDate", toDate);
 
       const response = await apiClient.get(`/admin/dashboard/logistics-stats?${searchParams.toString()}`);
       return response.data.data;

@@ -4,16 +4,17 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { AdminLogisticsDashboard } from "../components/AdminLogisticsDashboard";
 
 let mockLogisticsData: any = null;
+const mockUseAdminLogisticsStats = vi.fn((_params?: any) => ({
+  data: mockLogisticsData,
+  isLoading: false,
+  isFetching: false,
+  refetch: mockRefetch,
+}));
 const mockCancelMutateAsync = vi.fn().mockResolvedValue({ status: "CANCELLED" });
 const mockRefetch = vi.fn();
 
 vi.mock("@/core/hooks/useAdminDashboard", () => ({
-  useAdminLogisticsStats: () => ({
-    data: mockLogisticsData,
-    isLoading: false,
-    isFetching: false,
-    refetch: mockRefetch,
-  }),
+  useAdminLogisticsStats: (params?: any) => mockUseAdminLogisticsStats(params),
 }));
 
 vi.mock("@/core/hooks/useAdminShipments", () => ({
@@ -329,5 +330,47 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
         reason: "Warehouse unavailable / re-routing",
       });
     });
+  });
+
+  it("shows lifetime deliveredTotal with Today subtitle and forwards From/To date filters to query hook", () => {
+    mockLogisticsData = {
+      orders: [],
+      pagination: { totalCount: 0, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 0, packedOrders: 0, inTransit: 0, delivered: 0, issues: 0 },
+      overallPipeline: {
+        pendingPackingTotal: 72,
+        packedReadyTotal: 51,
+        inTransitTotal: 78,
+        deliveredTotal: 145,
+        deliveredTodayTotal: 3,
+        exceptionsTotal: 2,
+      },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    expect(screen.getByText("145")).toBeDefined();
+    expect(screen.getByText("Today: 3")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Filter by date range" })).toBeDefined();
+
+    // Open custom date range popover and select Today shortcut
+    fireEvent.click(screen.getByRole("button", { name: "Filter by date range" }));
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+
+    const todayIst = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    expect(mockUseAdminLogisticsStats).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        fromDate: todayIst,
+        toDate: todayIst,
+      })
+    );
+    expect(screen.queryByText("Today: 3")).toBeNull();
   });
 });

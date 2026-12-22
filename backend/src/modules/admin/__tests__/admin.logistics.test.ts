@@ -524,4 +524,55 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     expect(result.orders[0].shipment?.awb).toBe("SR_ACTIVE_AWB");
     expect(result.orders[0].shipment?.provider).toBe("shiprocket");
   });
+
+  it("returns lifetime deliveredTotal matching OrderModel delivered count and scopes counts by IST fromDate/toDate", async () => {
+    const mockFind = vi.fn().mockReturnValue({
+      sort: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    });
+
+    vi.mocked(OrderModel.find).mockImplementation(mockFind);
+    vi.mocked(ShipmentModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    } as any);
+    vi.mocked(OrderModel.countDocuments).mockResolvedValue(42);
+    vi.mocked(ShipmentModel.countDocuments).mockResolvedValue(3);
+
+    const result = await AdminService.getLogisticsDashboardStats({
+      fromDate: "2026-12-01",
+      toDate: "2026-12-22",
+      status: "DELIVERED",
+    });
+
+    const expectedFrom = new Date("2026-12-01T00:00:00.000+05:30");
+    const expectedTo = new Date("2026-12-22T23:59:59.999+05:30");
+
+    expect(OrderModel.countDocuments).toHaveBeenCalledWith({
+      status: "delivered",
+      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+    });
+    expect(OrderModel.countDocuments).toHaveBeenCalledWith({
+      $or: [{ status: "packed" }],
+      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+    });
+    expect(OrderModel.countDocuments).toHaveBeenCalledWith({
+      $or: [{ status: "shipped" }],
+      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+    });
+    expect(result.overallPipeline.deliveredTotal).toBe(42);
+    expect(result.overallPipeline.deliveredTodayTotal).toBe(3);
+    expect(result.appliedDateRange).toEqual({
+      fromDate: "2026-12-01",
+      toDate: "2026-12-22",
+    });
+  });
 });

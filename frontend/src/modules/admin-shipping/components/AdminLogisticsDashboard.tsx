@@ -29,17 +29,20 @@ import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
 import { useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
+import { DateRangePicker } from "@/components/ui/DateRangePicker";
 import { OrderFulfillmentPanel } from "./OrderFulfillmentPanel";
 import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuickViewModal";
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
-type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "SNAPMINT_PORTAL";
+type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL";
 
 export function AdminLogisticsDashboard() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("NEW");
   const [searchInputValue, setSearchInputValue] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
   const [fulfillOrderId, setFulfillOrderId] = useState<string | null>(null);
@@ -71,11 +74,15 @@ export function AdminLogisticsDashboard() {
     setPage(1);
   };
 
+  const hasDateFilter = Boolean(fromDate || toDate);
+
   const { data, isLoading, isFetching, isPlaceholderData, refetch } = useAdminLogisticsStats({
     page,
     limit,
     status: activeFilter,
     search: debouncedSearch,
+    fromDate: fromDate || undefined,
+    toDate: toDate || undefined,
   });
 
   const orders = data?.orders || data?.recentOrders || [];
@@ -124,18 +131,20 @@ export function AdminLogisticsDashboard() {
   const newOrdersCount = pipeline?.toPack ?? pipeline?.pendingPackingTotal ?? pipeline?.pendingPacking ?? summary?.newOrders ?? 0;
   const packedOrdersCount = pipeline?.packed ?? pipeline?.packedReadyTotal ?? summary?.packedOrders ?? 0;
   const inTransitCount = pipeline?.inTransit ?? pipeline?.inTransitTotal ?? ((summary?.inTransit ?? 0) + (summary?.outForDelivery ?? 0));
-  const deliveredCount = pipeline?.delivered ?? pipeline?.deliveredTodayTotal ?? summary?.delivered ?? 0;
+  const deliveredCount = pipeline?.delivered ?? pipeline?.deliveredTotal ?? pipeline?.deliveredTodayTotal ?? summary?.delivered ?? 0;
+  const deliveredTodayCount = pipeline?.deliveredTodayTotal ?? pipeline?.deliveredToday;
+  const issuesCount = pipeline?.issues ?? pipeline?.exceptionsTotal ?? summary?.issues ?? 0;
 
   return (
     <div className="space-y-6">
       
       {/* Top Warehouse Header */}
-      <div className="bg-gradient-to-r from-[#1E293B] via-[#26334A] to-[#1E293B] border border-slate-700/60 rounded-2xl px-5 py-3.5 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.28)] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-gradient-to-r from-[#1E293B] via-[#26334A] to-[#1E293B] border border-slate-700/60 rounded-2xl px-5 py-3.5 shadow-[0_8px_24px_-6px_rgba(15,23,42,0.28)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-3.5">
           <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center text-white shrink-0">
             <Truck className="w-5 h-5" />
           </div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">
               Logistics Dispatch &amp; Tracking
             </h2>
@@ -148,6 +157,16 @@ export function AdminLogisticsDashboard() {
 
         {/* Actions Bar */}
         <div className="flex items-center gap-2">
+          <DateRangePicker
+            value={{ fromDate, toDate }}
+            minDate={data?.earliestOrderDate}
+            onChange={({ fromDate: nextFrom, toDate: nextTo }) => {
+              setFromDate(nextFrom);
+              setToDate(nextTo);
+              setPage(1);
+            }}
+          />
+
           <button
             onClick={() => refetch()}
             disabled={isFetching}
@@ -160,8 +179,8 @@ export function AdminLogisticsDashboard() {
         </div>
       </div>
 
-      {/* 4 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+      {/* 5 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
         
         {/* Card 1: To Pack */}
         <button
@@ -271,8 +290,43 @@ export function AdminLogisticsDashboard() {
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
-          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "DELIVERED" ? "text-white" : "text-zinc-950"}`}>
-            {isLoading ? "-" : deliveredCount}
+          <div className={`relative z-10 flex items-baseline gap-2 mt-3 ${activeFilter === "DELIVERED" ? "text-white" : "text-zinc-950"}`}>
+            <span className="text-[28px] font-extrabold tabular-nums tracking-[-0.03em] leading-none">
+              {isLoading ? "-" : deliveredCount}
+            </span>
+            {!hasDateFilter && typeof deliveredTodayCount === "number" && (
+              <span className={`text-[10px] font-semibold tabular-nums ${activeFilter === "DELIVERED" ? "text-white/85" : "text-zinc-500"}`}>
+                Today: {deliveredTodayCount}
+              </span>
+            )}
+          </div>
+        </button>
+
+        {/* Card 5: Delivery Issues */}
+        <button
+          type="button"
+          onClick={() => handleFilterChange("ISSUE")}
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
+            activeFilter === "ISSUE"
+              ? "bg-gradient-to-br from-[#EF4444] to-[#DC2626] border-[#DC2626] shadow-[0_10px_24px_-6px_rgba(220,38,38,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-red-300 hover:bg-red-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
+          }`}
+        >
+          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "ISSUE" ? "text-white/20" : "text-zinc-300/60 group-hover:text-red-300/70 transition-colors"}`}>
+            <path d="M16 68 L44 48 L64 58 L98 22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="98" cy="22" r="4" fill="currentColor" />
+            <circle cx="98" cy="22" r="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
+          </svg>
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "ISSUE" ? "text-white/90" : "text-zinc-500"}`}>
+              Issues
+            </span>
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "ISSUE" ? "bg-white text-red-600 shadow-sm" : "bg-[#F4F5F8] text-zinc-600 group-hover:bg-red-100 group-hover:text-red-600"}`}>
+              <AlertTriangle className="w-4 h-4" />
+            </div>
+          </div>
+          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "ISSUE" ? "text-white" : "text-zinc-950"}`}>
+            {isLoading ? "-" : issuesCount}
           </div>
         </button>
 
@@ -312,6 +366,7 @@ export function AdminLogisticsDashboard() {
                 { label: "Packed", key: "PACKED", icon: CheckCircle2 },
                 { label: "In Transit", key: "IN_TRANSIT", icon: Truck },
                 { label: "Delivered", key: "DELIVERED", icon: CheckCircle2 },
+                { label: "Issues", key: "ISSUE", icon: AlertTriangle },
                 { label: "Snapmint Portal", key: "SNAPMINT_PORTAL", icon: CreditCard },
               ].map((filter) => {
                 const Icon = filter.icon;
@@ -710,14 +765,45 @@ export function AdminLogisticsDashboard() {
                                   : ordSt
                                   ? ordSt.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
                                   : "Issue / NDR";
+                              const issueDetail = order.shipment?.issueDetail;
+                              const detailMessage = String(issueDetail?.message || "").trim();
+                              const rawStatus = String(issueDetail?.providerState || order.shipment?.providerStatus || "").trim();
+                              const displayReason =
+                                detailMessage ||
+                                (rawStatus && rawStatus.toUpperCase() !== shSt ? rawStatus : "");
+                              const detailLocation = String(issueDetail?.location || "").trim();
+                              const detailTime = issueDetail?.timestamp ? formatISTDayMonthTime(issueDetail.timestamp) : "";
+                              const reasonTooltip = [
+                                displayReason ? `Reason: ${displayReason}` : "",
+                                detailLocation ? `Location: ${detailLocation}` : "",
+                                detailTime ? `Time: ${detailTime}` : "",
+                              ].filter(Boolean).join(" | ");
                               return (
-                                <span
-                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
-                                  title={`Order: ${ordSt || "unknown"}${shSt ? ` | Shipment: ${shSt}` : ""}`}
-                                >
-                                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                                  {issueLabel}
-                                </span>
+                                <div className="flex flex-col gap-0.5 items-start">
+                                  <span
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200 whitespace-nowrap"
+                                    title={`Order: ${ordSt || "unknown"}${shSt ? ` | Shipment: ${shSt}` : ""}${reasonTooltip ? ` | ${reasonTooltip}` : ""}`}
+                                  >
+                                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+                                    {issueLabel}
+                                  </span>
+                                  {displayReason && (
+                                    <span
+                                      className="text-[10px] font-medium text-rose-700/90 max-w-[200px] truncate"
+                                      title={reasonTooltip || displayReason}
+                                    >
+                                      {displayReason}
+                                    </span>
+                                  )}
+                                  {detailLocation && (
+                                    <span
+                                      className="text-[9px] text-slate-500 max-w-[200px] truncate"
+                                      title={reasonTooltip || detailLocation}
+                                    >
+                                      {detailLocation}{detailTime ? ` · ${detailTime}` : ""}
+                                    </span>
+                                  )}
+                                </div>
                               );
                             })()}
 

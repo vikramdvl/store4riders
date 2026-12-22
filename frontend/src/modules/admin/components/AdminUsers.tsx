@@ -793,7 +793,7 @@ export function AdminUsers() {
                           <td className="px-6 py-4 text-right">
                             <div className="flex items-center justify-end gap-2">
                               <Link
-                                href={`/admin/orders?search=${encodeURIComponent(c.email)}`}
+                                href={`/admin/orders?userId=${encodeURIComponent(custId)}&customer=${encodeURIComponent(`${c.firstName || ""} ${c.lastName || ""}`.trim() || c.email)}`}
                                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-brand hover:border-slate-300 transition shadow-2xs"
                               >
                                 <ShoppingBag className="w-3.5 h-3.5 text-slate-500" />

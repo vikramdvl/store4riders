@@ -118,8 +118,10 @@ export class AdminController {
     const limit = parseInt(searchParams.get("limit") || "10", 10);
     const status = searchParams.get("status") || "ALL";
     const search = searchParams.get("search") || "";
+    const fromDate = searchParams.get("fromDate") || undefined;
+    const toDate = searchParams.get("toDate") || undefined;
 
-    const stats = await AdminService.getLogisticsDashboardStats({ page, limit, status, search });
+    const stats = await AdminService.getLogisticsDashboardStats({ page, limit, status, search, fromDate, toDate });
     return ApiResponse.success(stats, "Logistics dashboard stats fetched successfully");
   }
 

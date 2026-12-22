@@ -14,8 +14,10 @@ vi.mock("next/navigation", () => ({
 
 const mockSubmitMutateAsync = vi.fn();
 const mockRefetchCaptcha = vi.fn();
+const mockVerifyContactOrderNumber = vi.fn();
 
 vi.mock("@/core/hooks/useContactIssues", () => ({
+  verifyContactOrderNumber: (...args: any[]) => mockVerifyContactOrderNumber(...args),
   useContactCaptcha: () => ({
     data: {
       question: "8 + 5 = ?",
@@ -65,6 +67,7 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
   beforeEach(() => {
     mockFromParam = null;
     vi.clearAllMocks();
+    mockVerifyContactOrderNumber.mockResolvedValue(true);
   });
 
   it("renders breadcrumb navigation including My Account link when navigating from profile", () => {
@@ -161,7 +164,7 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
 
     await waitFor(() => {
       expect(mockSubmitMutateAsync).toHaveBeenCalledWith({
-        category: "order_issue",
+        category: "other",
         name: "Aarav Sharma",
         email: "aarav@example.com",
         phone: "9876543210",
@@ -175,5 +178,61 @@ describe("ContactPageModule — Validation & Inquiry Submission", () => {
 
     expect(await screen.findByText(/Issue Logged Successfully!/i)).toBeInTheDocument();
     expect(screen.getByText("TKT-20261129-A1B2C3")).toBeInTheDocument();
+  });
+
+  it("blocks submission when order number does not exist in backend", async () => {
+    mockVerifyContactOrderNumber.mockResolvedValue(false);
+
+    render(<ContactPageModule />);
+
+    fireEvent.change(screen.getByPlaceholderText("Full name"), {
+      target: { value: "Biswajit Adak" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Email address"), {
+      target: { value: "biswajit@example.com" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("10-digit WhatsApp no."), {
+      target: { value: "7356387857" },
+    });
+    const orderInput = screen.getByPlaceholderText("Order number");
+    fireEvent.change(orderInput, {
+      target: { value: "OD-S4R-0000000000" },
+    });
+    fireEvent.blur(orderInput);
+
+    expect(await screen.findByText(/Order number not found/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByPlaceholderText("Brief subject"), {
+      target: { value: "Order issue" },
+    });
+    fireEvent.change(screen.getByPlaceholderText(/Write your message/i), {
+      target: { value: "Checking status of my order placed earlier." },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Answer"), {
+      target: { value: "13" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Support Request/i }));
+
+    await waitFor(() => {
+      expect(mockSubmitMutateAsync).not.toHaveBeenCalled();
+    });
+  });
+
+  it("rejects order number matching the entered phone number", async () => {
+    render(<ContactPageModule />);
+
+    fireEvent.change(screen.getByPlaceholderText("10-digit WhatsApp no."), {
+      target: { value: "7356387857" },
+    });
+    const orderInput = screen.getByPlaceholderText("Order number");
+    fireEvent.change(orderInput, {
+      target: { value: "7356387857" },
+    });
+    fireEvent.blur(orderInput);
+
+    expect(
+      await screen.findByText(/Order number cannot be the same as your phone number/i)
+    ).toBeInTheDocument();
+    expect(mockVerifyContactOrderNumber).not.toHaveBeenCalled();
   });
 });

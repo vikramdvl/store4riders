@@ -68,7 +68,7 @@ export const createContactIssueSchema = z.object({
     .trim()
     .max(50, "Order number cannot exceed 50 characters")
     .refine(isValidContactOrderNumber, {
-      message: "Please enter a valid order number (e.g. #ORD-10023, min 3 characters)",
+      message: "Please enter a valid order number (e.g. OD-S4R-2612100094)",
     })
     .optional()
     .or(z.literal("")),
@@ -92,15 +92,35 @@ export const createContactIssueSchema = z.object({
     .min(1, "Please solve the math security check")
     .max(10, "Invalid security answer"),
 }).superRefine((data, ctx) => {
+  const trimmedOrder = data.orderNumber?.trim() || "";
   if (
     (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(data.category) &&
-    (!data.orderNumber || !data.orderNumber.trim())
+    !trimmedOrder
   ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["orderNumber"],
       message: "Order number is required for this issue category",
     });
+    return;
+  }
+
+  if (trimmedOrder && data.phone) {
+    const orderDigits = trimmedOrder.replace(/\D/g, "");
+    const phoneDigits = data.phone.replace(/\D/g, "").slice(-10);
+    if (
+      orderDigits.length >= 10 &&
+      phoneDigits.length === 10 &&
+      orderDigits.slice(-10) === phoneDigits &&
+      /^[+#\s\-()0-9]+$/.test(trimmedOrder)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["orderNumber"],
+        message:
+          "Order number cannot be the same as your phone number. Please enter a valid Order ID (e.g. OD-S4R-2612100094).",
+      });
+    }
   }
 });
 

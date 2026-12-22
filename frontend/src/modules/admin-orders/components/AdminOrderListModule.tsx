@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
@@ -23,10 +24,18 @@ import { OrdersNavTabs } from "./OrdersNavTabs";
 import { OrderQuickViewModal } from "./OrderQuickViewModal";
 
 export const AdminOrderListModule = () => {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlSearch = searchParams.get("search") || "";
+  const urlUserId = searchParams.get("userId") || "";
+  const urlCustomer = searchParams.get("customer") || "";
+
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(15);
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [search, setSearch] = useState(urlSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(urlSearch.trim());
+  const [userIdFilter, setUserIdFilter] = useState(urlUserId);
+  const [customerLabel, setCustomerLabel] = useState(urlCustomer);
   const [statusFilter, setStatusFilter] = useState("");
   const [paymentFilter, setPaymentFilter] = useState(""); // "", "prepaid", "cod"
   const [selectedQuickViewOrder, setSelectedQuickViewOrder] = useState<any | null>(null);
@@ -36,7 +45,7 @@ export const AdminOrderListModule = () => {
   const [exportStatus, setExportStatus] = useState<"delivered" | "active_sales" | "all_placed">("delivered");
   const [exportPaymentMethod, setExportPaymentMethod] = useState<"" | "prepaid" | "cod">("");
   const [exportFormat, setExportFormat] = useState<"xlsx" | "csv">("xlsx");
-  const [exportDatePreset, setExportDatePreset] = useState<"1d" | "7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("30d");
+  const [exportDatePreset, setExportDatePreset] = useState<"1d" | "7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("1d");
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [showSnapmintImportModal, setShowSnapmintImportModal] = useState(false);
   const [snapmintFile, setSnapmintFile] = useState<File | null>(null);
@@ -79,9 +88,17 @@ export const AdminOrderListModule = () => {
 
   React.useEffect(() => {
     if (showExportModal && !exportFromDate && !exportToDate) {
-      applyExportDatePreset("30d");
+      applyExportDatePreset("1d");
     }
   }, [showExportModal, earliestSaleDate]);
+
+  React.useEffect(() => {
+    setUserIdFilter(urlUserId);
+    setCustomerLabel(urlCustomer);
+    setSearch(urlSearch);
+    setDebouncedSearch(urlSearch.trim());
+    setPage(1);
+  }, [urlUserId, urlCustomer, urlSearch]);
 
   React.useEffect(() => {
     const handler = setTimeout(() => {
@@ -91,10 +108,22 @@ export const AdminOrderListModule = () => {
     return () => clearTimeout(handler);
   }, [search]);
 
+  const handleClearCustomerFilter = () => {
+    setUserIdFilter("");
+    setCustomerLabel("");
+    setPage(1);
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.delete("userId");
+    nextParams.delete("customer");
+    const qs = nextParams.toString();
+    router.replace(qs ? `/admin/orders?${qs}` : "/admin/orders");
+  };
+
   const { data, isLoading, isFetching } = useAdminOrders({
     page,
     limit,
     search: debouncedSearch || undefined,
+    userId: userIdFilter || undefined,
     status: statusFilter || undefined,
     paymentMethod: paymentFilter || undefined,
   });
@@ -240,6 +269,29 @@ export const AdminOrderListModule = () => {
       {/* Navigation Tabs */}
       <OrdersNavTabs />
 
+      {/* Active Customer Filter Banner */}
+      {userIdFilter && (
+        <div className="bg-brand/5 border border-brand/20 rounded-lg px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-sm text-neutral-800">
+            <span className="font-semibold text-brand">Customer Filter:</span>
+            <span>
+              Showing orders for{" "}
+              <strong className="font-bold text-neutral-900">
+                {customerLabel || userIdFilter}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={handleClearCustomerFilter}
+            className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-brand hover:text-neutral-900 px-2.5 py-1 rounded border border-brand/30 bg-white hover:bg-neutral-50 transition-colors shrink-0"
+          >
+            <XMarkIcon className="w-3.5 h-3.5" />
+            <span>View All Orders</span>
+          </button>
+        </div>
+      )}
+
       {/* Filters & Search */}
       <div className="bg-white p-4 border border-neutral-200 rounded-lg flex flex-col md:flex-row gap-4 items-stretch md:items-center justify-between">
         <div className="relative w-full md:w-80">
@@ -352,6 +404,17 @@ export const AdminOrderListModule = () => {
                           className="text-xs font-bold text-brand hover:underline"
                         >
                           Clear search
+                        </button>
+                      </div>
+                    ) : userIdFilter ? (
+                      <div className="flex flex-col items-center gap-2">
+                        <span>No orders found for customer &ldquo;{customerLabel || userIdFilter}&rdquo;.</span>
+                        <button
+                          type="button"
+                          onClick={handleClearCustomerFilter}
+                          className="text-xs font-bold text-brand hover:underline"
+                        >
+                          View all orders
                         </button>
                       </div>
                     ) : (

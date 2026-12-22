@@ -3,6 +3,7 @@ import { OrderModel } from "../order/order.model";
 import { UserModel } from "../user/user.model";
 import { ProductModel } from "../product/product.model";
 import { ShipmentModel } from "../shipping/shipment.model";
+import { ShippingTrackingEventModel } from "../shipping/models/shipping-tracking-event.model";
 import { PaymentModel } from "../payment/payment.model";
 import { indexProduct, removeProductFromIndex } from "../../core/search/meilisearch";
 import { getCache, setCache } from "../../core/cache/redis";
@@ -301,19 +302,57 @@ export class AdminService {
     return result;
   }
 
+  private static parseIstDateBoundary(raw: string | undefined, boundary: "start" | "end"): Date | null {
+    if (!raw || !raw.trim()) return null;
+    const trimmed = raw.trim();
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+    const normalized = isDateOnly
+      ? `${trimmed}T${boundary === "start" ? "00:00:00.000" : "23:59:59.999"}+05:30`
+      : trimmed;
+    const parsed = new Date(normalized);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
   static async getLogisticsDashboardStats(options: {
     page?: number;
     limit?: number;
     status?: string;
     search?: string;
+    fromDate?: string;
+    toDate?: string;
   } = {}) {
     const page = Math.max(1, Number(options.page) || 1);
     const limit = Math.min(50, Math.max(1, Number(options.limit) || 10));
     const skip = (page - 1) * limit;
     const now = Date.now();
     const twentyFourHoursMs = 24 * 60 * 60 * 1000;
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const startOfToday = this.parseIstDateBoundary(
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date()),
+      "start"
+    )!;
+
+    let parsedFrom = this.parseIstDateBoundary(options.fromDate, "start");
+    let parsedTo = this.parseIstDateBoundary(options.toDate, "end");
+    if (parsedFrom && parsedTo && parsedFrom.getTime() > parsedTo.getTime()) {
+      const tmp = parsedFrom;
+      parsedFrom = this.parseIstDateBoundary(options.toDate, "start") || tmp;
+      parsedTo = this.parseIstDateBoundary(options.fromDate, "end") || parsedTo;
+    }
+
+    const createdAtRange: Record<string, Date> | null =
+      parsedFrom || parsedTo
+        ? {
+            ...(parsedFrom ? { $gte: parsedFrom } : {}),
+            ...(parsedTo ? { $lte: parsedTo } : {}),
+          }
+        : null;
+    const appliedFromKey = parsedFrom ? parsedFrom.toISOString() : "all";
+    const appliedToKey = parsedTo ? parsedTo.toISOString() : "all";
 
     // 1. Fetch the last 24 intake orders to compute live 24-order funnel metrics (lightweight projection)
     // Exclude abandoned checkouts, failed, or pending payment orders from fulfillment intake metrics
@@ -378,6 +417,10 @@ export class AdminService {
 
     // 2. Build filtered and paginated query for the Orders table
     const andConditions: any[] = [];
+
+    if (createdAtRange) {
+      andConditions.push({ createdAt: createdAtRange });
+    }
 
     // Search filter across Order Number, Customer details, AWB, Items, and Users
     if (options.search && options.search.trim()) {
@@ -469,6 +512,64 @@ export class AdminService {
       return cachedExcludedNonNewIds;
     };
 
+    let cachedPackedOrderIds: any[] | null = null;
+    const getPackedOrderIds = async () => {
+      if (cachedPackedOrderIds === null) {
+        const packedShipments = await ShipmentModel.find({
+          status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] },
+        })
+          .select("orderId")
+          .lean()
+          .exec();
+        cachedPackedOrderIds = packedShipments.map((s) => s.orderId).filter(Boolean);
+      }
+      return cachedPackedOrderIds;
+    };
+
+    let cachedTransitOrderIds: any[] | null = null;
+    const getTransitOrderIds = async () => {
+      if (cachedTransitOrderIds === null) {
+        const transitShipments = await ShipmentModel.find({
+          status: { $in: ["PICKED_UP", "IN_TRANSIT"] },
+        })
+          .select("orderId")
+          .lean()
+          .exec();
+        cachedTransitOrderIds = transitShipments.map((s) => s.orderId).filter(Boolean);
+      }
+      return cachedTransitOrderIds;
+    };
+
+    let cachedOfdOrderIds: any[] | null = null;
+    const getOfdOrderIds = async () => {
+      if (cachedOfdOrderIds === null) {
+        const ofdShipments = await ShipmentModel.find({
+          status: "OUT_FOR_DELIVERY",
+        })
+          .select("orderId")
+          .lean()
+          .exec();
+        cachedOfdOrderIds = ofdShipments.map((s) => s.orderId).filter(Boolean);
+      }
+      return cachedOfdOrderIds;
+    };
+
+    let cachedIssueOrderIds: any[] | null = null;
+    const getIssueOrderIds = async () => {
+      if (cachedIssueOrderIds === null) {
+        const issueShipments = await ShipmentModel.find({
+          status: {
+            $in: ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"],
+          },
+        })
+          .select("orderId")
+          .lean()
+          .exec();
+        cachedIssueOrderIds = issueShipments.map((s) => s.orderId).filter(Boolean);
+      }
+      return cachedIssueOrderIds;
+    };
+
     // Status filter mapping (combined with search using $and)
     if (options.status && options.status !== "ALL") {
       const filterSt = options.status.toUpperCase();
@@ -479,10 +580,7 @@ export class AdminService {
           andConditions.push({ _id: { $nin: excludedNonNewIds } });
         }
       } else if (filterSt === "PACKED") {
-        const packedShipments = await ShipmentModel.find({
-          status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] }
-        }).select("orderId").lean().exec();
-        const packedIds = packedShipments.map((s) => s.orderId);
+        const packedIds = await getPackedOrderIds();
         andConditions.push({
           $or: [
             { status: "packed" },
@@ -490,10 +588,7 @@ export class AdminService {
           ]
         });
       } else if (filterSt === "IN_TRANSIT") {
-        const transitShipments = await ShipmentModel.find({
-          status: { $in: ["PICKED_UP", "IN_TRANSIT"] }
-        }).select("orderId").lean().exec();
-        const transitIds = transitShipments.map((s) => s.orderId);
+        const transitIds = await getTransitOrderIds();
         andConditions.push({
           $or: [
             { status: "shipped" },
@@ -501,20 +596,14 @@ export class AdminService {
           ]
         });
       } else if (filterSt === "OUT_FOR_DELIVERY") {
-        const ofdShipments = await ShipmentModel.find({
-          status: "OUT_FOR_DELIVERY"
-        }).select("orderId").lean().exec();
-        const ofdIds = ofdShipments.map((s) => s.orderId);
+        const ofdIds = await getOfdOrderIds();
         andConditions.push({ _id: { $in: ofdIds } });
       } else if (filterSt === "DELIVERED") {
         andConditions.push({ status: "delivered" });
       } else if (filterSt === "SNAPMINT_PORTAL") {
         andConditions.push({ idempotencyKey: { $regex: /^snapmint_import_/ } });
       } else if (filterSt === "ISSUE") {
-        const issueShipments = await ShipmentModel.find({
-          status: { $in: ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"] }
-        }).select("orderId").lean().exec();
-        const issueIds = issueShipments.map((s) => s.orderId);
+        const issueIds = await getIssueOrderIds();
         andConditions.push({
           _id: { $in: issueIds },
           status: { $nin: [...UNSETTLED_ORDER_STATUSES] },
@@ -550,7 +639,7 @@ export class AdminService {
     const [pageShipments, pagePaymentIssueMap] = await Promise.all([
       pageOrderIds.length > 0
         ? ShipmentModel.find({ orderId: { $in: pageOrderIds } })
-            .select("orderId awb provider courierName status shipmentType idempotencyKey trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
+            .select("orderId awb provider courierName status providerStatus shipmentType idempotencyKey trackingUrl labelUrl pickupScheduledDate createdAt updatedAt")
             .sort({ createdAt: 1 })
             .lean()
             .exec()
@@ -604,6 +693,37 @@ export class AdminService {
         ]);
       } catch {
         // Non-fatal: manual Sync button remains available as fallback
+      }
+    }
+
+    const ISSUE_SHIPMENT_STATES = ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"];
+    const issueShipmentIds = Array.from(pageShipmentMap.values())
+      .filter((s: any) => ISSUE_SHIPMENT_STATES.includes(String(s.status || "").toUpperCase()))
+      .map((s: any) => String(s._id));
+
+    const issueEventMap = new Map<string, { message?: string; providerState?: string; location?: string; timestamp?: string }>();
+    if (issueShipmentIds.length > 0) {
+      const issueEvents = await ShippingTrackingEventModel.find({
+        shipmentId: { $in: issueShipmentIds },
+      })
+        .select("shipmentId internalState providerState location message eventTimestamp")
+        .sort({ eventTimestamp: -1 })
+        .lean()
+        .exec();
+
+      for (const ev of issueEvents as any[]) {
+        const sid = String(ev.shipmentId);
+        const msg = typeof ev.message === "string" ? ev.message.trim() : "";
+        const existing = issueEventMap.get(sid);
+        // Prefer the latest event that has a non-empty descriptive message
+        if (!existing || (!existing.message && msg)) {
+          issueEventMap.set(sid, {
+            message: msg || undefined,
+            providerState: typeof ev.providerState === "string" && ev.providerState.trim() ? ev.providerState.trim() : undefined,
+            location: typeof ev.location === "string" && ev.location.trim() ? ev.location.trim() : undefined,
+            timestamp: ev.eventTimestamp ? new Date(ev.eventTimestamp).toISOString() : undefined,
+          });
+        }
       }
     }
 
@@ -697,6 +817,8 @@ export class AdminService {
           provider: shipment.provider,
           courierName: shipment.courierName,
           status: shipment.status,
+          providerStatus: shipment.providerStatus || undefined,
+          issueDetail: issueEventMap.get(String(shipment._id)),
           trackingUrl: shipment.trackingUrl,
           labelUrl: shipment.labelUrl,
           pickupScheduledDate: shipment.pickupScheduledDate,
@@ -706,34 +828,71 @@ export class AdminService {
       };
     });
 
-    // 3. Global Warehouse Operational Counts across entire database (Cached with 20s TTL)
-    const pipelineCacheKey = "admin_logistics_pipeline_totals";
+    // 3. Global Warehouse Operational Counts (scoped to fromDate/toDate when provided; cached with 20s TTL)
+    const pipelineCacheKey = `admin_logistics_pipeline_totals:${appliedFromKey}:${appliedToKey}`;
     let pipelineCounts = await getCache(pipelineCacheKey);
 
     if (!pipelineCounts) {
-      const excludedNonNewIds = await getExcludedNonNewIds();
+      const [
+        excludedNonNewIds,
+        packedIds,
+        transitIds,
+        ofdIds,
+        issueIds,
+      ] = await Promise.all([
+        getExcludedNonNewIds(),
+        getPackedOrderIds(),
+        getTransitOrderIds(),
+        getOfdOrderIds(),
+        getIssueOrderIds(),
+      ]);
+      const dateQuery = createdAtRange ? { createdAt: createdAtRange } : {};
       const [
         pendingPackingTotal,
         packedReadyTotal,
         inTransitTotal,
         outForDeliveryTotal,
+        deliveredTotal,
         deliveredTodayTotal,
         exceptionsTotal
       ] = await Promise.all([
         OrderModel.countDocuments({
           status: { $in: ["confirmed", "processing"] },
           ...(excludedNonNewIds.length > 0 ? { _id: { $nin: excludedNonNewIds } } : {}),
+          ...dateQuery,
         }),
-        ShipmentModel.countDocuments({ status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] } }),
-        ShipmentModel.countDocuments({ status: { $in: ["PICKED_UP", "IN_TRANSIT"] } }),
-        ShipmentModel.countDocuments({ status: "OUT_FOR_DELIVERY" }),
-        ShipmentModel.countDocuments({ 
-          status: "DELIVERED", 
-          updatedAt: { $gte: startOfToday } 
+        OrderModel.countDocuments({
+          $or: [
+            { status: "packed" },
+            ...(packedIds.length > 0 ? [{ _id: { $in: packedIds } }] : []),
+          ],
+          ...dateQuery,
         }),
-        ShipmentModel.countDocuments({ 
-          status: { $in: ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"] } 
-        })
+        OrderModel.countDocuments({
+          $or: [
+            { status: "shipped" },
+            ...(transitIds.length > 0 ? [{ _id: { $in: transitIds } }] : []),
+          ],
+          ...dateQuery,
+        }),
+        ofdIds.length > 0
+          ? OrderModel.countDocuments({ _id: { $in: ofdIds }, ...dateQuery })
+          : Promise.resolve(0),
+        OrderModel.countDocuments({
+          status: "delivered",
+          ...dateQuery,
+        }),
+        ShipmentModel.countDocuments({
+          status: "DELIVERED",
+          updatedAt: { $gte: startOfToday },
+        }),
+        issueIds.length > 0
+          ? OrderModel.countDocuments({
+              _id: { $in: issueIds },
+              status: { $nin: [...UNSETTLED_ORDER_STATUSES] },
+              ...dateQuery,
+            })
+          : Promise.resolve(0),
       ]);
 
       pipelineCounts = {
@@ -741,13 +900,37 @@ export class AdminService {
         packedReadyTotal,
         inTransitTotal,
         outForDeliveryTotal,
+        deliveredTotal,
         deliveredTodayTotal,
         exceptionsTotal
       };
       await setCache(pipelineCacheKey, pipelineCounts, 20); // 20s TTL
     }
 
+    // Earliest order date so the UI date picker only lists years that actually have orders
+    const earliestCacheKey = "admin_logistics_earliest_order_date";
+    let earliestOrderDate: string | null = await getCache(earliestCacheKey);
+    if (earliestOrderDate === null || earliestOrderDate === undefined) {
+      const earliestOrder =
+        typeof (OrderModel as any).findOne === "function"
+          ? await OrderModel.findOne()
+              .sort({ createdAt: 1 })
+              .select("createdAt")
+              .lean()
+              .exec()
+          : null;
+      earliestOrderDate = earliestOrder?.createdAt
+        ? new Date(earliestOrder.createdAt).toISOString()
+        : "";
+      await setCache(earliestCacheKey, earliestOrderDate, 300); // 5m TTL
+    }
+
     return {
+      earliestOrderDate: earliestOrderDate || null,
+      appliedDateRange: {
+        fromDate: options.fromDate || null,
+        toDate: options.toDate || null,
+      },
       last24Summary: {
         totalOrders: last24Orders.length,
         newOrders: last24New,

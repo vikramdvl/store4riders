@@ -231,18 +231,49 @@ export const ContactIssueDetailModal: React.FC<ContactIssueDetailModalProps> = (
               {issue.orderNumber && (
                 <div>
                   <span className="text-slate-400 block text-[11px]">Related Order Number</span>
-                  <div className="flex items-center gap-2 mt-0.5">
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
                     <span className="font-mono font-bold text-slate-900">#{issue.orderNumber}</span>
-                    {onOpenOrder && (
-                      <button
-                        onClick={() => onOpenOrder(issue.orderNumber!)}
-                        className="px-2.5 py-1 rounded bg-slate-900 text-white font-bold text-[10px] hover:bg-slate-800 inline-flex items-center gap-1"
-                      >
-                        <span>Inspect Order</span>
-                        <ArrowTopRightOnSquareIcon className="w-3 h-3" />
-                      </button>
+                    {issue.orderId ? (
+                      <>
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                          Verified
+                        </span>
+                        {onOpenOrder && (
+                          <button
+                            onClick={() => onOpenOrder(issue.orderNumber!)}
+                            className="px-2.5 py-1 rounded bg-slate-900 text-white font-bold text-[10px] hover:bg-slate-800 inline-flex items-center gap-1"
+                          >
+                            <span>Inspect Order</span>
+                            <ArrowTopRightOnSquareIcon className="w-3 h-3" />
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                        Order Not Found
+                      </span>
                     )}
                   </div>
+                  {issue.orderId && (
+                    <div className="flex items-center gap-1.5 mt-1">
+                      <span className="text-[10px] text-slate-400 font-mono truncate max-w-[200px]" title={issue.orderId}>
+                        Order ID: {issue.orderId}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(issue.orderId!, "Order ID")}
+                        className="text-slate-400 hover:text-slate-700 transition-colors"
+                        title="Copy Order ID"
+                      >
+                        <ClipboardDocumentIcon className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                  {!issue.orderId && (
+                    <p className="text-[10px] text-amber-700 mt-1">
+                      No matching order exists in database for this reference.
+                    </p>
+                  )}
                 </div>
               )}
 

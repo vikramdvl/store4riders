@@ -3233,7 +3233,7 @@ export class OrderService {
       // DEFAULT: Do NOT include failed or pending_payment transactions in the main orders list!
       // Main orders list only shows legitimate placed orders when browsing!
       // But if the merchant is searching for a specific order or customer, don't hide it just because payment failed or is pending!
-      if (!query.search || !query.search.trim()) {
+      if ((!query.search || !query.search.trim()) && (!query.userId || !query.userId.trim())) {
         dbQuery.status = { $nin: ["failed", "pending_payment"] };
       }
     }
@@ -3301,7 +3301,7 @@ export class OrderService {
         searchOr.push({ orderNumber: { $regex: escapedOrder, $options: "i" } });
       }
 
-      if (digits.length >= 2) {
+      if (digits.length >= 2 && !cleanSearch.includes("@")) {
         searchOr.push({ orderNumber: { $regex: digits, $options: "i" } });
       }
 

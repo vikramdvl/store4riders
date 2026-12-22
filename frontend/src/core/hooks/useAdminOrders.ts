@@ -12,7 +12,7 @@ export interface IOrderCounts {
   earliestOrderDate?: string | null;
 }
 
-export function useAdminOrders(params: { page: number; limit: number; status?: string; paymentMethod?: string; search?: string }) {
+export function useAdminOrders(params: { page: number; limit: number; status?: string; paymentMethod?: string; search?: string; userId?: string }) {
   return useQuery({
     queryKey: ["admin-orders", params],
     queryFn: async () => {

@@ -110,6 +110,50 @@ export class ContactService {
     return `TKT-${dateStr}-${randomHex}`;
   }
 
+  private static escapeRegex(value: string): string {
+    return value.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+  }
+
+  static async findOrderByNumber(
+    rawOrderNumber: string
+  ): Promise<{ _id: string; orderNumber?: string } | null> {
+    const clean = (rawOrderNumber || "").trim().replace(/^#/, "");
+    if (!clean || clean.length < 3 || clean.length > 50) {
+      return null;
+    }
+
+    const escaped = this.escapeRegex(clean);
+    const conditions: Record<string, unknown>[] = [
+      { orderNumber: { $regex: `^${escaped}$`, $options: "i" } },
+    ];
+    if (/^[0-9a-fA-F]{24}$/.test(clean)) {
+      conditions.push({ _id: clean });
+    }
+
+    const order: any = await OrderModel.findOne({ $or: conditions })
+      .select("_id orderNumber")
+      .lean()
+      .exec();
+
+    if (!order?._id) {
+      return null;
+    }
+
+    return {
+      _id: String(order._id),
+      orderNumber: order.orderNumber ? String(order.orderNumber) : undefined,
+    };
+  }
+
+  static async verifyOrderExists(orderNumber: string): Promise<{ exists: boolean }> {
+    const clean = (orderNumber || "").trim().replace(/^#/, "");
+    if (!clean || clean.length < 3 || clean.length > 50) {
+      return { exists: false };
+    }
+    const order = await this.findOrderByNumber(clean);
+    return { exists: Boolean(order) };
+  }
+
   static async submitIssue(
     input: CreateContactIssueInput,
     userContext?: { userId?: string }
@@ -121,22 +165,17 @@ export class ContactService {
 
     if (cleanOrderNum) {
       cleanOrderNum = cleanOrderNum.replace(/^#/, "");
-      try {
-        const order: any = await OrderModel.findOne({
-          $or: [
-            { orderNumber: { $regex: `^${cleanOrderNum}$`, $options: "i" } },
-            { _id: cleanOrderNum.match(/^[0-9a-fA-F]{24}$/) ? cleanOrderNum : undefined },
-          ].filter(Boolean) as any,
-        })
-          .select("_id")
-          .lean()
-          .exec();
+      const order = await this.findOrderByNumber(cleanOrderNum);
 
-        if (order) {
-          orderId = String(order._id);
-        }
-      } catch (err) {
-        logger.warn(`Could not link order ${cleanOrderNum} to ticket:`, err);
+      if (!order) {
+        throw new ValidationError(
+          "Order number not found. Please enter a valid Order ID from your order confirmation email/SMS or My Account → Orders."
+        );
+      }
+
+      orderId = order._id;
+      if (order.orderNumber) {
+        cleanOrderNum = order.orderNumber;
       }
     }
 

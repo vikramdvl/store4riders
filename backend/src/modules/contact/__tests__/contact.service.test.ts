@@ -135,7 +135,56 @@ describe("ContactService - Customer Support Inquiries", () => {
       expect(result.name).toBe("Rahul Sharma");
       expect(result.email).toBe("rahul@example.com");
       expect(result.orderNumber).toBe("ORD-10023");
+      expect(result.orderId).toBe("order_123");
       expect(result.status).toBe("open");
+    });
+
+    it("rejects ticket submission when provided orderNumber does not exist", async () => {
+      const { OrderModel } = await import("../../order/order.model");
+      (OrderModel.findOne as any).mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue(null),
+          }),
+        }),
+      });
+
+      await expect(
+        ContactService.submitIssue({
+          name: "Biswajit Adak",
+          email: "biswajit@example.com",
+          phone: "7356387857",
+          orderNumber: "7356387857",
+          category: "order_issue",
+          subject: "Purba Medinipur",
+          message: "West Bengal Ramnagar purba Medinipur depal",
+          captchaToken: "token_1234567890",
+          captchaAnswer: "7",
+        })
+      ).rejects.toThrow(ValidationError);
+
+      expect(ContactRepository.create).not.toHaveBeenCalled();
+    });
+
+    it("verifies order existence returning only boolean", async () => {
+      const { OrderModel } = await import("../../order/order.model");
+      (OrderModel.findOne as any).mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue({ _id: "order_123", orderNumber: "OD-S4R-2612100094" }),
+          }),
+        }),
+      });
+      await expect(ContactService.verifyOrderExists("OD-S4R-2612100094")).resolves.toEqual({ exists: true });
+
+      (OrderModel.findOne as any).mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue(null),
+          }),
+        }),
+      });
+      await expect(ContactService.verifyOrderExists("7356387857")).resolves.toEqual({ exists: false });
     });
   });
 
@@ -260,6 +309,13 @@ describe("ContactService - Customer Support Inquiries", () => {
       expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "#ORD-10023" }).success).toBe(true);
       expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "ab" }).success).toBe(false);
       expect(createContactIssueSchema.safeParse({ ...base, orderNumber: "@@@" }).success).toBe(false);
+      // Reject entering the same phone number as order number
+      const sameAsPhone = createContactIssueSchema.safeParse({
+        ...base,
+        phone: "7356387857",
+        orderNumber: "7356387857",
+      });
+      expect(sameAsPhone.success).toBe(false);
     });
   });
 });

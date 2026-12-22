@@ -101,6 +101,23 @@ describe("next.config.js Content-Security-Policy — media & embed regression gu
     expect(isUrlAllowedByCspSource("https://www.youtube.com/embed/dQw4w9WgXcQ", frameSrc)).toBe(true);
   });
 
+  it("allows Meta Pixel CAPI Gateway endpoints in connect-src", async () => {
+    const directives = await getGlobalCsp();
+    const connectSrc = directives.get("connect-src") ?? [];
+
+    const requiredConnectUrls = [
+      "https://9g-ac6a647e3798428284c03f22dad79a04.ecs.us-east-1.on.aws/events?cee=no",
+      "https://n2n5o3nlb661.cloud.run/events?cee=no",
+    ];
+
+    for (const url of requiredConnectUrls) {
+      expect(
+        isUrlAllowedByCspSource(url, connectSrc),
+        `CSP connect-src must allow ${url}; got: ${connectSrc.join(" ")}`
+      ).toBe(true);
+    }
+  });
+
   it("keeps core security directives tightly locked down", async () => {
     const directives = await getGlobalCsp();
     const scriptSrc = directives.get("script-src") ?? [];

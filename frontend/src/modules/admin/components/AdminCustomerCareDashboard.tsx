@@ -663,16 +663,36 @@ export function AdminCustomerCareDashboard() {
 
                         <td className="px-5 py-3.5 whitespace-nowrap">
                           {issue.orderNumber ? (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleInspectOrderByNumber(issue.orderNumber!);
-                              }}
-                              className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono font-bold text-[11px] transition-colors inline-flex items-center gap-1"
-                            >
-                              <span>#{issue.orderNumber}</span>
-                              <EyeIcon className="w-3 h-3 text-brand" />
-                            </button>
+                            <div className="space-y-1">
+                              {issue.orderId ? (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleInspectOrderByNumber(issue.orderNumber!);
+                                  }}
+                                  className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-mono font-bold text-[11px] transition-colors inline-flex items-center gap-1"
+                                >
+                                  <span>#{issue.orderNumber}</span>
+                                  <EyeIcon className="w-3 h-3 text-brand" />
+                                </button>
+                              ) : (
+                                <span
+                                  className="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-amber-800 font-mono font-bold text-[11px] inline-flex items-center gap-1"
+                                  title="No matching order found in database"
+                                >
+                                  <span>#{issue.orderNumber}</span>
+                                </span>
+                              )}
+                              {issue.orderId ? (
+                                <span className="block text-[10px] text-slate-400 font-mono" title={issue.orderId}>
+                                  ID: {issue.orderId.slice(-8)}
+                                </span>
+                              ) : (
+                                <span className="block text-[10px] text-amber-700 font-semibold">
+                                  Not found
+                                </span>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-slate-400 text-[11px]">—</span>
                           )}

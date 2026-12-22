@@ -28,6 +28,19 @@ const ALLOWED_STAFF_ROLES = [
  *       200:
  *         description: Returns math question and signed captchaToken
  *
+ * /api/v1/contact/verify-order:
+ *   get:
+ *     summary: Check whether an order number exists (returns only boolean, no PII)
+ *     tags: [Contact]
+ *     parameters:
+ *       - in: query
+ *         name: orderNumber
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Returns { exists: boolean }
+ *
  * /api/v1/contact:
  *   post:
  *     summary: Submit a contact us / customer care issue
@@ -97,6 +110,12 @@ export async function contactRouter(
   if (method === "GET" && pathLen === 1 && routePath[0] === "captcha") {
     await checkContactCaptchaRateLimit(ip);
     return await ContactController.getCaptcha();
+  }
+
+  // GET /contact/verify-order?orderNumber=... (Public boolean existence check — no PII)
+  if (method === "GET" && pathLen === 1 && routePath[0] === "verify-order") {
+    await checkContactCaptchaRateLimit(ip);
+    return await ContactController.verifyOrder(req);
   }
 
   // POST /contact (Public submission — keyed by userId when authenticated, else IP)

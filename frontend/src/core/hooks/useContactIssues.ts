@@ -17,6 +17,15 @@ export interface ContactCaptchaChallenge {
   captchaToken: string;
 }
 
+export async function verifyContactOrderNumber(orderNumber: string): Promise<boolean> {
+  const clean = orderNumber.trim().replace(/^#/, "");
+  if (!clean || clean.length < 3) return false;
+  const response = await apiClient.get("/contact/verify-order", {
+    params: { orderNumber: clean },
+  });
+  return Boolean(response.data?.data?.exists);
+}
+
 export function useContactCaptcha() {
   return useQuery<ContactCaptchaChallenge>({
     queryKey: ["contact-captcha"],

@@ -30,6 +30,16 @@ export class ContactController {
     return ApiResponse.success(challenge, "Security challenge generated");
   }
 
+  static async verifyOrder(req: NextRequest) {
+    const { searchParams } = new URL(req.url);
+    const orderNumber = searchParams.get("orderNumber") || "";
+    const result = await ContactService.verifyOrderExists(orderNumber);
+    return ApiResponse.success(
+      result,
+      result.exists ? "Order verified" : "Order not found"
+    );
+  }
+
   static async submit(req: NextRequest) {
     const { data, userId } = await ContactValidator.validateSubmit(req);
     await ContactService.verifyCaptchaChallenge(data.captchaToken, data.captchaAnswer);

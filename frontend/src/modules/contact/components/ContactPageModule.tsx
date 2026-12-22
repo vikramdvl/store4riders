@@ -8,11 +8,14 @@ import {
   CreateContactIssueInput,
   ORDER_REQUIRED_CATEGORIES,
 } from "@store4riders/shared-validation";
-import { useSubmitContactIssue, useContactCaptcha } from "@/core/hooks/useContactIssues";
+import {
+  useSubmitContactIssue,
+  useContactCaptcha,
+  verifyContactOrderNumber,
+} from "@/core/hooks/useContactIssues";
 import { 
   PhoneIcon, 
   EnvelopeIcon, 
-  MapPinIcon, 
   ChatBubbleLeftRightIcon,
   ClockIcon,
   CheckCircleIcon,
@@ -33,12 +36,12 @@ import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { useAuthStore } from "@/stores/useAuthStore";
 
 const ISSUE_CATEGORY_OPTIONS: Option[] = [
+  { value: "other", label: "Other General Inquiry" },
   { value: "order_issue", label: "Order Status & Tracking Assistance" },
   { value: "payment_issue", label: "Payment or Online Checkout Issue" },
   { value: "return_exchange", label: "Size & Gear Exchange Request" },
   { value: "product_sizing", label: "Product Specifications / Sizing Fitment" },
   { value: "shipping_delay", label: "Courier Dispatch or Delivery Delay" },
-  { value: "other", label: "Other General Inquiry" },
 ];
 
 function ContactBreadcrumb() {
@@ -64,6 +67,9 @@ function ContactBreadcrumb() {
 export function ContactPageModule() {
   const { data: settings, isLoading: isSettingsLoading } = usePublicSettings();
   const [submittedTicket, setSubmittedTicket] = useState<{ ticketId: string; email: string } | null>(null);
+  const [orderVerifyStatus, setOrderVerifyStatus] = useState<"idle" | "checking" | "valid" | "invalid">("idle");
+  const lastVerifiedOrderRef = React.useRef<string>("");
+  const orderVerifyRequestIdRef = React.useRef<number>(0);
   const submitMutation = useSubmitContactIssue();
   const {
     data: captchaData,
@@ -96,11 +102,6 @@ export function ContactPageModule() {
   const supportEmail = settings?.supportEmail || "support@store4riders.com";
   const rawWhatsapp = settings?.whatsappNumber || "+91 - 7263007788";
   const cleanWhatsappNumber = rawWhatsapp.replace(/\D/g, "") || "917263007788";
-  const storeAddress = settings?.storeOriginAddress
-    ? [settings.storeOriginAddress, settings.storeOriginCity, settings.storeOriginState, settings.storeOriginPincode]
-        .filter(Boolean)
-        .join(", ")
-    : "Store4Riders Logistics Hub, Pune, Maharashtra, 411001, India";
 
   const {
     register,
@@ -108,6 +109,7 @@ export function ContactPageModule() {
     reset,
     watch,
     setValue,
+    setError,
     getValues,
     trigger,
     clearErrors,
@@ -116,7 +118,7 @@ export function ContactPageModule() {
     resolver: zodResolver(createContactIssueSchema),
     mode: "onTouched",
     defaultValues: {
-      category: "order_issue",
+      category: "other",
       name: "",
       email: "",
       phone: "",
@@ -142,16 +144,101 @@ export function ContactPageModule() {
     }
   }, [submittedTicket]);
 
-  const watchedCategory = watch("category") || "order_issue";
+  const watchedCategory = watch("category") || "other";
   const isOrderNumberRequired = (ORDER_REQUIRED_CATEGORIES as readonly string[]).includes(
     watchedCategory
   );
   const watchedName = watch("name") || "";
   const watchedPhone = watch("phone") || "";
+  const watchedOrderNumber = watch("orderNumber") || "";
   const watchedSubject = watch("subject") || "";
   const watchedMessage = watch("message") || "";
 
+  const checkOrderExists = React.useCallback(
+    async (rawVal: string): Promise<boolean> => {
+      const clean = rawVal.trim().replace(/^#/, "");
+      if (!clean) {
+        setOrderVerifyStatus("idle");
+        lastVerifiedOrderRef.current = "";
+        return true;
+      }
+
+      const phoneDigits = (getValues("phone") || "").replace(/\D/g, "").slice(-10);
+      const orderDigits = clean.replace(/\D/g, "");
+      if (
+        orderDigits.length >= 10 &&
+        phoneDigits.length === 10 &&
+        orderDigits.slice(-10) === phoneDigits &&
+        /^[+\s\-()0-9]+$/.test(clean)
+      ) {
+        setOrderVerifyStatus("invalid");
+        lastVerifiedOrderRef.current = clean.toUpperCase();
+        setError("orderNumber", {
+          type: "manual",
+          message:
+            "Order number cannot be the same as your phone number. Please enter a valid Order ID (e.g. OD-S4R-2612100094).",
+        });
+        return false;
+      }
+
+      const requestId = ++orderVerifyRequestIdRef.current;
+      setOrderVerifyStatus("checking");
+      try {
+        const exists = await verifyContactOrderNumber(clean);
+        if (requestId !== orderVerifyRequestIdRef.current) {
+          return exists;
+        }
+        lastVerifiedOrderRef.current = clean.toUpperCase();
+        if (exists) {
+          setOrderVerifyStatus("valid");
+          clearErrors("orderNumber");
+          return true;
+        }
+        setOrderVerifyStatus("invalid");
+        setError("orderNumber", {
+          type: "manual",
+          message:
+            "Order number not found. Please check your Order ID from your confirmation email/SMS or My Account → Orders.",
+        });
+        return false;
+      } catch {
+        // On transient network error, let server-side submit validation decide
+        if (requestId === orderVerifyRequestIdRef.current) {
+          setOrderVerifyStatus("idle");
+        }
+        return true;
+      }
+    },
+    [clearErrors, getValues, setError]
+  );
+
+  React.useEffect(() => {
+    const clean = watchedOrderNumber.trim().replace(/^#/, "").toUpperCase();
+    if (!clean) {
+      setOrderVerifyStatus("idle");
+      lastVerifiedOrderRef.current = "";
+    } else if (clean !== lastVerifiedOrderRef.current) {
+      setOrderVerifyStatus("idle");
+    }
+  }, [watchedOrderNumber]);
+
   const onSubmit = async (data: CreateContactIssueInput) => {
+    if (data.orderNumber?.trim()) {
+      const clean = data.orderNumber.trim().replace(/^#/, "").toUpperCase();
+      if (orderVerifyStatus === "invalid" && lastVerifiedOrderRef.current === clean) {
+        setError("orderNumber", {
+          type: "manual",
+          message:
+            "Order number not found. Please check your Order ID from your confirmation email/SMS or My Account → Orders.",
+        });
+        return;
+      }
+      if (lastVerifiedOrderRef.current !== clean || orderVerifyStatus === "idle") {
+        const exists = await checkOrderExists(data.orderNumber);
+        if (!exists) return;
+      }
+    }
+
     try {
       const payload: CreateContactIssueInput = {
         ...data,
@@ -169,6 +256,8 @@ export function ContactPageModule() {
           ticketId: res.data.ticketId,
           email: payload.email,
         });
+        setOrderVerifyStatus("idle");
+        lastVerifiedOrderRef.current = "";
         reset();
         refetchCaptcha();
       }
@@ -291,27 +380,6 @@ export function ContactPageModule() {
                       Chat with Support Specialist &rarr;
                     </a>
                     <span className="text-[11px] text-emerald-800/80 block mt-0.5">Fastest response for urgent delivery queries</span>
-                  </div>
-                </div>
-
-                {/* Warehouse Location */}
-                <div className="flex items-start gap-3.5 p-3.5 rounded-xl bg-slate-50 border border-slate-100">
-                  <div className="p-2.5 rounded-lg bg-white shadow-2xs text-slate-600 shrink-0">
-                    <MapPinIcon className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-bold text-slate-900 block text-sm">Fulfillment &amp; Logistics Hub</span>
-                      <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded">
-                        Online Store Only
-                      </span>
-                    </div>
-                    <p className="text-slate-600 text-xs mt-0.5 leading-relaxed">
-                      {storeAddress}
-                    </p>
-                    <span className="text-[11px] text-slate-500 block mt-1">
-                      100% online store with doorstep pan-India delivery. No walk-in retail counter.
-                    </span>
                   </div>
                 </div>
               </div>
@@ -521,14 +589,37 @@ export function ContactPageModule() {
                         type="text"
                         maxLength={50}
                         placeholder="Order number"
-                        {...register("orderNumber")}
+                        {...register("orderNumber", {
+                          onBlur: async (e) => {
+                            const val = (e.target.value || "").trim();
+                            if (!val) {
+                              setOrderVerifyStatus("idle");
+                              lastVerifiedOrderRef.current = "";
+                              return;
+                            }
+                            const validFormat = await trigger("orderNumber");
+                            if (validFormat) {
+                              await checkOrderExists(val);
+                            } else {
+                              setOrderVerifyStatus("idle");
+                            }
+                          },
+                        })}
                         className={`w-full px-4 py-2.5 text-xs sm:text-sm bg-slate-50 border rounded-xl focus:bg-white focus:outline-none transition-colors ${
-                          errors.orderNumber ? "border-rose-400 focus:border-rose-500" : "border-slate-300 focus:border-brand"
+                          errors.orderNumber
+                            ? "border-rose-400 focus:border-rose-500"
+                            : orderVerifyStatus === "valid"
+                            ? "border-emerald-400 focus:border-emerald-500"
+                            : "border-slate-300 focus:border-brand"
                         }`}
                       />
-                      {errors.orderNumber && (
+                      {errors.orderNumber ? (
                         <p className="text-xs text-rose-600 mt-1 font-medium">{errors.orderNumber.message}</p>
-                      )}
+                      ) : orderVerifyStatus === "checking" ? (
+                        <p className="text-[11px] text-slate-500 mt-1">Checking order number...</p>
+                      ) : orderVerifyStatus === "valid" ? (
+                        <p className="text-[11px] text-emerald-700 mt-1 font-medium">Order verified</p>
+                      ) : null}
                     </div>
                   </div>
 

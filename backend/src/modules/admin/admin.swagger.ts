@@ -88,10 +88,37 @@
      * @swagger
      * /admin/dashboard/logistics-stats:
      *   get:
-     *     summary: Get logistics fulfillment pipeline and last 24 orders metrics
+     *     summary: Get logistics fulfillment pipeline metrics with optional date range filtering
      *     tags: [Admin]
      *     security:
      *       - bearerAuth: []
+     *     parameters:
+     *       - in: query
+     *         name: page
+     *         schema:
+     *           type: integer
+     *       - in: query
+     *         name: limit
+     *         schema:
+     *           type: integer
+     *       - in: query
+     *         name: status
+     *         schema:
+     *           type: string
+     *       - in: query
+     *         name: search
+     *         schema:
+     *           type: string
+     *       - in: query
+     *         name: fromDate
+     *         schema:
+     *           type: string
+     *         description: Start date/timestamp (YYYY-MM-DD interpreted in IST, or ISO string)
+     *       - in: query
+     *         name: toDate
+     *         schema:
+     *           type: string
+     *         description: End date/timestamp (YYYY-MM-DD interpreted in IST, or ISO string)
      *     responses:
      *       200:
      *         description: Logistics dashboard metrics without revenue
