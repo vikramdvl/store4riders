@@ -656,8 +656,24 @@ export class ShiprocketProvider implements ShippingProvider {
         if (isAlreadyCancelledMessage(msg)) {
           awbCancelled = true;
         } else {
-          logger.error(`Shiprocket Cancel AWB Error: ${msg}`);
-          throw new AppError(msg || "Failed to cancel Shiprocket AWB", 400);
+          // Verify live order state in case it was already cancelled on Shiprocket Dashboard
+          if (hasNumericOrderId) {
+            const liveDetails = await this.getOrderDetails(String(numericOrderId)).catch(() => null);
+            if (liveDetails) {
+              const liveStatus = String(liveDetails?.status || "");
+              if (Number(liveDetails?.status_code) === 5 || /cancel/i.test(liveStatus)) {
+                return true;
+              }
+              const liveAwb = String(liveDetails?.awb_code || liveDetails?.shipments?.awb || "").trim();
+              if (!liveAwb && /not\s*found|invalid\s*awb|no\s*shipment/i.test(msg)) {
+                awbCancelled = true;
+              }
+            }
+          }
+          if (!awbCancelled) {
+            logger.error(`Shiprocket Cancel AWB Error: ${msg}`);
+            throw new AppError(msg || "Failed to cancel Shiprocket AWB", 400);
+          }
         }
       }
     }

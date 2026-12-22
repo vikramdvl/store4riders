@@ -278,21 +278,21 @@ export class ShippingController {
    */
   static async cancelShipment(req: NextRequest, id: string) {
     const { ShipmentValidator } = await import("./shipment.validator");
-    const { reason } = await ShipmentValidator.validateCancel(req);
+    const { reason, forceLocal } = await ShipmentValidator.validateCancel(req);
     let actorUserId: string | undefined;
     try {
       const { extractUserFromAuth } = await import("../../core/middlewares/auth");
       actorUserId = extractUserFromAuth(req);
     } catch {}
 
-    const result = await ShipmentService.cancelShipment(id, reason);
+    const result = await ShipmentService.cancelShipment(id, reason, { forceLocal });
 
     try {
       const { AuditLogService } = await import("../audit-log/audit-log.service");
       await AuditLogService.record({
         category: "SHIPPING",
-        action: "SHIPMENT_CANCELLED",
-        severity: "info",
+        action: forceLocal ? "SHIPMENT_FORCE_CANCELLED_LOCALLY" : "SHIPMENT_CANCELLED",
+        severity: forceLocal ? "warning" : "info",
         actorUserId,
         resource: {
           type: "Shipment",
@@ -300,7 +300,7 @@ export class ShippingController {
           label: result.shipment?.awb || String(result.shipment?.orderId || id),
         },
         req,
-        message: `Cancelled shipment ${id}${reason ? ` (${reason})` : ""}`,
+        message: `${forceLocal ? "Force-cancelled shipment locally (re-route)" : "Cancelled shipment"} ${id}${reason ? ` (${reason})` : ""}`,
       });
     } catch {}
 

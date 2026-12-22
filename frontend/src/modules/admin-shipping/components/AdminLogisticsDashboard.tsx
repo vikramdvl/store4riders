@@ -889,12 +889,41 @@ export function AdminLogisticsDashboard() {
                                               toast.success("Shipment cancelled. You can now pack from another warehouse.");
                                               refetch();
                                             } catch (err: any) {
-                                              toast.error(
+                                              const errMsg =
                                                 err?.response?.data?.error ||
-                                                  err?.response?.data?.message ||
-                                                  err?.message ||
-                                                  "Failed to cancel shipment"
-                                              );
+                                                err?.response?.data?.message ||
+                                                err?.message ||
+                                                "Failed to cancel shipment";
+                                              toast.error(errMsg);
+                                              askConfirm({
+                                                title: `Force Re-route #${order.orderNumber} Locally?`,
+                                                message: `Courier rejected cancellation (${errMsg}).\n\nIf you have instructed the old warehouse NOT to hand over ${order.shipment?.awb ? `AWB ${order.shipment.awb}` : "this parcel"}, click below to release this order to "To Pack" immediately so you can ship from another warehouse.\n\nNote: Order #${order.orderNumber} stays the same and the old AWB will be ignored once a new shipment is created.`,
+                                                confirmLabel: "Force Re-route Locally",
+                                                variant: "danger",
+                                                onConfirm: async () => {
+                                                  setCancellingShipmentId(shId);
+                                                  try {
+                                                    await cancelShipmentMutation.mutateAsync({
+                                                      shipmentId: shId,
+                                                      reason: "Force re-routed locally (courier Out for Pickup / rejected cancel)",
+                                                      forceLocal: true,
+                                                    });
+                                                    toast.success(
+                                                      "Order released to To Pack! Do NOT hand over the old parcel — pack from another warehouse now."
+                                                    );
+                                                    refetch();
+                                                  } catch (forceErr: any) {
+                                                    toast.error(
+                                                      forceErr?.response?.data?.error ||
+                                                        forceErr?.response?.data?.message ||
+                                                        forceErr?.message ||
+                                                        "Failed to force re-route shipment"
+                                                    );
+                                                  } finally {
+                                                    setCancellingShipmentId(null);
+                                                  }
+                                                },
+                                              });
                                             } finally {
                                               setCancellingShipmentId(null);
                                             }

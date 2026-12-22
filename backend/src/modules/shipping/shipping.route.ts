@@ -135,6 +135,7 @@ import { getClientIp } from "../../core/utils/clientIp";
  *             type: object
  *             properties:
  *               reason: { type: string }
+ *               forceLocal: { type: boolean, description: "Release pre-pickup shipment locally when courier rejects cancellation (e.g. Out for Pickup) so order can be re-shipped from another warehouse" }
  *     responses:
  *       200:
  *         description: Shipment cancelled successfully

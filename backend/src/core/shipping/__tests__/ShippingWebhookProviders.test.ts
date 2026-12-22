@@ -278,6 +278,39 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
       expect(res).toBe(true);
     });
 
+    it("falls back to live getOrderDetails when AWB cancel fails for an already-cancelled Shiprocket order", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(shippingApiClient, "shippingPost").mockRejectedValueOnce({
+        response: { data: { message: "Shipment cannot be cancelled" } },
+      });
+      vi.spyOn(provider, "getOrderDetails").mockResolvedValue({
+        id: 999004,
+        status: "CANCELED",
+        status_code: 5,
+      });
+
+      const res = await provider.cancelShipment("555", "AWB999", "999004");
+      expect(res).toBe(true);
+    });
+
+    it("surfaces Shiprocket rejection error when order is still active (e.g. Out for Pickup)", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(shippingApiClient, "shippingPost").mockRejectedValueOnce({
+        response: { data: { message: "Shipment is out for pickup and cannot be cancelled" } },
+      });
+      vi.spyOn(provider, "getOrderDetails").mockResolvedValue({
+        id: 999005,
+        status: "OUT FOR PICKUP",
+        status_code: 19,
+      });
+
+      await expect(provider.cancelShipment("555", "AWB888", "999005")).rejects.toThrow(
+        /out for pickup/i
+      );
+    });
+
     it("throws 400 AppError when neither AWB nor providerOrderId is available", async () => {
       const provider = new ShiprocketProvider();
       vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");

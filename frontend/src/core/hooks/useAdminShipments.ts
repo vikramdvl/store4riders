@@ -220,8 +220,19 @@ export function useRequestPickup() {
 export function useCancelShipment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ shipmentId, reason }: { shipmentId: string; reason?: string }) => {
-      const response = await apiClient.post(`/shipments/admin/${shipmentId}/cancel`, { reason });
+    mutationFn: async ({
+      shipmentId,
+      reason,
+      forceLocal,
+    }: {
+      shipmentId: string;
+      reason?: string;
+      forceLocal?: boolean;
+    }) => {
+      const response = await apiClient.post(`/shipments/admin/${shipmentId}/cancel`, {
+        reason,
+        ...(forceLocal ? { forceLocal: true } : {}),
+      });
       return response.data.data as IShipment;
     },
     onSuccess: (data) => {

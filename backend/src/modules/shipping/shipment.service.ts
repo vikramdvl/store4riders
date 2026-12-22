@@ -2301,7 +2301,11 @@ export class ShipmentService {
    * Cancels a pre-pickup shipment from Admin Dashboard (and with the courier provider if already pushed)
    * so the order can be re-packed and shipped from a different warehouse.
    */
-  static async cancelShipment(shipmentId: string, reason?: string): Promise<{ success: boolean; shipment: any; message: string }> {
+  static async cancelShipment(
+    shipmentId: string,
+    reason?: string,
+    options?: { forceLocal?: boolean }
+  ): Promise<{ success: boolean; shipment: any; message: string }> {
     const shipment = await ShipmentModel.findById(shipmentId);
     if (!shipment) {
       throw new NotFoundError("Shipment");
@@ -2309,6 +2313,7 @@ export class ShipmentService {
 
     const currentState = String(shipment.status || "").toUpperCase();
     const cleanReason = String(reason || "").trim() || "Cancelled from Admin Dashboard";
+    const forceLocal = Boolean(options?.forceLocal);
 
     if (currentState === "CANCELLED") {
       const order = shipment.orderId
@@ -2333,7 +2338,7 @@ export class ShipmentService {
       );
     }
 
-    if (!["PENDING", "UNKNOWN"].includes(currentState) && shipment.provider !== "manual") {
+    if (!forceLocal && !["PENDING", "UNKNOWN"].includes(currentState) && shipment.provider !== "manual") {
       const providerInstance = ShippingProviderFactory.create(shipment.provider);
       await providerInstance.cancelShipment(
         shipment.providerShipmentId || shipment.shipmentId || "",
@@ -2343,7 +2348,9 @@ export class ShipmentService {
     }
 
     shipment.status = "CANCELLED";
-    shipment.providerStatus = `Cancelled: ${cleanReason}`;
+    shipment.providerStatus = forceLocal
+      ? `Force re-routed locally (do not hand over${shipment.awb ? ` AWB ${shipment.awb}` : ""}): ${cleanReason}`
+      : `Cancelled: ${cleanReason}`;
     await shipment.save();
 
     const order = shipment.orderId
@@ -2352,15 +2359,21 @@ export class ShipmentService {
     await this.handleForwardShipmentCancelled(
       shipment,
       order,
-      `Shipment cancelled (${String(shipment.provider || "courier").toUpperCase()}): ${cleanReason}`
+      forceLocal
+        ? `Shipment force re-routed locally (${String(shipment.provider || "courier").toUpperCase()} — do NOT hand over old parcel): ${cleanReason}`
+        : `Shipment cancelled (${String(shipment.provider || "courier").toUpperCase()}): ${cleanReason}`
     );
 
-    logger.info(`[ShipmentService] Shipment ${shipmentId} cancelled (${cleanReason})`);
+    logger.info(
+      `[ShipmentService] Shipment ${shipmentId} ${forceLocal ? "force-cancelled locally for re-route" : "cancelled"} (${cleanReason})`
+    );
 
     return {
       success: true,
       shipment,
-      message: "Shipment cancelled. You can now create a new shipment from another warehouse.",
+      message: forceLocal
+        ? "Shipment force-cancelled locally. Do NOT hand over the old parcel to pickup. You can now pack and ship from another warehouse."
+        : "Shipment cancelled. You can now create a new shipment from another warehouse.",
     };
   }
 

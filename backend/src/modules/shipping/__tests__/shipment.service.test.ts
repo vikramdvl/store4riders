@@ -1461,6 +1461,59 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       await expect(ShipmentService.cancelShipment("ship_cxl_transit")).rejects.toThrow(
         /already been picked up/i
       );
+      await expect(
+        ShipmentService.cancelShipment("ship_cxl_transit", "Force attempt", { forceLocal: true })
+      ).rejects.toThrow(/already been picked up/i);
+    });
+
+    it("force-cancels a pre-pickup shipment locally without calling courier API when forceLocal is true", async () => {
+      const mockShipment: any = {
+        _id: "ship_cxl_force_1",
+        orderId: "ord_cxl_force_1",
+        provider: "shiprocket",
+        awb: "77368276694",
+        providerOrderId: "998877",
+        providerShipmentId: "554433",
+        status: "AWB_ASSIGNED",
+        save: vi.fn().mockResolvedValue(true),
+      };
+      (ShipmentModel.findById as any).mockResolvedValue(mockShipment);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (OrderModel.findById as any).mockReturnValue({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: "ord_cxl_force_1", status: "packed", notes: [] }) }),
+      });
+
+      const cancelSpy = vi.fn();
+      const factorySpy = vi.spyOn(ShippingProviderFactory, "create").mockReturnValue({
+        cancelShipment: cancelSpy,
+      } as any);
+
+      try {
+        const res = await ShipmentService.cancelShipment(
+          "ship_cxl_force_1",
+          "Courier Out for Pickup - Warehouse out of stock",
+          { forceLocal: true }
+        );
+
+        expect(cancelSpy).not.toHaveBeenCalled();
+        expect(mockShipment.status).toBe("CANCELLED");
+        expect(mockShipment.providerStatus).toContain("Force re-routed locally");
+        expect(mockShipment.providerStatus).toContain("77368276694");
+        expect(res.success).toBe(true);
+        expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith(
+          "ord_cxl_force_1",
+          expect.objectContaining({
+            $set: { status: "confirmed" },
+            $push: expect.objectContaining({
+              notes: expect.objectContaining({
+                text: expect.stringContaining("do NOT hand over old parcel"),
+              }),
+            }),
+          })
+        );
+      } finally {
+        factorySpy.mockRestore();
+      }
     });
 
     it("reverts order to confirmed when Shiprocket webhook reports forward shipment CANCELED", async () => {

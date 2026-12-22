@@ -5,6 +5,7 @@ import { AppError, ValidationError } from "../../core/errors/AppError";
 
 const cancelShipmentBodySchema = z.object({
   reason: z.string().trim().max(500).optional(),
+  forceLocal: z.boolean().optional(),
 });
 
 const linkShiprocketBodySchema = z.object({
