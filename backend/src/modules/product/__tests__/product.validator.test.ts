@@ -26,7 +26,19 @@ describe('ProductValidator', () => {
     const result = ProductValidator.validateListQuery(req);
     const andConditions = (result.filters as any).$and;
     expect(andConditions).toBeDefined();
-    const hasInStock = andConditions.some((cond: any) => cond.$or && cond.$or.some((s: any) => s.stockStatus?.$gt === 0));
+    const hasInStock = andConditions.some(
+      (cond: any) =>
+        Array.isArray(cond.$or) &&
+        cond.$or.some((s: any) => s.allowBackorders === true) &&
+        cond.$or.some((s: any) => s['variants.stock']?.$gt === 0) &&
+        cond.$or.some(
+          (s: any) =>
+            Array.isArray(s.$and) &&
+            s.$and.some((c: any) => c['variants.0']?.$exists === false) &&
+            s.$and.some((c: any) => c.stockStatus?.$ne === 0) &&
+            s.$and.some((c: any) => c.qty?.$gt === 0)
+        )
+    );
     expect(hasInStock).toBe(true);
   });
   
@@ -328,5 +340,73 @@ describe('ProductValidator', () => {
 
     expect(serialized).not.toContain('"disabled"');
     expect(serialized).toContain('"variants.stock"');
+  });
+
+  it('should match dynamic attribute values by exact token so magnetic_non_magnetic=Magnetic never matches Non Magnetic', () => {
+    const req = createMockReq('http://localhost/api/products?maxPrice=3000&magnetic_non_magnetic=Magnetic');
+    const result = ProductValidator.validateListQuery(req);
+    const andConditions = (result.filters as any).$and as any[];
+
+    const priceCond = andConditions.find((cond: any) => cond.$or && cond.$or[0]?.specialPrice?.$lte === 3000);
+    expect(priceCond).toBeDefined();
+
+    const magCond = andConditions.find(
+      (cond: any) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub['attributes.magnetic_non_magnetic'] instanceof RegExp)
+    );
+    expect(magCond).toBeDefined();
+    const rx: RegExp = magCond.$or[0]['attributes.magnetic_non_magnetic'];
+
+    // True exact tokens (single & multi-value Magento/CSV formats)
+    expect(rx.test('Magnetic')).toBe(true);
+    expect(rx.test('magnetic')).toBe(true);
+    expect(rx.test(' Magnetic ')).toBe(true);
+    expect(rx.test('"Magnetic"')).toBe(true);
+    expect(rx.test('Magnetic, Non Magnetic')).toBe(true);
+    expect(rx.test('Non Magnetic, Magnetic')).toBe(true);
+    expect(rx.test('Magnetic|Non Magnetic')).toBe(true);
+    expect(rx.test('Magnetic"|"Non Magnetic')).toBe(true);
+    expect(rx.test('Magnetic\\"|"Non Magnetic')).toBe(true);
+    expect(rx.test('Magnetic; Non Magnetic')).toBe(true);
+    expect(rx.test('&quot;Magnetic&quot;|&quot;Non Magnetic&quot;')).toBe(true);
+
+    // Must NOT false-match longer phrases containing "Magnetic"
+    expect(rx.test('Non Magnetic')).toBe(false);
+    expect(rx.test('Non  Magnetic')).toBe(false);
+    expect(rx.test('Non-Magnetic')).toBe(false);
+    expect(rx.test('Semi Magnetic')).toBe(false);
+    expect(rx.test('Magnetic Plus')).toBe(false);
+    expect(rx.test('Electromagnetic')).toBe(false);
+
+    // Reverse check: Non Magnetic must not match standalone Magnetic
+    const nonMagReq = createMockReq('http://localhost/api/products?magnetic_non_magnetic=Non%20Magnetic');
+    const nonMagAnd = (ProductValidator.validateListQuery(nonMagReq).filters as any).$and as any[];
+    const nonMagCond = nonMagAnd.find(
+      (cond: any) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub['attributes.magnetic_non_magnetic'] instanceof RegExp)
+    );
+    const nonMagRx: RegExp = nonMagCond.$or[0]['attributes.magnetic_non_magnetic'];
+    expect(nonMagRx.test('Non Magnetic')).toBe(true);
+    expect(nonMagRx.test('Non  Magnetic')).toBe(true);
+    expect(nonMagRx.test('Magnetic, Non Magnetic')).toBe(true);
+    expect(nonMagRx.test('Magnetic"|"Non Magnetic')).toBe(true);
+    expect(nonMagRx.test('Magnetic')).toBe(false);
+    expect(nonMagRx.test('Non Magnetic Plus')).toBe(false);
+
+    // Multi-value filter & other dynamic attributes (e.g. material)
+    const multiReq = createMockReq('http://localhost/api/products?magnetic_non_magnetic=Magnetic,Non%20Magnetic');
+    const multiAnd = (ProductValidator.validateListQuery(multiReq).filters as any).$and as any[];
+    const multiCond = multiAnd.find(
+      (cond: any) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub['attributes.magnetic_non_magnetic'] instanceof RegExp)
+    );
+    expect(multiCond.$or).toHaveLength(2);
+
+    const materialReq = createMockReq('http://localhost/api/products?material=Leather');
+    const materialAnd = (ProductValidator.validateListQuery(materialReq).filters as any).$and as any[];
+    const materialCond = materialAnd.find(
+      (cond: any) => Array.isArray(cond?.$or) && cond.$or.some((sub: any) => sub['attributes.material'] instanceof RegExp)
+    );
+    const materialRx: RegExp = materialCond.$or[0]['attributes.material'];
+    expect(materialRx.test('Leather')).toBe(true);
+    expect(materialRx.test('Mesh, Leather')).toBe(true);
+    expect(materialRx.test('Faux Leather')).toBe(false);
   });
 });

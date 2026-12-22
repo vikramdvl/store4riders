@@ -144,7 +144,19 @@ describe('Product Filter & Query Validation Suite', () => {
       expect(andConditions.length).toBeGreaterThanOrEqual(4);
 
       // Verify InStock condition exists
-      const hasInStock = andConditions.some((cond: any) => cond.$or && cond.$or.some((s: any) => s.stockStatus?.$gt === 0));
+      const hasInStock = andConditions.some(
+        (cond: any) =>
+          Array.isArray(cond.$or) &&
+          cond.$or.some((s: any) => s.allowBackorders === true) &&
+          cond.$or.some((s: any) => s['variants.stock']?.$gt === 0) &&
+          cond.$or.some(
+            (s: any) =>
+              Array.isArray(s.$and) &&
+              s.$and.some((c: any) => c['variants.0']?.$exists === false) &&
+              s.$and.some((c: any) => c.stockStatus?.$ne === 0) &&
+              s.$and.some((c: any) => c.qty?.$gt === 0)
+          )
+      );
       expect(hasInStock).toBe(true);
 
       // Verify Price condition exists

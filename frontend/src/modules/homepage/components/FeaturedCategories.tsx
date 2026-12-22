@@ -4,6 +4,7 @@ import React from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { CategoryCardData } from "../types/homepage.types";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 export interface FeaturedCategoriesProps {
   title?: string;
@@ -29,7 +30,7 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
       className={`group relative overflow-hidden block w-full bg-neutral-900 rounded-lg ${className}`}
     >
       <Image
-        src={data.imageUrl}
+        src={normalizeExternalImageUrl(data.imageUrl)}
         alt={data.title}
         fill
         fetchPriority="low"

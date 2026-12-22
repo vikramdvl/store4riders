@@ -59,6 +59,23 @@ export class ProductValidator {
   }
 
   /**
+   * Builds a delimiter-bounded regex that matches an exact attribute token,
+   * aligned with `splitMultiValueAttribute` so values like "Magnetic" never
+   * false-match "Non Magnetic" or "Non-Magnetic".
+   */
+  private static buildExactAttributeTokenRegex(value: string): RegExp {
+    const clean = value.trim().replace(/\s+/g, " ");
+    const escapedWords = clean
+      .split(" ")
+      .map((word) => ProductValidator.escapeRegExp(word))
+      .join("\\s+");
+    return new RegExp(
+      `(?:^|[,|;]|&quot;)\\s*(?:\\\\?["']\\s*)?${escapedWords}(?:\\s*\\\\?["'])?\\s*(?:$|[,|;]|&quot;)`,
+      "i"
+    );
+  }
+
+  /**
    * Validates the query parameters for listing products.
    * 
    * @param {NextRequest} req - The incoming HTTP request.
@@ -691,7 +708,7 @@ export class ProductValidator {
               { gender: genderRegex },
             ];
           }
-          const attrRegex = new RegExp(`\\b${ProductValidator.escapeRegExp(v)}\\b`, 'i');
+          const attrRegex = ProductValidator.buildExactAttributeTokenRegex(v);
           return [{ [`attributes.${paramName}`]: attrRegex }];
         };
 

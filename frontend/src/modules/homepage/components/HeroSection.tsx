@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { HeroSectionProps } from "../types/homepage.types";
 import ProductCard from "./ProductCard";
+import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
 /**
  * HeroSection Component
@@ -158,7 +159,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               }`}
             >
               <Image
-                src={slide.imageUrl}
+                src={normalizeExternalImageUrl(slide.imageUrl)}
                 alt={slide.title ? `Hero background: ${slide.title}` : `Hero background ${index + 1}`}
                 fill
                 unoptimized

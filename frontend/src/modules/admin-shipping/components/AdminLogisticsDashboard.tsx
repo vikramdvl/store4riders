@@ -34,7 +34,7 @@ import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuic
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
-type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL";
+type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "SNAPMINT_PORTAL";
 
 export function AdminLogisticsDashboard() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("NEW");
@@ -125,7 +125,6 @@ export function AdminLogisticsDashboard() {
   const packedOrdersCount = pipeline?.packed ?? pipeline?.packedReadyTotal ?? summary?.packedOrders ?? 0;
   const inTransitCount = pipeline?.inTransit ?? pipeline?.inTransitTotal ?? ((summary?.inTransit ?? 0) + (summary?.outForDelivery ?? 0));
   const deliveredCount = pipeline?.delivered ?? pipeline?.deliveredTodayTotal ?? summary?.delivered ?? 0;
-  const issuesCount = pipeline?.issues ?? pipeline?.exceptionsTotal ?? summary?.issues ?? 0;
 
   return (
     <div className="space-y-6">
@@ -161,8 +160,8 @@ export function AdminLogisticsDashboard() {
         </div>
       </div>
 
-      {/* 5 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+      {/* 4 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         
         {/* Card 1: To Pack */}
         <button
@@ -277,34 +276,6 @@ export function AdminLogisticsDashboard() {
           </div>
         </button>
 
-        {/* Card 5: Delivery Issues */}
-        <button
-          type="button"
-          onClick={() => handleFilterChange("ISSUE")}
-          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
-            activeFilter === "ISSUE"
-              ? "bg-gradient-to-br from-[#EF4444] to-[#DC2626] border-[#DC2626] shadow-[0_10px_24px_-6px_rgba(220,38,38,0.42)]"
-              : "bg-white border-zinc-200/80 hover:border-red-300 hover:bg-red-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
-          }`}
-        >
-          <svg aria-hidden="true" viewBox="0 0 120 80" className={`pointer-events-none absolute -right-2 -bottom-2 w-24 h-16 ${activeFilter === "ISSUE" ? "text-white/20" : "text-zinc-300/60 group-hover:text-red-300/70 transition-colors"}`}>
-            <path d="M16 68 L44 48 L64 58 L98 22" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-            <circle cx="98" cy="22" r="4" fill="currentColor" />
-            <circle cx="98" cy="22" r="12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="3 3" />
-          </svg>
-          <div className="relative z-10 flex items-center justify-between w-full">
-            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "ISSUE" ? "text-white/90" : "text-zinc-500"}`}>
-              Issues
-            </span>
-            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "ISSUE" ? "bg-white text-red-600 shadow-sm" : "bg-[#F4F5F8] text-zinc-600 group-hover:bg-red-100 group-hover:text-red-600"}`}>
-              <AlertTriangle className="w-4 h-4" />
-            </div>
-          </div>
-          <div className={`relative z-10 text-[28px] font-extrabold mt-3 tabular-nums tracking-[-0.03em] leading-none ${activeFilter === "ISSUE" ? "text-white" : "text-zinc-950"}`}>
-            {isLoading ? "-" : issuesCount}
-          </div>
-        </button>
-
       </div>
 
       {/* Orders Table Container (min-h-[580px] keeps layout 100% stable, zero jump) */}
@@ -341,7 +312,6 @@ export function AdminLogisticsDashboard() {
                 { label: "Packed", key: "PACKED", icon: CheckCircle2 },
                 { label: "In Transit", key: "IN_TRANSIT", icon: Truck },
                 { label: "Delivered", key: "DELIVERED", icon: CheckCircle2 },
-                { label: "Issues", key: "ISSUE", icon: AlertTriangle },
                 { label: "Snapmint Portal", key: "SNAPMINT_PORTAL", icon: CreditCard },
               ].map((filter) => {
                 const Icon = filter.icon;
