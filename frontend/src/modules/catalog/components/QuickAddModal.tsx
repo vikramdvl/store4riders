@@ -434,6 +434,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     addItem({
       id: crypto.randomUUID(),
       productId: product.id,
+      sku: activeVariant?.sku?.trim() || activeProduct?.sku?.trim() || (product as any).sku || undefined,
       quantity,
       price: effectivePrice,
       variantId,
@@ -441,6 +442,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
       product: {
         _id: product.id,
         id: product.id,
+        sku: activeProduct?.sku || (product as any).sku,
         name: product.name,
         basePrice: effectivePrice,
         price: effectivePrice,

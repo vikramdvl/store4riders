@@ -51,7 +51,7 @@ import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { usePincodeLookup } from "@/core/hooks/usePincodeLookup";
 import { PaymentMethodType, IUserAddress } from "@store4riders/shared-types";
 import { getCartItemImage } from "@/core/utils/mediaUrlHelper";
-import { trackBeginCheckout, trackPurchase } from "@/core/utils/analytics";
+import { resolveCatalogContentId, trackBeginCheckout, trackPurchase } from "@/core/utils/analytics";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import {
   getGatewayRedirectLabel,
@@ -421,20 +421,54 @@ export const CheckoutPageModule = () => {
           (storedSnap?.orderNumber === ordId ? storedSnap : null);
         const orderItems =
           snap && Array.isArray(snap.items) && snap.items.length > 0
-            ? snap.items.map((it) => ({
-                id: String(it.id || ""),
-                name: String(it.name || "Product"),
-                price: Number(it.price || 0),
-                quantity: Math.max(1, Number(it.quantity) || 1),
-                variant: [it.selectedColor, it.selectedSize].filter(Boolean).join(" / ") || undefined,
-              }))
-            : items.map((it) => ({
-                id: String(it.productId || it.product?.sku || ""),
-                name: String(it.name || it.product?.name || "Product"),
-                price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
-                quantity: Math.max(1, Number(it.quantity) || 1),
-                brand: it.product?.brand || undefined,
-              }));
+            ? snap.items.map((it) => {
+                const liveProd =
+                  liveProductMap.get(String(it.id || "")) ||
+                  (it.sku ? liveProductMap.get(String(it.sku)) : undefined);
+                const resolvedSku = resolveCatalogContentId({
+                  sku: it.sku,
+                  productSku: liveProd?.sku,
+                  productId: it.id,
+                  selectedColor: it.selectedColor,
+                  selectedSize: it.selectedSize,
+                });
+                return {
+                  id: resolvedSku,
+                  name: String(it.name || "Product"),
+                  price: Number(it.price || 0),
+                  quantity: Math.max(1, Number(it.quantity) || 1),
+                  variant: [it.selectedColor, it.selectedSize].filter(Boolean).join(" / ") || undefined,
+                };
+              })
+            : items.map((it) => {
+                const liveProd =
+                  liveProductMap.get(String(it.productId)) ||
+                  (it.product?.sku ? liveProductMap.get(String(it.product.sku)) : undefined) ||
+                  (it.sku ? liveProductMap.get(String(it.sku)) : undefined) ||
+                  (it.variantId ? liveProductMap.get(String(it.variantId)) : undefined);
+                const normVar = it.variantId ? String(it.variantId).trim().toLowerCase() : "";
+                const matchedVar = normVar
+                  ? liveProd?.variants?.find(
+                      (v: any) =>
+                        String(v.id || "").trim().toLowerCase() === normVar ||
+                        String(v.sku || "").trim().toLowerCase() === normVar
+                    )
+                  : undefined;
+                return {
+                  id: resolveCatalogContentId({
+                    sku: matchedVar?.sku || it.sku,
+                    variantId: it.variantId,
+                    productSku: liveProd?.sku || it.product?.sku,
+                    productId: it.productId,
+                    selectedColor: (it.product as any)?.selectedColor,
+                    selectedSize: (it.product as any)?.selectedSize,
+                  }),
+                  name: String(it.name || it.product?.name || "Product"),
+                  price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
+                  quantity: Math.max(1, Number(it.quantity) || 1),
+                  brand: it.product?.brand || undefined,
+                };
+              });
 
         const orderTotal = Number(snap?.pricing?.total ?? 0);
         const orderTax = Number(snap?.pricing?.tax ?? 0);
@@ -455,7 +489,7 @@ export const CheckoutPageModule = () => {
         // Analytics must never interrupt order confirmation
       }
     },
-    [confirmedOrder, items]
+    [confirmedOrder, items, liveProductMap]
   );
 
   useEffect(() => {
@@ -471,19 +505,41 @@ export const CheckoutPageModule = () => {
     }
     hasTrackedBeginCheckoutRef.current = true;
     try {
-      const checkoutItems = items.map((it) => ({
-        id: String(it.productId || it.product?.sku || ""),
-        name: String(it.name || it.product?.name || "Product"),
-        price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
-        quantity: Math.max(1, Number(it.quantity) || 1),
-        brand: it.product?.brand || undefined,
-      }));
+      const checkoutItems = items.map((it) => {
+        const liveProd =
+          liveProductMap.get(String(it.productId)) ||
+          (it.product?.sku ? liveProductMap.get(String(it.product.sku)) : undefined) ||
+          (it.sku ? liveProductMap.get(String(it.sku)) : undefined) ||
+          (it.variantId ? liveProductMap.get(String(it.variantId)) : undefined);
+        const normVar = it.variantId ? String(it.variantId).trim().toLowerCase() : "";
+        const matchedVar = normVar
+          ? liveProd?.variants?.find(
+              (v: any) =>
+                String(v.id || "").trim().toLowerCase() === normVar ||
+                String(v.sku || "").trim().toLowerCase() === normVar
+            )
+          : undefined;
+        return {
+          id: resolveCatalogContentId({
+            sku: matchedVar?.sku || it.sku,
+            variantId: it.variantId,
+            productSku: liveProd?.sku || it.product?.sku,
+            productId: it.productId,
+            selectedColor: (it.product as any)?.selectedColor,
+            selectedSize: (it.product as any)?.selectedSize,
+          }),
+          name: String(it.name || it.product?.name || "Product"),
+          price: Number(it.price ?? it.product?.specialPrice ?? it.product?.basePrice ?? 0),
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          brand: it.product?.brand || undefined,
+        };
+      });
       const checkoutTotal = checkoutItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
       trackBeginCheckout(checkoutItems, checkoutTotal);
     } catch {
       // Analytics must never interrupt checkout
     }
-  }, [isSuccessParam, isVerifyingParam, isOrderCompleted, isLoaded, items]);
+  }, [isSuccessParam, isVerifyingParam, isOrderCompleted, isLoaded, items, liveProductMap]);
 
   const handleDismissPaymentNotice = React.useCallback(() => {
     setDismissedUrlSignature(urlNoticeSignature);
@@ -1721,15 +1777,39 @@ export const CheckoutPageModule = () => {
       const resolvedPincode = formData.pinCode?.trim() || selectedAddr?.pincode?.trim() || "";
       const resolvedPhone = formData.phone?.trim() || (selectedAddr as any)?.phone?.trim() || user?.phone || "";
 
-      const snapshotItems = items.map((item) => ({
-        id: item.productId,
-        name: item.product?.name || "Product",
-        price: resolveLiveItemPrices(item).unitPrice,
-        quantity: item.quantity,
-        image: getCartItemImage(item),
-        selectedColor: (item.product as any)?.selectedColor,
-        selectedSize: (item.product as any)?.selectedSize,
-      }));
+      const snapshotItems = items.map((item) => {
+        const liveProd =
+          liveProductMap.get(String(item.productId)) ||
+          (item.product?.sku ? liveProductMap.get(String(item.product.sku)) : undefined) ||
+          (item.sku ? liveProductMap.get(String(item.sku)) : undefined) ||
+          (item.variantId ? liveProductMap.get(String(item.variantId)) : undefined);
+        const normVar = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
+        const matchedVar = normVar
+          ? liveProd?.variants?.find(
+              (v: any) =>
+                String(v.id || "").trim().toLowerCase() === normVar ||
+                String(v.sku || "").trim().toLowerCase() === normVar
+            )
+          : undefined;
+        const catalogSku = resolveCatalogContentId({
+          sku: matchedVar?.sku || item.sku,
+          variantId: item.variantId,
+          productSku: liveProd?.sku || item.product?.sku,
+          productId: item.productId,
+          selectedColor: (item.product as any)?.selectedColor,
+          selectedSize: (item.product as any)?.selectedSize,
+        });
+        return {
+          id: item.productId,
+          sku: catalogSku || undefined,
+          name: item.product?.name || "Product",
+          price: resolveLiveItemPrices(item).unitPrice,
+          quantity: item.quantity,
+          image: getCartItemImage(item),
+          selectedColor: (item.product as any)?.selectedColor,
+          selectedSize: (item.product as any)?.selectedSize,
+        };
+      });
 
       const snapshot: ConfirmedOrderSnapshot = {
         orderNumber: orderNum,
@@ -1759,7 +1839,7 @@ export const CheckoutPageModule = () => {
       saveConfirmedOrderSnapshot(snapshot);
       return snapshot;
     },
-    [effectiveAddresses, selectedAddressId, formData, user, items, subtotal, shippingCost, couponDiscount, codHandlingFee, estimatedTax, isGstExclusive, taxRateLabel, total, confirmedDisplayMethod, paymentOption]
+    [effectiveAddresses, selectedAddressId, formData, user, items, liveProductMap, subtotal, shippingCost, couponDiscount, codHandlingFee, estimatedTax, isGstExclusive, taxRateLabel, total, confirmedDisplayMethod, paymentOption]
   );
 
   useEffect(() => {

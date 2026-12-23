@@ -6,8 +6,14 @@ export interface MetaUserData {
   phone?: string;
   firstName?: string;
   lastName?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  country?: string;
   clientIp?: string;
   clientUserAgent?: string;
+  fbp?: string;
+  fbc?: string;
 }
 
 export interface MetaCustomData {
@@ -46,6 +52,23 @@ function hashPhone(phone?: string): string | undefined {
   return crypto.createHash("sha256").update(digitsOnly).digest("hex");
 }
 
+function hashCountry(country?: string): string | undefined {
+  if (!country) return undefined;
+  const clean = country.trim().toLowerCase();
+  if (!clean) return undefined;
+  if (clean === "india" || clean === "in") {
+    return hashSha256("in");
+  }
+  return hashSha256(clean);
+}
+
+function splitFullName(fullName?: string): { firstName?: string; lastName?: string } {
+  const parts = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return {};
+  if (parts.length === 1) return { firstName: parts[0] };
+  return { firstName: parts[0], lastName: parts.slice(1).join(" ") };
+}
+
 export class MetaConversionService {
   private static apiVersion = "v19.0";
 
@@ -82,33 +105,50 @@ export class MetaConversionService {
       const hashedPhone = hashPhone(payload.userData.phone);
       const hashedFirstName = hashSha256(payload.userData.firstName);
       const hashedLastName = hashSha256(payload.userData.lastName);
+      const hashedCity = hashSha256(payload.userData.city?.replace(/\s+/g, ""));
+      const hashedState = hashSha256(payload.userData.state?.replace(/\s+/g, ""));
+      const hashedZip = hashSha256(payload.userData.pincode?.replace(/\s+/g, ""));
+      const hashedCountry = hashCountry(payload.userData.country);
+
+      const siteUrl = (
+        process.env.NEXT_PUBLIC_SITE_URL ||
+        process.env.NEXT_PUBLIC_APP_URL ||
+        "https://www.store4riders.com"
+      ).replace(/\/+$/, "");
 
       const eventData = {
         event_name: payload.eventName,
         event_time: Math.floor(Date.now() / 1000),
         event_id: payload.eventId,
         action_source: "website",
-        event_source_url:
-          payload.eventSourceUrl ||
-          process.env.NEXT_PUBLIC_SITE_URL ||
-          "https://store4riders.com",
+        event_source_url: payload.eventSourceUrl || siteUrl,
         user_data: {
           ...(hashedEmail && { em: [hashedEmail] }),
           ...(hashedPhone && { ph: [hashedPhone] }),
           ...(hashedFirstName && { fn: [hashedFirstName] }),
           ...(hashedLastName && { ln: [hashedLastName] }),
+          ...(hashedCity && { ct: [hashedCity] }),
+          ...(hashedState && { st: [hashedState] }),
+          ...(hashedZip && { zp: [hashedZip] }),
+          ...(hashedCountry && { country: [hashedCountry] }),
           ...(payload.userData.clientIp && { client_ip_address: payload.userData.clientIp }),
           ...(payload.userData.clientUserAgent && {
             client_user_agent: payload.userData.clientUserAgent,
           }),
+          ...(payload.userData.fbp && { fbp: payload.userData.fbp }),
+          ...(payload.userData.fbc && { fbc: payload.userData.fbc }),
         },
         custom_data: {
           currency: payload.customData?.currency || "INR",
-          value: payload.customData?.value,
+          ...(payload.customData?.value !== undefined ? { value: payload.customData.value } : {}),
           content_type: payload.customData?.content_type || "product",
-          content_ids: payload.customData?.content_ids,
-          contents: payload.customData?.contents,
-          order_id: payload.customData?.order_id,
+          ...(payload.customData?.content_ids?.length
+            ? { content_ids: payload.customData.content_ids }
+            : {}),
+          ...(payload.customData?.contents?.length
+            ? { contents: payload.customData.contents }
+            : {}),
+          ...(payload.customData?.order_id ? { order_id: payload.customData.order_id } : {}),
         },
       };
 
@@ -122,6 +162,7 @@ export class MetaConversionService {
         body: JSON.stringify({
           data: [eventData],
         }),
+        signal: AbortSignal.timeout(10000),
       });
 
       const result = await response.json();
@@ -150,20 +191,43 @@ export class MetaConversionService {
   /**
    * Helper to dispatch Purchase event on order confirmation.
    */
-  static async trackPurchase(order: any, clientIp?: string, clientUserAgent?: string): Promise<void> {
+  static async trackPurchase(
+    order: any,
+    clientIp?: string,
+    clientUserAgent?: string,
+    user?: any
+  ): Promise<void> {
     if (!order) return;
 
-    const eventId = order.orderNumber || String(order._id);
-    const email = order.customer?.email || order.shippingAddress?.email;
-    const phone = order.customer?.phone || order.shippingAddress?.phone;
-    const firstName = order.shippingAddress?.firstName || order.customer?.firstName;
-    const lastName = order.shippingAddress?.lastName || order.customer?.lastName;
+    const eventId = String(order.orderNumber || order._id || order.id || "");
+    if (!eventId) return;
 
-    const items = (order.items || []).map((i: any) => ({
-      id: i.sku || String(i.productId),
-      quantity: i.quantity || 1,
-      item_price: i.unitPrice || 0,
-    }));
+    const email =
+      order.shippingAddress?.email ||
+      order.guestEmail ||
+      order.customerEmail ||
+      order.customer?.email ||
+      user?.email;
+    const phone = order.shippingAddress?.phone || order.customer?.phone || user?.phone;
+    const parsedFromFullName = splitFullName(order.shippingAddress?.fullName || user?.name);
+    const firstName =
+      order.shippingAddress?.firstName ||
+      order.customer?.firstName ||
+      user?.firstName ||
+      parsedFromFullName.firstName;
+    const lastName =
+      order.shippingAddress?.lastName ||
+      order.customer?.lastName ||
+      user?.lastName ||
+      parsedFromFullName.lastName;
+
+    const items = (order.items || [])
+      .map((i: any) => ({
+        id: String(i?.sku || i?.productId || "").trim(),
+        quantity: Math.max(1, Number(i?.quantity) || 1),
+        item_price: Number(i?.unitPrice ?? i?.price ?? 0),
+      }))
+      .filter((i: any) => Boolean(i.id));
 
     await this.sendEvent({
       eventName: "Purchase",
@@ -173,16 +237,20 @@ export class MetaConversionService {
         phone,
         firstName,
         lastName,
+        city: order.shippingAddress?.city,
+        state: order.shippingAddress?.state,
+        pincode: order.shippingAddress?.pincode,
+        country: order.shippingAddress?.country || "India",
         clientIp,
         clientUserAgent,
       },
       customData: {
         currency: order.pricing?.currency || "INR",
-        value: order.pricing?.total || 0,
+        value: Number(order.pricing?.total ?? order.totalAmount ?? 0),
         content_type: "product",
         content_ids: items.map((i: any) => i.id),
         contents: items,
-        order_id: order.orderNumber || String(order._id),
+        order_id: eventId,
       },
     });
   }

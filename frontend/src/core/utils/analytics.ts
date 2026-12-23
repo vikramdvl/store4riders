@@ -25,6 +25,7 @@ export interface AnalyticsItem {
   quantity?: number;
   brand?: string;
   variant?: string;
+  contentType?: "product" | "product_group";
 }
 
 export interface AnalyticsOrder {
@@ -34,6 +35,74 @@ export interface AnalyticsOrder {
   shipping?: number;
   coupon?: string;
   items: AnalyticsItem[];
+}
+
+export interface CatalogIdCandidate {
+  variantId?: string | null;
+  sku?: string | null;
+  productSku?: string | null;
+  productId?: string | null;
+  fallbackId?: string | null;
+  selectedColor?: string | null;
+  selectedSize?: string | null;
+}
+
+let metaEventCounter = 0;
+
+/**
+ * Generates a unique Meta Pixel eventID for browser ↔ CAPI deduplication.
+ * Uses crypto.randomUUID when available, with a deterministic monotonic fallback.
+ */
+export function generateMetaEventId(prefix: string = "evt"): string {
+  const safePrefix = String(prefix || "evt").replace(/[^a-z0-9_-]/gi, "").toLowerCase() || "evt";
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${safePrefix}_${crypto.randomUUID()}`;
+  }
+  metaEventCounter += 1;
+  return `${safePrefix}_${Date.now()}_${metaEventCounter}`;
+}
+
+const MONGO_OBJECT_ID_REGEX = /^[a-f0-9]{24}$/i;
+
+function isLikelyMongoObjectId(value: string): boolean {
+  return MONGO_OBJECT_ID_REGEX.test(value);
+}
+
+/**
+ * Resolves the exact product identifier matching /feed/facebook.csv `id` column:
+ * variant SKU (configurable) > product SKU (simple/parent) > non-empty fallback ID.
+ * Avoids preferring MongoDB ObjectIds or synthetic `${color}-${size}` labels over SKUs.
+ */
+export function resolveCatalogContentId(candidate: CatalogIdCandidate): string {
+  const clean = (v?: string | null): string => (typeof v === "string" ? v.trim() : "");
+  const explicitSku = clean(candidate.sku);
+  const productSku = clean(candidate.productSku);
+  const variantId = clean(candidate.variantId);
+  const productId = clean(candidate.productId);
+  const fallbackId = clean(candidate.fallbackId);
+  const color = clean(candidate.selectedColor);
+  const size = clean(candidate.selectedSize);
+  const syntheticColorSize = color || size ? `${color}-${size}`.toLowerCase() : "";
+
+  const isSyntheticVariant =
+    Boolean(variantId) &&
+    Boolean(syntheticColorSize) &&
+    variantId.toLowerCase() === syntheticColorSize;
+
+  // 1. Explicit SKU (set on PDP/QuickAdd/live checkout lookup — already prefers variant SKU)
+  if (explicitSku && !isLikelyMongoObjectId(explicitSku)) {
+    return explicitSku;
+  }
+  // 2. Real variant SKU stored in variantId (skip ObjectIds and synthetic color-size keys)
+  if (variantId && !isLikelyMongoObjectId(variantId) && !isSyntheticVariant) {
+    return variantId;
+  }
+  // 3. Product-level SKU (exact match for simple products; parent fallback otherwise)
+  if (productSku && !isLikelyMongoObjectId(productSku)) {
+    return productSku;
+  }
+  // 4. Last-resort fallbacks matching FeedService's `sku || _id` rule
+  return explicitSku || productSku || (variantId && !isSyntheticVariant ? variantId : "") || productId || fallbackId || "";
 }
 
 /**
@@ -82,19 +151,21 @@ export function trackMetaPixel(
 /**
  * Track Page View on route change or initial load.
  */
-export function trackPageView(url: string, title?: string): void {
+export function trackPageView(url: string, title?: string, eventId?: string): void {
   pushToDataLayer({
     event: "page_view",
     page_location: url,
     page_title: title || (typeof document !== "undefined" ? document.title : ""),
   });
-  trackMetaPixel("PageView");
+  trackMetaPixel("PageView", undefined, {
+    eventID: eventId || generateMetaEventId("pv"),
+  });
 }
 
 /**
  * Track PDP / Product View.
  */
-export function trackViewItem(item: AnalyticsItem): void {
+export function trackViewItem(item: AnalyticsItem, eventId?: string): void {
   const formattedItem = {
     item_id: item.id,
     item_name: item.name,
@@ -114,19 +185,23 @@ export function trackViewItem(item: AnalyticsItem): void {
     },
   });
 
-  trackMetaPixel("ViewContent", {
-    content_name: item.name,
-    content_ids: [item.id],
-    content_type: "product",
-    value: item.price,
-    currency: "INR",
-  });
+  trackMetaPixel(
+    "ViewContent",
+    {
+      content_name: item.name,
+      content_ids: item.id ? [item.id] : [],
+      content_type: item.contentType || "product",
+      value: item.price,
+      currency: "INR",
+    },
+    { eventID: eventId || generateMetaEventId("vc") }
+  );
 }
 
 /**
  * Track Add to Cart.
  */
-export function trackAddToCart(item: AnalyticsItem): void {
+export function trackAddToCart(item: AnalyticsItem, eventId?: string): void {
   const qty = item.quantity || 1;
   const totalValue = item.price * qty;
 
@@ -149,13 +224,26 @@ export function trackAddToCart(item: AnalyticsItem): void {
     },
   });
 
-  trackMetaPixel("AddToCart", {
-    content_name: item.name,
-    content_ids: [item.id],
-    content_type: "product",
-    value: totalValue,
-    currency: "INR",
-  });
+  trackMetaPixel(
+    "AddToCart",
+    {
+      content_name: item.name,
+      content_ids: item.id ? [item.id] : [],
+      content_type: item.contentType || "product",
+      contents: item.id
+        ? [
+            {
+              id: item.id,
+              quantity: qty,
+              item_price: item.price,
+            },
+          ]
+        : [],
+      value: totalValue,
+      currency: "INR",
+    },
+    { eventID: eventId || generateMetaEventId("atc") }
+  );
 }
 
 /**
@@ -184,7 +272,7 @@ export function trackRemoveFromCart(item: AnalyticsItem): void {
 /**
  * Track Checkout Initiation.
  */
-export function trackBeginCheckout(items: AnalyticsItem[], totalValue: number): void {
+export function trackBeginCheckout(items: AnalyticsItem[], totalValue: number, eventId?: string): void {
   const formattedItems = items.map((i) => ({
     item_id: i.id,
     item_name: i.name,
@@ -203,13 +291,23 @@ export function trackBeginCheckout(items: AnalyticsItem[], totalValue: number): 
     },
   });
 
-  trackMetaPixel("InitiateCheckout", {
-    content_ids: items.map((i) => i.id),
-    content_type: "product",
-    num_items: items.reduce((acc, curr) => acc + (curr.quantity || 1), 0),
-    value: totalValue,
-    currency: "INR",
-  });
+  const validItems = items.filter((i) => Boolean(i.id));
+  trackMetaPixel(
+    "InitiateCheckout",
+    {
+      content_ids: validItems.map((i) => i.id),
+      content_type: "product",
+      contents: validItems.map((i) => ({
+        id: i.id,
+        quantity: i.quantity || 1,
+        item_price: i.price,
+      })),
+      num_items: items.reduce((acc, curr) => acc + (curr.quantity || 1), 0),
+      value: totalValue,
+      currency: "INR",
+    },
+    { eventID: eventId || generateMetaEventId("ic") }
+  );
 }
 
 /**
@@ -239,12 +337,13 @@ export function trackPurchase(order: AnalyticsOrder, eventId?: string): void {
     },
   });
 
+  const validItems = order.items.filter((i) => Boolean(i.id));
   trackMetaPixel(
     "Purchase",
     {
-      content_ids: order.items.map((i) => i.id),
+      content_ids: validItems.map((i) => i.id),
       content_type: "product",
-      contents: order.items.map((i) => ({
+      contents: validItems.map((i) => ({
         id: i.id,
         quantity: i.quantity || 1,
         item_price: i.price,
@@ -253,14 +352,14 @@ export function trackPurchase(order: AnalyticsOrder, eventId?: string): void {
       currency: "INR",
       num_items: order.items.reduce((acc, curr) => acc + (curr.quantity || 1), 0),
     },
-    { eventID: eventId || order.orderId }
+    { eventID: eventId || order.orderId || generateMetaEventId("pur") }
   );
 }
 
 /**
  * Track Site Search.
  */
-export function trackSearch(searchTerm: string): void {
+export function trackSearch(searchTerm: string, eventId?: string): void {
   if (!searchTerm.trim()) return;
 
   pushToDataLayer({
@@ -268,7 +367,11 @@ export function trackSearch(searchTerm: string): void {
     search_term: searchTerm.trim(),
   });
 
-  trackMetaPixel("Search", {
-    search_string: searchTerm.trim(),
-  });
+  trackMetaPixel(
+    "Search",
+    {
+      search_string: searchTerm.trim(),
+    },
+    { eventID: eventId || generateMetaEventId("srch") }
+  );
 }

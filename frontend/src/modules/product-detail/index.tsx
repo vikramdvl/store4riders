@@ -301,19 +301,64 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
   const lastTrackedViewSlugRef = React.useRef<string | null>(null);
 
   // Track GA4 view_item & Meta ViewContent once per product view
+  // Match /feed/facebook.csv `id` & og `product:retailer_item_id` (variant SKU for configurable products)
   useEffect(() => {
     const viewKey = String(product?.slug || product?.id || "");
     if (!viewKey || lastTrackedViewSlugRef.current === viewKey) return;
     lastTrackedViewSlugRef.current = viewKey;
+    const rawVars = Array.isArray(product?.rawVariants) ? product.rawVariants : [];
+    const enabledVars = rawVars.filter(
+      (v) =>
+        v &&
+        typeof v.sku === "string" &&
+        v.sku.trim().length > 0 &&
+        (v.status !== "disabled" || Number(v.stock) > 0 || product.allowBackorders === true)
+    );
+    const matchedInitialVar =
+      enabledVars.find((v) => {
+        const attrs = v.attributes || {};
+        const colStr = extractColorFromAttrs(attrs);
+        const szStr = extractSizeFromAttrs(attrs, product.configurableVariationLabels);
+        const colorMatch =
+          !selectedColor ||
+          isStandardAttrVal(colStr) ||
+          normalizeColorKey(colStr) === normalizeColorKey(selectedColor);
+        const sizeMatch =
+          !selectedSize ||
+          isStandardAttrVal(szStr) ||
+          szStr.toLowerCase() === selectedSize.trim().toLowerCase();
+        return colorMatch && sizeMatch && (product.allowBackorders || Number(v.stock) > 0);
+      }) ||
+      enabledVars.find((v) => Number(v.stock) > 0) ||
+      enabledVars[0];
+    const variantSku = matchedInitialVar?.sku?.trim();
+    const productSku = typeof product.sku === "string" ? product.sku.trim() : "";
+    const catalogId = variantSku || productSku || String(product.id || viewKey);
+    const contentType: "product" | "product_group" =
+      !variantSku && rawVars.length > 0 && productSku ? "product_group" : "product";
     trackViewItem({
-      id: String(product.sku || product.id || viewKey),
+      id: catalogId,
       name: product.name,
       category: product.category || undefined,
       price: Number(product.price || 0),
       quantity: 1,
       brand: product.brand || undefined,
+      contentType,
     });
-  }, [product?.slug, product?.id, product?.sku, product?.name, product?.brand, product?.price, product?.category]);
+  }, [
+    product?.slug,
+    product?.id,
+    product?.sku,
+    product?.name,
+    product?.brand,
+    product?.price,
+    product?.category,
+    product?.rawVariants,
+    product?.allowBackorders,
+    product?.configurableVariationLabels,
+    selectedColor,
+    selectedSize,
+  ]);
 
   // Sync current product name into global UI store for WhatsApp & sticky widgets
   useEffect(() => {
@@ -570,6 +615,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
     addItem({
       id: crypto.randomUUID(),
       productId: product.id,
+      sku: matchingVariant?.sku?.trim() || product.sku?.trim() || undefined,
       quantity: safeQty,
       price: activePrice,
       variantId: resolvedVariantId,
@@ -577,6 +623,7 @@ export const ProductDetailModule: React.FC<ProductDetailProps> = ({
       product: {
         _id: product.id,
         id: product.id,
+        sku: product.sku,
         name: product.name,
         basePrice: activePrice,
         price: activePrice,

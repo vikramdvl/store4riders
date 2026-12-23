@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   pushToDataLayer,
+  resolveCatalogContentId,
   trackPageView,
   trackViewItem,
   trackAddToCart,
@@ -28,7 +29,12 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
       page_location: "/products/helmet-1",
       page_title: "Cool Helmet",
     });
-    expect(window.fbq).toHaveBeenCalledWith("track", "PageView");
+    expect(window.fbq).toHaveBeenCalledWith(
+      "track",
+      "PageView",
+      undefined,
+      { eventID: expect.stringMatching(/^pv_/) }
+    );
   });
 
   it("should track view_item for product view", () => {
@@ -64,9 +70,11 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
       expect.objectContaining({
         content_name: "SMK Helmet",
         content_ids: ["prod_1"],
+        content_type: "product",
         value: 5499,
         currency: "INR",
-      })
+      }),
+      { eventID: expect.stringMatching(/^vc_/) }
     );
   });
 
@@ -101,9 +109,13 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
       "AddToCart",
       expect.objectContaining({
         content_name: "Riding Gloves",
+        content_ids: ["prod_1"],
+        content_type: "product",
+        contents: [{ id: "prod_1", quantity: 2, item_price: 1500 }],
         value: 3000,
         currency: "INR",
-      })
+      }),
+      { eventID: expect.stringMatching(/^atc_/) }
     );
   });
 
@@ -152,10 +164,16 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
       "InitiateCheckout",
       expect.objectContaining({
         content_ids: ["p1", "p2"],
+        content_type: "product",
+        contents: [
+          { id: "p1", quantity: 1, item_price: 5000 },
+          { id: "p2", quantity: 2, item_price: 2000 },
+        ],
         num_items: 3,
         value: 9000,
         currency: "INR",
-      })
+      }),
+      { eventID: expect.stringMatching(/^ic_/) }
     );
   });
 
@@ -203,8 +221,81 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
       event: "search",
       search_term: "carbon helmet",
     });
-    expect(window.fbq).toHaveBeenCalledWith("track", "Search", {
-      search_string: "carbon helmet",
-    });
+    expect(window.fbq).toHaveBeenCalledWith(
+      "track",
+      "Search",
+      { search_string: "carbon helmet" },
+      { eventID: expect.stringMatching(/^srch_/) }
+    );
+  });
+
+  it("should resolve catalog content IDs matching /feed/facebook.csv SKUs", () => {
+    // Explicit variant SKU wins over MongoDB ObjectId
+    expect(
+      resolveCatalogContentId({
+        sku: "HGBAH-S-Black/Red",
+        variantId: "HGBAH-S-Black/Red",
+        productSku: "HGBAH",
+        productId: "67a1b2c3d4e5f67890123456",
+      })
+    ).toBe("HGBAH-S-Black/Red");
+
+    // Legacy cart item with variant SKU in variantId beats MongoDB ObjectId
+    expect(
+      resolveCatalogContentId({
+        variantId: "HGBAH-M-Black/Green",
+        productSku: "HGBAH",
+        productId: "67a1b2c3d4e5f67890123456",
+      })
+    ).toBe("HGBAH-M-Black/Green");
+
+    // Simple product prefers productSku over MongoDB ObjectId
+    expect(
+      resolveCatalogContentId({
+        productSku: "SIMPLE-GLOVE-01",
+        productId: "67a1b2c3d4e5f67890123456",
+      })
+    ).toBe("SIMPLE-GLOVE-01");
+
+    // Skips synthetic `${color}-${size}` variantId fallback in favor of productSku
+    expect(
+      resolveCatalogContentId({
+        variantId: "Black-M",
+        selectedColor: "Black",
+        selectedSize: "M",
+        productSku: "HGBAH",
+        productId: "67a1b2c3d4e5f67890123456",
+      })
+    ).toBe("HGBAH");
+
+    // Last-resort fallback to productId when no SKU exists anywhere
+    expect(
+      resolveCatalogContentId({
+        productId: "67a1b2c3d4e5f67890123456",
+      })
+    ).toBe("67a1b2c3d4e5f67890123456");
+  });
+
+  it("should emit product_group content_type on ViewContent when requested", () => {
+    trackViewItem(
+      {
+        id: "HGBAH",
+        name: "Axor Apex Hunter Helmets - Gloss",
+        price: 5498,
+        contentType: "product_group",
+      },
+      "vc_custom_1"
+    );
+    expect(window.fbq).toHaveBeenCalledWith(
+      "track",
+      "ViewContent",
+      expect.objectContaining({
+        content_ids: ["HGBAH"],
+        content_type: "product_group",
+        value: 5498,
+        currency: "INR",
+      }),
+      { eventID: "vc_custom_1" }
+    );
   });
 });

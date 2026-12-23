@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
-import { trackPageView } from "@/core/utils/analytics";
+import { generateMetaEventId, trackPageView } from "@/core/utils/analytics";
 
 interface DeferredAnalyticsProps {
   gtmId?: string;
@@ -84,7 +84,7 @@ export function DeferredAnalytics({
         if (!win._fbq) win._fbq = fbqStub;
       }
       win.fbq("init", effectiveFbPixelId);
-      win.fbq("track", "PageView");
+      win.fbq("track", "PageView", undefined, { eventID: generateMetaEventId("pv") });
     }
 
     const injectScript = (src: string, id: string) => {

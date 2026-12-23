@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { ICartItem } from "@store4riders/shared-types";
-import { trackAddToCart, trackRemoveFromCart } from "@/core/utils/analytics";
+import { resolveCatalogContentId, trackAddToCart, trackRemoveFromCart } from "@/core/utils/analytics";
 
 export interface LocalCartItem extends Omit<ICartItem, 'id'> {
   id?: string;
@@ -238,8 +238,17 @@ export const useCartStore = create<CartState>((set, get) => ({
       );
       const variantLabel =
         [item.product?.selectedColor, item.product?.selectedSize].filter(Boolean).join(" / ") || undefined;
+      const catalogId = resolveCatalogContentId({
+        sku: item.sku,
+        variantId: item.variantId,
+        productSku: item.product?.sku,
+        productId: item.productId,
+        fallbackId: item.product?.id || item.id,
+        selectedColor: item.product?.selectedColor,
+        selectedSize: item.product?.selectedSize,
+      });
       trackAddToCart({
-        id: String(item.productId || item.product?.sku || item.product?.id || item.id || ""),
+        id: catalogId,
         name: String(item.name || item.product?.name || "Product"),
         category: item.product?.categoryName || item.product?.category || undefined,
         price: Number.isFinite(unitPrice) ? unitPrice : 0,

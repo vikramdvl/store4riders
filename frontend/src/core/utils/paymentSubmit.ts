@@ -576,6 +576,7 @@ export function submitGatewayPaymentForm(
 
 export interface ConfirmedOrderItem {
   id: string;
+  sku?: string;
   name: string;
   price: number;
   quantity: number;

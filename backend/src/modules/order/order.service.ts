@@ -154,30 +154,9 @@ export class OrderService {
   private static async dispatchMetaPurchaseEvent(order: any, user?: any): Promise<void> {
     try {
       const { MetaConversionService } = await import("../../core/services/MetaConversionService");
-      const orderIdStr = String(order?.orderNumber || order?._id || order?.id || "");
-      const items = Array.isArray(order?.items) ? order.items : [];
-      await MetaConversionService.sendEvent({
-        eventName: "Purchase",
-        eventId: orderIdStr,
-        userData: {
-          email: this.resolveOrderEmailRecipient(order, user),
-          phone: order?.shippingAddress?.phone || user?.phone,
-          firstName: user?.firstName || order?.shippingAddress?.fullName?.split(" ")?.[0],
-          lastName: user?.lastName,
-        },
-        customData: {
-          currency: "INR",
-          value: Number(order?.totalAmount) || 0,
-          content_type: "product",
-          content_ids: items.map((i: any) => String(i.productId || i.sku || "")).filter(Boolean),
-          contents: items.map((i: any) => ({
-            id: String(i.productId || i.sku || ""),
-            quantity: Number(i.quantity) || 1,
-            item_price: Number(i.price) || 0,
-          })),
-          order_id: orderIdStr,
-        },
-      });
+      const resolvedEmail = this.resolveOrderEmailRecipient(order, user);
+      const userWithEmail = resolvedEmail && !user?.email ? { ...(user || {}), email: resolvedEmail } : user;
+      await MetaConversionService.trackPurchase(order, undefined, undefined, userWithEmail);
     } catch {
       // Non-blocking telemetry
     }
