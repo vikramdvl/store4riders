@@ -8,6 +8,7 @@ import {
   trackRemoveFromCart,
   trackBeginCheckout,
   trackPurchase,
+  trackViewCategory,
   trackSearch,
 } from "../analytics";
 
@@ -274,6 +275,42 @@ describe("Analytics Utility (GA4 & Meta Pixel)", () => {
         productId: "67a1b2c3d4e5f67890123456",
       })
     ).toBe("67a1b2c3d4e5f67890123456");
+  });
+
+  it("should track ViewCategory on Meta Pixel and view_item_list on GA4", () => {
+    trackViewCategory("Motorcycle Helmets", {
+      categoryId: "motorcycle-helmets",
+      items: [{ id: "HGBAH-S-Black/Red", name: "Axor Apex Hunter", price: 5498 }],
+    });
+
+    expect(window.dataLayer).toContainEqual(
+      expect.objectContaining({
+        event: "view_item_list",
+        ecommerce: {
+          item_list_id: "motorcycle-helmets",
+          item_list_name: "Motorcycle Helmets",
+          items: [
+            expect.objectContaining({
+              item_id: "HGBAH-S-Black/Red",
+              item_name: "Axor Apex Hunter",
+              price: 5498,
+            }),
+          ],
+        },
+      })
+    );
+
+    expect(window.fbq).toHaveBeenCalledWith(
+      "trackCustom",
+      "ViewCategory",
+      {
+        content_name: "Motorcycle Helmets",
+        content_category: "Motorcycle Helmets",
+        content_ids: ["HGBAH-S-Black/Red"],
+        content_type: "product",
+      },
+      { eventID: expect.stringMatching(/^vcat_/) }
+    );
   });
 
   it("should emit product_group content_type on ViewContent when requested", () => {

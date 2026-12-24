@@ -165,7 +165,16 @@ const orderSchema = new Schema<IOrder>(
       },
     ],
     deliveredAt: { type: Date },
+    deliveredWaSentAt: { type: Date },
+    deliveredEmailSentAt: { type: Date },
+    cancelledWaSentAt: { type: Date },
+    cancelledEmailSentAt: { type: Date },
+    serviceReviewWaSentAt: { type: Date },
+    serviceReviewEmailSentAt: { type: Date },
+    productReviewWaSentAt: { type: Date },
+    productReviewEmailSentAt: { type: Date },
     paymentFailedWaSentAt: { type: Date },
+    paymentFailedEmailSentAt: { type: Date },
     whatsappVerificationStatus: {
       type: String,
       enum: ["sent", "confirmed", "cancelled", "replied"],
@@ -189,6 +198,7 @@ const orderSchema = new Schema<IOrder>(
 orderSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 orderSchema.index({ createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ status: 1, deliveredAt: -1 });
 orderSchema.index({ "exchangeDetails.stage": 1 });
 orderSchema.index({ paymentMethod: 1 });
 orderSchema.index({ "shippingAddress.phone": 1 });
@@ -244,8 +254,35 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   if (!cachedSchema.path("deliveredAt")) {
     cachedSchema.add({ deliveredAt: { type: Date } });
   }
+  if (!cachedSchema.path("deliveredWaSentAt")) {
+    cachedSchema.add({ deliveredWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("deliveredEmailSentAt")) {
+    cachedSchema.add({ deliveredEmailSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("cancelledWaSentAt")) {
+    cachedSchema.add({ cancelledWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("cancelledEmailSentAt")) {
+    cachedSchema.add({ cancelledEmailSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("serviceReviewWaSentAt")) {
+    cachedSchema.add({ serviceReviewWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("serviceReviewEmailSentAt")) {
+    cachedSchema.add({ serviceReviewEmailSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("productReviewWaSentAt")) {
+    cachedSchema.add({ productReviewWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("productReviewEmailSentAt")) {
+    cachedSchema.add({ productReviewEmailSentAt: { type: Date } });
+  }
   if (!cachedSchema.path("paymentFailedWaSentAt")) {
     cachedSchema.add({ paymentFailedWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("paymentFailedEmailSentAt")) {
+    cachedSchema.add({ paymentFailedEmailSentAt: { type: Date } });
   }
   if (!cachedSchema.path("cancelReason")) {
     cachedSchema.add({ cancelReason: { type: String } });

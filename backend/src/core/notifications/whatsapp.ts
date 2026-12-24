@@ -366,7 +366,7 @@ const MAX_WHATSAPP_ITEMS_SUMMARY_LENGTH = 900;
  * Formats an order's line items into a concise, single-line summary for AiSensy/Meta templates,
  * resolving product variant Color, Size/option, and Quantity while respecting WhatsApp parameter limits.
  */
-async function buildOrderItemsSummary(order: any): Promise<string> {
+export async function buildOrderItemsSummary(order: any): Promise<string> {
   const items = Array.isArray(order?.items)
     ? order.items.filter((it: any) => it && typeof it === "object")
     : [];
@@ -635,6 +635,411 @@ export async function sendOrderDeliveredWhatsApp(order: any, user?: any): Promis
     templateName,
     userName: customerName,
     templateParams: [firstName, orderNumber],
+  });
+}
+
+/**
+ * Dispatches the Order Delivered WhatsApp template at most once per order using an atomic
+ * DB timestamp claim on `deliveredWaSentAt`, shared between courier webhooks and admin manual updates.
+ */
+export async function sendOrderDeliveredWhatsAppOnce(
+  order: any,
+  user?: any,
+  sendImpl: typeof sendOrderDeliveredWhatsApp = sendOrderDeliveredWhatsApp
+): Promise<WhatsAppSendResult> {
+  if (!order || order.deliveredWaSentAt) {
+    return { sent: false, skipped: true, reason: "Order delivered WhatsApp already sent" };
+  }
+  if (
+    !(process.env.WHATSAPP_PROVIDER || "").trim() ||
+    !(process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED || "").trim()
+  ) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_DELIVERED is not configured" };
+  }
+
+  const orderDbId = String(order?._id || order?.id || "").trim();
+  let claimed = false;
+  let OrderModelRef: any = null;
+
+  try {
+    const mongoose = (await import("mongoose")).default;
+    const { OrderModel } = await import("../../modules/order/order.model");
+    OrderModelRef = OrderModel;
+    const canUseDbClaim =
+      Boolean(orderDbId) &&
+      mongoose.Types.ObjectId.isValid(orderDbId) &&
+      (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+    if (canUseDbClaim) {
+      const claimedDoc = await OrderModel.findOneAndUpdate(
+        {
+          _id: orderDbId,
+          $or: [{ deliveredWaSentAt: { $exists: false } }, { deliveredWaSentAt: null }],
+        },
+        { $set: { deliveredWaSentAt: new Date() } },
+        { new: true }
+      )
+        .lean()
+        .exec();
+      if (!claimedDoc) {
+        return { sent: false, skipped: true, reason: "Order delivered WhatsApp already sent" };
+      }
+      claimed = true;
+    }
+  } catch {
+    // Non-blocking: proceed cleanly if DB claim check cannot run
+  }
+
+  const res = await sendImpl(order, user);
+  if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
+    await OrderModelRef.updateOne(
+      { _id: orderDbId },
+      { $unset: { deliveredWaSentAt: 1 } }
+    )
+      .exec()
+      .catch(() => {});
+  }
+  return res;
+}
+
+/**
+ * Dispatches the Order Cancelled WhatsApp template (order_cancelled) when configured in .env.
+ * Sequential template params order: [firstName, orderNumber, orderedProductSummary, reason]
+ */
+export async function sendOrderCancelledWhatsApp(
+  order: any,
+  reason?: string,
+  user?: any
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_ORDER_CANCELLED || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_CANCELLED is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  if (!orderNumber) {
+    return { sent: false, skipped: true, reason: "Order number is missing" };
+  }
+
+  const itemsSummary = await buildOrderItemsSummary(order);
+  const rawReason = sanitizeWhatsAppParam(String(reason || order?.cancelReason || ""));
+  const cleanReason =
+    rawReason.length > 120
+      ? `${rawReason.slice(0, 117).trimEnd()}...`
+      : rawReason || "Cancelled upon request";
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber, itemsSummary, cleanReason],
+  });
+}
+
+/**
+ * Dispatches the Order Cancelled WhatsApp template at most once per order using an atomic
+ * DB timestamp claim on `cancelledWaSentAt`, shared across customer cancel, admin cancel, and full refund.
+ */
+export async function sendOrderCancelledWhatsAppOnce(
+  order: any,
+  reason?: string,
+  user?: any,
+  sendImpl: typeof sendOrderCancelledWhatsApp = sendOrderCancelledWhatsApp
+): Promise<WhatsAppSendResult> {
+  if (!order || order.cancelledWaSentAt) {
+    return { sent: false, skipped: true, reason: "Order cancelled WhatsApp already sent" };
+  }
+  if (
+    !(process.env.WHATSAPP_PROVIDER || "").trim() ||
+    !(process.env.WHATSAPP_TEMPLATE_ORDER_CANCELLED || "").trim()
+  ) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_CANCELLED is not configured" };
+  }
+
+  const orderDbId = String(order?._id || order?.id || "").trim();
+  let claimed = false;
+  let OrderModelRef: any = null;
+
+  try {
+    const mongoose = (await import("mongoose")).default;
+    const { OrderModel } = await import("../../modules/order/order.model");
+    OrderModelRef = OrderModel;
+    const canUseDbClaim =
+      Boolean(orderDbId) &&
+      mongoose.Types.ObjectId.isValid(orderDbId) &&
+      (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+    if (canUseDbClaim) {
+      const claimedDoc = await OrderModel.findOneAndUpdate(
+        {
+          _id: orderDbId,
+          $or: [{ cancelledWaSentAt: { $exists: false } }, { cancelledWaSentAt: null }],
+        },
+        { $set: { cancelledWaSentAt: new Date() } },
+        { new: true }
+      )
+        .lean()
+        .exec();
+      if (!claimedDoc) {
+        return { sent: false, skipped: true, reason: "Order cancelled WhatsApp already sent" };
+      }
+      claimed = true;
+    }
+  } catch {
+    // Non-blocking: proceed cleanly if DB claim check cannot run
+  }
+
+  const res = await sendImpl(order, reason, user);
+  if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
+    await OrderModelRef.updateOne(
+      { _id: orderDbId },
+      { $unset: { cancelledWaSentAt: 1 } }
+    )
+      .exec()
+      .catch(() => {});
+  }
+  return res;
+}
+
+/**
+ * Dispatches the Service Review Request (Google) WhatsApp template (service_review_request),
+ * intended for 1 day (24h) after delivery. The Google Review button is a static URL configured
+ * on the template itself.
+ * Template params order: [firstName, orderNumber]
+ */
+export async function sendServiceReviewRequestWhatsApp(
+  order: any,
+  user?: any
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_SERVICE_REVIEW is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  if (!orderNumber) {
+    return { sent: false, skipped: true, reason: "Order number is missing" };
+  }
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, orderNumber],
+  });
+}
+
+export interface ReviewableOrderItem {
+  productId?: string;
+  name: string;
+  slug: string;
+}
+
+/**
+ * Resolves all unique order items that map to live canonical product slugs (excluding any
+ * productIds the user has already reviewed) so product names and review URLs always match.
+ * Deduplicates multiple variants (e.g. two sizes/colors) of the same product into one entry.
+ */
+export async function resolveReviewableOrderItems(
+  order: any,
+  excludeProductIds?: Set<string>
+): Promise<ReviewableOrderItem[]> {
+  const rawItems = Array.isArray(order?.items)
+    ? order.items.filter((it: any) => it && typeof it === "object")
+    : [];
+  if (rawItems.length === 0) return [];
+
+  const normalizeSlug = (raw: unknown): string => {
+    const cleaned = String(raw || "")
+      .trim()
+      .split(/[?#]/)[0]
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/\s+/g, "-");
+    if (!cleaned || cleaned.toLowerCase() === "undefined" || cleaned.toLowerCase() === "null") {
+      return "";
+    }
+    return cleaned;
+  };
+
+  const isLiveProduct = (doc: any): boolean => {
+    const st = String(doc?.status || "").trim().toLowerCase();
+    return st !== "archived" && st !== "draft";
+  };
+
+  const candidates = rawItems.filter((it: any) => {
+    const pid = String(it?.productId || it?.product?._id || it?.product?.id || "").trim();
+    if (pid && excludeProductIds?.has(pid)) return false;
+    return true;
+  });
+  if (candidates.length === 0) return [];
+
+  const seenKeys = new Set<string>();
+  const pushUnique = (out: ReviewableOrderItem[], item: ReviewableOrderItem) => {
+    const slugKey = `slug:${item.slug.toLowerCase()}`;
+    const pidKey = item.productId ? `id:${item.productId}` : "";
+    if (seenKeys.has(slugKey) || (pidKey && seenKeys.has(pidKey))) return;
+    seenKeys.add(slugKey);
+    if (pidKey) seenKeys.add(pidKey);
+    out.push(item);
+  };
+
+  const mongoose = (await import("mongoose")).default;
+  const { ProductModel } = await import("../../modules/product/product.model");
+  const canQueryProducts =
+    Boolean(ProductModel && typeof ProductModel.find === "function") &&
+    (mongoose.connection?.readyState === 1 || Boolean((ProductModel.find as any)?.mock));
+
+  // If DB is unavailable (e.g. disconnected unit test), allow inline valid slug + name directly
+  if (!canQueryProducts) {
+    const out: ReviewableOrderItem[] = [];
+    for (const it of candidates) {
+      const slug = normalizeSlug(it?.slug || it?.product?.slug);
+      const rawName = String(it?.name || it?.product?.name || "").trim();
+      if (!slug || !rawName) continue;
+      const productId = String(it?.productId || it?.product?._id || it?.product?.id || "").trim() || undefined;
+      pushUnique(out, { productId, name: rawName, slug });
+    }
+    return out;
+  }
+
+  // With DB connected, verify live product status and resolve missing slugs/names cleanly
+  try {
+    const objectIds = Array.from(
+      new Set(
+        candidates
+          .map((it: any) => String(it?.productId || "").trim())
+          .filter((id: string) => id && mongoose.Types.ObjectId.isValid(id))
+      )
+    );
+    const skus = Array.from(
+      new Set(
+        candidates
+          .flatMap((it: any) => [String(it?.sku || "").trim(), String(it?.variantId || "").trim()])
+          .filter(Boolean)
+      )
+    );
+    const inlineSlugs = Array.from(
+      new Set(candidates.map((it: any) => normalizeSlug(it?.slug || it?.product?.slug)).filter(Boolean))
+    );
+    if (objectIds.length === 0 && skus.length === 0 && inlineSlugs.length === 0) return [];
+
+    const orClauses: any[] = [];
+    if (objectIds.length > 0) orClauses.push({ _id: { $in: objectIds } });
+    if (skus.length > 0) {
+      orClauses.push({ sku: { $in: skus } });
+      orClauses.push({ "variants.sku": { $in: skus } });
+      orClauses.push({ "variants.id": { $in: skus } });
+    }
+    if (inlineSlugs.length > 0) {
+      orClauses.push({ slug: { $in: inlineSlugs } });
+    }
+
+    const docs = await ProductModel.find({ $or: orClauses })
+      .select("_id name slug sku status variants.sku variants.id")
+      .lean()
+      .exec();
+
+    const byId = new Map<string, any>();
+    const bySlug = new Map<string, any>();
+    const bySku = new Map<string, any>();
+    for (const doc of docs as any[]) {
+      if (doc?._id) byId.set(String(doc._id), doc);
+      if (doc?.slug) bySlug.set(normalizeSlug(doc.slug).toLowerCase(), doc);
+      if (doc?.sku) bySku.set(String(doc.sku).trim().toLowerCase(), doc);
+      if (Array.isArray(doc?.variants)) {
+        for (const v of doc.variants) {
+          if (v?.sku) bySku.set(String(v.sku).trim().toLowerCase(), doc);
+          if (v?.id) bySku.set(String(v.id).trim().toLowerCase(), doc);
+        }
+      }
+    }
+
+    const out: ReviewableOrderItem[] = [];
+    for (const it of candidates) {
+      const pid = String(it?.productId || "").trim();
+      const inlineSlug = normalizeSlug(it?.slug || it?.product?.slug);
+      const doc =
+        (pid ? byId.get(pid) : null) ||
+        (inlineSlug ? bySlug.get(inlineSlug.toLowerCase()) : null) ||
+        (it?.sku ? bySku.get(String(it.sku).trim().toLowerCase()) : null) ||
+        (it?.variantId ? bySku.get(String(it.variantId).trim().toLowerCase()) : null);
+      if (!doc || !isLiveProduct(doc)) continue;
+      const slug = normalizeSlug(doc?.slug || inlineSlug);
+      const rawName = String(it?.name || doc?.name || "").trim();
+      if (!slug || !rawName) continue;
+      pushUnique(out, {
+        productId: pid || (doc?._id ? String(doc._id) : undefined),
+        name: rawName,
+        slug,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolves the first order item that maps to a live canonical product slug (excluding any
+ * productIds the user has already reviewed) so product name and review URL always match.
+ */
+export async function resolveReviewableOrderItem(
+  order: any,
+  excludeProductIds?: Set<string>
+): Promise<ReviewableOrderItem | null> {
+  const items = await resolveReviewableOrderItems(order, excludeProductIds);
+  return items[0] ?? null;
+}
+
+/**
+ * Dispatches the Product Review Request (Website) WhatsApp template (product_review_request),
+ * intended for 3 days (72h) after delivery.
+ * Sequential template params order (AiSensy-safe):
+ * [firstName, productName, orderNumber, productReviewUrl]
+ */
+export async function sendProductReviewRequestWhatsApp(
+  order: any,
+  user?: any,
+  options?: { excludeProductIds?: Set<string>; resolvedItem?: ReviewableOrderItem | null }
+): Promise<WhatsAppSendResult> {
+  const templateName = (process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW || "").trim();
+  if (!templateName) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_PRODUCT_REVIEW is not configured" };
+  }
+
+  const { customerName, firstName, phone, orderNumber } = resolveOrderWhatsAppContext(order, user);
+  if (!orderNumber) {
+    return { sent: false, skipped: true, reason: "Order number is missing" };
+  }
+
+  const item =
+    options?.resolvedItem !== undefined
+      ? options.resolvedItem
+      : await resolveReviewableOrderItem(order, options?.excludeProductIds);
+  if (!item?.slug) {
+    return { sent: false, skipped: true, reason: "No reviewable product with a valid slug found" };
+  }
+
+  const rawCleanName = sanitizeWhatsAppParam(item.name);
+  const productName =
+    rawCleanName.length > 100 ? `${rawCleanName.slice(0, 97).trimEnd()}...` : rawCleanName || "your gear";
+  const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+  const encodedSlug = item.slug
+    .replace(/^\/+|\/+$/g, "")
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+  if (!encodedSlug) {
+    return { sent: false, skipped: true, reason: "No reviewable product with a valid slug found" };
+  }
+  const productReviewUrl = `${frontendBase}/${encodedSlug}#customer-reviews`;
+
+  return sendWhatsAppTemplate({
+    phone,
+    templateName,
+    userName: customerName,
+    templateParams: [firstName, productName, orderNumber, productReviewUrl],
   });
 }
 

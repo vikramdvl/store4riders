@@ -12,10 +12,10 @@ interface DeferredAnalyticsProps {
 }
 
 /**
- * Defers loading heavy third-party analytics scripts (GTM, GA4, Meta Pixel)
- * until the first user interaction or a generous idle fallback so they never
- * block FCP/LCP/TBT during initial page render, while queuing any early
- * dataLayer / fbq events from t=0.
+ * Initializes and loads third-party analytics scripts (GTM, GA4, Meta Pixel)
+ * asynchronously right after mount (industry-standard non-blocking `async` load)
+ * so GTM Tag Assistant, GA4, and Meta Pixel always detect tags and capture
+ * short visits without blocking initial SSR rendering or hydration.
  *
  * Also falls back to client-fetched publicSettings if SSR layout props were
  * stale/unavailable, and tracks Next.js App Router client-side navigations.
@@ -37,7 +37,6 @@ export function DeferredAnalytics({
 
   const initializedRef = useRef({ gtm: "", ga: "", fb: "" });
   const injectedScriptsRef = useRef<Set<string>>(new Set());
-  const interactedOrTimedOutRef = useRef(false);
   const lastTrackedPathRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -87,6 +86,7 @@ export function DeferredAnalytics({
       win.fbq("track", "PageView", undefined, { eventID: generateMetaEventId("pv") });
     }
 
+    // 2. Inject GTM / GA4 / Meta Pixel scripts asynchronously right after hydration (non-blocking)
     const injectScript = (src: string, id: string) => {
       if (injectedScriptsRef.current.has(id) || document.getElementById(id)) return;
       injectedScriptsRef.current.add(id);
@@ -97,51 +97,21 @@ export function DeferredAnalytics({
       document.head.appendChild(s);
     };
 
-    const loadThirdPartyScripts = () => {
-      interactedOrTimedOutRef.current = true;
-      cleanup();
-
-      if (effectiveGtmId) {
-        injectScript(
-          `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(effectiveGtmId)}`,
-          "gtm-container-script"
-        );
-      }
-      if (effectiveGaId) {
-        injectScript(
-          `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveGaId)}`,
-          "ga4-gtag-script"
-        );
-      }
-      if (effectiveFbPixelId) {
-        injectScript("https://connect.facebook.net/en_US/fbevents.js", "fb-pixel-script");
-      }
-    };
-
-    // If user already interacted or fallback timer already fired (e.g. client fallback ID arrived later), inject immediately
-    if (interactedOrTimedOutRef.current) {
-      loadThirdPartyScripts();
-      return;
+    if (effectiveGtmId) {
+      injectScript(
+        `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(effectiveGtmId)}`,
+        "gtm-container-script"
+      );
     }
-
-    const events: Array<keyof WindowEventMap> = [
-      "pointerdown",
-      "keydown",
-      "touchstart",
-      "scroll",
-    ];
-
-    const cleanup = () => {
-      events.forEach((ev) => window.removeEventListener(ev, loadThirdPartyScripts));
-      clearTimeout(fallbackTimer);
-    };
-
-    events.forEach((ev) =>
-      window.addEventListener(ev, loadThirdPartyScripts, { once: true, passive: true })
-    );
-    const fallbackTimer = setTimeout(loadThirdPartyScripts, 8500);
-
-    return cleanup;
+    if (effectiveGaId) {
+      injectScript(
+        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveGaId)}`,
+        "ga4-gtag-script"
+      );
+    }
+    if (effectiveFbPixelId) {
+      injectScript("https://connect.facebook.net/en_US/fbevents.js", "fb-pixel-script");
+    }
   }, [effectiveGtmId, effectiveGaId, effectiveFbPixelId]);
 
   // Track subsequent Next.js App Router client-side navigations without double-counting initial load

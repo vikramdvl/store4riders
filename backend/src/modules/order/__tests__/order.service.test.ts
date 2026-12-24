@@ -38,6 +38,17 @@ vi.mock('../../user/user.repository', () => ({
     findById: vi.fn().mockResolvedValue(null)
   }
 }));
+vi.mock('../../review/review.model', () => ({
+  ReviewModel: {
+    find: vi.fn().mockReturnValue({
+      select: () => ({
+        lean: () => ({
+          exec: vi.fn().mockResolvedValue([])
+        })
+      })
+    })
+  }
+}));
 vi.mock('mongoose', async (importOriginal) => {
   const actual = await importOriginal<any>();
   return {
@@ -727,6 +738,348 @@ describe('OrderService', () => {
       expect(html).not.toContain('₹0.00');
       expect(html).toContain('Paid Online');
       expect(html).not.toContain('Paid in Full Online');
+    });
+  });
+
+  describe('adminUpdateStatus delivered WhatsApp trigger', () => {
+    it('sets deliveredAt if missing and triggers sendOrderDeliveredWhatsAppOnce and dispatchOrderDeliveredEmailOnce when transitioning to delivered', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const onceSpy = vi
+        .spyOn(whatsappMod, 'sendOrderDeliveredWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+      const emailOnceSpy = vi
+        .spyOn(OrderService, 'dispatchOrderDeliveredEmailOnce')
+        .mockResolvedValue(undefined);
+
+      const order = {
+        _id: '65f1234567890abcdef12346',
+        orderNumber: 'OD-S4R-DEL1',
+        status: 'shipped',
+        items: [],
+        shippingAddress: { fullName: 'Rahul Sharma', phone: '9876543210' },
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue({ ...order, status: 'delivered' } as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'delivered');
+      await new Promise((r) => setImmediate(r));
+
+      expect(OrderRepository.updateStatus).toHaveBeenCalledWith(
+        order._id,
+        'delivered',
+        expect.objectContaining({ deliveredAt: expect.any(Date) })
+      );
+      expect(onceSpy).toHaveBeenCalledWith(
+        order,
+        null,
+        whatsappMod.sendOrderDeliveredWhatsApp
+      );
+      expect(emailOnceSpy).toHaveBeenCalledWith(order, null);
+      onceSpy.mockRestore();
+      emailOnceSpy.mockRestore();
+    });
+
+    it('preserves existing deliveredAt and does not re-trigger WhatsApp when order is already delivered', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const onceSpy = vi
+        .spyOn(whatsappMod, 'sendOrderDeliveredWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+
+      const existingDeliveredAt = new Date('2026-01-01T10:00:00.000Z');
+      const order = {
+        _id: '65f1234567890abcdef12347',
+        orderNumber: 'OD-S4R-DEL2',
+        status: 'delivered',
+        deliveredAt: existingDeliveredAt,
+        items: [],
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue(order as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'delivered');
+      await new Promise((r) => setImmediate(r));
+
+      expect(OrderRepository.updateStatus).toHaveBeenCalledWith(
+        order._id,
+        'delivered',
+        { deliveredAt: existingDeliveredAt }
+      );
+      expect(onceSpy).not.toHaveBeenCalled();
+      onceSpy.mockRestore();
+    });
+  });
+
+  describe('processPostDeliveryReviewReminders', () => {
+    const origEnv = { ...process.env };
+
+    beforeEach(() => {
+      process.env = { ...origEnv };
+      delete process.env.WHATSAPP_PROVIDER;
+      delete process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW;
+      delete process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW;
+      delete process.env.SES_ACCESS_KEY_ID;
+      delete process.env.SES_SECRET_ACCESS_KEY;
+      delete process.env.AWS_ACCESS_KEY_ID;
+      delete process.env.AWS_SECRET_ACCESS_KEY;
+      vi.mocked(OrderRepository.findDeliveredOrdersForReview).mockReset();
+      vi.mocked(OrderRepository.claimReviewReminder).mockReset();
+      vi.mocked(OrderRepository.releaseReviewReminder).mockReset();
+    });
+
+    it('skips cleanly without querying DB when templates are not configured', async () => {
+      const metrics = await OrderService.processPostDeliveryReviewReminders();
+      expect(metrics).toEqual({ checked: 0, serviceReviewSent: 0, productReviewSent: 0 });
+      expect(OrderRepository.findDeliveredOrdersForReview).not.toHaveBeenCalled();
+    });
+
+    it('sends service and product review reminders with atomic claims, skips reviewed items, and releases on transient failure', async () => {
+      process.env.WHATSAPP_PROVIDER = 'aisensy';
+      process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW = 'service_review_request';
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = 'product_review_request';
+
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const { ReviewModel } = await import('../../review/review.model');
+
+      const svcOrder = {
+        _id: '65f1234567890abcdef20001',
+        orderNumber: 'OD-SVC-1',
+        status: 'delivered',
+        shippingAddress: { fullName: 'Rahul Sharma', phone: '9876543210' },
+      };
+      const svcFailOrder = {
+        _id: '65f1234567890abcdef20002',
+        orderNumber: 'OD-SVC-2',
+        status: 'delivered',
+        shippingAddress: { fullName: 'Karan Mehta', phone: '9876543211' },
+      };
+      const prodOrder = {
+        _id: '65f1234567890abcdef20003',
+        orderNumber: 'OD-PRD-1',
+        userId: 'user_rev_1',
+        status: 'delivered',
+        shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543212' },
+        items: [
+          { productId: 'prod_reviewed', name: 'Reviewed Helmet', slug: 'reviewed-helmet' },
+          { productId: 'prod_pending', name: 'Rynox Gloves', slug: 'rynox-gloves' },
+        ],
+      };
+
+      vi.mocked(OrderRepository.findDeliveredOrdersForReview)
+        .mockResolvedValueOnce([svcOrder, svcFailOrder] as any)
+        .mockResolvedValueOnce([prodOrder] as any);
+      vi.mocked(OrderRepository.claimReviewReminder).mockResolvedValue(true);
+      vi.mocked(OrderRepository.releaseReviewReminder).mockResolvedValue(undefined);
+
+      const revSpy = vi.spyOn(ReviewModel, 'find').mockReturnValueOnce({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([{ productId: 'prod_reviewed' }]),
+          }),
+        }),
+      } as any);
+
+      const svcSpy = vi
+        .spyOn(whatsappMod, 'sendServiceReviewRequestWhatsApp')
+        .mockResolvedValueOnce({ sent: true, provider: 'aisensy' })
+        .mockResolvedValueOnce({ sent: false, skipped: false, reason: 'AiSensy HTTP 502' });
+      const prodSpy = vi
+        .spyOn(whatsappMod, 'sendProductReviewRequestWhatsApp')
+        .mockResolvedValueOnce({ sent: true, provider: 'aisensy' });
+
+      const metrics = await OrderService.processPostDeliveryReviewReminders();
+
+      expect(metrics).toEqual({ checked: 3, serviceReviewSent: 1, productReviewSent: 1 });
+      expect(OrderRepository.releaseReviewReminder).toHaveBeenCalledWith(
+        svcFailOrder._id,
+        'serviceReviewWaSentAt'
+      );
+      expect(prodSpy).toHaveBeenCalledWith(
+        prodOrder,
+        null,
+        expect.objectContaining({
+          resolvedItem: expect.objectContaining({ productId: 'prod_pending', slug: 'rynox-gloves' }),
+        })
+      );
+
+      revSpy.mockRestore();
+      svcSpy.mockRestore();
+      prodSpy.mockRestore();
+      process.env = { ...origEnv };
+    });
+
+    it('skips orders with invalid phone or no reviewable slug without claiming DB slot', async () => {
+      process.env.WHATSAPP_PROVIDER = 'aisensy';
+      process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW = 'service_review_request';
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = 'product_review_request';
+
+      vi.mocked(OrderRepository.findDeliveredOrdersForReview)
+        .mockResolvedValueOnce([
+          {
+            _id: '65f1234567890abcdef20010',
+            orderNumber: 'OD-BAD-PHONE',
+            status: 'delivered',
+            shippingAddress: { fullName: 'No Phone', phone: '123' },
+          },
+        ] as any)
+        .mockResolvedValueOnce([
+          {
+            _id: '65f1234567890abcdef20011',
+            orderNumber: 'OD-NO-SLUG',
+            status: 'delivered',
+            shippingAddress: { fullName: 'Valid Phone', phone: '9876543210' },
+            items: [{ productId: 'p_missing', name: 'Missing Item' }],
+          },
+        ] as any);
+
+      const metrics = await OrderService.processPostDeliveryReviewReminders();
+      expect(metrics).toEqual({ checked: 2, serviceReviewSent: 0, productReviewSent: 0 });
+      expect(OrderRepository.claimReviewReminder).not.toHaveBeenCalled();
+
+      process.env = { ...origEnv };
+    });
+
+    it('skips orders with active exchanges and checks guest email for existing product reviews', async () => {
+      process.env.WHATSAPP_PROVIDER = 'aisensy';
+      process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW = 'service_review_request';
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = 'product_review_request';
+
+      const { ReviewModel } = await import('../../review/review.model');
+      vi.mocked(OrderRepository.findDeliveredOrdersForReview)
+        .mockResolvedValueOnce([
+          {
+            _id: '65f1234567890abcdef20020',
+            orderNumber: 'OD-EX-ACTIVE',
+            status: 'delivered',
+            shippingAddress: { fullName: 'Exchange User', phone: '9876543210' },
+            exchangeDetails: { stage: 'requested' },
+          },
+          {
+            _id: '65f1234567890abcdef20021',
+            orderNumber: 'OD-EX-ARR',
+            status: 'delivered',
+            shippingAddress: { fullName: 'Exchange Arr User', phone: '9876543211' },
+            exchanges: [{ stage: 'picked_up' }],
+          },
+        ] as any)
+        .mockResolvedValueOnce([
+          {
+            _id: '65f1234567890abcdef20022',
+            orderNumber: 'OD-GUEST-REV',
+            status: 'delivered',
+            guestEmail: 'guest@example.com',
+            shippingAddress: { fullName: 'Guest Rider', phone: '9876543212' },
+            items: [{ productId: 'prod_guest_1', name: 'Guest Helmet', slug: 'guest-helmet' }],
+          },
+        ] as any);
+
+      vi.mocked(ReviewModel.find).mockReturnValueOnce({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([{ productId: 'prod_guest_1' }]),
+          }),
+        }),
+      } as any);
+
+      const metrics = await OrderService.processPostDeliveryReviewReminders();
+      expect(metrics).toEqual({ checked: 1, serviceReviewSent: 0, productReviewSent: 0 });
+      expect(OrderRepository.claimReviewReminder).not.toHaveBeenCalled();
+
+      process.env = { ...origEnv };
+    });
+
+    it('renders dedicated Review This Product buttons for all unreviewed items in multi-item product review email', async () => {
+      const { renderProductReviewRequestEmail, EmailSubjects } = await import(
+        '../../../core/email/emailTemplates'
+      );
+
+      const multiHtml = renderProductReviewRequestEmail({
+        orderNumber: 'OD-MULTI-REV',
+        customerName: 'Rahul Sharma',
+        productName: 'Axor Apex Helmet',
+        productReviewUrl: 'https://store4riders.com/axor-apex-helmet#customer-reviews',
+        items: [
+          {
+            name: 'Axor Apex Helmet',
+            productReviewUrl: 'https://store4riders.com/axor-apex-helmet#customer-reviews',
+          },
+          {
+            name: 'Rynox Air GT Gloves',
+            productReviewUrl: 'https://store4riders.com/rynox-air-gt-gloves#customer-reviews',
+          },
+        ],
+      });
+
+      expect(multiHtml).toContain('Axor Apex Helmet');
+      expect(multiHtml).toContain('https://store4riders.com/axor-apex-helmet#customer-reviews');
+      expect(multiHtml).toContain('Rynox Air GT Gloves');
+      expect(multiHtml).toContain('https://store4riders.com/rynox-air-gt-gloves#customer-reviews');
+      expect(multiHtml).toContain('Review This Product');
+      expect(EmailSubjects.productReviewRequest('OD-MULTI-REV', 'Axor Apex Helmet', 2)).toContain(
+        'How is your new gear treating you?'
+      );
+    });
+  });
+
+  describe('adminUpdateStatus cancelled WhatsApp & Email trigger', () => {
+    it('triggers sendOrderCancelledWhatsAppOnce and dispatchOrderCancelledEmailOnce when transitioning to cancelled', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const waSpy = vi
+        .spyOn(whatsappMod, 'sendOrderCancelledWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+      const emailSpy = vi
+        .spyOn(OrderService, 'dispatchOrderCancelledEmailOnce')
+        .mockResolvedValue(undefined);
+
+      const order = {
+        _id: '65f1234567890abcdef12399',
+        orderNumber: 'OD-S4R-CXL1',
+        status: 'confirmed',
+        items: [],
+        pricing: { total: 1999 },
+        shippingAddress: { fullName: 'Rahul Sharma', phone: '9876543210' },
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue({ ...order, status: 'cancelled' } as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'cancelled');
+      await new Promise((r) => setImmediate(r));
+
+      expect(waSpy).toHaveBeenCalledWith(
+        order,
+        'Cancelled by Store4Riders team',
+        null,
+        whatsappMod.sendOrderCancelledWhatsApp
+      );
+      expect(emailSpy).toHaveBeenCalledWith(order, 'Cancelled by Store4Riders team', null);
+      waSpy.mockRestore();
+      emailSpy.mockRestore();
+    });
+
+    it('does not re-trigger order_cancelled notifications when already cancelled', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const waSpy = vi
+        .spyOn(whatsappMod, 'sendOrderCancelledWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+      const emailSpy = vi
+        .spyOn(OrderService, 'dispatchOrderCancelledEmailOnce')
+        .mockResolvedValue(undefined);
+
+      const order = {
+        _id: '65f1234567890abcdef12398',
+        orderNumber: 'OD-S4R-CXL2',
+        status: 'cancelled',
+        items: [],
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue(order as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'cancelled');
+      await new Promise((r) => setImmediate(r));
+
+      expect(waSpy).not.toHaveBeenCalled();
+      expect(emailSpy).not.toHaveBeenCalled();
+      waSpy.mockRestore();
+      emailSpy.mockRestore();
     });
   });
 });

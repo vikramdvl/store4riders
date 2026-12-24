@@ -14,6 +14,23 @@ import {
   isLikelyMobileOrWebView,
 } from "../utils/paymentSubmit";
 
+export interface SyncPaymentOrderSummary {
+  orderNumber: string;
+  pricing: {
+    total: number;
+    tax: number;
+    shipping: number;
+    couponCode?: string;
+  };
+  items: Array<{
+    id: string;
+    sku?: string;
+    name: string;
+    price: number;
+    quantity: number;
+  }>;
+}
+
 export interface SyncPaymentStatusResponse {
   status: string;
   orderNumber: string;
@@ -27,6 +44,7 @@ export interface SyncPaymentStatusResponse {
   reconciled?: boolean;
   failureReason?: string;
   message: string;
+  orderSummary?: SyncPaymentOrderSummary;
 }
 
 /**

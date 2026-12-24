@@ -483,6 +483,7 @@ export const CustomerReviews: React.FC<{
   const [isModalOpen, setIsModalOpen] = React.useState(false);
   const [isAllReviewsModalOpen, setIsAllReviewsModalOpen] = React.useState(false);
   const [expandedReviewIds, setExpandedReviewIds] = React.useState<Record<string, boolean>>({});
+  const containerRef = React.useRef<HTMLDivElement>(null);
 
   const toggleReviewExpand = React.useCallback((key: string) => {
     setExpandedReviewIds((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -494,6 +495,16 @@ export const CustomerReviews: React.FC<{
     return () => window.removeEventListener("open-write-review-modal", handleOpenReview);
   }, []);
 
+  React.useEffect(() => {
+    if (typeof window === "undefined" || window.location.hash !== "#customer-reviews") return;
+    const el = containerRef.current;
+    if (!el || el.offsetParent === null) return;
+    const timer = window.setTimeout(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   const averageRating = React.useMemo(() => {
     if (!reviews || reviews.length === 0) return 0;
     const total = reviews.reduce((sum, r) => sum + (r.rating || 0), 0);
@@ -501,7 +512,7 @@ export const CustomerReviews: React.FC<{
   }, [reviews]);
 
   return (
-    <div id="customer-reviews" className="flex flex-col gap-2 scroll-mt-20">
+    <div ref={containerRef} id="customer-reviews" className="flex flex-col gap-2 scroll-mt-20">
       {/* Rating Summary Card */}
       <div className="bg-white border border-neutral-200 rounded-xl p-3 sm:p-3.5 shadow-2xs">
         <div className="flex items-center gap-3">

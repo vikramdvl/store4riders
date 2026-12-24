@@ -17,11 +17,20 @@ import {
   sendOrderShippedWhatsApp,
   sendOrderReachedDestinationHubWhatsApp,
   sendOrderDeliveredWhatsApp,
+  sendOrderDeliveredWhatsAppOnce,
   sendInvoicePdfWhatsApp,
   sendExchangeUpdateWhatsApp,
 } from "../../core/notifications/whatsapp";
 import { addEmailJob, QueuedAttachment } from "../../core/queue/email.queue";
-import { EmailSubjects, getInlineBrandLogoBase64, renderShipmentDispatchedEmail, renderTransactionalNoticeEmail } from "../../core/email/emailTemplates";
+import { isEmailConfigured } from "../../core/email/ses";
+import {
+  EmailSubjects,
+  getInlineBrandLogoBase64,
+  renderDestinationHubEmail,
+  renderOrderDeliveredEmail,
+  renderShipmentDispatchedEmail,
+  renderTransactionalNoticeEmail,
+} from "../../core/email/emailTemplates";
 import { UserRepository } from "../user/user.repository";
 import { getCache, setCache } from "../../core/cache/redis";
 import { ENV } from "../../core/config/env";
@@ -2169,7 +2178,7 @@ export class ShipmentService {
       }
       await OrderModel.findByIdAndUpdate(targetOrderId, updateOps);
       if (order && existingUpperStatus !== "DELIVERED") {
-        void sendOrderDeliveredWhatsApp(order).catch(() => {});
+        void sendOrderDeliveredWhatsAppOnce(order, undefined, sendOrderDeliveredWhatsApp).catch(() => {});
         void this.dispatchOrderDeliveredEmail(order).catch(() => {});
       }
       return;
@@ -2520,24 +2529,51 @@ export class ShipmentService {
 
   private static async dispatchOrderDeliveredEmail(order: any): Promise<void> {
     const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    const orderDbId = String(order?._id || order?.id || "").trim();
     try {
+      if (!order || order.deliveredEmailSentAt) return;
+      if (!isEmailConfigured()) return;
       const emailTarget = await this.resolveOrderEmailRecipient(order);
       if (!emailTarget) return;
 
-      const orderUrl = `${ENV.FRONTEND_URL}/account/orders/${encodeURIComponent(String(order?._id || orderNumber))}`;
-      const html = renderTransactionalNoticeEmail({
-        title: "Your Riding Gear Has Been Delivered! 🏍️",
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ deliveredEmailSentAt: { $exists: false } }, { deliveredEmailSentAt: null }],
+          },
+          { $set: { deliveredEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const orderUrl = `${frontendBase}/account/orders/${encodeURIComponent(orderDbId || orderNumber)}`;
+      const html = renderOrderDeliveredEmail({
+        orderNumber,
         customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name,
-        tone: "success",
-        paragraphs: [
-          `Your Store4Riders parcel for Order #${orderNumber} has been delivered.`,
-          `If you need a size or gear exchange within the eligible exchange window, you can request it directly from your order details page.`,
-        ],
-        highlightBox: `Order #${orderNumber} — Delivered`,
-        ctaLabel: "View Order / Request Exchange",
-        ctaUrl: orderUrl,
+        orderUrl,
       });
-      await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
+      try {
+        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { deliveredEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
     } catch (err: any) {
       logger.warn(`[ShipmentService] Failed to send delivered email for #${orderNumber}:`, err?.message || err);
     }
@@ -2557,18 +2593,19 @@ export class ShipmentService {
     rawStatusText?: string;
   }): Promise<void> {
     const { shipment, order, mappedStatus, existingUpperStatus, scanLocation, scanMessage, rawStatusText } = params;
-    if (!order || !shipment || shipment.destinationHubWaSentAt) return;
+    if (!order || !shipment) return;
     if (existingUpperStatus === "DELIVERED") return;
     const ordStatus = String(order.status || "").toLowerCase();
     if (["delivered", "cancelled", "refunded", "return_requested", "return_approved", "return_picked", "returned"].includes(ordStatus)) {
       return;
     }
-    if (
-      !(process.env.WHATSAPP_PROVIDER || "").trim() ||
-      !(process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB || "").trim()
-    ) {
-      return;
-    }
+
+    const waEnabled =
+      !shipment.destinationHubWaSentAt &&
+      Boolean((process.env.WHATSAPP_PROVIDER || "").trim()) &&
+      Boolean((process.env.WHATSAPP_TEMPLATE_DESTINATION_HUB || "").trim());
+    const emailEnabled = !shipment.destinationHubEmailSentAt && isEmailConfigured();
+    if (!waEnabled && !emailEnabled) return;
 
     const customerCity = String(order?.shippingAddress?.city || "").trim();
     const combinedStatusText = `${rawStatusText || ""} ${scanMessage || ""}`.trim();
@@ -2598,32 +2635,80 @@ export class ShipmentService {
       Boolean(shipmentIdStr) &&
       mongoose.Types.ObjectId.isValid(shipmentIdStr) &&
       (mongoose.connection?.readyState === 1 || Boolean((ShipmentModel.findOneAndUpdate as any)?.mock));
+    const resolvedCity = customerCity || String(scanLocation || "").trim() || "your city";
 
-    let claimed = false;
-    if (canUseDbClaim) {
-      const claimedDoc = await ShipmentModel.findOneAndUpdate(
-        {
-          _id: shipmentIdStr,
-          $or: [{ destinationHubWaSentAt: { $exists: false } }, { destinationHubWaSentAt: null }],
-        },
-        { $set: { destinationHubWaSentAt: new Date() } },
-        { new: true }
-      )
-        .lean()
-        .exec();
-      if (!claimedDoc) return;
-      claimed = true;
+    if (waEnabled) {
+      let claimedWa = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await ShipmentModel.findOneAndUpdate(
+          {
+            _id: shipmentIdStr,
+            $or: [{ destinationHubWaSentAt: { $exists: false } }, { destinationHubWaSentAt: null }],
+          },
+          { $set: { destinationHubWaSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (claimedDoc) claimedWa = true;
+        else claimedWa = false;
+      }
+      if (!canUseDbClaim || claimedWa) {
+        shipment.destinationHubWaSentAt = new Date();
+        const res = await sendOrderReachedDestinationHubWhatsApp(order, resolvedCity);
+        if (!res.sent && !res.skipped && claimedWa) {
+          shipment.destinationHubWaSentAt = undefined;
+          await ShipmentModel.updateOne(
+            { _id: shipmentIdStr },
+            { $unset: { destinationHubWaSentAt: 1 } }
+          ).exec();
+        }
+      }
     }
 
-    shipment.destinationHubWaSentAt = new Date();
-    const resolvedCity = customerCity || String(scanLocation || "").trim() || "your city";
-    const res = await sendOrderReachedDestinationHubWhatsApp(order, resolvedCity);
-    if (!res.sent && !res.skipped && claimed) {
-      shipment.destinationHubWaSentAt = undefined;
-      await ShipmentModel.updateOne(
-        { _id: shipmentIdStr },
-        { $unset: { destinationHubWaSentAt: 1 } }
-      ).exec();
+    if (emailEnabled) {
+      try {
+        const emailTarget = await this.resolveOrderEmailRecipient(order);
+        if (emailTarget) {
+          let claimedEmail = false;
+          if (canUseDbClaim) {
+            const claimedDoc = await ShipmentModel.findOneAndUpdate(
+              {
+                _id: shipmentIdStr,
+                $or: [{ destinationHubEmailSentAt: { $exists: false } }, { destinationHubEmailSentAt: null }],
+              },
+              { $set: { destinationHubEmailSentAt: new Date() } },
+              { new: true }
+            )
+              .lean()
+              .exec();
+            if (!claimedDoc) return;
+            claimedEmail = true;
+          }
+          shipment.destinationHubEmailSentAt = new Date();
+          const orderNumber = String(order?.orderNumber || order?._id || "");
+          const html = renderDestinationHubEmail({
+            orderNumber,
+            customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name,
+            city: resolvedCity,
+            trackingUrl: shipment.trackingUrl,
+          });
+          try {
+            await addEmailJob(emailTarget, EmailSubjects.destinationHubReached(orderNumber, resolvedCity), html);
+          } catch (sendErr) {
+            if (claimedEmail) {
+              shipment.destinationHubEmailSentAt = undefined;
+              await ShipmentModel.updateOne(
+                { _id: shipmentIdStr },
+                { $unset: { destinationHubEmailSentAt: 1 } }
+              ).exec();
+            }
+            throw sendErr;
+          }
+        }
+      } catch (err: any) {
+        logger.warn(`[ShipmentService] Failed to send destination hub email:`, err?.message || err);
+      }
     }
   }
 

@@ -205,6 +205,88 @@ export class OrderRepository {
       .exec() as unknown as IOrder[];
   }
 
+  private static readonly ACTIVE_EXCHANGE_STAGES = [
+    "requested",
+    "approved",
+    "picked_up",
+    "qc_passed",
+    "qc_failed",
+    "fee_settled",
+    "replacement_dispatched",
+  ];
+
+  /**
+   * Finds genuinely delivered orders inside a bounded [minDeliveredAt, maxDeliveredAt] window
+   * that have no active exchange in progress and have not yet received the specified review reminder.
+   */
+  static async findDeliveredOrdersForReview(
+    minDeliveredAt: Date,
+    maxDeliveredAt: Date,
+    field:
+      | "serviceReviewWaSentAt"
+      | "serviceReviewEmailSentAt"
+      | "productReviewWaSentAt"
+      | "productReviewEmailSentAt",
+    limit = 30
+  ): Promise<IOrder[]> {
+    return OrderModel.find({
+      status: "delivered",
+      deliveredAt: { $gte: minDeliveredAt, $lte: maxDeliveredAt },
+      "exchangeDetails.stage": { $nin: OrderRepository.ACTIVE_EXCHANGE_STAGES },
+      exchanges: {
+        $not: { $elemMatch: { stage: { $in: OrderRepository.ACTIVE_EXCHANGE_STAGES } } },
+      },
+      $or: [{ [field]: { $exists: false } }, { [field]: null }],
+    })
+      .sort({ deliveredAt: 1 })
+      .limit(limit)
+      .lean()
+      .exec() as unknown as IOrder[];
+  }
+
+  /**
+   * Atomically claims a post-delivery review WhatsApp reminder send slot so multi-worker crons
+   * never send duplicate review requests for the same order.
+   */
+  static async claimReviewReminder(
+    id: string,
+    field:
+      | "serviceReviewWaSentAt"
+      | "serviceReviewEmailSentAt"
+      | "productReviewWaSentAt"
+      | "productReviewEmailSentAt"
+  ): Promise<boolean> {
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) return false;
+    const claimed = await OrderModel.findOneAndUpdate(
+      {
+        _id: id,
+        status: "delivered",
+        "exchangeDetails.stage": { $nin: OrderRepository.ACTIVE_EXCHANGE_STAGES },
+        exchanges: {
+          $not: { $elemMatch: { stage: { $in: OrderRepository.ACTIVE_EXCHANGE_STAGES } } },
+        },
+        $or: [{ [field]: { $exists: false } }, { [field]: null }],
+      },
+      { $set: { [field]: new Date() } },
+      { new: true }
+    )
+      .lean()
+      .exec();
+    return Boolean(claimed);
+  }
+
+  static async releaseReviewReminder(
+    id: string,
+    field:
+      | "serviceReviewWaSentAt"
+      | "serviceReviewEmailSentAt"
+      | "productReviewWaSentAt"
+      | "productReviewEmailSentAt"
+  ): Promise<void> {
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) return;
+    await OrderModel.updateOne({ _id: id }, { $unset: { [field]: 1 } }).exec();
+  }
+
   /**
    * Finds recent in-flight online/partial-COD orders in pending_payment within a bounded age window
    * so the 2-minute reconciliation cron confirms stuck/interrupted gateway redirects promptly.

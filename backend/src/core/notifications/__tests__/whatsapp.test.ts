@@ -4,12 +4,18 @@ import {
   sendAbandonedCartWhatsApp,
   sendAuthOtpWhatsApp,
   sendExchangeUpdateWhatsApp,
+  sendOrderCancelledWhatsApp,
+  sendOrderCancelledWhatsAppOnce,
   sendOrderConfirmedWhatsApp,
   sendOrderDeliveredWhatsApp,
+  sendOrderDeliveredWhatsAppOnce,
   sendOrderReachedDestinationHubWhatsApp,
   sendOrderShippedWhatsApp,
   sendOrderVerificationWhatsApp,
   sendPaymentFailedWhatsApp,
+  sendProductReviewRequestWhatsApp,
+  sendServiceReviewRequestWhatsApp,
+  resolveReviewableOrderItems,
   sendInvoicePdfWhatsApp,
   sendWhatsAppTemplate,
 } from "../whatsapp";
@@ -453,6 +459,351 @@ describe("WhatsApp Template Notification Service", () => {
     expect(parsedBody.media).toEqual({
       url: "https://store4riders-media.s3.ap-south-1.amazonaws.com/invoices/inv-303.pdf",
       filename: "Store4Riders_Invoice_OD-S4R-303.pdf",
+    });
+  });
+
+  describe("sendOrderDeliveredWhatsAppOnce", () => {
+    it("skips when deliveredWaSentAt is already set or template env is missing", async () => {
+      const sendSpy = vi.fn().mockResolvedValue({ sent: true, provider: "aisensy" });
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED = "order_delivered";
+
+      const alreadySent = await sendOrderDeliveredWhatsAppOnce(
+        { _id: "65f1234567890abcdef12345", orderNumber: "OD-DEL-1", deliveredWaSentAt: new Date() },
+        undefined,
+        sendSpy
+      );
+      expect(alreadySent).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "Order delivered WhatsApp already sent",
+      });
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      delete process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED;
+      const missingEnv = await sendOrderDeliveredWhatsAppOnce(
+        { _id: "65f1234567890abcdef12345", orderNumber: "OD-DEL-1" },
+        undefined,
+        sendSpy
+      );
+      expect(missingEnv).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "WHATSAPP_TEMPLATE_ORDER_DELIVERED is not configured",
+      });
+      expect(sendSpy).not.toHaveBeenCalled();
+    });
+
+    it("claims atomically via DB timestamp, skips concurrent duplicates, and releases claim on transient failure", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED = "order_delivered";
+
+      const orderId = "65f1234567890abcdef12345";
+      const claimSpy = vi.spyOn(OrderModel, "findOneAndUpdate").mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      const releaseSpy = vi.spyOn(OrderModel, "updateOne").mockReturnValue({
+        exec: vi.fn().mockResolvedValue({ acknowledged: true }),
+      } as any);
+      const sendSpy = vi.fn().mockResolvedValueOnce({ sent: true, provider: "aisensy" });
+
+      const firstRes = await sendOrderDeliveredWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-DEL-2", shippingAddress: { fullName: "Vikram", phone: "9876543210" } },
+        undefined,
+        sendSpy
+      );
+      expect(firstRes).toEqual({ sent: true, provider: "aisensy" });
+      expect(claimSpy).toHaveBeenCalledWith(
+        {
+          _id: orderId,
+          $or: [{ deliveredWaSentAt: { $exists: false } }, { deliveredWaSentAt: null }],
+        },
+        { $set: { deliveredWaSentAt: expect.any(Date) } },
+        { new: true }
+      );
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(releaseSpy).not.toHaveBeenCalled();
+
+      // Second concurrent call loses atomic claim -> skips sending
+      claimSpy.mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue(null) }),
+      } as any);
+      const dupRes = await sendOrderDeliveredWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-DEL-2" },
+        undefined,
+        sendSpy
+      );
+      expect(dupRes).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "Order delivered WhatsApp already sent",
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // Transient non-skipped failure releases the claim so a retry can send
+      claimSpy.mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      sendSpy.mockResolvedValueOnce({ sent: false, skipped: false, reason: "HTTP 502" });
+      const failRes = await sendOrderDeliveredWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-DEL-2" },
+        undefined,
+        sendSpy
+      );
+      expect(failRes).toEqual({ sent: false, skipped: false, reason: "HTTP 502" });
+      expect(releaseSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        { $unset: { deliveredWaSentAt: 1 } }
+      );
+
+      claimSpy.mockRestore();
+      releaseSpy.mockRestore();
+    });
+  });
+
+  describe("post-delivery review request templates", () => {
+    it("sends service_review_request with sequential [firstName, orderNumber] and skips when unconfigured", async () => {
+      const skipped = await sendServiceReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV1",
+        shippingAddress: { fullName: "Rahul Sharma", phone: "9876543210" },
+      });
+      expect(skipped.skipped).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW = "service_review_request";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const res = await sendServiceReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV1",
+        shippingAddress: { fullName: "Rahul Sharma", phone: "9876543210" },
+      });
+      expect(res).toEqual({ sent: true, provider: "aisensy" });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.campaignName).toBe("service_review_request");
+      expect(parsedBody.templateParams).toEqual(["Rahul", "OD-S4R-REV1"]);
+    });
+
+    it("sends product_review_request with sequential [firstName, productName, orderNumber, canonicalUrl#customer-reviews]", async () => {
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = "product_review_request";
+      process.env.FRONTEND_URL = "https://store4riders.com/";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const res = await sendProductReviewRequestWhatsApp(
+        {
+          orderNumber: "OD-S4R-REV2",
+          shippingAddress: { fullName: "Vikram Kumar", phone: "9876543210" },
+          items: [
+            { productId: "p1", name: "Axor Apex Helmet", slug: "/axor-apex-helmet/" },
+            { productId: "p2", name: "Rynox Air GT Jacket", slug: "rynox-air-gt-jacket" },
+          ],
+        },
+        undefined,
+        { excludeProductIds: new Set(["p1"]) }
+      );
+
+      expect(res).toEqual({ sent: true, provider: "aisensy" });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.campaignName).toBe("product_review_request");
+      expect(parsedBody.templateParams).toEqual([
+        "Vikram",
+        "Rynox Air GT Jacket",
+        "OD-S4R-REV2",
+        "https://store4riders.com/rynox-air-gt-jacket#customer-reviews",
+      ]);
+    });
+
+    it("resolves missing product slug from ProductModel and skips cleanly when no valid slug exists", async () => {
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = "product_review_request";
+      process.env.FRONTEND_URL = "https://store4riders.com";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const findSpy = vi.spyOn(ProductModel, "find").mockReturnValueOnce({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              { _id: "65f1234567890abcdef99999", name: "MT Thunder 4 Helmet", slug: "mt-thunder-4-helmet" },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const res = await sendProductReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV3",
+        shippingAddress: { fullName: "Aman Verma", phone: "9876543210" },
+        items: [{ productId: "65f1234567890abcdef99999", name: "MT Thunder 4 Helmet" }],
+      });
+      expect(res).toEqual({ sent: true, provider: "aisensy" });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.templateParams[3]).toBe("https://store4riders.com/mt-thunder-4-helmet#customer-reviews");
+
+      findSpy.mockReturnValueOnce({
+        select: () => ({
+          lean: () => ({ exec: vi.fn().mockResolvedValue([]) }),
+        }),
+      } as any);
+      const skippedNoSlug = await sendProductReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV4",
+        shippingAddress: { fullName: "Aman Verma", phone: "9876543210" },
+        items: [{ productId: "65f1234567890abcdef88888", name: "Deleted Gear" }],
+      });
+      expect(skippedNoSlug).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "No reviewable product with a valid slug found",
+      });
+
+      findSpy.mockRestore();
+    });
+
+    it("truncates product names longer than 100 chars cleanly", async () => {
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = "product_review_request";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const longName = "Super Ultra Touring Waterproof All-Weather Adventure Motorcycle Riding Jacket With CE Level 2 Armor Pro Edition";
+      await sendProductReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV5",
+        shippingAddress: { fullName: "Ravi", phone: "9876543210" },
+        items: [{ productId: "p9", name: longName, slug: "touring-jacket" }],
+      });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.templateParams[1].length).toBeLessThanOrEqual(100);
+      expect(parsedBody.templateParams[1].endsWith("...")).toBe(true);
+    });
+
+    it("skips archived/draft products and bogus slugs when resolving product review URL", async () => {
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW = "product_review_request";
+      process.env.FRONTEND_URL = "https://store4riders.com";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const findSpy = vi.spyOn(ProductModel, "find").mockReturnValueOnce({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              { _id: "65f1234567890abcdef11111", name: "Archived Helmet", slug: "archived-helmet", status: "archived" },
+              { _id: "65f1234567890abcdef22222", name: "Live Jacket", slug: "live-jacket?ref=old#top", status: "published" },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const res = await sendProductReviewRequestWhatsApp({
+        orderNumber: "OD-S4R-REV6",
+        shippingAddress: { fullName: "Aman", phone: "9876543210" },
+        items: [
+          { productId: "65f1234567890abcdef11111", name: "Archived Helmet", slug: "archived-helmet" },
+          { productId: "bad-id", name: "Bad Slug Item", slug: "undefined" },
+          { productId: "65f1234567890abcdef22222", name: "Live Jacket", slug: "live-jacket?ref=old#top" },
+        ],
+      });
+
+      expect(res).toEqual({ sent: true, provider: "aisensy" });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.templateParams[1]).toBe("Live Jacket");
+      expect(parsedBody.templateParams[3]).toBe("https://store4riders.com/live-jacket#customer-reviews");
+
+      findSpy.mockRestore();
+    });
+
+    it("resolveReviewableOrderItems returns all unique live unreviewed products and deduplicates variants", async () => {
+      const items = await resolveReviewableOrderItems(
+        {
+          items: [
+            { productId: "p1", name: "Axor Helmet - Black M", slug: "axor-helmet" },
+            { productId: "p1", name: "Axor Helmet - Red L", slug: "axor-helmet" },
+            { productId: "p2", name: "Rynox Gloves", slug: "rynox-gloves" },
+            { productId: "p3", name: "Already Reviewed Boots", slug: "boots" },
+          ],
+        },
+        new Set(["p3"])
+      );
+      expect(items).toEqual([
+        { productId: "p1", name: "Axor Helmet - Black M", slug: "axor-helmet" },
+        { productId: "p2", name: "Rynox Gloves", slug: "rynox-gloves" },
+      ]);
+    });
+  });
+
+  describe("order_cancelled template and atomic dedup", () => {
+    it("sends sequential [firstName, orderNumber, itemsSummary, reason] and skips when unconfigured", async () => {
+      const skipped = await sendOrderCancelledWhatsApp({
+        orderNumber: "OD-CXL-1",
+        items: [{ name: "Axor Helmet", quantity: 1 }],
+        shippingAddress: { fullName: "Rahul Sharma", phone: "9876543210" },
+      });
+      expect(skipped.skipped).toBe(true);
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_AISENSY_API_KEY = "aisensy-live-key";
+      process.env.WHATSAPP_TEMPLATE_ORDER_CANCELLED = "order_cancelled";
+      fetchMock.mockResolvedValue({ ok: true, status: 200 });
+
+      const res = await sendOrderCancelledWhatsApp(
+        {
+          orderNumber: "OD-CXL-1",
+          items: [{ name: "Axor Helmet", quantity: 1, selectedAttributes: { Color: "Black", Size: "L" } }],
+          shippingAddress: { fullName: "Rahul Sharma", phone: "9876543210" },
+        },
+        "Changed size preference"
+      );
+      expect(res).toEqual({ sent: true, provider: "aisensy" });
+      const parsedBody = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(parsedBody.campaignName).toBe("order_cancelled");
+      expect(parsedBody.templateParams).toEqual([
+        "Rahul",
+        "OD-CXL-1",
+        "Axor Helmet (Color: Black, Size: L, Qty: 1)",
+        "Changed size preference",
+      ]);
+    });
+
+    it("claims atomically on cancelledWaSentAt and releases on transient failure", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_TEMPLATE_ORDER_CANCELLED = "order_cancelled";
+
+      const orderId = "65f1234567890abcdef54321";
+      const claimSpy = vi.spyOn(OrderModel, "findOneAndUpdate").mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      const releaseSpy = vi.spyOn(OrderModel, "updateOne").mockReturnValue({
+        exec: vi.fn().mockResolvedValue({ acknowledged: true }),
+      } as any);
+      const sendSpy = vi.fn().mockResolvedValueOnce({ sent: false, skipped: false, reason: "HTTP 502" });
+
+      const res = await sendOrderCancelledWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-CXL-2", shippingAddress: { fullName: "Vikram", phone: "9876543210" } },
+        "Out of stock",
+        undefined,
+        sendSpy
+      );
+      expect(res).toEqual({ sent: false, skipped: false, reason: "HTTP 502" });
+      expect(claimSpy).toHaveBeenCalledWith(
+        {
+          _id: orderId,
+          $or: [{ cancelledWaSentAt: { $exists: false } }, { cancelledWaSentAt: null }],
+        },
+        { $set: { cancelledWaSentAt: expect.any(Date) } },
+        { new: true }
+      );
+      expect(releaseSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        { $unset: { cancelledWaSentAt: 1 } }
+      );
+
+      claimSpy.mockRestore();
+      releaseSpy.mockRestore();
     });
   });
 });

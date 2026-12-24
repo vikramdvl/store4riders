@@ -2,7 +2,7 @@
 
 import { useMemo, useEffect, useCallback, useRef } from "react";
 import { useSearchParams, useParams } from "next/navigation";
-import { trackSearch } from "@/core/utils/analytics";
+import { resolveCatalogContentId, trackSearch, trackViewCategory } from "@/core/utils/analytics";
 import { useProducts, usePrefetchProducts } from "@/core/hooks/useProducts";
 import { useCategoryTree } from "@/core/hooks/useCategories";
 import { useBrand } from "@/core/hooks/useBrands";
@@ -64,6 +64,7 @@ export const ProductsPageModule = ({
   
   const search = searchParams.get("search") || searchParams.get("q") || undefined;
   const lastTrackedSearchRef = useRef<string>("");
+  const lastTrackedCategoryRef = useRef<string>("");
 
   useEffect(() => {
     const trimmed = (search || "").trim();
@@ -215,6 +216,49 @@ export const ProductsPageModule = ({
 
     return () => window.clearTimeout(timer);
   }, [isLoading, isFetching, data?.totalCount, page, prefetchProducts, productQueryParams]);
+
+  // Track GA4 view_item_list & Meta ViewCategory once per category/brand/sale view
+  useEffect(() => {
+    if (isLoading || (search && !category && !brand)) return;
+    const slugKey = String(
+      finalCategoryNode?.slug ||
+        category ||
+        (brand ? `brand:${brand}` : "") ||
+        (defaultOnSale ? "sale" : "")
+    ).trim();
+    if (!slugKey || lastTrackedCategoryRef.current === slugKey) return;
+    lastTrackedCategoryRef.current = slugKey;
+
+    const displayName = String(
+      finalCategoryNode?.name ||
+        (defaultOnSale && !category && !brand ? "Sale" : "") ||
+        slugKey.replace(/^brand:/, "").replace(/[-_]+/g, " ")
+    ).trim();
+
+    const items = (data?.items || []).slice(0, 12).map((p: any) => {
+      const firstVariantSku = Array.isArray(p?.variants)
+        ? p.variants.find((v: any) => v?.sku && v.status !== "disabled" && Number(v.stock) > 0)?.sku ||
+          p.variants.find((v: any) => v?.sku)?.sku
+        : undefined;
+      return {
+        id: resolveCatalogContentId({
+          sku: firstVariantSku,
+          productSku: p?.sku,
+          productId: p?._id || p?.id,
+        }),
+        name: String(p?.name || "Product"),
+        category: displayName,
+        price: Number(p?.specialPrice || p?.basePrice || p?.price || 0),
+        quantity: 1,
+        brand: typeof p?.brand === "object" ? p.brand?.name : p?.brand,
+      };
+    });
+
+    trackViewCategory(displayName, {
+      categoryId: slugKey,
+      items,
+    });
+  }, [isLoading, search, category, brand, defaultOnSale, finalCategoryNode?.slug, finalCategoryNode?.name, data?.items]);
 
   const mappedProducts: CatalogProduct[] = useMemo(() => {
     const productsList = data?.items || [];

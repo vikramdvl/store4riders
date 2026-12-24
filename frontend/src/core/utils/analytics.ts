@@ -357,6 +357,55 @@ export function trackPurchase(order: AnalyticsOrder, eventId?: string): void {
 }
 
 /**
+ * Track Category / Collection Listing View.
+ * Emits GA4 `view_item_list` and Meta custom event `ViewCategory` with deduplication `eventID`.
+ */
+export function trackViewCategory(
+  categoryName: string,
+  options?: {
+    categoryId?: string;
+    items?: AnalyticsItem[];
+    eventId?: string;
+  }
+): void {
+  const cleanName = String(categoryName || "").trim();
+  if (!cleanName) return;
+
+  const listItems = Array.isArray(options?.items) ? options.items.filter((i) => Boolean(i?.id)) : [];
+  const formattedItems = listItems.map((i, idx) => ({
+    item_id: i.id,
+    item_name: i.name,
+    item_category: i.category || cleanName,
+    price: i.price,
+    quantity: i.quantity || 1,
+    item_brand: i.brand || "Store4Riders",
+    index: idx,
+  }));
+
+  pushToDataLayer({
+    event: "view_item_list",
+    ecommerce: {
+      item_list_id: options?.categoryId || cleanName,
+      item_list_name: cleanName,
+      items: formattedItems,
+    },
+  });
+
+  if (typeof window === "undefined" || typeof window.fbq !== "function") return;
+  const contentIds = listItems.map((i) => i.id).slice(0, 20);
+  window.fbq(
+    "trackCustom",
+    "ViewCategory",
+    {
+      content_name: cleanName,
+      content_category: cleanName,
+      ...(contentIds.length > 0 ? { content_ids: contentIds, content_type: "product" } : {}),
+    },
+    { eventID: options?.eventId || generateMetaEventId("vcat") }
+  );
+}
+
+/**
  * Track Site Search.
  */
 export function trackSearch(searchTerm: string, eventId?: string): void {

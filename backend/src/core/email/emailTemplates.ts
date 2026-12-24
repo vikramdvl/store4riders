@@ -56,9 +56,21 @@ export const EmailSubjects = {
   shipmentDispatched: (orderNumber: string, awb?: string, invoiceAttached?: boolean) =>
     `Your Gear Has Shipped! Order #${orderNumber}${awb ? ` (AWB: ${awb})` : ""}${invoiceAttached ? " — Official Tax Invoice Attached" : ""} | Store4Riders`,
   orderDelivered: (orderNumber: string) =>
-    `Delivered: Order #${orderNumber} — Welcome to the Road! | Store4Riders`,
+    `Chequered flag! Order #${orderNumber} Delivered | Store4Riders`,
+  orderCancelled: (orderNumber: string) =>
+    `Order Cancelled: #${orderNumber} | Store4Riders`,
+  destinationHubReached: (orderNumber: string, city: string) =>
+    `Almost at your pit stop! Order #${orderNumber} reached ${city} hub | Store4Riders`,
+  abandonedCart: () =>
+    `Did you leave something behind? | Store4Riders`,
+  serviceReviewRequest: (orderNumber: string) =>
+    `How was your ride with us? Review Order #${orderNumber} | Store4Riders`,
+  productReviewRequest: (orderNumber: string, productName: string, itemCount?: number) =>
+    itemCount && itemCount > 1
+      ? `How is your new gear treating you? Review Order #${orderNumber} | Store4Riders`
+      : `How is your ${productName} treating you? Order #${orderNumber} | Store4Riders`,
   paymentFailed: (orderNumber: string) =>
-    `Action Required: Payment Incomplete for Order #${orderNumber} | Store4Riders`,
+    `Hit a pothole? Payment Failed for Order #${orderNumber} | Store4Riders`,
   refundProcessed: (orderNumber: string) =>
     `Refund Initiated: Order #${orderNumber} | Store4Riders`,
   exchangeRequested: (orderNumber: string) =>
@@ -411,36 +423,335 @@ export function renderShipmentDispatchedEmail(data: {
   return emailWrapper(content, { logoSrcOverride: data.logoSrcOverride });
 }
 
+export const GOOGLE_REVIEW_URL = "https://g.page/r/CXxXGZlUKbXUEB0/review";
+
+function getFirstName(fullName?: string): string {
+  return String(fullName || "").trim().split(/\s+/)[0] || "Rider";
+}
+
 /**
- * 3. Payment Failed Alert (With Direct Retry Link)
+ * 3. Payment Failed Alert (Matches client WhatsApp copy + Direct Retry Link)
  */
 export function renderPaymentFailedEmail(data: {
   orderNumber: string;
   customerName?: string;
+  totalAmount?: string;
   reason?: string;
   retryUrl: string;
 }): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const safeAmount = data.totalAmount ? ` of <strong>₹${escapeEmailHtml(data.totalAmount)}</strong>` : "";
+  const safeReason = escapeEmailHtml(
+    data.reason || "Payment was not completed by customer or bank server timed out."
+  );
+  const safeRetryUrl = escapeEmailHtml(data.retryUrl);
+
   const content = `
     <h2 style="margin: 0 0 10px 0; font-size: 20px; font-weight: 700; color: #b91c1c;">
-      Payment Attempt Incomplete ⚠️
+      Hit a pothole, ${firstName}? 🛠️
     </h2>
-    <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.5;">
-      Hello <strong>${data.customerName || "Rider"}</strong>,<br>
-      Your payment attempt for Order <strong>#${data.orderNumber}</strong> was declined or interrupted at the payment gateway.
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Your payment${safeAmount} for order <strong>#${safeOrderNum}</strong> was unsuccessful, but we&apos;ve saved your cart so you don&apos;t lose your gear.
     </p>
 
-    <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 8px; padding: 16px; margin-bottom: 24px; font-size: 13px; color: #9f1239;">
-      <strong>Reason:</strong> ${data.reason || "Payment was not completed by customer or bank server timed out."}
+    <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 8px; padding: 14px 16px; margin-bottom: 22px; font-size: 13px; color: #9f1239;">
+      <strong>Reason:</strong> ${safeReason}
     </div>
 
-    <div style="text-align: center; margin-bottom: 24px;">
-      <a href="${data.retryUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
-        Complete Your Payment Now
+    <div style="text-align: center; margin-bottom: 22px;">
+      <a href="${safeRetryUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        Retry Your Payment
       </a>
     </div>
 
-    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.5;">
-      Your selected items are temporarily reserved. Please complete payment within 24 hours to secure your riding gear before stock releases back to inventory.
+    <p style="margin: 0; font-size: 12px; color: #64748b; line-height: 1.6;">
+      Need assistance? Contact us.<br>
+      Team Store4Riders<br>
+      <em>ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3b. Order Delivered Email (Exact match with client WhatsApp order_delivered guidelines)
+ */
+export function renderOrderDeliveredEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  orderUrl: string;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const safeOrderUrl = escapeEmailHtml(data.orderUrl);
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #15803d;">
+      Chequered flag! 🏁
+    </h2>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hey <strong>${firstName}</strong>, your order <strong>#${safeOrderNum}</strong> has been delivered to your garage!
+    </p>
+    <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 16px; margin: 16px 0 20px 0; font-size: 13px; color: #78350f; line-height: 1.6;">
+      <p style="margin: 0 0 8px 0; font-weight: 700;">To protect you from fraud, please follow these guidelines:</p>
+      <ol style="margin: 0; padding-left: 18px;">
+        <li style="margin-bottom: 8px;">Before opening, check that the red security stickers on the top and bottom of the box are intact. If the parcel is tampered, unsealed, damaged or torn, do not open it and contact us right away.</li>
+        <li style="margin-bottom: 8px;">Record an uncut unboxing video, even if the package looks perfect. Show all sides of the sealed box, the shipping label clearly, the box being opened and the product inside. Without this video, we cannot consider any claim for a wrong or damaged product.</li>
+        <li>Try the fit without removing any stickers or tags. Once they are removed, a size exchange is not possible.</li>
+      </ol>
+    </div>
+    <div style="text-align: center; margin: 22px 0 16px 0;">
+      <a href="${safeOrderUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        View Order / Request Exchange
+      </a>
+    </div>
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Gear up and ride safe, always! 🏍️<br>
+      &mdash; Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3c. Order Reached Destination Hub Email (Exact match with client WhatsApp template)
+ */
+export function renderDestinationHubEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  city: string;
+  trackingUrl?: string;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const safeCity = escapeEmailHtml(data.city || "your city");
+  const safeTrackingUrl = data.trackingUrl ? escapeEmailHtml(data.trackingUrl) : "";
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Almost at your pit stop!
+    </h2>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hey <strong>${firstName}</strong>, order <strong>#${safeOrderNum}</strong> has reached the <strong>${safeCity}</strong> delivery hub and will be with you soon.
+    </p>
+    <div style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; padding: 16px; margin: 16px 0 20px 0; font-size: 13px; color: #78350f; line-height: 1.6;">
+      <p style="margin: 0 0 8px 0; font-weight: 700;">To protect you from fraud, please follow these guidelines:</p>
+      <ul style="margin: 0; padding-left: 18px;">
+        <li style="margin-bottom: 8px;">Check that the red security stickers on the top and bottom of the box are intact. Do not accept a parcel that is tampered, unsealed, damaged or torn.</li>
+        <li style="margin-bottom: 8px;">Record an uncut unboxing video, even if the package looks perfect. Show all sides of the sealed box, the shipping label clearly, the box being opened and the product inside. Without this video, we cannot consider any claim for a wrong or damaged product.</li>
+        <li>Try the fit without removing any stickers or tags. Once they are removed, a size exchange is not possible.</li>
+      </ul>
+    </div>
+    ${safeTrackingUrl ? `
+      <div style="text-align: center; margin: 22px 0 16px 0;">
+        <a href="${safeTrackingUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+          Track Shipment Live
+        </a>
+      </div>
+    ` : ""}
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Ride safe!<br>
+      Team Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3d. Abandoned Cart Reminder Email (Exact match with client WhatsApp template)
+ */
+export function renderAbandonedCartEmail(data: {
+  customerName?: string;
+  itemsSummary: string;
+  cartUrl: string;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeItems = escapeEmailHtml(data.itemsSummary);
+  const safeCartUrl = escapeEmailHtml(data.cartUrl);
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      Did you leave something behind? 🚦
+    </h2>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hey <strong>${firstName}</strong>, your riding gear is still sitting in your cart. Gear like <strong>${safeItems}</strong> moves fast &mdash; Get yours before stock runs out!
+    </p>
+    <div style="text-align: center; margin: 22px 0 16px 0;">
+      <a href="${safeCartUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        Finish Your Order
+      </a>
+    </div>
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Ride safe!<br>
+      Team Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3e. Service Review Request (Google) Email (Exact match with client WhatsApp template)
+ */
+export function renderServiceReviewRequestEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  googleReviewUrl?: string;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const safeUrl = escapeEmailHtml(data.googleReviewUrl || GOOGLE_REVIEW_URL);
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      How was your ride with us?
+    </h2>
+    <p style="margin: 0 0 12px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hey <strong>${firstName}</strong>, thanks for getting your riding gear from Store4Riders.com with order <strong>#${safeOrderNum}</strong>. We hope it was a smooth experience.
+    </p>
+    <p style="margin: 0 0 12px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      It would be a great help if you could share your honest review of our service on Google. It takes just a minute:
+    </p>
+    <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Simply tap &ldquo;Review on Google&rdquo;, sign in with your Google account and post your review.
+    </p>
+    <div style="text-align: center; margin: 22px 0 16px 0;">
+      <a href="${safeUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+        Review on Google
+      </a>
+    </div>
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Thanks in advance. Happy riding!<br>
+      Team Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3f. Product Review Request (Website) Email (Exact match with client WhatsApp template;
+ * renders dedicated "Review This Product" buttons for every unreviewed item on multi-item orders)
+ */
+export function renderProductReviewRequestEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  productName: string;
+  productReviewUrl: string;
+  items?: Array<{ name: string; productReviewUrl: string }>;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const reviewItems =
+    Array.isArray(data.items) && data.items.length > 0
+      ? data.items.filter((it) => it?.name && it?.productReviewUrl)
+      : [{ name: data.productName, productReviewUrl: data.productReviewUrl }];
+  const isMulti = reviewItems.length > 1;
+
+  const bodyHtml = isMulti
+    ? `
+      <p style="margin: 0 0 16px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+        Hey <strong>${firstName}</strong>, you have had some time with your new riding gear from order <strong>#${safeOrderNum}</strong>. How is the fit, comfort and quality on the road?
+      </p>
+      <div style="margin: 16px 0 20px 0;">
+        ${reviewItems
+          .map(
+            (item) => `
+          <div style="border: 1px solid #e2e8f0; background-color: #f8fafc; border-radius: 8px; padding: 14px 16px; margin-bottom: 10px;">
+            <p style="margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: #0f172a; line-height: 1.4;">
+              ${escapeEmailHtml(item.name)}
+            </p>
+            <a href="${escapeEmailHtml(item.productReviewUrl)}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 9px 18px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 13px; display: inline-block;">
+              Review This Product
+            </a>
+          </div>
+        `
+          )
+          .join("")}
+      </div>
+    `
+    : `
+      <p style="margin: 0 0 12px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+        Hey <strong>${firstName}</strong>, you have had some time with the <strong>${escapeEmailHtml(reviewItems[0].name)}</strong> from order <strong>#${safeOrderNum}</strong>. How is the fit, comfort and quality on the road?
+      </p>
+      <div style="text-align: center; margin: 22px 0 16px 0;">
+        <a href="${escapeEmailHtml(reviewItems[0].productReviewUrl)}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+          Share Your Product Review
+        </a>
+      </div>
+    `;
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #0f172a;">
+      How is your new gear treating you?
+    </h2>
+    ${bodyHtml}
+    <p style="margin: 0 0 14px 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Your feedback helps fellow riders pick the right gear.
+    </p>
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Ride safe!<br>
+      Team Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
+    </p>
+  `;
+
+  return emailWrapper(content);
+}
+
+/**
+ * 3g. Order Cancelled Email (Exact match with client WhatsApp order_cancelled template)
+ */
+export function renderOrderCancelledEmail(data: {
+  orderNumber: string;
+  customerName?: string;
+  itemsSummary: string;
+  reason?: string;
+  refundNote?: string;
+  shopUrl?: string;
+}): string {
+  const firstName = escapeEmailHtml(getFirstName(data.customerName));
+  const safeOrderNum = escapeEmailHtml(data.orderNumber);
+  const safeItems = escapeEmailHtml(data.itemsSummary || "your riding gear");
+  const safeReason = escapeEmailHtml(data.reason || "Cancelled upon request");
+  const safeRefundNote = escapeEmailHtml(
+    data.refundNote ||
+      "If any online payment was made, your refund will be processed to your original payment method within 1–5 business days."
+  );
+  const safeShopUrl = data.shopUrl ? escapeEmailHtml(data.shopUrl) : "";
+
+  const content = `
+    <h2 style="margin: 0 0 12px 0; font-size: 20px; font-weight: 700; color: #b91c1c;">
+      Order Cancelled ❌
+    </h2>
+    <p style="margin: 0 0 14px 0; font-size: 14px; color: #475569; line-height: 1.6;">
+      Hey <strong>${firstName}</strong>, your order <strong>#${safeOrderNum}</strong> for <strong>${safeItems}</strong> has been cancelled.
+    </p>
+    <div style="background-color: #fff1f2; border: 1px solid #fecdd3; border-radius: 8px; padding: 14px 16px; margin: 16px 0 18px 0; font-size: 13px; color: #9f1239;">
+      <strong>Reason:</strong> ${safeReason}
+    </div>
+    <p style="margin: 0 0 18px 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      ${safeRefundNote}
+    </p>
+    ${safeShopUrl ? `
+      <div style="text-align: center; margin: 22px 0 16px 0;">
+        <a href="${safeShopUrl}" target="_blank" style="background-color: #AB1509; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 14px; display: inline-block;">
+          Visit Store4Riders
+        </a>
+      </div>
+    ` : ""}
+    <p style="margin: 0; font-size: 13px; color: #475569; line-height: 1.6;">
+      Need help or want to re-order? Visit Store4Riders.com.<br>
+      Team Store4Riders.com<br>
+      <em style="color: #64748b; font-size: 12px;">ATGATT - All The Gear All The Time!</em>
     </p>
   `;
 

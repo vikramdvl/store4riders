@@ -12,6 +12,10 @@ describe("CartService.processAbandonedCartReminders", () => {
     vi.restoreAllMocks();
     process.env.WHATSAPP_PROVIDER = "aisensy";
     process.env.WHATSAPP_TEMPLATE_ABANDONED_CART = "abandoned_cart_reminder";
+    delete process.env.SES_ACCESS_KEY_ID;
+    delete process.env.SES_SECRET_ACCESS_KEY;
+    delete process.env.AWS_ACCESS_KEY_ID;
+    delete process.env.AWS_SECRET_ACCESS_KEY;
   });
 
   afterEach(() => {
@@ -139,6 +143,11 @@ describe("CartService.processAbandonedCartReminders", () => {
       { createdAt: { $gte: cartUpdated } },
       {
         paymentFailedWaSentAt: {
+          $gte: new Date(cartUpdated.getTime() - 60 * 60 * 1000),
+        },
+      },
+      {
+        paymentFailedEmailSentAt: {
           $gte: new Date(cartUpdated.getTime() - 60 * 60 * 1000),
         },
       },

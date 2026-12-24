@@ -14,10 +14,27 @@ import { IOrder, IPayment, IPaymentSummary, IExchangeDetails, IExchangeItem, IPr
 import { AppError, ConflictError, ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../../core/errors/AppError";
 import { signGuestOrderToken, verifyGuestOrderToken } from "../../core/utils/guestOrderToken";
 import { addEmailJob } from "../../core/queue/email.queue";
-import { getInlineBrandLogoBase64, renderOrderConfirmedEmail, renderPaymentFailedEmail, renderTransactionalNoticeEmail, EmailSubjects } from "../../core/email/emailTemplates";
+import { isEmailConfigured } from "../../core/email/ses";
 import {
+  getInlineBrandLogoBase64,
+  GOOGLE_REVIEW_URL,
+  renderOrderCancelledEmail,
+  renderOrderConfirmedEmail,
+  renderOrderDeliveredEmail,
+  renderPaymentFailedEmail,
+  renderProductReviewRequestEmail,
+  renderServiceReviewRequestEmail,
+  renderTransactionalNoticeEmail,
+  EmailSubjects,
+} from "../../core/email/emailTemplates";
+import {
+  buildOrderItemsSummary,
   sendExchangeUpdateWhatsApp,
+  sendOrderCancelledWhatsApp,
+  sendOrderCancelledWhatsAppOnce,
   sendOrderConfirmedWhatsApp,
+  sendOrderDeliveredWhatsApp,
+  sendOrderDeliveredWhatsAppOnce,
   sendPaymentFailedWhatsApp,
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
@@ -264,6 +281,219 @@ export class OrderService {
       }
     } catch {
       // Non-blocking notification
+    }
+  }
+
+  /**
+   * Sends the payment_failed Email at most once per order using an atomic DB timestamp guard.
+   */
+  private static async dispatchPaymentFailedEmailOnce(
+    order: any,
+    failureReason: string,
+    user?: any
+  ): Promise<void> {
+    try {
+      if (!order || order.paymentFailedEmailSentAt) return;
+      if (!isEmailConfigured()) return;
+
+      const resolvedUser =
+        user !== undefined
+          ? user
+          : order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+      const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+      if (!emailTarget) return;
+
+      const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+      const { OrderModel } = await import("./order.model");
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ paymentFailedEmailSentAt: { $exists: false } }, { paymentFailedEmailSentAt: null }],
+          },
+          { $set: { paymentFailedEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+
+      const failOrderRef = String(order.orderNumber || orderDbId);
+      const rawTotal = Number(order?.pricing?.total || 0);
+      const totalAmount = rawTotal > 0 ? (Number.isInteger(rawTotal) ? String(rawTotal) : rawTotal.toFixed(2)) : undefined;
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const retryUrl = `${frontendBase}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
+      const failHtml = renderPaymentFailedEmail({
+        orderNumber: failOrderRef,
+        customerName: order.shippingAddress?.fullName || (resolvedUser as any)?.firstName,
+        totalAmount,
+        reason: failureReason,
+        retryUrl,
+      });
+
+      try {
+        await addEmailJob(emailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml);
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { paymentFailedEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
+    } catch (err: any) {
+      logger.warn(`[OrderService] payment_failed email dispatch failed: ${err?.message || "Unknown error"}`);
+    }
+  }
+
+  /**
+   * Sends the Order Delivered Email (with all 3 unboxing guidelines) at most once per order
+   * using an atomic DB timestamp guard shared across webhook and admin manual status updates.
+   */
+  static async dispatchOrderDeliveredEmailOnce(order: any, user?: any): Promise<void> {
+    try {
+      if (!order || order.deliveredEmailSentAt) return;
+      if (!isEmailConfigured()) return;
+
+      const resolvedUser =
+        user !== undefined
+          ? user
+          : order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+      const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+      if (!emailTarget) return;
+
+      const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+      const { OrderModel } = await import("./order.model");
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ deliveredEmailSentAt: { $exists: false } }, { deliveredEmailSentAt: null }],
+          },
+          { $set: { deliveredEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+
+      const orderNumber = String(order?.orderNumber || orderDbId);
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const orderUrl = `${frontendBase}/account/orders/${encodeURIComponent(orderDbId || orderNumber)}`;
+      const html = renderOrderDeliveredEmail({
+        orderNumber,
+        customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name || (resolvedUser as any)?.firstName,
+        orderUrl,
+      });
+
+      try {
+        await addEmailJob(emailTarget, EmailSubjects.orderDelivered(orderNumber), html);
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { deliveredEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
+    } catch (err: any) {
+      logger.warn(`[OrderService] order_delivered email dispatch failed: ${err?.message || "Unknown error"}`);
+    }
+  }
+
+  /**
+   * Sends the Order Cancelled Email at most once per order using an atomic DB timestamp guard
+   * shared across customer self-cancel, admin manual cancel, and full-refund cancel.
+   */
+  static async dispatchOrderCancelledEmailOnce(
+    order: any,
+    reason?: string,
+    user?: any,
+    refundNote?: string
+  ): Promise<void> {
+    try {
+      if (!order || order.cancelledEmailSentAt) return;
+      if (!isEmailConfigured()) return;
+
+      const resolvedUser =
+        user !== undefined
+          ? user
+          : order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+      const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+      if (!emailTarget) return;
+
+      const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+      const { OrderModel } = await import("./order.model");
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ cancelledEmailSentAt: { $exists: false } }, { cancelledEmailSentAt: null }],
+          },
+          { $set: { cancelledEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+
+      const orderNumber = String(order?.orderNumber || orderDbId);
+      const itemsSummary = await buildOrderItemsSummary(order);
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const html = renderOrderCancelledEmail({
+        orderNumber,
+        customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name || (resolvedUser as any)?.firstName,
+        itemsSummary,
+        reason: reason || order?.cancelReason || "Cancelled upon request",
+        refundNote,
+        shopUrl: frontendBase,
+      });
+
+      try {
+        await addEmailJob(emailTarget, EmailSubjects.orderCancelled(orderNumber), html);
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { cancelledEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
+    } catch (err: any) {
+      logger.warn(`[OrderService] order_cancelled email dispatch failed: ${err?.message || "Unknown error"}`);
     }
   }
 
@@ -1667,18 +1897,7 @@ export class OrderService {
           
           if (!isCancelledExit) {
             const resolvedFailUser = order.userId ? await UserRepository.findById(order.userId) : null;
-            const failEmailTarget = this.resolveOrderEmailRecipient(order, resolvedFailUser);
-            if (failEmailTarget) {
-              const failOrderRef = order.orderNumber || orderIdStr;
-              const retryUrl = `${ENV.FRONTEND_URL.replace(/\/+$/, "")}/checkout?failed=true&orderId=${encodeURIComponent(failOrderRef)}`;
-              const failHtml = renderPaymentFailedEmail({
-                orderNumber: failOrderRef,
-                customerName: order.shippingAddress?.fullName || (resolvedFailUser as any)?.firstName,
-                reason: failureReason,
-                retryUrl,
-              });
-              postCommitEmails.push([failEmailTarget, EmailSubjects.paymentFailed(failOrderRef), failHtml]);
-            }
+            void this.dispatchPaymentFailedEmailOnce(order, failureReason, resolvedFailUser).catch(() => {});
             void this.dispatchPaymentFailedWhatsAppOnce(order, failureReason, resolvedFailUser).catch(() => {});
           }
           logger.info(`Webhook processed ${isCancelledExit ? "cancellation" : "failure"} for order ${orderIdStr}: ${failureReason}`);
@@ -2155,6 +2374,30 @@ export class OrderService {
     return { isSuccess, isPending, isCancelled, isNotInitiated, gatewayPaymentId, failureReason, gatewayStatus };
   }
 
+  private static buildConfirmedOrderAnalyticsSummary(order: any) {
+    const items = Array.isArray(order?.items)
+      ? order.items
+          .map((it: any) => ({
+            id: String(it?.productId || ""),
+            sku: String(it?.sku || it?.variantId || it?.productId || "").trim() || undefined,
+            name: String(it?.name || "Product"),
+            price: Number(it?.unitPrice ?? it?.price ?? 0),
+            quantity: Math.max(1, Number(it?.quantity) || 1),
+          }))
+          .filter((it: any) => Boolean(it.sku || it.id))
+      : [];
+    return {
+      orderNumber: String(order?.orderNumber || ""),
+      pricing: {
+        total: Number(order?.pricing?.total ?? 0),
+        tax: Number(order?.pricing?.tax ?? 0),
+        shipping: Number(order?.pricing?.shipping ?? 0),
+        ...(order?.pricing?.couponCode ? { couponCode: String(order.pricing.couponCode) } : {}),
+      },
+      items,
+    };
+  }
+
   static async syncPaymentStatus(
     orderIdOrNumber: string,
     userId?: string,
@@ -2319,6 +2562,7 @@ export class OrderService {
         isCancelled: false,
         gatewayStatus: "confirmed",
         message: "Order is already confirmed and active.",
+        orderSummary: this.buildConfirmedOrderAnalyticsSummary(order),
         ...guestTokenSuffix,
       };
     }
@@ -2464,6 +2708,7 @@ export class OrderService {
           gatewayStatus: "confirmed",
           reconciled: true,
           message: "Payment successfully verified with bank! Your order is now confirmed.",
+          orderSummary: this.buildConfirmedOrderAnalyticsSummary(order),
           ...guestTokenSuffix,
         };
       }
@@ -2503,6 +2748,7 @@ export class OrderService {
         : evaluated.failureReason || order.failureReason || "Transaction not confirmed or was declined at gateway.";
 
       if (!evaluated.isCancelled && evaluated.gatewayStatus === "failed") {
+        void this.dispatchPaymentFailedEmailOnce(order, syncFailureReason).catch(() => {});
         void this.dispatchPaymentFailedWhatsAppOnce(order, syncFailureReason).catch(() => {});
       }
 
@@ -2717,6 +2963,29 @@ export class OrderService {
 
       for (const [to, subject, body] of postCommitEmails) {
         addEmailJob(to, subject, body);
+      }
+
+      if (
+        isFullRefund &&
+        resolvedFullOrderStatus === "cancelled" &&
+        initialOrder.status !== "cancelled" &&
+        initialOrder.status !== "failed"
+      ) {
+        void (async () => {
+          const resolvedUser = initialOrder.userId
+            ? await UserRepository.findById(initialOrder.userId).catch(() => null)
+            : null;
+          const cancelReason = reason || "Cancelled & refunded";
+          await Promise.allSettled([
+            sendOrderCancelledWhatsAppOnce(initialOrder, cancelReason, resolvedUser, sendOrderCancelledWhatsApp),
+            this.dispatchOrderCancelledEmailOnce(
+              initialOrder,
+              cancelReason,
+              resolvedUser,
+              `A full refund of ₹${refundAmount} (Ref: ${refundRecord.refundId}) has been initiated and will reflect in 1–5 business days.`
+            ),
+          ]);
+        })().catch(() => {});
       }
 
       try {
@@ -3143,21 +3412,16 @@ export class OrderService {
       userMessage = `Order #${orderNum} cancelled! Your refund of ₹${refundAmount} is queued for priority processing by our team within 24–48 hours.`;
     }
 
-    // Queue confirmation email to customer
-    try {
-      let recipientEmail = (initialOrder as any)?.customerEmail || (initialOrder as any)?.guestEmail || "";
-      if (!recipientEmail && initialOrder.userId) {
-        const user = await UserRepository.findById(initialOrder.userId);
-        recipientEmail = user?.email || "";
-      }
-      if (recipientEmail) {
-        addEmailJob(
-          recipientEmail,
-          `Order Cancelled — #${orderNum}`,
-          `Your Order #${orderNum} has been cancelled as requested.\nReason: ${cleanReason}\n${userMessage}`
-        );
-      }
-    } catch {}
+    // Queue branded order_cancelled Email + WhatsApp atomically (non-blocking)
+    void (async () => {
+      const resolvedUser = initialOrder.userId
+        ? await UserRepository.findById(initialOrder.userId).catch(() => null)
+        : null;
+      await Promise.allSettled([
+        sendOrderCancelledWhatsAppOnce(cancelledOrder, cleanReason, resolvedUser, sendOrderCancelledWhatsApp),
+        this.dispatchOrderCancelledEmailOnce(cancelledOrder, cleanReason, resolvedUser, userMessage),
+      ]);
+    })().catch(() => {});
 
     await this.invalidateAdminCountsCache();
     try {
@@ -3538,11 +3802,11 @@ export class OrderService {
     }
 
     const dbId = String((order as any)._id || order.id || orderId);
-    const preserveDeliveredAt =
-      newStatus === "delivered" && (order as any).deliveredAt
-        ? { deliveredAt: (order as any).deliveredAt }
+    const deliveredAtUpdate =
+      newStatus === "delivered"
+        ? { deliveredAt: (order as any).deliveredAt || new Date() }
         : undefined;
-    const updatedOrder = await OrderRepository.updateStatus(dbId, newStatus, preserveDeliveredAt);
+    const updatedOrder = await OrderRepository.updateStatus(dbId, newStatus, deliveredAtUpdate);
     if (updatedOrder) {
       try {
         if (mongoose.connection?.readyState === 1) {
@@ -3551,7 +3815,30 @@ export class OrderService {
         }
       } catch {}
 
+      if (newStatus === "delivered" && order.status !== "delivered") {
+        void (async () => {
+          const resolvedUser = order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+          await Promise.allSettled([
+            sendOrderDeliveredWhatsAppOnce(order, resolvedUser, sendOrderDeliveredWhatsApp),
+            this.dispatchOrderDeliveredEmailOnce(order, resolvedUser),
+          ]);
+        })().catch(() => {});
+      }
+
       if (newStatus === "cancelled" && order.status !== "cancelled") {
+        void (async () => {
+          const resolvedUser = order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+          const cancelReason = (order as any).cancelReason || "Cancelled by Store4Riders team";
+          await Promise.allSettled([
+            sendOrderCancelledWhatsAppOnce(order, cancelReason, resolvedUser, sendOrderCancelledWhatsApp),
+            this.dispatchOrderCancelledEmailOnce(order, cancelReason, resolvedUser),
+          ]);
+        })().catch(() => {});
+
         try {
           const pSummary = await this.buildPaymentSummaryForOrder(order);
           if (pSummary && pSummary.refundableAmount > 0 && typeof OrderRepository.addNote === "function") {
@@ -5446,6 +5733,7 @@ export class OrderService {
               `Expired unpaid order ${orderRef}: ${resolvedFailureReason} (hasGatewaySession=${hasGatewaySession}, lastS2SStatus=${lastS2SStatus})`
             );
             if (hasGatewaySession || (staleOrder.paymentMethod && staleOrder.paymentMethod !== "cod")) {
+              void this.dispatchPaymentFailedEmailOnce(updated, resolvedFailureReason).catch(() => {});
               void this.dispatchPaymentFailedWhatsAppOnce(
                 updated,
                 resolvedFailureReason
@@ -5500,6 +5788,324 @@ export class OrderService {
     } catch (error: any) {
       logger.error("Failed to cleanup abandoned orders", { error: error.message });
       return 0;
+    }
+  }
+
+  private static isProcessingPostDeliveryReviews = false;
+
+  /**
+   * Sends post-delivery WhatsApp review requests with bounded catch-up windows and atomic claims:
+   * - Service Review (Google): 24h–72h after delivery (`serviceReviewWaSentAt`)
+   * - Product Review (Website): 72h–120h after delivery (`productReviewWaSentAt`)
+   */
+  static async processPostDeliveryReviewReminders(): Promise<{
+    checked: number;
+    serviceReviewSent: number;
+    productReviewSent: number;
+  }> {
+    const metrics = { checked: 0, serviceReviewSent: 0, productReviewSent: 0 };
+    if (this.isProcessingPostDeliveryReviews) return metrics;
+
+    const providerConfigured = Boolean((process.env.WHATSAPP_PROVIDER || "").trim());
+    const serviceWaConfigured = providerConfigured && Boolean((process.env.WHATSAPP_TEMPLATE_SERVICE_REVIEW || "").trim());
+    const productWaConfigured = providerConfigured && Boolean((process.env.WHATSAPP_TEMPLATE_PRODUCT_REVIEW || "").trim());
+    const emailConfigured = isEmailConfigured();
+    if (!serviceWaConfigured && !productWaConfigured && !emailConfigured) {
+      return metrics;
+    }
+    if (
+      typeof OrderRepository.findDeliveredOrdersForReview !== "function" ||
+      typeof OrderRepository.claimReviewReminder !== "function"
+    ) {
+      return metrics;
+    }
+
+    this.isProcessingPostDeliveryReviews = true;
+    try {
+      const now = Date.now();
+      const HOUR = 60 * 60 * 1000;
+      const twentyFourHoursAgo = new Date(now - 24 * HOUR);
+      const seventyTwoHoursAgo = new Date(now - 72 * HOUR);
+      const oneTwentyHoursAgo = new Date(now - 120 * HOUR);
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+
+      const {
+        normalizeWhatsAppPhone,
+        resolveReviewableOrderItem,
+        resolveReviewableOrderItems,
+        sendServiceReviewRequestWhatsApp,
+        sendProductReviewRequestWhatsApp,
+      } = await import("../../core/notifications/whatsapp");
+
+      const activeExchangeStages = new Set([
+        "requested",
+        "approved",
+        "picked_up",
+        "qc_passed",
+        "qc_failed",
+        "fee_settled",
+        "replacement_dispatched",
+      ]);
+      const hasActiveExchange = (ord: any): boolean => {
+        if (ord?.exchangeDetails?.stage && activeExchangeStages.has(String(ord.exchangeDetails.stage))) {
+          return true;
+        }
+        if (Array.isArray(ord?.exchanges)) {
+          return ord.exchanges.some((ex: any) => ex?.stage && activeExchangeStages.has(String(ex.stage)));
+        }
+        return false;
+      };
+
+      const resolveUserAndExistingReviews = async (order: any) => {
+        const needsUser =
+          order?.userId &&
+          (!order?.shippingAddress?.phone || !this.resolveOrderEmailRecipient(order));
+        const resolvedUser = needsUser
+          ? await UserRepository.findById(order.userId).catch(() => null)
+          : null;
+        return resolvedUser;
+      };
+
+      const resolveExcludedProductIds = async (order: any, resolvedUser: any, ReviewModel: any) => {
+        const excludeProductIds = new Set<string>();
+        const reviewerEmails = Array.from(
+          new Set(
+            [
+              (order as any)?.customerEmail,
+              order?.guestEmail,
+              order?.shippingAddress?.email,
+              resolvedUser?.email,
+            ]
+              .map((e) => String(e || "").trim().toLowerCase())
+              .filter(Boolean)
+          )
+        );
+        const reviewerClauses: Record<string, any>[] = [];
+        if (order?.userId) reviewerClauses.push({ userId: String(order.userId) });
+        if (reviewerEmails.length > 0) reviewerClauses.push({ userEmail: { $in: reviewerEmails } });
+
+        if (reviewerClauses.length > 0 && Array.isArray(order?.items) && order.items.length > 0) {
+          const orderProductIds = Array.from(
+            new Set(order.items.map((it: any) => String(it?.productId || "").trim()).filter(Boolean))
+          );
+          const isReviewQueryReady =
+            Boolean(ReviewModel && typeof ReviewModel.find === "function") &&
+            (mongoose.connection?.readyState === 1 || Boolean((ReviewModel.find as any)?.mock));
+          if (orderProductIds.length > 0 && isReviewQueryReady) {
+            const existingReviews = await ReviewModel.find({
+              productId: { $in: orderProductIds },
+              $or: reviewerClauses,
+            })
+              .select("productId")
+              .lean()
+              .exec()
+              .catch(() => []);
+            for (const rev of existingReviews as any[]) {
+              if (rev?.productId) excludeProductIds.add(String(rev.productId));
+            }
+          }
+        }
+        return excludeProductIds;
+      };
+
+      const buildProductReviewUrl = (slug: string): string => {
+        const encoded = slug
+          .replace(/^\/+|\/+$/g, "")
+          .split("/")
+          .filter(Boolean)
+          .map((seg) => encodeURIComponent(seg))
+          .join("/");
+        return encoded ? `${frontendBase}/${encoded}#customer-reviews` : "";
+      };
+
+      // Stage 1A: Service Review WhatsApp (24h–72h)
+      if (serviceWaConfigured) {
+        const orders = await OrderRepository.findDeliveredOrdersForReview(
+          seventyTwoHoursAgo,
+          twentyFourHoursAgo,
+          "serviceReviewWaSentAt",
+          30
+        );
+        for (const order of orders) {
+          const orderDbId = String((order as any)?._id || order?.id || "").trim();
+          if (!orderDbId) continue;
+          if (order.status !== "delivered" || hasActiveExchange(order)) continue;
+          metrics.checked++;
+          try {
+            const resolvedUser = await resolveUserAndExistingReviews(order);
+            const phone = order?.shippingAddress?.phone || resolvedUser?.phone || "";
+            if (!normalizeWhatsAppPhone(phone)) continue;
+
+            const claimed = await OrderRepository.claimReviewReminder(orderDbId, "serviceReviewWaSentAt");
+            if (!claimed) continue;
+
+            const res = await sendServiceReviewRequestWhatsApp(order, resolvedUser);
+            if (res.sent) {
+              metrics.serviceReviewSent++;
+            } else if (!res.skipped && typeof OrderRepository.releaseReviewReminder === "function") {
+              await OrderRepository.releaseReviewReminder(orderDbId, "serviceReviewWaSentAt").catch(() => {});
+            }
+          } catch (err: any) {
+            logger.warn(
+              `[OrderService] Service review WhatsApp failed for order ${order?.orderNumber || orderDbId}: ${err?.message || "Unknown error"}`
+            );
+          }
+        }
+      }
+
+      // Stage 1B: Service Review Email (24h–72h)
+      if (emailConfigured) {
+        const orders = await OrderRepository.findDeliveredOrdersForReview(
+          seventyTwoHoursAgo,
+          twentyFourHoursAgo,
+          "serviceReviewEmailSentAt",
+          30
+        );
+        for (const order of orders) {
+          const orderDbId = String((order as any)?._id || order?.id || "").trim();
+          if (!orderDbId) continue;
+          if (order.status !== "delivered" || hasActiveExchange(order)) continue;
+          try {
+            const resolvedUser = await resolveUserAndExistingReviews(order);
+            const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+            if (!emailTarget) continue;
+
+            const claimed = await OrderRepository.claimReviewReminder(orderDbId, "serviceReviewEmailSentAt");
+            if (!claimed) continue;
+
+            const orderNumber = String(order.orderNumber || orderDbId);
+            const html = renderServiceReviewRequestEmail({
+              orderNumber,
+              customerName: order?.shippingAddress?.fullName || (resolvedUser as any)?.firstName,
+              googleReviewUrl: GOOGLE_REVIEW_URL,
+            });
+            try {
+              await addEmailJob(emailTarget, EmailSubjects.serviceReviewRequest(orderNumber), html);
+            } catch (sendErr) {
+              if (typeof OrderRepository.releaseReviewReminder === "function") {
+                await OrderRepository.releaseReviewReminder(orderDbId, "serviceReviewEmailSentAt").catch(() => {});
+              }
+              throw sendErr;
+            }
+          } catch (err: any) {
+            logger.warn(
+              `[OrderService] Service review email failed for order ${order?.orderNumber || orderDbId}: ${err?.message || "Unknown error"}`
+            );
+          }
+        }
+      }
+
+      // Stage 2A & 2B: Product Review WhatsApp & Email (72h–120h)
+      if (productWaConfigured || emailConfigured) {
+        const { ReviewModel } = await import("../review/review.model");
+
+        if (productWaConfigured) {
+          const orders = await OrderRepository.findDeliveredOrdersForReview(
+            oneTwentyHoursAgo,
+            seventyTwoHoursAgo,
+            "productReviewWaSentAt",
+            30
+          );
+          for (const order of orders) {
+            const orderDbId = String((order as any)?._id || order?.id || "").trim();
+            if (!orderDbId) continue;
+            if (order.status !== "delivered" || hasActiveExchange(order)) continue;
+            metrics.checked++;
+            try {
+              const resolvedUser = await resolveUserAndExistingReviews(order);
+              const phone = order?.shippingAddress?.phone || resolvedUser?.phone || "";
+              if (!normalizeWhatsAppPhone(phone)) continue;
+
+              const excludeProductIds = await resolveExcludedProductIds(order, resolvedUser, ReviewModel);
+              const resolvedItem = await resolveReviewableOrderItem(order, excludeProductIds);
+              if (!resolvedItem) continue;
+
+              const claimed = await OrderRepository.claimReviewReminder(orderDbId, "productReviewWaSentAt");
+              if (!claimed) continue;
+
+              const res = await sendProductReviewRequestWhatsApp(order, resolvedUser, {
+                excludeProductIds,
+                resolvedItem,
+              });
+              if (res.sent) {
+                metrics.productReviewSent++;
+              } else if (!res.skipped && typeof OrderRepository.releaseReviewReminder === "function") {
+                await OrderRepository.releaseReviewReminder(orderDbId, "productReviewWaSentAt").catch(() => {});
+              }
+            } catch (err: any) {
+              logger.warn(
+                `[OrderService] Product review WhatsApp failed for order ${order?.orderNumber || orderDbId}: ${err?.message || "Unknown error"}`
+              );
+            }
+          }
+        }
+
+        if (emailConfigured) {
+          const orders = await OrderRepository.findDeliveredOrdersForReview(
+            oneTwentyHoursAgo,
+            seventyTwoHoursAgo,
+            "productReviewEmailSentAt",
+            30
+          );
+          for (const order of orders) {
+            const orderDbId = String((order as any)?._id || order?.id || "").trim();
+            if (!orderDbId) continue;
+            if (order.status !== "delivered" || hasActiveExchange(order)) continue;
+            try {
+              const resolvedUser = await resolveUserAndExistingReviews(order);
+              const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+              if (!emailTarget) continue;
+
+              const excludeProductIds = await resolveExcludedProductIds(order, resolvedUser, ReviewModel);
+              const resolvedItems = await resolveReviewableOrderItems(order, excludeProductIds);
+              const emailItems = resolvedItems
+                .map((it) => ({
+                  name: it.name,
+                  productReviewUrl: buildProductReviewUrl(it.slug),
+                }))
+                .filter((it) => Boolean(it.productReviewUrl));
+              if (emailItems.length === 0) continue;
+
+              const claimed = await OrderRepository.claimReviewReminder(orderDbId, "productReviewEmailSentAt");
+              if (!claimed) continue;
+
+              const orderNumber = String(order.orderNumber || orderDbId);
+              const html = renderProductReviewRequestEmail({
+                orderNumber,
+                customerName: order?.shippingAddress?.fullName || (resolvedUser as any)?.firstName,
+                productName: emailItems[0].name,
+                productReviewUrl: emailItems[0].productReviewUrl,
+                items: emailItems,
+              });
+              try {
+                await addEmailJob(
+                  emailTarget,
+                  EmailSubjects.productReviewRequest(orderNumber, emailItems[0].name, emailItems.length),
+                  html
+                );
+              } catch (sendErr) {
+                if (typeof OrderRepository.releaseReviewReminder === "function") {
+                  await OrderRepository.releaseReviewReminder(orderDbId, "productReviewEmailSentAt").catch(() => {});
+                }
+                throw sendErr;
+              }
+            } catch (err: any) {
+              logger.warn(
+                `[OrderService] Product review email failed for order ${order?.orderNumber || orderDbId}: ${err?.message || "Unknown error"}`
+              );
+            }
+          }
+        }
+      }
+
+      if (metrics.serviceReviewSent > 0 || metrics.productReviewSent > 0) {
+        logger.info(
+          `[OrderService] Post-delivery review WhatsApp complete: checked=${metrics.checked}, serviceReview=${metrics.serviceReviewSent}, productReview=${metrics.productReviewSent}`
+        );
+      }
+      return metrics;
+    } finally {
+      this.isProcessingPostDeliveryReviews = false;
     }
   }
 

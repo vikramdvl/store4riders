@@ -33,6 +33,12 @@ export function initCronJobs() {
     } catch (error) {
       logger.error("Failed to run abandoned cart WhatsApp reminder cron job", error);
     }
+
+    try {
+      await OrderService.processPostDeliveryReviewReminders();
+    } catch (error) {
+      logger.error("Failed to run post-delivery review WhatsApp reminder cron job", error);
+    }
   });
 
   // 2. Daily EOD Settlement Reconciliation at 02:30 AM IST (recovers late bank captures & alerts on unrefunded failed orders)

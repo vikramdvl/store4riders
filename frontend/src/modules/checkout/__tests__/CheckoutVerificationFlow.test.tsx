@@ -932,4 +932,105 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
     );
     Object.defineProperty(window, "opener", { configurable: true, value: originalOpener });
   });
+
+  it("fires GA4 purchase and Meta Purchase once on redirect success using orderSummary when snapshot is missing", async () => {
+    window.dataLayer = [];
+    window.fbq = vi.fn();
+    sessionStorage.clear();
+    currentSearchParams = new URLSearchParams("success=true&orderId=S4R-REDIR-1");
+
+    const syncSpy = vi.spyOn(checkoutHooks, "syncOrderPaymentStatus").mockResolvedValueOnce({
+      status: "confirmed",
+      orderNumber: "S4R-REDIR-1",
+      paymentMethod: "payu",
+      isConfirmed: true,
+      message: "Confirmed",
+      orderSummary: {
+        orderNumber: "S4R-REDIR-1",
+        pricing: { total: 5498, tax: 838.68, shipping: 0, couponCode: "RIDER10" },
+        items: [
+          {
+            id: "67a1b2c3d4e5f67890123456",
+            sku: "HGBAH-M-Black/Green",
+            name: "Axor Apex Hunter Helmets - Gloss",
+            price: 5498,
+            quantity: 1,
+          },
+        ],
+      },
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect(syncSpy).toHaveBeenCalledWith("S4R-REDIR-1");
+      expect(window.dataLayer).toContainEqual(
+        expect.objectContaining({
+          event: "purchase",
+          ecommerce: expect.objectContaining({
+            transaction_id: "S4R-REDIR-1",
+            value: 5498,
+            tax: 838.68,
+            shipping: 0,
+            coupon: "RIDER10",
+            currency: "INR",
+            items: [
+              expect.objectContaining({
+                item_id: "HGBAH-M-Black/Green",
+                price: 5498,
+                quantity: 1,
+              }),
+            ],
+          }),
+        })
+      );
+    });
+
+    expect(window.fbq).toHaveBeenCalledWith(
+      "track",
+      "Purchase",
+      expect.objectContaining({
+        content_ids: ["HGBAH-M-Black/Green"],
+        value: 5498,
+        currency: "INR",
+      }),
+      { eventID: "S4R-REDIR-1" }
+    );
+    expect(sessionStorage.getItem("s4r_tracked_purchase_S4R-REDIR-1")).toBe("1");
+  });
+
+  it("deduplicates begin_checkout in sessionStorage across checkout refreshes with the same cart", async () => {
+    window.dataLayer = [];
+    window.fbq = vi.fn();
+    sessionStorage.clear();
+    currentSearchParams = new URLSearchParams();
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const firstRender = render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect((window.dataLayer || []).filter((e: any) => e?.event === "begin_checkout")).toHaveLength(1);
+    });
+    firstRender.unmount();
+
+    // Simulate reload/return from payment gateway with the exact same cart
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    await waitFor(() => {
+      expect((window.dataLayer || []).filter((e: any) => e?.event === "begin_checkout")).toHaveLength(1);
+    });
+  });
 });

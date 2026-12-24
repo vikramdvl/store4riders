@@ -25,6 +25,12 @@ if (ACCESS_KEY_ID && SECRET_ACCESS_KEY) {
   logger.warn("AWS SES credentials missing. Email sending will fail if triggered.");
 }
 
+export function isEmailConfigured(): boolean {
+  const accessKey = (process.env.SES_ACCESS_KEY_ID || process.env.AWS_ACCESS_KEY_ID || "").trim();
+  const secretKey = (process.env.SES_SECRET_ACCESS_KEY || process.env.AWS_SECRET_ACCESS_KEY || "").trim();
+  return Boolean(accessKey && secretKey);
+}
+
 export interface EmailAttachment {
   filename: string;
   content: Buffer | string;

@@ -1303,6 +1303,15 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       const waExSpy = vi.spyOn(whatsappMod, "sendExchangeUpdateWhatsApp").mockResolvedValue({ sent: true });
       const waDelSpy = vi.spyOn(whatsappMod, "sendOrderDeliveredWhatsApp").mockResolvedValue({ sent: true });
 
+      const prevWaProvider = process.env.WHATSAPP_PROVIDER;
+      const prevWaDelTpl = process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED;
+      const prevSesKey = process.env.SES_ACCESS_KEY_ID;
+      const prevSesSecret = process.env.SES_SECRET_ACCESS_KEY;
+      process.env.WHATSAPP_PROVIDER = "aisensy";
+      process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED = "order_delivered";
+      process.env.SES_ACCESS_KEY_ID = "test-ses-key";
+      process.env.SES_SECRET_ACCESS_KEY = "test-ses-secret";
+
       try {
         (ShippingProviderFactory.create as any).mockReturnValue({
           verifyWebhookSignature: vi.fn().mockReturnValue(true),
@@ -1390,6 +1399,14 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
         expect(waDelSpy).toHaveBeenCalledTimes(1);
         expect(addEmailSpy).toHaveBeenCalledTimes(3);
       } finally {
+        if (prevWaProvider === undefined) delete process.env.WHATSAPP_PROVIDER;
+        else process.env.WHATSAPP_PROVIDER = prevWaProvider;
+        if (prevWaDelTpl === undefined) delete process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED;
+        else process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED = prevWaDelTpl;
+        if (prevSesKey === undefined) delete process.env.SES_ACCESS_KEY_ID;
+        else process.env.SES_ACCESS_KEY_ID = prevSesKey;
+        if (prevSesSecret === undefined) delete process.env.SES_SECRET_ACCESS_KEY;
+        else process.env.SES_SECRET_ACCESS_KEY = prevSesSecret;
         addEmailSpy.mockRestore();
         waExSpy.mockRestore();
         waDelSpy.mockRestore();

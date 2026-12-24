@@ -436,10 +436,13 @@ export class CartService {
   }> {
     const metrics = { checked: 0, reminder1Sent: 0, reminder2Sent: 0 };
     if (this.isProcessingAbandonedCarts) return metrics;
-    if (
-      !(process.env.WHATSAPP_PROVIDER || "").trim() ||
-      !(process.env.WHATSAPP_TEMPLATE_ABANDONED_CART || "").trim()
-    ) {
+
+    const waEnabled =
+      Boolean((process.env.WHATSAPP_PROVIDER || "").trim()) &&
+      Boolean((process.env.WHATSAPP_TEMPLATE_ABANDONED_CART || "").trim());
+    const { isEmailConfigured } = await import("../../core/email/ses");
+    const emailEnabled = isEmailConfigured();
+    if (!waEnabled && !emailEnabled) {
       return metrics;
     }
     if (
@@ -456,18 +459,28 @@ export class CartService {
       const fortyEightHoursAgo = new Date(now - 48 * 60 * 60 * 1000);
       const seventyTwoHoursAgo = new Date(now - 72 * 60 * 60 * 1000);
 
-      const [{ UserRepository }, { OrderModel }, { sendAbandonedCartWhatsApp }, { logger }] =
-        await Promise.all([
-          import("../user/user.repository"),
-          import("../order/order.model"),
-          import("../../core/notifications/whatsapp"),
-          import("../../core/utils/logger"),
-        ]);
+      const [
+        { UserRepository },
+        { OrderModel },
+        { buildOrderItemsSummary, sendAbandonedCartWhatsApp },
+        { addEmailJob },
+        { EmailSubjects, renderAbandonedCartEmail },
+        { logger },
+      ] = await Promise.all([
+        import("../user/user.repository"),
+        import("../order/order.model"),
+        import("../../core/notifications/whatsapp"),
+        import("../../core/queue/email.queue"),
+        import("../../core/email/emailTemplates"),
+        import("../../core/utils/logger"),
+      ]);
 
       const [stage1Carts, stage2Carts] = await Promise.all([
         CartRepository.findAbandonedCartsForReminder1(oneHourAgo, fortyEightHoursAgo, 30),
         CartRepository.findAbandonedCartsForReminder2(fortyEightHoursAgo, seventyTwoHoursAgo, 30),
       ]);
+
+      const frontendBase = (process.env.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
 
       const processStage = async (
         carts: any[],
@@ -484,7 +497,10 @@ export class CartService {
 
           try {
             const user = await UserRepository.findById(userId);
-            if (!user?.phone) continue;
+            if (!user) continue;
+            const canSendWa = waEnabled && Boolean(user.phone);
+            const canSendEmail = emailEnabled && Boolean(user.email);
+            if (!canSendWa && !canSendEmail) continue;
 
             const cartUpdatedDate =
               cart.updatedAt instanceof Date ? cart.updatedAt : new Date(cart.updatedAt);
@@ -509,7 +525,7 @@ export class CartService {
             }
 
             // Skip if customer already entered checkout/payment (ANY order status: pending_payment,
-            // failed, confirmed, etc.) since cart was last updated, or recently got payment_failed WA.
+            // failed, confirmed, etc.) since cart was last updated, or recently got payment_failed WA/email.
             const recentCheckoutOrOrder = await OrderModel.exists({
               $and: [
                 { $or: userIdentifiers },
@@ -518,6 +534,11 @@ export class CartService {
                     { createdAt: { $gte: cartUpdatedDate } },
                     {
                       paymentFailedWaSentAt: {
+                        $gte: new Date(cartUpdatedDate.getTime() - 60 * 60 * 1000),
+                      },
+                    },
+                    {
+                      paymentFailedEmailSentAt: {
                         $gte: new Date(cartUpdatedDate.getTime() - 60 * 60 * 1000),
                       },
                     },
@@ -530,15 +551,46 @@ export class CartService {
             const claimed = await CartRepository.claimAbandonedReminder(cartId, cart.updatedAt, field);
             if (!claimed) continue;
 
-            const res = await sendAbandonedCartWhatsApp(cart, user);
-            if (res.sent) {
+            let waSent = false;
+            let waSkipped = true;
+            if (canSendWa) {
+              const res = await sendAbandonedCartWhatsApp(cart, user);
+              waSent = Boolean(res.sent);
+              waSkipped = Boolean(res.skipped);
+            }
+
+            let emailSent = false;
+            let emailFailed = false;
+            if (canSendEmail && user?.email) {
+              try {
+                const itemsSummary = await buildOrderItemsSummary({ items: cart.items });
+                const customerName =
+                  [user.firstName, user.lastName].filter(Boolean).join(" ").trim() ||
+                  (user as any).name ||
+                  "Rider";
+                const html = renderAbandonedCartEmail({
+                  customerName,
+                  itemsSummary,
+                  cartUrl: `${frontendBase}/cart`,
+                });
+                await addEmailJob(String(user.email).trim(), EmailSubjects.abandonedCart(), html);
+                emailSent = true;
+              } catch (emailErr: any) {
+                emailFailed = true;
+                logger.warn(
+                  `[CartService] Abandoned cart email failed for user ${userId}: ${emailErr?.message || "Unknown error"}`
+                );
+              }
+            }
+
+            if (waSent || emailSent) {
               if (stageNum === 1) metrics.reminder1Sent++;
               else metrics.reminder2Sent++;
-            } else if (!res.skipped) {
+            } else if ((!waSkipped || emailFailed) && !waSent && !emailSent) {
               await CartRepository.releaseAbandonedReminder(cartId, field).catch(() => {});
             }
           } catch (err: any) {
-            logger.warn(`[CartService] Abandoned cart WhatsApp reminder failed for user ${userId}: ${err?.message || "Unknown error"}`);
+            logger.warn(`[CartService] Abandoned cart reminder failed for user ${userId}: ${err?.message || "Unknown error"}`);
           }
         }
       };

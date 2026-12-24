@@ -36,6 +36,27 @@ import { logger } from "../../core/utils/logger";
  *     responses:
  *       200:
  *         description: Instagram sync completed
+ * /api/v1/cron/send-newsletters:
+ *   get:
+ *     summary: Process due scheduled newsletter campaigns (cron endpoint)
+ *     tags: [Cron]
+ *     responses:
+ *       200:
+ *         description: Newsletter campaigns processed
+ *
+ * /api/v1/cron/post-delivery-reviews:
+ *   get:
+ *     summary: Send post-delivery Google service (24h) and product (72h) review WhatsApp requests
+ *     tags: [Cron]
+ *     parameters:
+ *       - in: query
+ *         name: secret
+ *         schema:
+ *           type: string
+ *         description: CRON_SECRET for VPS authentication
+ *     responses:
+ *       200:
+ *         description: Post-delivery review reminders processed
  */
 export async function cronRouter(req: NextRequest, routePath: string[]) {
   const method = req.method;
@@ -108,6 +129,30 @@ export async function cronRouter(req: NextRequest, routePath: string[]) {
       );
     } catch (err: any) {
       logger.error("Newsletter cron dispatch failed", { error: err.message });
+      return ApiResponse.error(err.message, err.statusCode || 500);
+    }
+  }
+
+  if (method === "GET" && routePath[0] === "post-delivery-reviews") {
+    try {
+      const headers: Record<string, string> = {};
+      req.headers.forEach((val, key) => { headers[key.toLowerCase()] = val; });
+
+      validateCronAuth({
+        headers,
+        searchParams: req.nextUrl.searchParams,
+      });
+
+      await connectToDatabase();
+      const { OrderService } = await import("../order/order.service");
+      const result = await OrderService.processPostDeliveryReviewReminders();
+
+      return ApiResponse.success(
+        result,
+        `Post-delivery review check complete: service=${result.serviceReviewSent}, product=${result.productReviewSent}.`
+      );
+    } catch (err: any) {
+      logger.error("Post-delivery review cron failed", { error: err.message });
       return ApiResponse.error(err.message, err.statusCode || 500);
     }
   }

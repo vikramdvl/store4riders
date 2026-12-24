@@ -473,6 +473,7 @@ export const CheckoutPageModule = () => {
         const orderTotal = Number(snap?.pricing?.total ?? 0);
         const orderTax = Number(snap?.pricing?.tax ?? 0);
         const orderShipping = Number(snap?.pricing?.shippingCost ?? 0);
+        const orderCoupon = (snap?.pricing as any)?.couponCode || undefined;
         if (orderItems.length > 0 || orderTotal > 0) {
           trackPurchase(
             {
@@ -480,6 +481,7 @@ export const CheckoutPageModule = () => {
               total: orderTotal,
               tax: orderTax,
               shipping: orderShipping,
+              coupon: orderCoupon,
               items: orderItems,
             },
             ordId
@@ -535,6 +537,17 @@ export const CheckoutPageModule = () => {
         };
       });
       const checkoutTotal = checkoutItems.reduce((sum, it) => sum + it.price * it.quantity, 0);
+      const checkoutSignature = `${checkoutItems
+        .map((it) => `${it.id}:${it.quantity}:${it.price}`)
+        .sort()
+        .join("|")}__${checkoutTotal.toFixed(2)}`;
+      const beginCheckoutStorageKey = "s4r_tracked_begin_checkout";
+      try {
+        if (sessionStorage.getItem(beginCheckoutStorageKey) === checkoutSignature) {
+          return;
+        }
+        sessionStorage.setItem(beginCheckoutStorageKey, checkoutSignature);
+      } catch {}
       trackBeginCheckout(checkoutItems, checkoutTotal);
     } catch {
       // Analytics must never interrupt checkout
@@ -905,24 +918,70 @@ export const CheckoutPageModule = () => {
   }, [selectedAddressId, effectiveAddresses, showAddressForm]);
 
   // Handle successful payment redirect & resolve actual payment method badge non-blockingly
+  const syncedSuccessOrderRef = useRef<string | null>(null);
+  const emitPurchaseAnalyticsRef = useRef(emitPurchaseAnalytics);
+  emitPurchaseAnalyticsRef.current = emitPurchaseAnalytics;
+
   useEffect(() => {
     if (!isSuccessParam) return;
     setVerificationPhase("confirmed");
     setCurrentStep(3);
+
+    const storedSnap = orderIdParam ? loadConfirmedOrderSnapshot() : null;
+    const hasMatchingSnap = Boolean(orderIdParam && storedSnap?.orderNumber === orderIdParam);
+    if (orderIdParam && hasMatchingSnap && storedSnap) {
+      emitPurchaseAnalyticsRef.current(orderIdParam, storedSnap);
+    }
+
     clearCart();
     clearPendingPaymentOrder();
     clearGuestCheckoutDraft();
     try {
       localStorage.removeItem("s4r_checkout_coupon");
+      sessionStorage.removeItem("s4r_tracked_begin_checkout");
     } catch {}
 
-    if (orderIdParam && !isOrderCompleted) {
+    if (orderIdParam && !isOrderCompleted && syncedSuccessOrderRef.current !== orderIdParam) {
+      syncedSuccessOrderRef.current = orderIdParam;
       let active = true;
       syncOrderPaymentStatus(orderIdParam)
         .then((res) => {
-          if (active && res?.paymentMethod) {
+          if (!active || !res) return;
+          if (res.paymentMethod) {
             setConfirmedDisplayMethod(res.paymentMethod);
             setPaymentOption(res.paymentMethod as PaymentMethodType);
+          }
+          // Fallback for gateway redirects (PayU/CCAvenue/Snapmint) when sessionStorage snapshot is absent
+          if (!hasMatchingSnap && res.isConfirmed && res.orderSummary) {
+            const summary = res.orderSummary;
+            emitPurchaseAnalyticsRef.current(orderIdParam, {
+              orderNumber: summary.orderNumber || orderIdParam,
+              items: (summary.items || []).map((it) => ({
+                id: it.id || it.sku || "",
+                sku: it.sku || undefined,
+                name: it.name || "Product",
+                price: Number(it.price || 0),
+                quantity: Math.max(1, Number(it.quantity) || 1),
+              })),
+              shippingAddress: {
+                name: "",
+                street: "",
+                city: "",
+                state: "",
+                pincode: "",
+                phone: "",
+              },
+              pricing: {
+                subtotal: Number(summary.pricing?.total ?? 0),
+                shippingCost: Number(summary.pricing?.shipping ?? 0),
+                discount: 0,
+                tax: Number(summary.pricing?.tax ?? 0),
+                total: Number(summary.pricing?.total ?? 0),
+                ...(summary.pricing?.couponCode ? { couponCode: summary.pricing.couponCode } : {}),
+              } as any,
+              paymentMethod: (res.paymentMethod || "online").toUpperCase(),
+              createdAt: Date.now(),
+            });
           }
         })
         .catch(() => {});

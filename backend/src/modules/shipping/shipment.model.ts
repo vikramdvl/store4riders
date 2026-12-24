@@ -68,6 +68,7 @@ export interface ShipmentDocument extends Document {
   attemptCount?: number;
   snapmintFinalStatusSent?: boolean;
   destinationHubWaSentAt?: Date;
+  destinationHubEmailSentAt?: Date;
   
   // Financials
   customerShippingCharge?: number;
@@ -155,6 +156,7 @@ const shipmentSchema = new Schema<ShipmentDocument>(
     attemptCount: { type: Number, default: 0 },
     snapmintFinalStatusSent: { type: Boolean, default: false },
     destinationHubWaSentAt: { type: Date },
+    destinationHubEmailSentAt: { type: Date },
     
     customerShippingCharge: { type: Number },
     providerShippingCharge: { type: Number },
