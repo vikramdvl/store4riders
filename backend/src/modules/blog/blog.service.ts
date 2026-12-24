@@ -11,6 +11,10 @@ import { NotFoundError, ConflictError, ValidationError } from "../../core/errors
 import { slugify, sanitizeAuthorBioHtml } from "@store4riders/shared-utils";
 import { FilterQuery } from "mongoose";
 import { getCache, setCache, clearBlogCaches } from "../../core/cache/redis";
+import {
+  collectBlogRevalidatePaths,
+  triggerStorefrontRevalidation,
+} from "../../core/utils/storefrontRevalidate";
 
 const BLOG_LIST_TTL = 1800; // 30 minutes (invalidated instantly on admin blog writes)
 const BLOG_DETAIL_TTL = 3600; // 1 hour (invalidated instantly on admin blog writes)
@@ -302,6 +306,14 @@ export class BlogService {
     }
 
     await clearBlogCaches();
+    if ((created.status || "published") === "published") {
+      triggerStorefrontRevalidation(
+        collectBlogRevalidatePaths({
+          slug: created.slug,
+          categorySlug: created.categorySlug,
+        })
+      );
+    }
     return created;
   }
 
@@ -409,6 +421,18 @@ export class BlogService {
     }
 
     await clearBlogCaches();
+    if (existing.status === "published" || updated.status === "published") {
+      triggerStorefrontRevalidation([
+        ...collectBlogRevalidatePaths({
+          slug: existing.slug,
+          categorySlug: existing.categorySlug,
+        }),
+        ...collectBlogRevalidatePaths({
+          slug: updated.slug,
+          categorySlug: updated.categorySlug,
+        }),
+      ]);
+    }
     if (existing.slug && updated.slug && existing.slug !== updated.slug) {
       const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
       await UrlRedirectService.recordSlugChange(
@@ -441,6 +465,14 @@ export class BlogService {
     }
 
     await clearBlogCaches();
+    if (deleted.status !== "draft") {
+      triggerStorefrontRevalidation(
+        collectBlogRevalidatePaths({
+          slug: deleted.slug,
+          categorySlug: deleted.categorySlug,
+        })
+      );
+    }
     return deleted;
   }
 
@@ -498,6 +530,9 @@ export class BlogService {
       articleCount: 0,
     });
     await clearBlogCaches();
+    triggerStorefrontRevalidation(
+      collectBlogRevalidatePaths({ categorySlug: created.slug })
+    );
     return created;
   }
 
@@ -531,6 +566,10 @@ export class BlogService {
       );
     }
     await clearBlogCaches();
+    triggerStorefrontRevalidation([
+      ...collectBlogRevalidatePaths({ categorySlug: existing.slug }),
+      ...collectBlogRevalidatePaths({ categorySlug: updated.slug }),
+    ]);
     if (existing.slug && updated.slug && existing.slug !== updated.slug) {
       const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
       await UrlRedirectService.recordSlugChange(
@@ -551,6 +590,9 @@ export class BlogService {
     }
     await BlogRepository.clearCategoryFromPosts(String(deleted._id || id), deleted.slug);
     await clearBlogCaches();
+    triggerStorefrontRevalidation(
+      collectBlogRevalidatePaths({ categorySlug: deleted.slug })
+    );
     return deleted;
   }
 
@@ -602,6 +644,7 @@ export class BlogService {
 
     if (categoriesSeeded > 0 || postsSeeded > 0) {
       await clearBlogCaches();
+      triggerStorefrontRevalidation(["/guides", "/sitemap.xml"]);
     }
 
     return { categoriesSeeded, postsSeeded };

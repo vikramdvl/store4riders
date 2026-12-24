@@ -5,9 +5,10 @@ const nextConfig = {
   output: 'standalone',    // Essential for lean Docker and VPS deployments
   poweredByHeader: false,  // Do not reveal X-Powered-By: Next.js header
   productionBrowserSourceMaps: false, // Never expose readable TypeScript/JSX source maps in production
-  // Ensure Meta, Instagram, Google, and link-preview crawlers always receive blocking <head> metadata
-  htmlLimitedBots:
-    /[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|meta-externalagent|meta-externalfetcher|Facebot|Instagram|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight/i,
+  // Always render complete <head> OpenGraph / product:* / canonical metadata before </head>
+  // for every client (prevents Next.js streaming metadata into RSC body scripts for generic Mozilla/5.0,
+  // Meta/Instagram app WebView, affiliate validator, and link-preview fetchers).
+  htmlLimitedBots: /.*/,
   async redirects() {
     return [
       {
@@ -142,12 +143,12 @@ const nextConfig = {
             key: 'Content-Security-Policy',
             value: [
               "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://www.google-analytics.com https://*.doubleclick.net https://www.googleadservices.com https://www.google.com https://connect.facebook.net https://checkout.razorpay.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
-              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+              "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://*.googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://*.google-analytics.com https://*.doubleclick.net https://*.g.doubleclick.net https://stats.g.doubleclick.net https://googleads.g.doubleclick.net https://www.googleadservices.com https://*.googleadservices.com https://*.googlesyndication.com https://www.google.com https://*.google.com https://*.google.co.in https://connect.facebook.net https://*.facebook.net https://www.facebook.com https://checkout.razorpay.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://tagmanager.google.com https://www.googletagmanager.com",
               "img-src 'self' data: blob: https:",
               "font-src 'self' data: https://fonts.gstatic.com",
-              "connect-src 'self' https://api.store4riders.com https://*.store4riders.com http://localhost:4000 https://*.amazonaws.com https://*.on.aws https://*.cloud.run https://d2zuvpvc0pfkya.cloudfront.net https://*.google-analytics.com https://www.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://*.googletagmanager.com https://www.googletagmanager.com https://*.doubleclick.net https://www.googleadservices.com https://www.google.com https://www.google.co.in https://www.facebook.com https://connect.facebook.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
-              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.googletagmanager.com https://www.facebook.com https://*.doubleclick.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "connect-src 'self' https://api.store4riders.com https://*.store4riders.com http://localhost:4000 https://*.amazonaws.com https://*.on.aws https://*.cloud.run https://d2zuvpvc0pfkya.cloudfront.net https://*.google-analytics.com https://www.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://*.googletagmanager.com https://www.googletagmanager.com https://tagmanager.google.com https://tagassistant.google.com https://*.doubleclick.net https://*.g.doubleclick.net https://stats.g.doubleclick.net https://googleads.g.doubleclick.net https://www.googleadservices.com https://*.googleadservices.com https://*.googlesyndication.com https://www.google.com https://*.google.com https://www.google.co.in https://*.google.co.in https://www.facebook.com https://*.facebook.com https://connect.facebook.net https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
+              "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://www.googletagmanager.com https://*.googletagmanager.com https://tagmanager.google.com https://www.facebook.com https://*.doubleclick.net https://*.g.doubleclick.net https://td.doubleclick.net https://bid.g.doubleclick.net https://www.google.com https://*.google.com https://www.googleadservices.com https://*.googlesyndication.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "form-action 'self' https://www.facebook.com https://*.payu.in https://*.payu.com https://*.ccavenue.com https://*.snapmint.com",
               "base-uri 'self'",
               "object-src 'none'",

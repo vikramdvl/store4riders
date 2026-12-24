@@ -16,6 +16,7 @@ vi.mock("@/core/utils/logger", () => ({
 }));
 
 import {
+  collectBlogRevalidatePaths,
   collectProductRevalidatePaths,
   triggerStorefrontRevalidation,
 } from "../storefrontRevalidate";
@@ -42,10 +43,25 @@ describe("storefrontRevalidate", () => {
     expect(paths).toContain("/");
     expect(paths).toContain("/products");
     expect(paths).toContain("/sale");
+    expect(paths).toContain("/sitemap.xml");
     expect(paths).toContain("/ls2-ff800-storm-ii");
     expect(paths).toContain("/motorcycle-helmets");
     expect(paths).toContain("/ls2-ff800-storm-ii-helmets-touring-range");
     expect(paths).toContain("/brands/ls2-helmets");
+  });
+
+  it("collects guides hub, post, category, and sitemap paths for blog updates", () => {
+    const paths = collectBlogRevalidatePaths({
+      slug: "choosing-a-motorcycle-smart-display",
+      categorySlug: "expert-tips",
+    });
+
+    expect(paths).toContain("/guides");
+    expect(paths).toContain("/sitemap.xml");
+    expect(paths).toContain("/guides/post/choosing-a-motorcycle-smart-display");
+    expect(paths).toContain("/guides/choosing-a-motorcycle-smart-display");
+    expect(paths).toContain("/guides/category/expert-tips");
+    expect(paths).toContain("/guides/expert-tips");
   });
 
   it("posts sanitized paths only to non-admin storefront origins with x-revalidate-secret", async () => {

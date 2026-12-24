@@ -6,7 +6,18 @@ import { resolveActiveSpecialPrice, normalizeLegacyMediaUrl } from "@store4rider
 
 const FEED_CACHE_KEY = "google_merchant_feed_v2";
 const FACEBOOK_FEED_CACHE_KEY = "facebook_catalog_feed_v2";
-const FEED_CACHE_TTL_SECONDS = 1800; // 30 minutes
+const FEED_CACHE_TTL_SECONDS = 1800; // 30 minutes fresh
+const FEED_STALE_TTL_SECONDS = 86400; // 24 hours stale-while-revalidate safety window
+
+interface FeedCacheEntry {
+  value: string;
+  freshUntil: number;
+  staleUntil: number;
+}
+
+const memoryFeedCache = new Map<string, FeedCacheEntry>();
+const inFlightFeedJobs = new Map<string, Promise<string>>();
+const inFlightFeedItems = new Map<string, Promise<NormalizedFeedItem[]>>();
 
 const DEFAULT_GOOGLE_TAXONOMY_RULES: Array<{ match: RegExp; category: string }> = [
   {
@@ -237,12 +248,20 @@ export class FeedService {
       if (!primaryImage) continue;
 
       const enabledVariants = Array.isArray(product.variants)
-        ? product.variants.filter(
-            (v: any) =>
-              v &&
-              v.sku &&
-              (v.status !== "disabled" || Number(v.stock) > 0 || product.allowBackorders === true)
-          )
+        ? product.variants
+            .filter(
+              (v: any) =>
+                v &&
+                v.sku &&
+                (v.status !== "disabled" || Number(v.stock) > 0 || product.allowBackorders === true)
+            )
+            // Always emit in-stock variants first so Meta Commerce Manager defaults the
+            // collapsed product row to an Eligible in-stock variant (matching OG tags).
+            .sort((a: any, b: any) => {
+              const aIn = product.allowBackorders === true || Number(a.stock) > 0 ? 1 : 0;
+              const bIn = product.allowBackorders === true || Number(b.stock) > 0 ? 1 : 0;
+              return bIn - aIn;
+            })
         : [];
 
       if (enabledVariants.length > 0) {
@@ -337,140 +356,199 @@ export class FeedService {
     return items;
   }
 
-  static async generateGoogleMerchantFeed(siteOrigin?: string): Promise<string> {
-    const baseUrl = resolveBaseUrl(siteOrigin);
+  private static async getSharedFeedItems(baseUrl: string): Promise<NormalizedFeedItem[]> {
+    if (process.env.VITEST) {
+      return this.buildFeedItems(baseUrl);
+    }
+    const existing = inFlightFeedItems.get(baseUrl);
+    if (existing) return existing;
+    const job = this.buildFeedItems(baseUrl).finally(() => {
+      inFlightFeedItems.delete(baseUrl);
+    });
+    inFlightFeedItems.set(baseUrl, job);
+    return job;
+  }
 
-    const cacheKey = `${FEED_CACHE_KEY}_${baseUrl}`;
-    if (!process.env.VITEST) {
-      try {
-        const cached = await getCache(cacheKey);
-        if (typeof cached === "string" && cached.startsWith("<?xml")) {
-          return cached;
+  private static async resolveCachedFeed(
+    cacheKey: string,
+    validator: (value: unknown) => value is string,
+    builder: () => Promise<string>
+  ): Promise<string> {
+    if (process.env.VITEST) {
+      return builder();
+    }
+
+    const now = Date.now();
+    const mem = memoryFeedCache.get(cacheKey);
+    if (mem && validator(mem.value)) {
+      if (now < mem.freshUntil) {
+        return mem.value;
+      }
+      if (now < mem.staleUntil) {
+        // Stale-while-revalidate: serve immediately and refresh once in background
+        if (!inFlightFeedJobs.has(cacheKey)) {
+          const refresh = this.runSingleFlightFeedBuild(cacheKey, builder).catch(() => mem.value);
+          void refresh;
         }
-      } catch {
-        // Non-blocking cache read
+        return mem.value;
       }
     }
 
-    const items = await this.buildFeedItems(baseUrl);
-    const itemsXml = items.map((item) =>
-      [
-        "    <item>",
-        `      <g:id>${escapeXml(item.id)}</g:id>`,
-        ...(item.itemGroupId ? [`      <g:item_group_id>${escapeXml(item.itemGroupId)}</g:item_group_id>`] : []),
-        `      <g:title>${escapeXml(item.title.slice(0, 150))}</g:title>`,
-        `      <g:description>${escapeXml(item.description)}</g:description>`,
-        `      <g:link>${escapeXml(item.link)}</g:link>`,
-        `      <g:image_link>${escapeXml(item.imageLink)}</g:image_link>`,
-        ...item.additionalImageLinks.map(
-          (url) => `      <g:additional_image_link>${escapeXml(url)}</g:additional_image_link>`
-        ),
-        `      <g:availability>${item.inStock ? "in_stock" : "out_of_stock"}</g:availability>`,
-        `      <g:price>${escapeXml(formatInrPrice(item.basePrice))}</g:price>`,
-        ...(item.specialPrice
-          ? [`      <g:sale_price>${escapeXml(formatInrPrice(item.specialPrice))}</g:sale_price>`]
-          : []),
-        `      <g:brand>${escapeXml(item.brand)}</g:brand>`,
-        `      <g:mpn>${escapeXml(item.mpn)}</g:mpn>`,
-        ...(item.gtin ? [`      <g:gtin>${escapeXml(item.gtin)}</g:gtin>`] : []),
-        `      <g:identifier_exists>${item.identifierExists ? "true" : "false"}</g:identifier_exists>`,
-        `      <g:condition>new</g:condition>`,
-        `      <g:google_product_category>${escapeXml(item.googleProductCategory)}</g:google_product_category>`,
-        ...(item.gender ? [`      <g:gender>${escapeXml(item.gender)}</g:gender>`] : []),
-        ...(item.ageGroup ? [`      <g:age_group>${escapeXml(item.ageGroup)}</g:age_group>`] : []),
-        ...(item.color ? [`      <g:color>${escapeXml(item.color)}</g:color>`] : []),
-        ...(item.size ? [`      <g:size>${escapeXml(item.size)}</g:size>`] : []),
-        "    </item>",
-      ].join("\n")
-    );
-
-    const xml = [
-      '<?xml version="1.0" encoding="UTF-8"?>',
-      '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
-      "  <channel>",
-      "    <title>Store4Riders Product Feed</title>",
-      `    <link>${escapeXml(baseUrl)}</link>`,
-      "    <description>Certified motorcycle riding gear, helmets, jackets, boots, gloves &amp; accessories.</description>",
-      ...itemsXml,
-      "  </channel>",
-      "</rss>",
-    ].join("\n");
-
-    if (!process.env.VITEST) {
-      setCache(cacheKey, xml, FEED_CACHE_TTL_SECONDS).catch(() => {});
+    try {
+      const cached = await getCache(cacheKey);
+      if (validator(cached)) {
+        memoryFeedCache.set(cacheKey, {
+          value: cached,
+          freshUntil: now + FEED_CACHE_TTL_SECONDS * 1000,
+          staleUntil: now + FEED_STALE_TTL_SECONDS * 1000,
+        });
+        return cached;
+      }
+    } catch {
+      // Non-blocking cache read
     }
 
-    return xml;
+    return this.runSingleFlightFeedBuild(cacheKey, builder);
+  }
+
+  private static async runSingleFlightFeedBuild(
+    cacheKey: string,
+    builder: () => Promise<string>
+  ): Promise<string> {
+    const existing = inFlightFeedJobs.get(cacheKey);
+    if (existing) return existing;
+
+    const job = builder()
+      .then((value) => {
+        const now = Date.now();
+        memoryFeedCache.set(cacheKey, {
+          value,
+          freshUntil: now + FEED_CACHE_TTL_SECONDS * 1000,
+          staleUntil: now + FEED_STALE_TTL_SECONDS * 1000,
+        });
+        setCache(cacheKey, value, FEED_CACHE_TTL_SECONDS).catch(() => {});
+        return value;
+      })
+      .finally(() => {
+        inFlightFeedJobs.delete(cacheKey);
+      });
+
+    inFlightFeedJobs.set(cacheKey, job);
+    return job;
+  }
+
+  static async generateGoogleMerchantFeed(siteOrigin?: string): Promise<string> {
+    const baseUrl = resolveBaseUrl(siteOrigin);
+    const cacheKey = `${FEED_CACHE_KEY}_${baseUrl}`;
+
+    return this.resolveCachedFeed(
+      cacheKey,
+      (v): v is string => typeof v === "string" && v.startsWith("<?xml"),
+      async () => {
+        const items = await this.getSharedFeedItems(baseUrl);
+        const itemsXml = items.map((item) =>
+          [
+            "    <item>",
+            `      <g:id>${escapeXml(item.id)}</g:id>`,
+            ...(item.itemGroupId ? [`      <g:item_group_id>${escapeXml(item.itemGroupId)}</g:item_group_id>`] : []),
+            `      <g:title>${escapeXml(item.title.slice(0, 150))}</g:title>`,
+            `      <g:description>${escapeXml(item.description)}</g:description>`,
+            `      <g:link>${escapeXml(item.link)}</g:link>`,
+            `      <g:image_link>${escapeXml(item.imageLink)}</g:image_link>`,
+            ...item.additionalImageLinks.map(
+              (url) => `      <g:additional_image_link>${escapeXml(url)}</g:additional_image_link>`
+            ),
+            `      <g:availability>${item.inStock ? "in_stock" : "out_of_stock"}</g:availability>`,
+            `      <g:price>${escapeXml(formatInrPrice(item.basePrice))}</g:price>`,
+            ...(item.specialPrice
+              ? [`      <g:sale_price>${escapeXml(formatInrPrice(item.specialPrice))}</g:sale_price>`]
+              : []),
+            `      <g:brand>${escapeXml(item.brand)}</g:brand>`,
+            `      <g:mpn>${escapeXml(item.mpn)}</g:mpn>`,
+            ...(item.gtin ? [`      <g:gtin>${escapeXml(item.gtin)}</g:gtin>`] : []),
+            `      <g:identifier_exists>${item.identifierExists ? "true" : "false"}</g:identifier_exists>`,
+            `      <g:condition>new</g:condition>`,
+            `      <g:google_product_category>${escapeXml(item.googleProductCategory)}</g:google_product_category>`,
+            ...(item.gender ? [`      <g:gender>${escapeXml(item.gender)}</g:gender>`] : []),
+            ...(item.ageGroup ? [`      <g:age_group>${escapeXml(item.ageGroup)}</g:age_group>`] : []),
+            ...(item.color ? [`      <g:color>${escapeXml(item.color)}</g:color>`] : []),
+            ...(item.size ? [`      <g:size>${escapeXml(item.size)}</g:size>`] : []),
+            "    </item>",
+          ].join("\n")
+        );
+
+        return [
+          '<?xml version="1.0" encoding="UTF-8"?>',
+          '<rss version="2.0" xmlns:g="http://base.google.com/ns/1.0">',
+          "  <channel>",
+          "    <title>Store4Riders Product Feed</title>",
+          `    <link>${escapeXml(baseUrl)}</link>`,
+          "    <description>Certified motorcycle riding gear, helmets, jackets, boots, gloves &amp; accessories.</description>",
+          ...itemsXml,
+          "  </channel>",
+          "</rss>",
+        ].join("\n");
+      }
+    );
   }
 
   static async generateFacebookCatalogCsv(siteOrigin?: string): Promise<string> {
     const baseUrl = resolveBaseUrl(siteOrigin);
     const cacheKey = `${FACEBOOK_FEED_CACHE_KEY}_${baseUrl}`;
 
-    if (!process.env.VITEST) {
-      try {
-        const cached = await getCache(cacheKey);
-        if (typeof cached === "string" && cached.startsWith("id,item_group_id,")) {
-          return cached;
-        }
-      } catch {
-        // Non-blocking cache read
+    return this.resolveCachedFeed(
+      cacheKey,
+      (v): v is string => typeof v === "string" && v.startsWith("id,item_group_id,"),
+      async () => {
+        const items = await this.getSharedFeedItems(baseUrl);
+        const header = [
+          "id",
+          "item_group_id",
+          "title",
+          "description",
+          "availability",
+          "condition",
+          "price",
+          "sale_price",
+          "link",
+          "image_link",
+          "additional_image_link",
+          "brand",
+          "mpn",
+          "google_product_category",
+          "gender",
+          "age_group",
+          "color",
+          "size",
+        ].join(",");
+
+        const rows = items.map((item) =>
+          [
+            item.id,
+            item.itemGroupId || "",
+            item.title.slice(0, 200),
+            item.description,
+            item.inStock ? "in stock" : "out of stock",
+            "new",
+            formatInrPrice(item.basePrice),
+            item.specialPrice ? formatInrPrice(item.specialPrice) : "",
+            item.link,
+            item.imageLink,
+            item.additionalImageLinks.join(","),
+            item.brand,
+            item.mpn,
+            item.googleProductCategory,
+            item.gender || "",
+            item.ageGroup || "",
+            item.color || "",
+            item.size || "",
+          ]
+            .map(escapeCsv)
+            .join(",")
+        );
+
+        return [header, ...rows].join("\n");
       }
-    }
-
-    const items = await this.buildFeedItems(baseUrl);
-    const header = [
-      "id",
-      "item_group_id",
-      "title",
-      "description",
-      "availability",
-      "condition",
-      "price",
-      "sale_price",
-      "link",
-      "image_link",
-      "additional_image_link",
-      "brand",
-      "mpn",
-      "google_product_category",
-      "gender",
-      "age_group",
-      "color",
-      "size",
-    ].join(",");
-
-    const rows = items.map((item) =>
-      [
-        item.id,
-        item.itemGroupId || "",
-        item.title.slice(0, 200),
-        item.description,
-        item.inStock ? "in stock" : "out of stock",
-        "new",
-        formatInrPrice(item.basePrice),
-        item.specialPrice ? formatInrPrice(item.specialPrice) : "",
-        item.link,
-        item.imageLink,
-        item.additionalImageLinks.join(","),
-        item.brand,
-        item.mpn,
-        item.googleProductCategory,
-        item.gender || "",
-        item.ageGroup || "",
-        item.color || "",
-        item.size || "",
-      ]
-        .map(escapeCsv)
-        .join(",")
     );
-
-    const csv = [header, ...rows].join("\n");
-
-    if (!process.env.VITEST) {
-      setCache(cacheKey, csv, FEED_CACHE_TTL_SECONDS).catch(() => {});
-    }
-
-    return csv;
   }
 }

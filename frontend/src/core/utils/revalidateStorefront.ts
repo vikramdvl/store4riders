@@ -50,7 +50,7 @@ export function collectProductStorefrontPaths(product?: {
   brand?: string;
   brandSlug?: string;
 } | null): string[] {
-  const paths: string[] = ["/", "/products", "/sale"];
+  const paths: string[] = ["/", "/products", "/sale", "/sitemap.xml"];
   if (!product) return paths;
 
   if (product.slug) {
@@ -87,7 +87,7 @@ export function collectCategoryStorefrontPaths(
   category?: { _id?: any; id?: any; slug?: string } | null,
   options?: { tree?: any[]; previousSlug?: string | null }
 ): string[] {
-  const paths: string[] = ["/", "/products"];
+  const paths: string[] = ["/", "/products", "/sitemap.xml"];
   if (!category && !options?.previousSlug) return paths;
 
   paths.push(...resolveCategoryPathsBySlugs([category?.slug, options?.previousSlug]));

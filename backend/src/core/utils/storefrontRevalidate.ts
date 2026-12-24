@@ -45,7 +45,7 @@ export function collectProductRevalidatePaths(product?: {
   hiddenCategorySlugs?: string[];
   brand?: string;
 } | null): string[] {
-  const paths: string[] = ["/", "/products", "/sale"];
+  const paths: string[] = ["/", "/products", "/sale", "/sitemap.xml"];
   if (!product) return paths;
 
   if (product.slug) {
@@ -70,6 +70,35 @@ export function collectProductRevalidatePaths(product?: {
       .replace(/^-+|-+$/g, "");
     if (brandSlug) {
       paths.push(`/brands/${brandSlug}`);
+    }
+  }
+
+  return sanitizeRevalidatePaths(paths);
+}
+
+/**
+ * Collects storefront paths impacted by a blog post or blog category mutation.
+ */
+export function collectBlogRevalidatePaths(input?: {
+  slug?: string;
+  categorySlug?: string;
+} | null): string[] {
+  const paths: string[] = ["/guides", "/sitemap.xml"];
+  if (!input) return paths;
+
+  if (input.slug) {
+    const cleanSlug = String(input.slug).trim().replace(/^\/+|\/+$/g, "");
+    if (cleanSlug) {
+      paths.push(`/guides/post/${cleanSlug}`);
+      paths.push(`/guides/${cleanSlug}`);
+    }
+  }
+
+  if (input.categorySlug) {
+    const cleanCat = String(input.categorySlug).trim().replace(/^\/+|\/+$/g, "");
+    if (cleanCat) {
+      paths.push(`/guides/category/${cleanCat}`);
+      paths.push(`/guides/${cleanCat}`);
     }
   }
 

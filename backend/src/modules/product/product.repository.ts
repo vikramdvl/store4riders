@@ -792,7 +792,8 @@ export class ProductRepository {
   static async incrementSalesCount(productId: string, quantity: number, session?: any): Promise<boolean> {
     const result = await ProductModel.updateOne(
       { _id: productId },
-      { $inc: { salesCount: quantity } }
+      { $inc: { salesCount: quantity } },
+      { timestamps: false }
     ).session(session || null).exec();
     return result.modifiedCount > 0;
   }
@@ -800,7 +801,8 @@ export class ProductRepository {
   static async decrementSalesCount(productId: string, quantity: number, session?: any): Promise<boolean> {
     const result = await ProductModel.updateOne(
       { _id: productId },
-      { $inc: { salesCount: -quantity } }
+      { $inc: { salesCount: -quantity } },
+      { timestamps: false }
     ).session(session || null).exec();
     return result.modifiedCount > 0;
   }

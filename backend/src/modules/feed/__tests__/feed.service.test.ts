@@ -322,6 +322,57 @@ describe("Google Merchant Feed & Product Taxonomy", () => {
         "https://store4riders.s3.ap-south-2.amazonaws.com/catalog/product/f/o/forma-adventure-boots---high-_2__6.jpg"
       );
     });
+
+    it("emits in-stock variants before out-of-stock variants so Meta defaults the product row to Eligible", async () => {
+      vi.spyOn(CategoryModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([]),
+          }),
+        }),
+      } as any);
+
+      vi.spyOn(ProductModel, "find").mockReturnValue({
+        select: () => ({
+          lean: () => ({
+            exec: vi.fn().mockResolvedValue([
+              {
+                _id: "p_bbg",
+                name: "BBG Xplorer Riding Jacket",
+                slug: "bbg-xplorer-riding-jacket",
+                sku: "BXRJ",
+                brand: "BBG",
+                basePrice: 5500,
+                images: [{ url: "https://cdn.example.com/bbg.jpg" }],
+                variants: [
+                  {
+                    sku: "BXRJ-M-Black/Orange",
+                    price: 5500,
+                    stock: 0,
+                    status: "enabled",
+                    attributes: { color: "Black/Orange", size: "M" },
+                  },
+                  {
+                    sku: "BXRJ-XL-Black/Flu.Yellow",
+                    price: 5500,
+                    stock: 4,
+                    status: "enabled",
+                    attributes: { color: "Black/Flu.Yellow", size: "XL" },
+                  },
+                ],
+              },
+            ]),
+          }),
+        }),
+      } as any);
+
+      const csv = await FeedService.generateFacebookCatalogCsv("https://www.store4riders.com");
+      const lines = csv.split("\n");
+      expect(lines[1]).toContain("BXRJ-XL-Black/Flu.Yellow,BXRJ,");
+      expect(lines[1]).toContain(",in stock,");
+      expect(lines[2]).toContain("BXRJ-M-Black/Orange,BXRJ,");
+      expect(lines[2]).toContain(",out of stock,");
+    });
   });
 
   describe("XML sanitization", () => {

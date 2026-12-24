@@ -5,6 +5,7 @@ import { BlogRepository } from "../blog.repository";
 import { BlogService } from "../blog.service";
 import { BlogController } from "../blog.controller";
 import { BlogPostModel, BlogCategoryModel } from "../blog.model";
+import * as storefrontRevalidate from "../../../core/utils/storefrontRevalidate";
 
 describe("Blog Module Regression Suite (Repository, Service & Controller)", () => {
   beforeEach(() => {
@@ -117,6 +118,20 @@ describe("Blog Module Regression Suite (Repository, Service & Controller)", () =
         { articleCount: 11 }
       );
     });
+
+    it("incrementViews must pass { timestamps: false } so page views do not inflate sitemap lastmod", async () => {
+      const updateSpy = vi.spyOn(BlogPostModel, "findByIdAndUpdate").mockReturnValue({
+        exec: vi.fn().mockResolvedValue(null),
+      } as any);
+
+      await BlogRepository.incrementViews("post-123");
+
+      expect(updateSpy).toHaveBeenCalledWith(
+        "post-123",
+        { $inc: { views: 1 } },
+        { timestamps: false }
+      );
+    });
   });
 
   describe("BlogService CRUD & Category Count Integrity", () => {
@@ -175,6 +190,66 @@ describe("Blog Module Regression Suite (Repository, Service & Controller)", () =
       expect(countSpy).toHaveBeenCalledTimes(1);
       expect(countSpy).toHaveBeenCalledWith("expert-tips");
       expect(updateCountSpy).toHaveBeenCalledWith("expert-tips", 1);
+    });
+
+    it("updatePost triggers storefront revalidation for both old and new paths including /sitemap.xml", async () => {
+      const revalidateSpy = vi
+        .spyOn(storefrontRevalidate, "triggerStorefrontRevalidation")
+        .mockImplementation(() => {});
+      vi.spyOn(BlogRepository, "findPostById").mockResolvedValue({
+        _id: "post-2",
+        title: "Old Guide",
+        slug: "old-guide",
+        content: "<p>Old guide content</p>",
+        status: "published",
+        categorySlug: "expert-tips",
+      } as any);
+      vi.spyOn(BlogRepository, "findPostBySlug").mockResolvedValue(null);
+      vi.spyOn(BlogRepository, "updatePost").mockImplementation(async (id, data) => ({
+        _id: id,
+        ...data,
+      } as any));
+      vi.spyOn(BlogRepository, "countPostsByCategory").mockResolvedValue(2);
+      vi.spyOn(BlogRepository, "updateCategoryArticleCount").mockResolvedValue(undefined);
+
+      await BlogService.updatePost("post-2", {
+        slug: "new-guide",
+        categorySlug: "helmet-guides",
+      });
+
+      expect(revalidateSpy).toHaveBeenCalledTimes(1);
+      const passedPaths = revalidateSpy.mock.calls[0][0];
+      expect(passedPaths).toContain("/sitemap.xml");
+      expect(passedPaths).toContain("/guides");
+      expect(passedPaths).toContain("/guides/post/old-guide");
+      expect(passedPaths).toContain("/guides/post/new-guide");
+      expect(passedPaths).toContain("/guides/category/expert-tips");
+      expect(passedPaths).toContain("/guides/category/helmet-guides");
+    });
+
+    it("updatePost skips storefront and sitemap revalidation when saving a draft-to-draft edit", async () => {
+      const revalidateSpy = vi
+        .spyOn(storefrontRevalidate, "triggerStorefrontRevalidation")
+        .mockImplementation(() => {});
+      vi.spyOn(BlogRepository, "findPostById").mockResolvedValue({
+        _id: "post-draft",
+        title: "Draft Guide",
+        slug: "draft-guide",
+        content: "<p>Draft content</p>",
+        status: "draft",
+        categorySlug: "expert-tips",
+      } as any);
+      vi.spyOn(BlogRepository, "updatePost").mockImplementation(async (id, data) => ({
+        _id: id,
+        status: "draft",
+        ...data,
+      } as any));
+
+      await BlogService.updatePost("post-draft", {
+        title: "Draft Guide Updated",
+      });
+
+      expect(revalidateSpy).not.toHaveBeenCalled();
     });
   });
 

@@ -348,7 +348,7 @@ export class CategoryService {
     }
     try {
       const { triggerStorefrontRevalidation } = await import("../../core/utils/storefrontRevalidate");
-      triggerStorefrontRevalidation(["/", "/products", "/sale"]);
+      triggerStorefrontRevalidation(["/", "/products", "/sale", "/sitemap.xml"]);
     } catch {
       // Non-blocking storefront revalidation
     }

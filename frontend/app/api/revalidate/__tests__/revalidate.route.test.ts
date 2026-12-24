@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 
 const revalidatePathMock = vi.fn();
+const revalidateTagMock = vi.fn();
 
 vi.mock("next/cache", () => ({
   revalidatePath: (...args: any[]) => revalidatePathMock(...args),
+  revalidateTag: (...args: any[]) => revalidateTagMock(...args),
 }));
 
 import { POST } from "../route";
@@ -47,6 +49,33 @@ describe("POST /api/revalidate — Admin Auth Cookie & Scope Regression", () => 
     expect(revalidatePathMock).toHaveBeenCalledWith("/");
     expect(revalidatePathMock).toHaveBeenCalledWith("/products");
     expect(revalidatePathMock).toHaveBeenCalledWith("/motorcycle-helmets/helmet-cleaners");
+    expect(revalidateTagMock).not.toHaveBeenCalled();
+
+    fetchSpy.mockRestore();
+  });
+
+  it("expires the sitemap cache tag immediately when /sitemap.xml is revalidated", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ success: true, data: { role: "super_admin" } }),
+    } as Response);
+
+    const req = new NextRequest("https://www.store4riders.com/api/revalidate", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        cookie: "adminAccessToken=admin_cookie_jwt",
+      },
+      body: JSON.stringify({
+        paths: ["/guides", "/sitemap.xml"],
+      }),
+    });
+
+    const res = await POST(req);
+    expect(res.status).toBe(200);
+    expect(revalidatePathMock).toHaveBeenCalledWith("/guides");
+    expect(revalidatePathMock).toHaveBeenCalledWith("/sitemap.xml");
+    expect(revalidateTagMock).toHaveBeenCalledWith("sitemap", { expire: 0 });
 
     fetchSpy.mockRestore();
   });

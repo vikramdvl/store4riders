@@ -1,4 +1,4 @@
-import { revalidatePath } from "next/cache";
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { clearServerCategoryTreeCache } from "@/core/utils/serverCategoryTreeCache";
 import { clearServerHomepageCache } from "@/core/utils/serverHomepageCache";
@@ -101,6 +101,9 @@ export async function GET(request: NextRequest) {
     if (path === "/") {
       revalidatePath("/", "layout");
     }
+    if (path === "/sitemap.xml") {
+      revalidateTag("sitemap", { expire: 0 });
+    }
     return NextResponse.json({ revalidated: true, path, timestamp: Date.now() });
   } catch (err: any) {
     return NextResponse.json({ message: "Error revalidating path", error: err?.message }, { status: 500 });
@@ -128,11 +131,18 @@ export async function POST(request: NextRequest) {
   try {
     clearServerCategoryTreeCache();
     clearServerHomepageCache();
+    let shouldRevalidateSitemap = false;
     for (const path of paths) {
       revalidatePath(path);
       if (path === "/") {
         revalidatePath("/", "layout");
       }
+      if (path === "/sitemap.xml") {
+        shouldRevalidateSitemap = true;
+      }
+    }
+    if (shouldRevalidateSitemap) {
+      revalidateTag("sitemap", { expire: 0 });
     }
     return NextResponse.json({
       revalidated: true,

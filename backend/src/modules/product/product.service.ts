@@ -3282,7 +3282,7 @@ export class ProductService {
               session.endSession();
             }
             if (successCount > 0) {
-              triggerStorefrontRevalidation(["/", "/products", "/sale"]);
+              triggerStorefrontRevalidation(["/", "/products", "/sale", "/sitemap.xml"]);
             }
             resolve({ successCount, errorRows });
           } catch (error: any) {

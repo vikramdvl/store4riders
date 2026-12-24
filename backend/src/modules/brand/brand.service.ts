@@ -4,6 +4,7 @@ import { IBrand } from "@store4riders/shared-types";
 import { ConflictError, NotFoundError } from "../../core/errors/AppError";
 import { BRANDS_METADATA, BrandMetadataRecord } from "./data/brands-metadata";
 import { getCache, setCache, clearBrandCaches, clearProductCaches } from "../../core/cache/redis";
+import { triggerStorefrontRevalidation } from "../../core/utils/storefrontRevalidate";
 import { findBrandMetadata, getBrandLookupTerms, resolveBrandAliasMatch } from "../../core/utils/brandQuery";
 
 const BRAND_CACHE_TTL = 3600; // 1 hour
@@ -330,6 +331,12 @@ export class BrandService {
           });
           await clearBrandCaches();
           await clearProductCaches(true);
+          triggerStorefrontRevalidation([
+            "/",
+            "/brands",
+            "/sitemap.xml",
+            restored?.slug ? `/brands/${restored.slug}` : undefined,
+          ]);
           return restored;
         }
         throw new ConflictError(`Brand with slug "${cleanSlug}" already exists ("${existing.name}")`);
@@ -339,6 +346,12 @@ export class BrandService {
     const created = await BrandRepository.create(createPayload);
     await clearBrandCaches();
     await clearProductCaches(true);
+    triggerStorefrontRevalidation([
+      "/",
+      "/brands",
+      "/sitemap.xml",
+      created?.slug ? `/brands/${created.slug}` : undefined,
+    ]);
     return created;
   }
 
@@ -394,6 +407,13 @@ export class BrandService {
     if (!brand) throw new NotFoundError("Brand not found");
     await clearBrandCaches();
     await clearProductCaches(true);
+    triggerStorefrontRevalidation([
+      "/",
+      "/brands",
+      "/sitemap.xml",
+      previousBrand?.slug ? `/brands/${previousBrand.slug}` : undefined,
+      brand?.slug ? `/brands/${brand.slug}` : undefined,
+    ]);
     if (previousBrand?.slug && brand.slug && previousBrand.slug !== brand.slug) {
       const { UrlRedirectService } = await import("../url-redirect/url-redirect.service");
       await UrlRedirectService.recordSlugChange(
@@ -464,6 +484,12 @@ export class BrandService {
     if (!brand) throw new NotFoundError("Brand not found");
     await clearBrandCaches();
     await clearProductCaches(true);
+    triggerStorefrontRevalidation([
+      "/",
+      "/brands",
+      "/sitemap.xml",
+      brand?.slug ? `/brands/${brand.slug}` : undefined,
+    ]);
     return brand;
   }
 }

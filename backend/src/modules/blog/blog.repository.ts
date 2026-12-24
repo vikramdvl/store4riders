@@ -206,7 +206,11 @@ export class BlogRepository {
   }
 
   static async incrementViews(id: string): Promise<void> {
-    await BlogPostModel.findByIdAndUpdate(id, { $inc: { views: 1 } }).exec();
+    await BlogPostModel.findByIdAndUpdate(
+      id,
+      { $inc: { views: 1 } },
+      { timestamps: false }
+    ).exec();
   }
 
   static async countPostsByCategory(categorySlug: string): Promise<number> {
