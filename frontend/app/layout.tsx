@@ -32,6 +32,7 @@ const cdnUrl = (process.env.NEXT_PUBLIC_CDN_URL || "").trim().replace(/\/+$/, ""
 const envGtmId = process.env.NEXT_PUBLIC_GTM_ID;
 const envFbPixelId = process.env.NEXT_PUBLIC_FB_PIXEL_ID;
 const envGaMeasurementId = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+const envClarityId = process.env.NEXT_PUBLIC_CLARITY_ID;
 const envGoogleSiteVerification = process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION;
 
 export const metadata: Metadata = {
@@ -105,6 +106,7 @@ export default async function RootLayout({
   const gtmId = (storeSettings?.gtmId || envGtmId || "").trim() || undefined;
   const gaMeasurementId = (storeSettings?.gaMeasurementId || envGaMeasurementId || "").trim() || undefined;
   const fbPixelId = (storeSettings?.fbPixelId || envFbPixelId || "").trim() || undefined;
+  const clarityId = (envClarityId || "").trim() || undefined;
   const googleSiteVerification =
     (storeSettings?.googleSiteVerification || envGoogleSiteVerification || "").trim() || undefined;
   const returnDays =
@@ -191,6 +193,7 @@ export default async function RootLayout({
             gtmId={gtmId}
             gaMeasurementId={gaMeasurementId}
             fbPixelId={fbPixelId}
+            clarityId={clarityId}
           />
           <NavigationProgress />
           <div className="flex-1 w-full">

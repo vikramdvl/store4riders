@@ -25,10 +25,17 @@ import {
   isCanonicalCategoryPath,
   isKnownCategorySlug,
   findCategoryNodeInTree,
+  validateCategoryUrlPath,
 } from "@/core/utils/navCategories";
 import { cleanRichContent, extractDescriptionAndFaqs } from "@/core/utils/cleanRichContent";
 import { getCachedServerCategoryTree } from "@/core/utils/serverCategoryTreeCache";
-import { getProductThumbnailUrl } from "@/core/utils/mediaUrlHelper";
+import {
+  getProductThumbnailUrl,
+  isUtilityOrInfographicImage,
+  normalizeExternalImageUrl,
+  normalizeForCompare,
+  toCatalogCdnWebpUrl,
+} from "@/core/utils/mediaUrlHelper";
 import {
   slimCategoryNodeForClient,
   slimCatalogProductsPayload,
@@ -298,12 +305,17 @@ function buildProductMetadata(product: any, candidateSlug: string): Metadata {
   };
 }
 
-function buildCategoryMetadata(categoryNode: any, slugArray: string[]): Metadata {
+function buildCategoryMetadata(
+  categoryNode: any,
+  slugArray: string[],
+  canonicalPathOverride?: string
+): Metadata {
   const title = categoryNode.metaTitle || `${categoryNode.name} - Motorcycle Gear | Store4Riders`;
   const description =
     categoryNode.metaDescription ||
     `Explore the best collection of ${categoryNode.name} at Store4Riders. Certified gear, best prices & express delivery across India.`;
-  const canonicalPath = `/${slugArray.map((s) => s.toLowerCase().trim()).join("/")}`;
+  const canonicalPath =
+    canonicalPathOverride || `/${slugArray.map((s) => s.toLowerCase().trim()).join("/")}`;
   const categoryImage = categoryNode.image || categoryNode.imageUrl || DEFAULT_OG_IMAGE;
 
   return {
@@ -466,6 +478,76 @@ async function ProductPageBody({
   );
 }
 
+function resolveInitialHeroPreloadUrl(product: any, initialColorQuery?: string): string | null {
+  if (!product || typeof product !== "object") return null;
+
+  let candidateRaw = "";
+
+  if (initialColorQuery && initialColorQuery.trim()) {
+    const normQuery = normalizeForCompare(initialColorQuery);
+    const colorImages =
+      product.colorImages && typeof product.colorImages === "object"
+        ? product.colorImages
+        : null;
+
+    if (colorImages) {
+      const exactEntry = Object.entries(colorImages).find(
+        ([k, v]) => typeof v === "string" && v.trim() && normalizeForCompare(k) === normQuery
+      );
+      if (exactEntry && typeof exactEntry[1] === "string") {
+        candidateRaw = exactEntry[1];
+      }
+    }
+
+    if (!candidateRaw && Array.isArray(product.variants)) {
+      const matchedVariant = product.variants.find((v: any) => {
+        if (!v?.imageUrl || typeof v.imageUrl !== "string") return false;
+        const attrs = v.attributes || {};
+        const colorKey = Object.keys(attrs).find(
+          (k) => k.toLowerCase().includes("color") || k.toLowerCase().includes("colour")
+        );
+        return colorKey ? normalizeForCompare(String(attrs[colorKey])) === normQuery : false;
+      });
+      if (matchedVariant?.imageUrl) {
+        candidateRaw = matchedVariant.imageUrl;
+      }
+    }
+
+    // If a color query doesn't cleanly match a known color image, skip preloading
+    // to avoid wasting bandwidth on the wrong image.
+    if (!candidateRaw) {
+      return null;
+    }
+  } else {
+    const firstGalleryUrl = product.images?.[0]?.url;
+    if (typeof firstGalleryUrl === "string" && firstGalleryUrl.trim() && firstGalleryUrl !== "/no-image.svg") {
+      candidateRaw = firstGalleryUrl;
+    } else if (
+      typeof product.thumbnail === "string" &&
+      product.thumbnail.trim() &&
+      product.thumbnail !== "/no-image.svg" &&
+      !isUtilityOrInfographicImage(product.thumbnail)
+    ) {
+      candidateRaw = product.thumbnail;
+    }
+  }
+
+  if (!candidateRaw) return null;
+
+  const normalized = normalizeExternalImageUrl(candidateRaw);
+  const finalUrl = toCatalogCdnWebpUrl(normalized) || normalized;
+
+  if (!finalUrl || finalUrl === "/no-image.svg" || finalUrl.startsWith("data:") || finalUrl.startsWith("blob:")) {
+    return null;
+  }
+
+  if (!finalUrl.startsWith("https://") && !finalUrl.startsWith("http://") && !finalUrl.startsWith("/")) {
+    return null;
+  }
+
+  return finalUrl;
+}
+
 async function renderProductPage(
   rawProduct: any,
   candidateSlug: string,
@@ -493,9 +575,19 @@ async function renderProductPage(
   const initialSizeQuery = Array.isArray(rawSize) ? rawSize[0] : rawSize;
 
   const productOgTags = buildProductOpenGraphTags(rawProduct);
+  const heroPreloadUrl = resolveInitialHeroPreloadUrl(rawProduct, initialColorQuery);
 
   return (
     <>
+      {heroPreloadUrl && (
+        <link
+          rel="preload"
+          as="image"
+          href={heroPreloadUrl}
+          fetchPriority="high"
+          referrerPolicy="no-referrer"
+        />
+      )}
       {productOgTags.map((tag) => (
         <meta key={tag.property} property={tag.property} content={tag.content} />
       ))}
@@ -556,11 +648,23 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
 
   const isCanonicalCategory = isCanonicalCategoryPath(slugArray);
 
+  const buildValidatedCategoryMetadata = async (categoryNode: any): Promise<Metadata> => {
+    const tree = await getCategoryTree();
+    const validation = validateCategoryUrlPath(tree, slugArray, categoryNode);
+    if (validation.status === "invalid") {
+      return {
+        title: "Page Not Found | Store4Riders",
+        robots: getRobotsMetadata(false),
+      };
+    }
+    return buildCategoryMetadata(categoryNode, slugArray, validation.canonicalPath);
+  };
+
   if (isCanonicalCategory) {
     // Fast-path for unambiguous official storefront category URLs
     const categoryNode = await getCategoryNode(candidateSlug);
     if (categoryNode) {
-      return buildCategoryMetadata(categoryNode, slugArray);
+      return buildValidatedCategoryMetadata(categoryNode);
     }
     // Symmetrical fallback in case category node isn't in DB
     const product = await getProduct(candidateSlug);
@@ -577,7 +681,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
       return buildProductMetadata(product, candidateSlug);
     }
     if (categoryNode) {
-      return buildCategoryMetadata(categoryNode, slugArray);
+      return buildValidatedCategoryMetadata(categoryNode);
     }
   } else {
     // Product slug fast-path: resolve product directly without triggering a 404 category fallback fetch
@@ -587,7 +691,7 @@ export async function generateMetadata({ params }: CategoryPageProps): Promise<M
     }
     const categoryNode = await getCategoryNode(candidateSlug);
     if (categoryNode) {
-      return buildCategoryMetadata(categoryNode, slugArray);
+      return buildValidatedCategoryMetadata(categoryNode);
     }
   }
 
@@ -712,6 +816,29 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     }
   }
 
+  const [categoryTree, initialAggregations] = await Promise.all([
+    getCategoryTree(),
+    !hasFilterParams ? getCategoryInitialAggregations(candidateSlug) : Promise.resolve(undefined),
+  ]);
+
+  // Enforce strict canonical category hierarchy across the entire storefront
+  const urlValidation = validateCategoryUrlPath(categoryTree, slugArray, categoryNode);
+  if (urlValidation.status === "invalid") {
+    return resolveNotFoundOrRedirect();
+  }
+  if (urlValidation.status === "redirect") {
+    const qsParams = new URLSearchParams();
+    for (const [key, val] of Object.entries(resolvedSearchParams)) {
+      if (Array.isArray(val)) {
+        val.forEach((v) => qsParams.append(key, v));
+      } else if (typeof val === "string") {
+        qsParams.append(key, val);
+      }
+    }
+    const qs = qsParams.toString() ? `?${qsParams.toString()}` : "";
+    permanentRedirect(`${urlValidation.canonicalPath}${qs}`);
+  }
+
   const collectionProducts: any[] = initialProductsData?.items || [];
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://www.store4riders.com";
 
@@ -726,7 +853,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
   const categoryDescription =
     cleanRawDesc ||
     `Explore our certified range of ${categoryName} at Store4Riders. High quality motorcycle gear with fast delivery across India.`;
-  const currentUrl = `${siteUrl}/${slugArray.join("/")}`;
+  const currentUrl = `${siteUrl}${urlValidation.canonicalPath}`;
 
   const collectionSchema = buildCollectionSchema({
     title: categoryName,
@@ -736,7 +863,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     products: collectionProducts,
   });
 
-  // Schema: BreadcrumbList
+  // Schema: BreadcrumbList (prefer live tree names/URLs when available)
   const breadcrumbElements: Array<{ name: string; url: string }> = [
     {
       name: "Home",
@@ -744,28 +871,28 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     },
   ];
 
-  let accumulatedPath = "";
-  slugArray.forEach((seg, idx) => {
-    accumulatedPath += `/${seg}`;
-    const isLast = idx === slugArray.length - 1;
-    const segName =
-      isLast && categoryNode?.name
-        ? categoryNode.name
-        : seg.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  if (urlValidation.breadcrumbs.length > 0) {
+    breadcrumbElements.push(...urlValidation.breadcrumbs);
+  } else {
+    let accumulatedPath = "";
+    slugArray.forEach((seg, idx) => {
+      accumulatedPath += `/${seg}`;
+      const isLast = idx === slugArray.length - 1;
+      const segName =
+        isLast && categoryNode?.name
+          ? categoryNode.name
+          : seg.replace(/[-_]/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
-    breadcrumbElements.push({
-      name: segName,
-      url: accumulatedPath,
+      breadcrumbElements.push({
+        name: segName,
+        url: accumulatedPath,
+      });
     });
-  });
+  }
 
   const breadcrumbSchema = buildBreadcrumbSchema(breadcrumbElements, siteUrl);
   const faqSchema = buildFAQSchema(categoryNode?.faqs);
 
-  const [categoryTree, initialAggregations] = await Promise.all([
-    getCategoryTree(),
-    !hasFilterParams ? getCategoryInitialAggregations(candidateSlug) : Promise.resolve(undefined),
-  ]);
   const clientCategoryNode = slimCategoryNodeForClient(categoryNode, categoryTree);
   const clientProductsData = slimCatalogProductsPayload(initialProductsData);
 

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { AdminService } from "../admin.service";
 import { OrderModel } from "../../order/order.model";
 import { ShipmentModel } from "../../shipping/shipment.model";
+import { ShippingTrackingEventModel } from "../../shipping/models/shipping-tracking-event.model";
 import { PaymentModel } from "../../payment/payment.model";
 
 vi.mock("../../order/order.model", () => ({
@@ -15,6 +16,12 @@ vi.mock("../../shipping/shipment.model", () => ({
   ShipmentModel: {
     find: vi.fn(),
     countDocuments: vi.fn(),
+  },
+}));
+
+vi.mock("../../shipping/models/shipping-tracking-event.model", () => ({
+  ShippingTrackingEventModel: {
+    find: vi.fn(),
   },
 }));
 
@@ -40,6 +47,12 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
     vi.mocked(PaymentModel.find).mockReturnValue({
       select: vi.fn().mockReturnThis(),
       populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    } as any);
+    vi.mocked(ShippingTrackingEventModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
       lean: vi.fn().mockReturnThis(),
       exec: vi.fn().mockResolvedValue([]),
     } as any);
@@ -558,21 +571,114 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
 
     expect(OrderModel.countDocuments).toHaveBeenCalledWith({
       status: "delivered",
-      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+      $or: [
+        { deliveredAt: { $gte: expectedFrom, $lte: expectedTo } },
+        { deliveredAt: null, updatedAt: { $gte: expectedFrom, $lte: expectedTo } },
+      ],
     });
     expect(OrderModel.countDocuments).toHaveBeenCalledWith({
-      $or: [{ status: "packed" }],
-      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+      $or: [{ status: "packed", updatedAt: { $gte: expectedFrom, $lte: expectedTo } }],
     });
     expect(OrderModel.countDocuments).toHaveBeenCalledWith({
-      $or: [{ status: "shipped" }],
-      createdAt: { $gte: expectedFrom, $lte: expectedTo },
+      $or: [{ status: "shipped", updatedAt: { $gte: expectedFrom, $lte: expectedTo } }],
     });
     expect(result.overallPipeline.deliveredTotal).toBe(42);
-    expect(result.overallPipeline.deliveredTodayTotal).toBe(3);
+    expect(result.overallPipeline.deliveredTodayTotal).toBe(42);
     expect(result.appliedDateRange).toEqual({
       fromDate: "2026-12-01",
       toDate: "2026-12-22",
+    });
+  });
+
+  it("shows a shipment created on 23 Dec and picked up on 24 Dec in 24 Dec IN_TRANSIT (both pickupDate and tracking-event fallback)", async () => {
+    const mockOrderQuery = vi.fn().mockReturnValue({
+      sort: vi.fn().mockReturnThis(),
+      skip: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockReturnThis(),
+      select: vi.fn().mockReturnThis(),
+      populate: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([]),
+    });
+
+    vi.mocked(OrderModel.find).mockImplementation(mockOrderQuery);
+    vi.mocked(OrderModel.countDocuments).mockResolvedValue(2);
+
+    // Shipment A: explicit pickupDate on 24 Dec
+    // Shipment B: legacy (no pickupDate), updatedAt drifted to 25 Dec, real PICKED_UP event on 24 Dec
+    // Shipment C: picked up on 23 Dec (must NOT appear on 24 Dec even if order.updatedAt bumped)
+    const transitShipments = [
+      {
+        _id: "sh_a",
+        orderId: "ord_a",
+        status: "IN_TRANSIT",
+        pickupDate: new Date("2026-12-24T05:30:00.000Z"), // 11:00 AM IST on 24 Dec
+        createdAt: new Date("2026-12-23T06:00:00.000Z"),
+        updatedAt: new Date("2026-12-24T12:00:00.000Z"),
+      },
+      {
+        _id: "sh_b",
+        orderId: "ord_b",
+        status: "IN_TRANSIT",
+        createdAt: new Date("2026-12-23T06:00:00.000Z"),
+        updatedAt: new Date("2026-12-25T10:00:00.000Z"),
+      },
+      {
+        _id: "sh_c",
+        orderId: "ord_c",
+        status: "IN_TRANSIT",
+        pickupDate: new Date("2026-12-23T08:00:00.000Z"), // 1:30 PM IST on 23 Dec
+        createdAt: new Date("2026-12-22T06:00:00.000Z"),
+        updatedAt: new Date("2026-12-24T14:00:00.000Z"),
+      },
+    ];
+
+    vi.mocked(ShipmentModel.find).mockImplementation((query: any) => {
+      const statuses = query?.status?.$in || [];
+      const rows = statuses.includes("PICKED_UP") ? transitShipments : [];
+      return {
+        select: vi.fn().mockReturnThis(),
+        sort: vi.fn().mockReturnThis(),
+        lean: vi.fn().mockReturnThis(),
+        exec: vi.fn().mockResolvedValue(rows),
+      } as any;
+    });
+
+    vi.mocked(ShippingTrackingEventModel.find).mockReturnValue({
+      select: vi.fn().mockReturnThis(),
+      sort: vi.fn().mockReturnThis(),
+      lean: vi.fn().mockReturnThis(),
+      exec: vi.fn().mockResolvedValue([
+        {
+          shipmentId: "sh_b",
+          internalState: "PICKED_UP",
+          eventTimestamp: new Date("2026-12-24T09:00:00.000Z"), // 2:30 PM IST on 24 Dec
+        },
+      ]),
+    } as any);
+
+    await AdminService.getLogisticsDashboardStats({
+      fromDate: "2026-12-24",
+      toDate: "2026-12-24",
+      status: "IN_TRANSIT",
+    });
+
+    const expectedFrom = new Date("2026-12-24T00:00:00.000+05:30");
+    const expectedTo = new Date("2026-12-24T23:59:59.999+05:30");
+
+    // Matched order IDs include ord_a (pickupDate 24 Dec) and ord_b (event 24 Dec), NOT ord_c (picked up 23 Dec)
+    // And all 3 shipment order IDs are excluded from the manual order.updatedAt fallback so ord_c cannot leak!
+    expect(OrderModel.countDocuments).toHaveBeenCalledWith({
+      $or: [
+        {
+          status: "shipped",
+          updatedAt: { $gte: expectedFrom, $lte: expectedTo },
+          _id: { $nin: ["ord_a", "ord_b", "ord_c"] },
+        },
+        {
+          _id: { $in: ["ord_a", "ord_b"] },
+        },
+      ],
     });
   });
 });

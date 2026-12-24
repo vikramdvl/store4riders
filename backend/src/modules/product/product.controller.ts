@@ -23,20 +23,30 @@ export class ProductController {
       const userId = extractAdminFromAuth(req);
       await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     }
-    const { filters, page, limit, sort, search, seoPrioritySlug } = ProductValidator.validateListQuery(req);
+    const priceSeoParentOverrides = !isAdmin
+      ? await ProductService.resolveCategoryParentOverrides(
+          req.nextUrl.searchParams.get("category") || undefined
+        )
+      : undefined;
+    const { filters, page, limit, sort, search, seoPrioritySlug } = ProductValidator.validateListQuery(
+      req,
+      undefined,
+      priceSeoParentOverrides
+    );
     const { items, totalCount } = await ProductService.getProducts(filters, page, limit, sort, {
       bypassCache: isAdmin,
       seoPrioritySlug: !isAdmin ? seoPrioritySlug : undefined,
       searchQuery: !isAdmin ? search : undefined,
       buildSearchFilters: !isAdmin
-        ? (relaxed) => ProductValidator.validateListQuery(req, relaxed).filters
+        ? (relaxed) => ProductValidator.validateListQuery(req, relaxed, priceSeoParentOverrides).filters
         : undefined,
     });
     return ApiResponse.paginated(items, totalCount, page, limit);
   }
 
   static async getAggregations(req: NextRequest) {
-    if (req.nextUrl.searchParams.get("scope") === "admin") {
+    const isAdmin = req.nextUrl.searchParams.get("scope") === "admin";
+    if (isAdmin) {
       const { extractAdminFromAuth } = await import("../../core/middlewares/auth");
       const { checkPermission } = await import("../../core/middlewares/permission");
       const { PermissionAction } = await import("../../core/config/permissions");
@@ -44,7 +54,16 @@ export class ProductController {
       const userId = extractAdminFromAuth(req);
       await checkPermission(userId, PermissionAction.VIEW_DASHBOARD, UserService.getRole);
     }
-    const { filters, category } = ProductValidator.validateListQuery(req);
+    const priceSeoParentOverrides = !isAdmin
+      ? await ProductService.resolveCategoryParentOverrides(
+          req.nextUrl.searchParams.get("category") || undefined
+        )
+      : undefined;
+    const { filters, category } = ProductValidator.validateListQuery(
+      req,
+      undefined,
+      priceSeoParentOverrides
+    );
     const searchParams = req.nextUrl.searchParams;
     
     const rawMinPrice = searchParams.get('priceFrom') || searchParams.get('minPrice') || searchParams.get('priceMin');

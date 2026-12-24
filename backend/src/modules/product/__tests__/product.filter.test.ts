@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { ProductValidator } from '../product.validator';
+import {
+  extractCategoryLeafSlugs,
+  extractPriceSeoCategorySlugs,
+  resolveDirectL1ParentSlugInTree,
+  resolveDirectParentSlugInTree,
+} from '../product.category-constants';
 import { NextRequest } from 'next/server';
 
 describe('Product Filter & Query Validation Suite', () => {
@@ -345,6 +351,151 @@ describe('Product Filter & Query Validation Suite', () => {
       const adminReq = createMockReq('http://localhost/api/products?category=helmets-between-rs-5000-6000&scope=admin');
       const adminRes = ProductValidator.validateListQuery(adminReq);
       const adminHidden = (adminRes.filters as any).$and.find((cond: any) => cond.hiddenCategorySlugs?.$nin);
+      expect(adminHidden).toBeUndefined();
+    });
+
+    it('should scope price-SEO auto-match to the resolved direct L1 parent while preserving explicit admin/CSV assignments', () => {
+      const tree = [
+        {
+          slug: 'motorcycle-helmets',
+          children: [
+            {
+              slug: 'full-face-helmets',
+              children: [
+                { slug: 'best-helmets-under-rs-5000', children: [] },
+                { slug: 'helmets-between-rs-5000-6000', children: [] },
+              ],
+            },
+            {
+              slug: 'off-road-helmets',
+              children: [{ slug: 'smk-allterra-helmets', children: [] }],
+            },
+            {
+              slug: 'soft-deleted-price',
+              children: [{ slug: 'helmets-below-rs-3000', isDeleted: true, children: [] }],
+            },
+          ],
+        },
+      ];
+
+      expect(extractPriceSeoCategorySlugs('best-helmets-under-rs-5000,riding-pants')).toEqual([
+        'best-helmets-under-rs-5000',
+      ]);
+      expect(resolveDirectParentSlugInTree(tree, 'best-helmets-under-rs-5000')).toBe('full-face-helmets');
+      expect(resolveDirectParentSlugInTree(tree, 'helmets-between-rs-5000-6000')).toBe('full-face-helmets');
+      expect(resolveDirectParentSlugInTree(tree, 'helmets-below-rs-3000')).toBeNull();
+      expect(resolveDirectParentSlugInTree([], 'best-helmets-under-rs-5000')).toBeNull();
+
+      // Fallback to slug parentId when category wasn't nested inside a DB parent node
+      expect(
+        resolveDirectParentSlugInTree(
+          [{ slug: 'best-helmets-under-rs-5000', parentId: 'full-face-helmets', children: [] }],
+          'best-helmets-under-rs-5000'
+        )
+      ).toBe('full-face-helmets');
+
+      const req = createMockReq('http://localhost/api/products?category=best-helmets-under-rs-5000');
+      const result = ProductValidator.validateListQuery(req, undefined, {
+        'best-helmets-under-rs-5000': 'full-face-helmets',
+      });
+      const andConditions = (result.filters as any).$and as any[];
+      const priceSeoOr = andConditions.find(
+        (cond: any) =>
+          Array.isArray(cond.$or) &&
+          cond.$or.some((sub: any) => sub.categorySlugs === 'best-helmets-under-rs-5000')
+      );
+      expect(priceSeoOr).toBeDefined();
+
+      // Manual Admin / CSV assignments stay respected
+      expect(priceSeoOr.$or.some((sub: any) => sub.categorySlugs === 'best-helmets-under-rs-5000')).toBe(true);
+      expect(priceSeoOr.$or.some((sub: any) => sub.categoryId === 'best-helmets-under-rs-5000')).toBe(true);
+
+      // Auto-match branch is strictly scoped to full-face-helmets (NOT motorcycle-helmets / helmets)
+      const autoBranch = priceSeoOr.$or.find((sub: any) => Array.isArray(sub.$and));
+      expect(autoBranch).toBeDefined();
+      const autoBranchStr = JSON.stringify(autoBranch);
+      expect(autoBranchStr).toContain('full-face-helmets');
+      expect(autoBranchStr).not.toContain('"motorcycle-helmets"');
+      expect(autoBranchStr).not.toContain('"helmets"');
+      // Hidden check on L1 parent is enforced inside auto-match branch
+      expect(autoBranchStr).toContain('hiddenCategorySlugs');
+
+      // Outer $and ALSO enforces direct L1 exclusion & hiddenCategorySlugs so legacy
+      // open-face/modular tags cannot leak through the manual branch
+      const outerHiddenLists = andConditions
+        .filter((c: any) => Array.isArray(c.hiddenCategorySlugs?.$nin))
+        .flatMap((c: any) => c.hiddenCategorySlugs.$nin);
+      expect(outerHiddenLists).toContain('best-helmets-under-rs-5000');
+      expect(outerHiddenLists).toContain('full-face-helmets');
+      expect(outerHiddenLists).not.toContain('motorcycle-helmets');
+      const outerBlocksOpenFace = andConditions.some(
+        (c: any) => c.name?.$not instanceof RegExp && c.name.$not.test('Axor Open Face Helmet')
+      );
+      expect(outerBlocksOpenFace).toBe(true);
+    });
+
+    it('should also inherit direct L1 exclusions and hiddenCategorySlugs for non-price L2 categories (e.g. buy-smk-stellar-helmets-online)', () => {
+      const tree = [
+        {
+          slug: 'motorcycle-helmets',
+          children: [
+            {
+              slug: 'full-face-helmets',
+              children: [
+                { slug: 'buy-smk-stellar-helmets-online', children: [] },
+                { slug: 'ls2-ff800-storm-ii-helmets-touring-range', children: [] },
+                { slug: 'smk-nova-helmets', children: [] },
+              ],
+            },
+            {
+              slug: 'modular-helmets',
+              children: [{ slug: 'smk-gullwing-helmets', children: [] }],
+            },
+            {
+              slug: 'off-road-helmets',
+              children: [{ slug: 'smk-allterra-helmets', children: [] }],
+            },
+          ],
+        },
+      ];
+
+      expect(extractCategoryLeafSlugs('motorcycle-helmets,buy-smk-stellar-helmets-online')).toEqual([
+        'buy-smk-stellar-helmets-online',
+      ]);
+      // L1 directly under L0 root returns null (must NOT inherit L0 motorcycle-helmets hiddenCategorySlugs)
+      expect(resolveDirectL1ParentSlugInTree(tree, 'full-face-helmets')).toBeNull();
+      // Non-price L2s resolve their real direct L1 parent
+      expect(resolveDirectL1ParentSlugInTree(tree, 'buy-smk-stellar-helmets-online')).toBe('full-face-helmets');
+      expect(resolveDirectL1ParentSlugInTree(tree, 'ls2-ff800-storm-ii-helmets-touring-range')).toBe('full-face-helmets');
+      expect(resolveDirectL1ParentSlugInTree(tree, 'smk-nova-helmets')).toBe('full-face-helmets');
+      expect(resolveDirectL1ParentSlugInTree(tree, 'smk-gullwing-helmets')).toBe('modular-helmets');
+      expect(resolveDirectL1ParentSlugInTree(tree, 'smk-allterra-helmets')).toBe('off-road-helmets');
+
+      // Storefront query on `buy-smk-stellar-helmets-online` inherits `full-face-helmets` exclusions & hidden check
+      const req = createMockReq('http://localhost/api/products?category=buy-smk-stellar-helmets-online');
+      const result = ProductValidator.validateListQuery(req, undefined, {
+        'buy-smk-stellar-helmets-online': 'full-face-helmets',
+      });
+      const andConditions = (result.filters as any).$and as any[];
+      const hiddenLists = andConditions
+        .filter((c: any) => Array.isArray(c.hiddenCategorySlugs?.$nin))
+        .flatMap((c: any) => c.hiddenCategorySlugs.$nin);
+      expect(hiddenLists).toContain('buy-smk-stellar-helmets-online');
+      expect(hiddenLists).toContain('full-face-helmets');
+      expect(hiddenLists).not.toContain('motorcycle-helmets');
+
+      // Full-face exclusion regex (blocking modular / open face / off road) is inherited
+      const hasFullFaceExclude = andConditions.some(
+        (c: any) => c.name?.$not instanceof RegExp && c.name.$not.test('Axor Open Face Helmet')
+      );
+      expect(hasFullFaceExclude).toBe(true);
+
+      // Admin scope bypasses inherited parent hiddenCategorySlugs & exclusions
+      const adminReq = createMockReq('http://localhost/api/products?category=buy-smk-stellar-helmets-online&scope=admin');
+      const adminRes = ProductValidator.validateListQuery(adminReq, undefined, {
+        'buy-smk-stellar-helmets-online': 'full-face-helmets',
+      });
+      const adminHidden = (adminRes.filters as any).$and.find((c: any) => c.hiddenCategorySlugs?.$nin);
       expect(adminHidden).toBeUndefined();
     });
   });

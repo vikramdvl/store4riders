@@ -18,6 +18,7 @@ import {
   buildOnSaleFilterCondition,
   buildPriceRangeFilterCondition,
   buildSearchSlugs,
+  isL0RootCategorySlug,
   parsePriceSeoCategory,
 } from "./product.category-constants";
 
@@ -129,7 +130,11 @@ export class ProductValidator {
    * @param {NextRequest} req - The incoming HTTP request.
    * @returns {{ filters: Record<string, unknown>, page: number, limit: number }}
    */
-  static validateListQuery(req: NextRequest, searchOverride?: string) {
+  static validateListQuery(
+    req: NextRequest,
+    searchOverride?: string,
+    priceSeoParentOverrides?: Record<string, string>
+  ) {
     const searchParams = req.nextUrl.searchParams;
     const rawPage = parseInt(searchParams.get("page") || "1", 10);
     const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
@@ -303,7 +308,11 @@ export class ProductValidator {
     let seoPrioritySlug: string | undefined;
     if (category) {
       const rawSlugs = category.split(",").map((s) => s.trim()).filter(Boolean);
-      const buildCatLeafCondition = (slugStr: string, rawInput: string) => {
+      const buildCatLeafCondition = (
+        slugStr: string,
+        rawInput: string,
+        includeParentScope = false
+      ) => {
         const searchSlugs = buildSearchSlugs(slugStr);
         const isHexId = /^[0-9a-fA-F]{24}$/.test(rawInput);
         const categoryMatchCondition: any = isHexId
@@ -318,6 +327,20 @@ export class ProductValidator {
         const hiddenCategoryCondition = isAdmin ? null : buildHiddenCategoryCondition(slugStr);
         const parts: any[] = [categoryMatchCondition, ...excludeConditions];
         if (hiddenCategoryCondition) parts.push(hiddenCategoryCondition);
+
+        // For non-price L2+ categories (e.g. `buy-smk-stellar-helmets-online` under
+        // `full-face-helmets`, `smk-allterra-helmets` under `off-road-helmets`),
+        // inherit the direct L1 parent's exclusion rules & hiddenCategorySlugs while
+        // keeping explicit admin/CSV assignments on the L2 itself visible.
+        const parentOverride =
+          includeParentScope && !isAdmin && !isHexId
+            ? priceSeoParentOverrides?.[slugStr]
+            : undefined;
+        if (parentOverride && parentOverride !== slugStr) {
+          parts.push(...buildCategoryExclusionConditions(parentOverride));
+          const parentHiddenCond = buildHiddenCategoryCondition(parentOverride);
+          if (parentHiddenCond) parts.push(parentHiddenCond);
+        }
         return parts.length === 1 ? parts[0] : { $and: parts };
       };
 
@@ -328,12 +351,14 @@ export class ProductValidator {
         }
         const priceSeo = parsePriceSeoCategory(cleanSlug);
         if (!priceSeo) {
-          return buildCatLeafCondition(cleanSlug, rawCat);
+          return buildCatLeafCondition(cleanSlug, rawCat, true);
         }
         if (rawSlugs.length === 1) {
           seoPrioritySlug = cleanSlug;
         }
-        const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
+        const effectiveParentSlug =
+          (!isAdmin && priceSeoParentOverrides?.[cleanSlug]) || priceSeo.parentSlug;
+        const parentCond = buildCatLeafCondition(effectiveParentSlug, effectiveParentSlug);
         const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
         const priceSeoOr = {
           $or: [
@@ -343,7 +368,14 @@ export class ProductValidator {
           ],
         };
         const priceSeoHiddenCond = isAdmin ? null : buildHiddenCategoryCondition(cleanSlug);
-        return priceSeoHiddenCond ? { $and: [priceSeoOr, priceSeoHiddenCond] } : priceSeoOr;
+        const priceSeoParts: any[] = [priceSeoOr];
+        if (priceSeoHiddenCond) priceSeoParts.push(priceSeoHiddenCond);
+        if (!isAdmin && priceSeoParentOverrides?.[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
+          priceSeoParts.push(...buildCategoryExclusionConditions(effectiveParentSlug));
+          const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+          if (parentHiddenCond) priceSeoParts.push(parentHiddenCond);
+        }
+        return priceSeoParts.length === 1 ? priceSeoParts[0] : { $and: priceSeoParts };
       };
 
       if (rawSlugs.length === 1) {
@@ -354,7 +386,9 @@ export class ProductValidator {
         const priceSeo = parsePriceSeoCategory(cleanSlug);
         if (priceSeo) {
           seoPrioritySlug = cleanSlug;
-          const parentCond = buildCatLeafCondition(priceSeo.parentSlug, priceSeo.parentSlug);
+          const effectiveParentSlug =
+            (!isAdmin && priceSeoParentOverrides?.[cleanSlug]) || priceSeo.parentSlug;
+          const parentCond = buildCatLeafCondition(effectiveParentSlug, effectiveParentSlug);
           const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, isAdmin);
           const priceSeoOr = {
             $or: [
@@ -367,6 +401,16 @@ export class ProductValidator {
           andConditions.push(priceSeoOr);
           if (priceSeoHiddenCond) {
             andConditions.push(priceSeoHiddenCond);
+          }
+          if (!isAdmin && priceSeoParentOverrides?.[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
+            const parentExcludes = buildCategoryExclusionConditions(effectiveParentSlug);
+            if (parentExcludes.length > 0) {
+              andConditions.push(...parentExcludes);
+            }
+            const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+            if (parentHiddenCond) {
+              andConditions.push(parentHiddenCond);
+            }
           }
         } else {
           const searchSlugs = buildSearchSlugs(cleanSlug);
@@ -387,6 +431,18 @@ export class ProductValidator {
           }
           if (hiddenCategoryCondition) {
             andConditions.push(hiddenCategoryCondition);
+          }
+          const directL1Parent =
+            !isAdmin && !isHexId ? priceSeoParentOverrides?.[cleanSlug] : undefined;
+          if (directL1Parent && directL1Parent !== cleanSlug) {
+            const parentExcludes = buildCategoryExclusionConditions(directL1Parent);
+            if (parentExcludes.length > 0) {
+              andConditions.push(...parentExcludes);
+            }
+            const parentHiddenCond = buildHiddenCategoryCondition(directL1Parent);
+            if (parentHiddenCond) {
+              andConditions.push(parentHiddenCond);
+            }
           }
         }
       } else if (rawSlugs.length > 1) {

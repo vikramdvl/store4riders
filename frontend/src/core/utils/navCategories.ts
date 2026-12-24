@@ -795,13 +795,17 @@ export function getStoreNavbarCategoryTree(dbCategories: any[] = []): IStoreCate
 
           if (matchesNode) {
             node.children = node.children || [];
+            const parentBase =
+              typeof node.linkUrl === "string" && node.linkUrl.startsWith("/")
+                ? node.linkUrl.split("?")[0].split("#")[0].replace(/\/+$/, "")
+                : `/${node.slug}`;
             node.children.push(
               mergeDbProps(
                 {
                   id: dbSlug,
                   name: dbCat.name,
                   slug: dbSlug,
-                  linkUrl: `/${node.slug}/${dbSlug}`,
+                  linkUrl: `${parentBase}/${dbSlug}`,
                   parentId: node._id || node.id,
                   groupName: targetSectionGroup || dbCat.menuGroup || undefined,
                   children: [],
@@ -1406,6 +1410,282 @@ export function collectTreePathsForCategory(
   walk(nodes, []);
   walk(getStoreNavbarCategoryTree(nodes), []);
   return Array.from(paths);
+}
+
+export interface CategoryUrlValidationResult {
+  status: "valid" | "redirect" | "invalid";
+  canonicalPath: string;
+  canonicalSegments: string[];
+  breadcrumbs: Array<{ name: string; url: string }>;
+}
+
+/**
+ * Strictly validates an incoming category URL path against the live merged
+ * storefront category tree (DB categories + official navbar taxonomy).
+ *
+ * - Exact canonical match (or official `linkUrl` such as `/riding-gear-for-women`,
+ *   `/bike-spares`) -> `"valid"` (200 OK)
+ * - Alias segments or short suffix paths (e.g. `/axor-open-face-helmets`,
+ *   `/helmets/full-face-helmet/best-helmets-under-rs-5000`) -> `"redirect"` (301 to canonical)
+ * - Mismatched/fabricated parent paths (e.g. `/motorcycle-helmets/modular-helmets/smk-allterra-helmets`)
+ *   -> `"invalid"` (404 Not Found after checking URL redirect rules)
+ * - Empty/unavailable DB tree -> fails open (`"valid"`) so transient backend outages
+ *   never cause false 404s.
+ */
+export function validateCategoryUrlPath(
+  dbTree: any[],
+  slugSegments: string[],
+  targetNode: { _id?: any; id?: any; slug?: string | null; name?: string | null; linkUrl?: string | null }
+): CategoryUrlValidationResult {
+  const cleanSeg = (s: string) =>
+    String(s || "")
+      .replace(/\.html$/i, "")
+      .toLowerCase()
+      .trim();
+
+  const incoming = (slugSegments || []).map(cleanSeg).filter(Boolean);
+  if (incoming.length === 0) {
+    return { status: "invalid", canonicalPath: "/", canonicalSegments: [], breadcrumbs: [] };
+  }
+
+  const incomingPath = `/${incoming.join("/")}`;
+
+  // Fail-open when live category tree is empty/unavailable
+  if (!Array.isArray(dbTree) || dbTree.length === 0) {
+    return {
+      status: "valid",
+      canonicalPath: incomingPath,
+      canonicalSegments: incoming,
+      breadcrumbs: [],
+    };
+  }
+
+  const targetId = targetNode?._id
+    ? String(targetNode._id).trim()
+    : targetNode?.id
+    ? String(targetNode.id).trim()
+    : "";
+  const isRealDbId = /^[0-9a-fA-F]{24}$/.test(targetId);
+  const targetSlug = cleanSeg(targetNode?.slug || incoming[incoming.length - 1] || "");
+
+  const parseLinkSegments = (linkUrl: unknown): string[] | null => {
+    if (typeof linkUrl !== "string") return null;
+    const raw = linkUrl.split("?")[0].split("#")[0].replace(/^\/+|\/+$/g, "");
+    if (!raw || raw.startsWith("brands/") || raw.startsWith("guides/")) return null;
+    const parts = raw.split("/").map(cleanSeg).filter(Boolean);
+    return parts.length > 0 ? parts : null;
+  };
+
+  const segmentsMatchLoosely = (a: string, b: string): boolean => {
+    if (a === b) return true;
+    if (a.replace(/s$/, "") === b.replace(/s$/, "")) return true;
+    return areCategorySlugsEquivalent(a, b);
+  };
+
+  type CandidateChain = {
+    segments: string[];
+    canonicalPath: string;
+    breadcrumbs: Array<{ name: string; url: string }>;
+    isExplicitLinkUrl: boolean;
+    isExactMatch: boolean;
+  };
+
+  const exactCandidates: CandidateChain[] = [];
+  const fallbackCandidates: CandidateChain[] = [];
+  let explicitlySoftDeleted = false;
+
+  const isExactTarget = (node: any, nSlug: string): boolean => {
+    const nodeId = node?._id ? String(node._id).trim() : node?.id ? String(node.id).trim() : "";
+    if (isRealDbId && nodeId === targetId) return true;
+    return Boolean(targetSlug) && Boolean(nSlug) && nSlug === targetSlug;
+  };
+
+  const isLooseTarget = (nSlug: string): boolean => {
+    return Boolean(targetSlug) && Boolean(nSlug) && segmentsMatchLoosely(nSlug, targetSlug);
+  };
+
+  const collectFromTree = (rootNodes: any[]) => {
+    const walk = (
+      nodes: any[],
+      effectiveAncestorSegs: string[],
+      rawAncestorSegs: string[],
+      ancestorCrumbs: Array<{ name: string; url: string }>
+    ) => {
+      for (const node of nodes) {
+        if (!node || typeof node !== "object") continue;
+        const nSlug = cleanSeg(node.slug || "");
+        if (node.isDeleted) {
+          if (nSlug && nSlug === targetSlug) {
+            explicitlySoftDeleted = true;
+          }
+          continue;
+        }
+
+        const linkSegs = parseLinkSegments(node.linkUrl);
+        const nodeLabel = String(node.name || nSlug.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()));
+        const effectiveNodeSeg =
+          linkSegs && linkSegs.length === 1 ? linkSegs[0] : nSlug;
+        const nextEffectiveSegs = effectiveNodeSeg
+          ? [...effectiveAncestorSegs, effectiveNodeSeg]
+          : effectiveAncestorSegs;
+        const nextRawSegs = nSlug ? [...rawAncestorSegs, nSlug] : rawAncestorSegs;
+        const canonicalNodeUrl =
+          !node.isCustom && linkSegs
+            ? `/${linkSegs.join("/")}`
+            : nextEffectiveSegs.length > 0
+            ? `/${nextEffectiveSegs.join("/")}`
+            : linkSegs
+            ? `/${linkSegs.join("/")}`
+            : incomingPath;
+        const nextCrumbs = [...ancestorCrumbs, { name: nodeLabel, url: canonicalNodeUrl }];
+
+        const exact = isExactTarget(node, nSlug);
+        const loose = !exact && isLooseTarget(nSlug);
+
+        if (exact || loose) {
+          const bucket = exact ? exactCandidates : fallbackCandidates;
+          if (linkSegs) {
+            bucket.push({
+              segments: linkSegs,
+              canonicalPath: `/${linkSegs.join("/")}`,
+              breadcrumbs: nextCrumbs,
+              isExplicitLinkUrl: !node.isCustom,
+              isExactMatch: exact,
+            });
+          }
+          if (nextEffectiveSegs.length > 0) {
+            const effPath = `/${nextEffectiveSegs.join("/")}`;
+            if (!linkSegs || effPath !== `/${linkSegs.join("/")}`) {
+              bucket.push({
+                segments: nextEffectiveSegs,
+                canonicalPath: effPath,
+                breadcrumbs: nextCrumbs,
+                isExplicitLinkUrl: false,
+                isExactMatch: exact,
+              });
+            }
+          }
+          if (nextRawSegs.length > 0) {
+            const rawPath = `/${nextRawSegs.join("/")}`;
+            if (rawPath !== `/${nextEffectiveSegs.join("/")}`) {
+              bucket.push({
+                segments: nextRawSegs,
+                canonicalPath: rawPath,
+                breadcrumbs: nextCrumbs,
+                isExplicitLinkUrl: false,
+                isExactMatch: exact,
+              });
+            }
+          }
+        }
+
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          walk(node.children, nextEffectiveSegs, nextRawSegs, nextCrumbs);
+        }
+      }
+    };
+
+    walk(rootNodes, [], [], []);
+  };
+
+  // 1. Prefer the merged storefront navbar tree (canonical URL hierarchy + custom DB children)
+  collectFromTree(getStoreNavbarCategoryTree(dbTree));
+
+  // 2. Fall back to the raw DB tree only if not found in the merged storefront tree
+  if (exactCandidates.length === 0 && fallbackCandidates.length === 0) {
+    collectFromTree(dbTree);
+  }
+
+  const candidates = exactCandidates.length > 0 ? exactCandidates : fallbackCandidates;
+
+  if (candidates.length === 0) {
+    if (explicitlySoftDeleted) {
+      return { status: "invalid", canonicalPath: "/", canonicalSegments: [], breadcrumbs: [] };
+    }
+    if (isCanonicalCategoryPath(incoming)) {
+      return {
+        status: "valid",
+        canonicalPath: incomingPath,
+        canonicalSegments: incoming,
+        breadcrumbs: [],
+      };
+    }
+    // Fail-open for single-segment fallback nodes fetched directly via /categories/:slug
+    if (incoming.length === 1) {
+      return {
+        status: "valid",
+        canonicalPath: incomingPath,
+        canonicalSegments: incoming,
+        breadcrumbs: [],
+      };
+    }
+    return { status: "invalid", canonicalPath: "/", canonicalSegments: [], breadcrumbs: [] };
+  }
+
+  // Choose the authoritative canonical entry: explicit `linkUrl` wins, otherwise deepest path
+  const canonicalEntry = [...candidates].sort((a, b) => {
+    if (a.isExplicitLinkUrl !== b.isExplicitLinkUrl) {
+      return a.isExplicitLinkUrl ? -1 : 1;
+    }
+    if (a.isExactMatch !== b.isExactMatch) {
+      return a.isExactMatch ? -1 : 1;
+    }
+    return b.segments.length - a.segments.length;
+  })[0];
+
+  // A. Exact match against canonical entry or any explicit valid linkUrl
+  const exactValidMatch = candidates.find(
+    (c) =>
+      c.segments.length === incoming.length &&
+      c.segments.every((seg, idx) => seg === incoming[idx]) &&
+      (c === canonicalEntry || c.isExplicitLinkUrl)
+  );
+  if (exactValidMatch) {
+    return {
+      status: "valid",
+      canonicalPath: exactValidMatch.canonicalPath,
+      canonicalSegments: exactValidMatch.segments,
+      breadcrumbs: exactValidMatch.breadcrumbs,
+    };
+  }
+
+  // B. Alias match (same depth, every segment matches canonically via alias/singular-plural)
+  const sameDepthAliasMatch = candidates.find(
+    (c) =>
+      c.segments.length === incoming.length &&
+      c.segments.every((seg, idx) => segmentsMatchLoosely(seg, incoming[idx]))
+  );
+  if (sameDepthAliasMatch) {
+    return {
+      status: "redirect",
+      canonicalPath: canonicalEntry.canonicalPath,
+      canonicalSegments: canonicalEntry.segments,
+      breadcrumbs: canonicalEntry.breadcrumbs,
+    };
+  }
+
+  // C. Short / suffix path (e.g. `/axor-open-face-helmets` -> `/motorcycle-helmets/open-face-helmets/axor-open-face-helmets`)
+  const suffixMatch = candidates.find((c) => {
+    if (incoming.length >= c.segments.length) return false;
+    const offset = c.segments.length - incoming.length;
+    return incoming.every((seg, idx) => segmentsMatchLoosely(c.segments[offset + idx], seg));
+  });
+  if (suffixMatch) {
+    return {
+      status: "redirect",
+      canonicalPath: canonicalEntry.canonicalPath,
+      canonicalSegments: canonicalEntry.segments,
+      breadcrumbs: canonicalEntry.breadcrumbs,
+    };
+  }
+
+  // D. Wrong / fabricated parent path -> 404 Not Found
+  return {
+    status: "invalid",
+    canonicalPath: canonicalEntry.canonicalPath,
+    canonicalSegments: canonicalEntry.segments,
+    breadcrumbs: canonicalEntry.breadcrumbs,
+  };
 }
 
 

@@ -4,12 +4,16 @@ import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import { usePublicSettings } from "@/core/hooks/usePaymentSettings";
 import { generateMetaEventId, trackPageView } from "@/core/utils/analytics";
+import { scheduleAfterLoadAndIdle } from "@/core/utils/scheduleIdle";
 
 interface DeferredAnalyticsProps {
   gtmId?: string;
   gaMeasurementId?: string;
   fbPixelId?: string;
+  clarityId?: string;
 }
+
+const VALID_CLARITY_ID_REGEX = /^[a-z0-9]+$/i;
 
 /**
  * Initializes and loads third-party analytics scripts (GTM, GA4, Meta Pixel)
@@ -24,8 +28,10 @@ export function DeferredAnalytics({
   gtmId,
   gaMeasurementId,
   fbPixelId,
+  clarityId,
 }: DeferredAnalyticsProps) {
   const pathname = usePathname();
+  const isAdminRoute = Boolean(pathname?.startsWith("/admin"));
   const { data: publicSettings } = usePublicSettings({
     includePolicyPages: false,
     staleTime: 5 * 60 * 1000,
@@ -34,13 +40,18 @@ export function DeferredAnalytics({
   const effectiveGtmId = (gtmId || publicSettings?.gtmId || "").trim() || undefined;
   const effectiveGaId = (gaMeasurementId || publicSettings?.gaMeasurementId || "").trim() || undefined;
   const effectiveFbPixelId = (fbPixelId || publicSettings?.fbPixelId || "").trim() || undefined;
+  const rawClarityId = (clarityId || "").trim();
+  const effectiveClarityId =
+    !isAdminRoute && rawClarityId && VALID_CLARITY_ID_REGEX.test(rawClarityId)
+      ? rawClarityId
+      : undefined;
 
-  const initializedRef = useRef({ gtm: "", ga: "", fb: "" });
+  const initializedRef = useRef({ gtm: "", ga: "", fb: "", clarity: "" });
   const injectedScriptsRef = useRef<Set<string>>(new Set());
   const lastTrackedPathRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!effectiveGtmId && !effectiveGaId && !effectiveFbPixelId) return;
+    if (!effectiveGtmId && !effectiveGaId && !effectiveFbPixelId && !effectiveClarityId) return;
     const win = window as any;
 
     // 1. Initialize lightweight queues immediately so early events are never dropped
@@ -86,7 +97,18 @@ export function DeferredAnalytics({
       win.fbq("track", "PageView", undefined, { eventID: generateMetaEventId("pv") });
     }
 
-    // 2. Inject GTM / GA4 / Meta Pixel scripts asynchronously right after hydration (non-blocking)
+    if (effectiveClarityId && initializedRef.current.clarity !== effectiveClarityId) {
+      initializedRef.current.clarity = effectiveClarityId;
+      if (typeof win.clarity !== "function") {
+        const clarityStub: any = function (...args: any[]) {
+          (clarityStub.q = clarityStub.q || []).push(args);
+        };
+        win.clarity = clarityStub;
+      }
+    }
+
+    // 2. Inject GTM / GA4 / Meta Pixel / Clarity scripts automatically after window load + idle
+    // (zero scroll/click gating so Tag Assistant, DebugView, and short visits always capture).
     const injectScript = (src: string, id: string) => {
       if (injectedScriptsRef.current.has(id) || document.getElementById(id)) return;
       injectedScriptsRef.current.add(id);
@@ -97,22 +119,36 @@ export function DeferredAnalytics({
       document.head.appendChild(s);
     };
 
-    if (effectiveGtmId) {
-      injectScript(
-        `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(effectiveGtmId)}`,
-        "gtm-container-script"
-      );
-    }
-    if (effectiveGaId) {
-      injectScript(
-        `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveGaId)}`,
-        "ga4-gtag-script"
-      );
-    }
-    if (effectiveFbPixelId) {
-      injectScript("https://connect.facebook.net/en_US/fbevents.js", "fb-pixel-script");
-    }
-  }, [effectiveGtmId, effectiveGaId, effectiveFbPixelId]);
+    const injectAllScripts = () => {
+      if (effectiveGtmId) {
+        injectScript(
+          `https://www.googletagmanager.com/gtm.js?id=${encodeURIComponent(effectiveGtmId)}`,
+          "gtm-container-script"
+        );
+      }
+      if (effectiveGaId) {
+        injectScript(
+          `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(effectiveGaId)}`,
+          "ga4-gtag-script"
+        );
+      }
+      if (effectiveFbPixelId) {
+        injectScript("https://connect.facebook.net/en_US/fbevents.js", "fb-pixel-script");
+      }
+      if (effectiveClarityId) {
+        injectScript(
+          `https://www.clarity.ms/tag/${encodeURIComponent(effectiveClarityId)}`,
+          "ms-clarity-script"
+        );
+      }
+    };
+
+    return scheduleAfterLoadAndIdle(injectAllScripts, {
+      loadFallbackMs: 1200,
+      idleTimeoutMs: 1500,
+      fallbackDelayMs: 600,
+    });
+  }, [effectiveGtmId, effectiveGaId, effectiveFbPixelId, effectiveClarityId]);
 
   // Track subsequent Next.js App Router client-side navigations without double-counting initial load
   useEffect(() => {

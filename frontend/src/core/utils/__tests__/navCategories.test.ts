@@ -8,6 +8,7 @@ import {
   isCanonicalCategoryPath,
   isKnownCategorySlug,
   areCategorySlugsEquivalent,
+  validateCategoryUrlPath,
 } from "../navCategories";
 
 describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", () => {
@@ -519,6 +520,247 @@ describe("navCategories Suite — Storefront Navbar & Admin Categories Tree", ()
       const unmappedSlugs = unmapped.map((c) => c.slug);
       expect(unmappedSlugs).not.toContain("helmet-cleaners");
       expect(unmappedSlugs).toContain("motorcycle-care");
+    });
+  });
+
+  describe("validateCategoryUrlPath — strict live-tree category URL validation", () => {
+    const sampleDbTree = [
+      {
+        _id: "507f1f77bcf86cd799439001",
+        name: "Motorcycle Helmets",
+        slug: "motorcycle-helmets",
+        children: [
+          {
+            _id: "507f1f77bcf86cd799439002",
+            name: "Full Face Helmets",
+            slug: "full-face-helmets",
+            children: [
+              {
+                _id: "507f1f77bcf86cd799439003",
+                name: "Best helmets under Rs.5000",
+                slug: "best-helmets-under-rs-5000",
+                children: [],
+              },
+              {
+                _id: "507f1f77bcf86cd799439004",
+                name: "Buy SMK Stellar Helmets Online",
+                slug: "buy-smk-stellar-helmets-online",
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "507f1f77bcf86cd799439005",
+            name: "Modular / Flip Up Helmets",
+            slug: "modular-helmets",
+            children: [],
+          },
+          {
+            _id: "507f1f77bcf86cd799439006",
+            name: "Off Road Helmets",
+            slug: "off-road-helmets",
+            children: [
+              {
+                _id: "507f1f77bcf86cd799439007",
+                name: "SMK Allterra helmets",
+                slug: "smk-allterra-helmets",
+                children: [],
+              },
+            ],
+          },
+          {
+            _id: "507f1f77bcf86cd799439008",
+            name: "Open Face Helmets",
+            slug: "open-face-helmets",
+            children: [
+              {
+                _id: "507f1f77bcf86cd799439009",
+                name: "Axor Open Face Helmets",
+                slug: "axor-open-face-helmets",
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        _id: "507f1f77bcf86cd799439010",
+        name: "Riding Gear",
+        slug: "riding-gear",
+        children: [
+          {
+            _id: "507f1f77bcf86cd799439011",
+            name: "Riding Gear For Women",
+            slug: "riding-gear-for-women",
+            children: [],
+          },
+        ],
+      },
+      {
+        _id: "507f1f77bcf86cd799439012",
+        name: "Spares & Parts",
+        slug: "spares",
+        children: [
+          {
+            _id: "507f1f77bcf86cd799439013",
+            name: "Chain Sprocket Kits",
+            slug: "chain-sprocket-kits",
+            children: [],
+          },
+        ],
+      },
+    ];
+
+    it("accepts exact canonical paths for L0, L1, custom L2, and official root/alias linkUrls", () => {
+      const best5k = validateCategoryUrlPath(
+        sampleDbTree,
+        ["motorcycle-helmets", "full-face-helmets", "best-helmets-under-rs-5000"],
+        { _id: "507f1f77bcf86cd799439003", slug: "best-helmets-under-rs-5000" }
+      );
+      expect(best5k.status).toBe("valid");
+      expect(best5k.canonicalPath).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+
+      const womenGear = validateCategoryUrlPath(
+        sampleDbTree,
+        ["riding-gear-for-women"],
+        { _id: "507f1f77bcf86cd799439011", slug: "riding-gear-for-women" }
+      );
+      expect(womenGear.status).toBe("valid");
+      expect(womenGear.canonicalPath).toBe("/riding-gear-for-women");
+
+      const bikeSpares = validateCategoryUrlPath(
+        sampleDbTree,
+        ["bike-spares", "chain-sprocket-kits"],
+        { _id: "507f1f77bcf86cd799439013", slug: "chain-sprocket-kits" }
+      );
+      expect(bikeSpares.status).toBe("valid");
+      expect(bikeSpares.canonicalPath).toBe("/bike-spares/chain-sprocket-kits");
+    });
+
+    it("rejects mismatched parent category paths as invalid (404)", () => {
+      const wrongAllterra = validateCategoryUrlPath(
+        sampleDbTree,
+        ["motorcycle-helmets", "modular-helmets", "smk-allterra-helmets"],
+        { _id: "507f1f77bcf86cd799439007", slug: "smk-allterra-helmets" }
+      );
+      expect(wrongAllterra.status).toBe("invalid");
+
+      const wrongOpenFace = validateCategoryUrlPath(
+        sampleDbTree,
+        ["motorcycle-helmets", "modular-helmets", "axor-open-face-helmets"],
+        { _id: "507f1f77bcf86cd799439009", slug: "axor-open-face-helmets" }
+      );
+      expect(wrongOpenFace.status).toBe("invalid");
+
+      const wrongBest5k = validateCategoryUrlPath(
+        sampleDbTree,
+        ["modular-helmets", "best-helmets-under-rs-5000"],
+        { _id: "507f1f77bcf86cd799439003", slug: "best-helmets-under-rs-5000" }
+      );
+      expect(wrongBest5k.status).toBe("invalid");
+    });
+
+    it("redirects root-level / short suffix paths and alias parent paths to their canonical path", () => {
+      const shortOpenFace = validateCategoryUrlPath(
+        sampleDbTree,
+        ["axor-open-face-helmets"],
+        { _id: "507f1f77bcf86cd799439009", slug: "axor-open-face-helmets" }
+      );
+      expect(shortOpenFace.status).toBe("redirect");
+      expect(shortOpenFace.canonicalPath).toBe(
+        "/motorcycle-helmets/open-face-helmets/axor-open-face-helmets"
+      );
+
+      const aliasParent = validateCategoryUrlPath(
+        sampleDbTree,
+        ["helmets", "full-face-helmet", "best-helmets-under-rs-5000"],
+        { _id: "507f1f77bcf86cd799439003", slug: "best-helmets-under-rs-5000" }
+      );
+      expect(aliasParent.status).toBe("redirect");
+      expect(aliasParent.canonicalPath).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+    });
+
+    it("fails open when the backend category tree is empty or unavailable", () => {
+      const fallback = validateCategoryUrlPath(
+        [],
+        ["motorcycle-helmets", "full-face-helmets", "best-helmets-under-rs-5000"],
+        { slug: "best-helmets-under-rs-5000" }
+      );
+      expect(fallback.status).toBe("valid");
+      expect(fallback.canonicalPath).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+    });
+
+    it("preserves full ancestor linkUrl and validates flat DB L2 categories attached via parentId", () => {
+      // Mirrors real MongoDB shape where custom L2s have parentId pointing to an L1 category
+      const flatDbTree = [
+        {
+          _id: "507f1f77bcf86cd799439002",
+          name: "Full Face Helmets",
+          slug: "full-face-helmets",
+          parentId: "motorcycle-helmets",
+          children: [],
+        },
+        {
+          _id: "507f1f77bcf86cd799439003",
+          name: "Best helmets under Rs.5000",
+          slug: "best-helmets-under-rs-5000",
+          parentId: "507f1f77bcf86cd799439002",
+          children: [],
+        },
+        {
+          _id: "507f1f77bcf86cd799439007",
+          name: "SMK Allterra helmets",
+          slug: "smk-allterra-helmets",
+          parentId: "off-road-helmets",
+          children: [],
+        },
+      ];
+
+      const merged = getStoreNavbarCategoryTree(flatDbTree);
+      const helmets = merged.find((n) => n.slug === "motorcycle-helmets");
+      const fullFace = helmets?.children?.find((c) => c.slug === "full-face-helmets");
+      const best5kNode = fullFace?.children?.find((c) => c.slug === "best-helmets-under-rs-5000");
+
+      // Attached L2 must carry the FULL path (including /motorcycle-helmets)
+      expect(best5kNode?.linkUrl).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+
+      // Valid full path -> 200 OK
+      const validFull = validateCategoryUrlPath(
+        flatDbTree,
+        ["motorcycle-helmets", "full-face-helmets", "best-helmets-under-rs-5000"],
+        { _id: "507f1f77bcf86cd799439003", slug: "best-helmets-under-rs-5000" }
+      );
+      expect(validFull.status).toBe("valid");
+      expect(validFull.canonicalPath).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+
+      // Truncated path missing L0 root -> 301 redirect to full canonical path
+      const truncated = validateCategoryUrlPath(
+        flatDbTree,
+        ["full-face-helmets", "best-helmets-under-rs-5000"],
+        { _id: "507f1f77bcf86cd799439003", slug: "best-helmets-under-rs-5000" }
+      );
+      expect(truncated.status).toBe("redirect");
+      expect(truncated.canonicalPath).toBe(
+        "/motorcycle-helmets/full-face-helmets/best-helmets-under-rs-5000"
+      );
+
+      // Wrong L1 parent -> 404
+      const wrongParent = validateCategoryUrlPath(
+        flatDbTree,
+        ["motorcycle-helmets", "modular-helmets", "smk-allterra-helmets"],
+        { _id: "507f1f77bcf86cd799439007", slug: "smk-allterra-helmets" }
+      );
+      expect(wrongParent.status).toBe("invalid");
     });
   });
 });

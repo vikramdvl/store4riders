@@ -358,6 +358,15 @@ export class AdminService {
             ...(parsedTo ? { $lte: parsedTo } : {}),
           }
         : null;
+    const deliveredDateClause = createdAtRange
+      ? {
+          $or: [
+            { deliveredAt: createdAtRange },
+            { deliveredAt: null, updatedAt: createdAtRange },
+          ],
+        }
+      : null;
+    const filterStNormalized = options.status ? options.status.toUpperCase() : "ALL";
     const appliedFromKey = parsedFrom ? parsedFrom.toISOString() : "all";
     const appliedToKey = parsedTo ? parsedTo.toISOString() : "all";
 
@@ -424,8 +433,10 @@ export class AdminService {
 
     // 2. Build filtered and paginated query for the Orders table
     const andConditions: any[] = [];
+    const usesOrderCreatedAtForDateFilter =
+      !["PACKED", "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "ISSUE"].includes(filterStNormalized);
 
-    if (createdAtRange) {
+    if (createdAtRange && usesOrderCreatedAtForDateFilter) {
       andConditions.push({ createdAt: createdAtRange });
     }
 
@@ -519,32 +530,119 @@ export class AdminService {
       return cachedExcludedNonNewIds;
     };
 
-    let cachedPackedOrderIds: any[] | null = null;
-    const getPackedOrderIds = async () => {
-      if (cachedPackedOrderIds === null) {
+    const isDateInRange = (value: Date | string | null | undefined, range: Record<string, Date>) => {
+      if (!value) return false;
+      const ms = new Date(value).getTime();
+      if (Number.isNaN(ms)) return false;
+      if (range.$gte && ms < range.$gte.getTime()) return false;
+      if (range.$lte && ms > range.$lte.getTime()) return false;
+      return true;
+    };
+
+    const resolveShipmentOrderIdsForRange = async (
+      shipments: any[],
+      eventStates: string[],
+      primaryDateField: "pickupDate" | "firstAttemptDate" | null,
+      range: Record<string, Date> | null
+    ): Promise<any[]> => {
+      if (shipments.length === 0) return [];
+      if (!range) {
+        return shipments.map((s) => s.orderId).filter(Boolean);
+      }
+
+      const matchedOrderIds = new Set<string>();
+      const shipmentsNeedingEventLookup: any[] = [];
+
+      for (const sh of shipments) {
+        const oid = sh?.orderId ? String(sh.orderId) : "";
+        if (!oid) continue;
+        const primaryDate = primaryDateField ? sh[primaryDateField] : undefined;
+        if (primaryDate) {
+          if (isDateInRange(primaryDate, range)) {
+            matchedOrderIds.add(oid);
+          }
+        } else {
+          shipmentsNeedingEventLookup.push(sh);
+        }
+      }
+
+      if (shipmentsNeedingEventLookup.length > 0) {
+        const lookupIds = shipmentsNeedingEventLookup.map((s) => String(s._id));
+        const eventDocs = await ShippingTrackingEventModel.find({
+          shipmentId: { $in: lookupIds },
+          internalState: { $in: eventStates },
+        })
+          .select("shipmentId eventTimestamp")
+          .lean()
+          .exec();
+
+        const eventsByShipment = new Map<string, Date[]>();
+        for (const ev of eventDocs as any[]) {
+          const sid = String(ev.shipmentId);
+          if (!ev.eventTimestamp) continue;
+          const list = eventsByShipment.get(sid) || [];
+          list.push(new Date(ev.eventTimestamp));
+          eventsByShipment.set(sid, list);
+        }
+
+        for (const sh of shipmentsNeedingEventLookup) {
+          const sid = String(sh._id);
+          const oid = String(sh.orderId);
+          const evDates = eventsByShipment.get(sid);
+          if (evDates && evDates.length > 0) {
+            if (evDates.some((d) => isDateInRange(d, range))) {
+              matchedOrderIds.add(oid);
+            }
+          } else if (isDateInRange(sh.updatedAt, range)) {
+            // Last-resort fallback only when neither explicit date nor tracking event exists
+            matchedOrderIds.add(oid);
+          }
+        }
+      }
+
+      return Array.from(matchedOrderIds);
+    };
+
+    let cachedPackedState: { allOrderIds: any[]; matchedOrderIds: any[] } | null = null;
+    const getPackedState = async () => {
+      if (cachedPackedState === null) {
         const packedShipments = await ShipmentModel.find({
           status: { $in: ["READY_TO_SHIP", "AWB_ASSIGNED", "SHIPMENT_CREATED"] },
         })
-          .select("orderId")
+          .select("orderId createdAt updatedAt")
           .lean()
           .exec();
-        cachedPackedOrderIds = packedShipments.map((s) => s.orderId).filter(Boolean);
+        const allOrderIds = packedShipments.map((s) => s.orderId).filter(Boolean);
+        const matchedOrderIds = createdAtRange
+          ? packedShipments
+              .filter((s) => isDateInRange((s as any).createdAt, createdAtRange))
+              .map((s) => s.orderId)
+              .filter(Boolean)
+          : allOrderIds;
+        cachedPackedState = { allOrderIds, matchedOrderIds };
       }
-      return cachedPackedOrderIds;
+      return cachedPackedState;
     };
 
-    let cachedTransitOrderIds: any[] | null = null;
-    const getTransitOrderIds = async () => {
-      if (cachedTransitOrderIds === null) {
+    let cachedTransitState: { allOrderIds: any[]; matchedOrderIds: any[] } | null = null;
+    const getTransitState = async () => {
+      if (cachedTransitState === null) {
         const transitShipments = await ShipmentModel.find({
           status: { $in: ["PICKED_UP", "IN_TRANSIT"] },
         })
-          .select("orderId")
+          .select("orderId pickupDate updatedAt")
           .lean()
           .exec();
-        cachedTransitOrderIds = transitShipments.map((s) => s.orderId).filter(Boolean);
+        const allOrderIds = transitShipments.map((s) => s.orderId).filter(Boolean);
+        const matchedOrderIds = await resolveShipmentOrderIdsForRange(
+          transitShipments,
+          ["PICKED_UP", "IN_TRANSIT"],
+          "pickupDate",
+          createdAtRange
+        );
+        cachedTransitState = { allOrderIds, matchedOrderIds };
       }
-      return cachedTransitOrderIds;
+      return cachedTransitState;
     };
 
     let cachedOfdOrderIds: any[] | null = null;
@@ -553,28 +651,89 @@ export class AdminService {
         const ofdShipments = await ShipmentModel.find({
           status: "OUT_FOR_DELIVERY",
         })
-          .select("orderId")
+          .select("orderId updatedAt")
           .lean()
           .exec();
-        cachedOfdOrderIds = ofdShipments.map((s) => s.orderId).filter(Boolean);
+        cachedOfdOrderIds = await resolveShipmentOrderIdsForRange(
+          ofdShipments,
+          ["OUT_FOR_DELIVERY"],
+          null,
+          createdAtRange
+        );
       }
       return cachedOfdOrderIds;
     };
 
+    const ISSUE_STATES = [
+      "NDR",
+      "RTO_INITIATED",
+      "RTO_IN_TRANSIT",
+      "RTO_DELIVERED",
+      "FAILED",
+      "LOST",
+      "DAMAGED",
+    ];
     let cachedIssueOrderIds: any[] | null = null;
     const getIssueOrderIds = async () => {
       if (cachedIssueOrderIds === null) {
         const issueShipments = await ShipmentModel.find({
-          status: {
-            $in: ["NDR", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED", "FAILED", "LOST", "DAMAGED"],
-          },
+          status: { $in: ISSUE_STATES },
         })
-          .select("orderId")
+          .select("orderId firstAttemptDate updatedAt")
           .lean()
           .exec();
-        cachedIssueOrderIds = issueShipments.map((s) => s.orderId).filter(Boolean);
+        cachedIssueOrderIds = await resolveShipmentOrderIdsForRange(
+          issueShipments,
+          ISSUE_STATES,
+          "firstAttemptDate",
+          createdAtRange
+        );
       }
       return cachedIssueOrderIds;
+    };
+
+    const buildPackedOrderCondition = async () => {
+      const { allOrderIds, matchedOrderIds } = await getPackedState();
+      if (createdAtRange) {
+        return {
+          $or: [
+            {
+              status: "packed",
+              updatedAt: createdAtRange,
+              ...(allOrderIds.length > 0 ? { _id: { $nin: allOrderIds } } : {}),
+            },
+            ...(matchedOrderIds.length > 0 ? [{ _id: { $in: matchedOrderIds } }] : []),
+          ],
+        };
+      }
+      return {
+        $or: [
+          { status: "packed" },
+          ...(matchedOrderIds.length > 0 ? [{ _id: { $in: matchedOrderIds } }] : []),
+        ],
+      };
+    };
+
+    const buildTransitOrderCondition = async () => {
+      const { allOrderIds, matchedOrderIds } = await getTransitState();
+      if (createdAtRange) {
+        return {
+          $or: [
+            {
+              status: "shipped",
+              updatedAt: createdAtRange,
+              ...(allOrderIds.length > 0 ? { _id: { $nin: allOrderIds } } : {}),
+            },
+            ...(matchedOrderIds.length > 0 ? [{ _id: { $in: matchedOrderIds } }] : []),
+          ],
+        };
+      }
+      return {
+        $or: [
+          { status: "shipped" },
+          ...(matchedOrderIds.length > 0 ? [{ _id: { $in: matchedOrderIds } }] : []),
+        ],
+      };
     };
 
     // Status filter mapping (combined with search using $and)
@@ -587,26 +746,14 @@ export class AdminService {
           andConditions.push({ _id: { $nin: excludedNonNewIds } });
         }
       } else if (filterSt === "PACKED") {
-        const packedIds = await getPackedOrderIds();
-        andConditions.push({
-          $or: [
-            { status: "packed" },
-            ...(packedIds.length > 0 ? [{ _id: { $in: packedIds } }] : [])
-          ]
-        });
+        andConditions.push(await buildPackedOrderCondition());
       } else if (filterSt === "IN_TRANSIT") {
-        const transitIds = await getTransitOrderIds();
-        andConditions.push({
-          $or: [
-            { status: "shipped" },
-            ...(transitIds.length > 0 ? [{ _id: { $in: transitIds } }] : [])
-          ]
-        });
+        andConditions.push(await buildTransitOrderCondition());
       } else if (filterSt === "OUT_FOR_DELIVERY") {
         const ofdIds = await getOfdOrderIds();
         andConditions.push({ _id: { $in: ofdIds } });
       } else if (filterSt === "DELIVERED") {
-        andConditions.push({ status: "delivered" });
+        andConditions.push({ status: "delivered", ...(deliveredDateClause || {}) });
       } else if (filterSt === "SNAPMINT_PORTAL") {
         andConditions.push({ idempotencyKey: { $regex: /^snapmint_import_/ } });
       } else if (filterSt === "ISSUE") {
@@ -630,12 +777,14 @@ export class AdminService {
       : {};
 
     // Execute paginated order query with lightweight projection
+    const tableSort: Record<string, 1 | -1> =
+      filterStNormalized === "DELIVERED" ? { deliveredAt: -1, createdAt: -1 } : { createdAt: -1 };
     const [paginatedOrders, totalMatchingOrders] = await Promise.all([
       OrderModel.find(orderQuery)
-        .sort({ createdAt: -1 })
+        .sort(tableSort)
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus userId guestEmail")
+        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus userId guestEmail")
         .populate("userId", "email")
         .lean()
         .exec(),
@@ -766,6 +915,7 @@ export class AdminService {
         id: String(order._id),
         orderNumber: order.orderNumber,
         createdAt: order.createdAt,
+        deliveredAt: order.deliveredAt || undefined,
         customer: {
           fullName: order.shippingAddress?.fullName || "Valued Rider",
           phone: order.shippingAddress?.phone || "",
@@ -842,18 +992,18 @@ export class AdminService {
     if (!pipelineCounts) {
       const [
         excludedNonNewIds,
-        packedIds,
-        transitIds,
+        packedCondition,
+        transitCondition,
         ofdIds,
         issueIds,
       ] = await Promise.all([
         getExcludedNonNewIds(),
-        getPackedOrderIds(),
-        getTransitOrderIds(),
+        buildPackedOrderCondition(),
+        buildTransitOrderCondition(),
         getOfdOrderIds(),
         getIssueOrderIds(),
       ]);
-      const dateQuery = createdAtRange ? { createdAt: createdAtRange } : {};
+      const orderCreatedDateQuery = createdAtRange ? { createdAt: createdAtRange } : {};
       const [
         pendingPackingTotal,
         packedReadyTotal,
@@ -866,38 +1016,28 @@ export class AdminService {
         OrderModel.countDocuments({
           status: { $in: ["confirmed", "processing"] },
           ...(excludedNonNewIds.length > 0 ? { _id: { $nin: excludedNonNewIds } } : {}),
-          ...dateQuery,
+          ...orderCreatedDateQuery,
         }),
-        OrderModel.countDocuments({
-          $or: [
-            { status: "packed" },
-            ...(packedIds.length > 0 ? [{ _id: { $in: packedIds } }] : []),
-          ],
-          ...dateQuery,
-        }),
-        OrderModel.countDocuments({
-          $or: [
-            { status: "shipped" },
-            ...(transitIds.length > 0 ? [{ _id: { $in: transitIds } }] : []),
-          ],
-          ...dateQuery,
-        }),
+        OrderModel.countDocuments(packedCondition),
+        OrderModel.countDocuments(transitCondition),
         ofdIds.length > 0
-          ? OrderModel.countDocuments({ _id: { $in: ofdIds }, ...dateQuery })
+          ? OrderModel.countDocuments({ _id: { $in: ofdIds } })
           : Promise.resolve(0),
         OrderModel.countDocuments({
           status: "delivered",
-          ...dateQuery,
+          ...(deliveredDateClause || {}),
         }),
-        ShipmentModel.countDocuments({
-          status: "DELIVERED",
-          updatedAt: { $gte: startOfToday },
+        OrderModel.countDocuments({
+          status: "delivered",
+          $or: [
+            { deliveredAt: { $gte: startOfToday } },
+            { deliveredAt: null, updatedAt: { $gte: startOfToday } },
+          ],
         }),
         issueIds.length > 0
           ? OrderModel.countDocuments({
               _id: { $in: issueIds },
               status: { $nin: [...UNSETTLED_ORDER_STATUSES] },
-              ...dateQuery,
             })
           : Promise.resolve(0),
       ]);

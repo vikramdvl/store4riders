@@ -1257,6 +1257,8 @@ export class ShipmentService {
         scanLocation: liveTracking?.events?.[0]?.location,
         scanMessage: liveTracking?.events?.[0]?.activity,
         rawStatusText: liveTracking?.currentStatus || resolvedStatusText,
+        eventTimestamp: liveTracking?.events?.[0]?.timestamp || liveTracking?.events?.[0]?.date,
+        trackingEvents: Array.isArray(liveTracking?.events) ? liveTracking.events : undefined,
       });
     } else if (shipment.awb && ["PENDING", "SHIPMENT_CREATED"].includes(String(shipment.status || "").toUpperCase())) {
       shipment.status = "AWB_ASSIGNED";
@@ -1992,6 +1994,37 @@ export class ShipmentService {
     return null;
   }
 
+  private static parseValidEventDate(raw: Date | string | null | undefined): Date | null {
+    if (!raw) return null;
+    const parsed = raw instanceof Date ? raw : new Date(raw);
+    if (Number.isNaN(parsed.getTime())) return null;
+    // Reject absurd timestamps (>1 day in future or before 2020)
+    if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) return null;
+    if (parsed.getUTCFullYear() < 2020) return null;
+    return parsed;
+  }
+
+  private static resolvePickupEventDate(
+    trackingEvents: Array<{ status?: string; message?: string; activity?: string; timestamp?: Date | string }> | undefined,
+    fallbackEventDate: Date
+  ): Date {
+    if (Array.isArray(trackingEvents) && trackingEvents.length > 0) {
+      const pickupTimestamps: number[] = [];
+      for (const ev of trackingEvents) {
+        const rawText = String(ev?.status || ev?.activity || ev?.message || "");
+        const normalized = this.normalizeCourierStatus(rawText);
+        if (normalized === "PICKED_UP") {
+          const parsed = this.parseValidEventDate(ev?.timestamp);
+          if (parsed) pickupTimestamps.push(parsed.getTime());
+        }
+      }
+      if (pickupTimestamps.length > 0) {
+        return new Date(Math.min(...pickupTimestamps));
+      }
+    }
+    return fallbackEventDate;
+  }
+
   private static async applyNormalizedShipmentTransition(params: {
     shipment: any;
     mappedStatus: ReturnType<typeof ShipmentService.normalizeCourierStatus>;
@@ -2003,6 +2036,8 @@ export class ShipmentService {
     scanLocation?: string;
     scanMessage?: string;
     rawStatusText?: string;
+    eventTimestamp?: Date | string | null;
+    trackingEvents?: Array<{ status?: string; message?: string; activity?: string; timestamp?: Date | string }>;
   }): Promise<void> {
     const {
       shipment,
@@ -2015,8 +2050,12 @@ export class ShipmentService {
       scanLocation,
       scanMessage,
       rawStatusText,
+      eventTimestamp,
+      trackingEvents,
     } = params;
     if (!mappedStatus) return;
+
+    const effectiveEventDate = this.parseValidEventDate(eventTimestamp) || new Date();
 
     const existingUpperStatus = existingUpperStatusOverride || String(shipment.status || "").toUpperCase();
     const isTerminalForwardStatus = ["DELIVERED", "RTO_DELIVERED", "CANCELLED", "LOST", "DAMAGED", "DESTROYED", "DISPOSED_OFF"].includes(
@@ -2152,6 +2191,15 @@ export class ShipmentService {
     shipment.status = mappedStatus;
     if (mappedStatus === "PICKED_UP") {
       shipment.pickupStatus = "PICKED";
+      if (!shipment.pickupDate) {
+        shipment.pickupDate = this.resolvePickupEventDate(trackingEvents, effectiveEventDate);
+      }
+    } else if (mappedStatus === "IN_TRANSIT" && !shipment.pickupDate) {
+      shipment.pickupDate = this.resolvePickupEventDate(trackingEvents, effectiveEventDate);
+    } else if (mappedStatus === "NDR" && !shipment.firstAttemptDate) {
+      shipment.firstAttemptDate = effectiveEventDate;
+    } else if (mappedStatus === "DELIVERED" && !shipment.deliveredDate) {
+      shipment.deliveredDate = effectiveEventDate;
     }
 
     if (!targetOrderId) return;
@@ -2174,7 +2222,7 @@ export class ShipmentService {
         updateOps.status = "delivered";
       }
       if (!order?.deliveredAt) {
-        updateOps.deliveredAt = new Date();
+        updateOps.deliveredAt = effectiveEventDate;
       }
       await OrderModel.findByIdAndUpdate(targetOrderId, updateOps);
       if (order && existingUpperStatus !== "DELIVERED") {
@@ -3052,6 +3100,8 @@ export class ShipmentService {
         scanLocation: latestSyncEvent?.location,
         scanMessage: (latestSyncEvent as any)?.message || latestSyncEvent?.status,
         rawStatusText: trackingInfo.currentStatus,
+        eventTimestamp: (latestSyncEvent as any)?.timestamp || (latestSyncEvent as any)?.date,
+        trackingEvents: Array.isArray(trackingInfo.events) ? (trackingInfo.events as any[]) : undefined,
       });
 
       const parsedSyncEtd = this.parseValidEtdDate(trackingInfo.estimatedDelivery);
@@ -3684,6 +3734,20 @@ export class ShipmentService {
         const prevWebhookCourier = shipment.courierName || "";
 
         if (mappedStatus) {
+          const webhookEventTimestamp =
+            payload.current_timestamp ||
+            payload.event_time ||
+            payload.timestamp ||
+            payload.StatusDateTime ||
+            (Array.isArray(payload.scans) && payload.scans[0]?.date) ||
+            undefined;
+          const webhookTrackingEvents = Array.isArray(payload.scans)
+            ? payload.scans.map((s: any) => ({
+                status: s?.status || s?.activity,
+                message: s?.activity || s?.instructions,
+                timestamp: s?.date || s?.timestamp,
+              }))
+            : undefined;
           await this.applyNormalizedShipmentTransition({
             shipment,
             mappedStatus,
@@ -3694,6 +3758,8 @@ export class ShipmentService {
             scanLocation,
             scanMessage,
             rawStatusText: rawProviderStatusText,
+            eventTimestamp: webhookEventTimestamp,
+            trackingEvents: webhookTrackingEvents,
           });
         } else if (
           wasAwbMissing &&

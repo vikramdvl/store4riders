@@ -1897,6 +1897,217 @@ export function parsePriceSeoCategory(slug?: string): ParsedPriceSeoCategory | n
   };
 }
 
+/**
+ * Extracts unique price-SEO leaf category slugs from a raw (possibly comma-separated
+ * or slash-delimited) `category` query parameter.
+ */
+export function extractPriceSeoCategorySlugs(categoryParam?: string): string[] {
+  if (!categoryParam || typeof categoryParam !== "string") return [];
+  const slugs = new Set<string>();
+  for (const raw of categoryParam.split(",")) {
+    let clean = raw.replace(/\.html$/i, "").toLowerCase().trim();
+    if (!clean) continue;
+    if (clean.includes("/")) {
+      clean = clean.split("/").filter(Boolean).pop() || clean;
+    }
+    if (parsePriceSeoCategory(clean)) {
+      slugs.add(clean);
+    }
+  }
+  return Array.from(slugs);
+}
+
+/**
+ * Resolves a category's actual direct parent slug from the live category tree
+ * so price-SEO L2 categories (e.g. `best-helmets-under-rs-5000` under `full-face-helmets`)
+ * auto-filter strictly within their real direct parent instead of guessing from the slug string.
+ * Returns null if the tree is empty, the category is soft-deleted, top-level, or not found.
+ */
+export function resolveDirectParentSlugInTree(tree: any[], targetSlug?: string): string | null {
+  if (!Array.isArray(tree) || tree.length === 0 || !targetSlug) return null;
+  const cleanTarget = targetSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanTarget) return null;
+
+  let explicitlySoftDeleted = false;
+  let exactParentSlug: string | null = null;
+  let exactFallbackParentIdSlug: string | null = null;
+  let singularPluralParentSlug: string | null = null;
+  const targetSingular = cleanTarget.replace(/s$/, "");
+  const isObjectId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+
+  const walk = (nodes: any[], parentSlug: string | null) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      if (node.isDeleted) {
+        if (nSlug === cleanTarget) {
+          explicitlySoftDeleted = true;
+        }
+        continue;
+      }
+      if (nSlug) {
+        const rawPid =
+          typeof node.parentId === "string"
+            ? node.parentId.replace(/\.html$/i, "").toLowerCase().trim()
+            : "";
+        if (nSlug === cleanTarget) {
+          if (exactParentSlug === null && parentSlug) {
+            exactParentSlug = parentSlug;
+          } else if (
+            exactFallbackParentIdSlug === null &&
+            rawPid &&
+            rawPid !== "null" &&
+            !isObjectId(rawPid)
+          ) {
+            exactFallbackParentIdSlug = rawPid;
+          }
+        } else if (
+          nSlug.replace(/s$/, "") === targetSingular &&
+          singularPluralParentSlug === null &&
+          parentSlug
+        ) {
+          singularPluralParentSlug = parentSlug;
+        }
+      }
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children, nSlug || parentSlug);
+      }
+    }
+  };
+
+  walk(tree, null);
+
+  if (explicitlySoftDeleted) return null;
+  return exactParentSlug || exactFallbackParentIdSlug || singularPluralParentSlug || null;
+}
+
+const L0_ROOT_CATEGORY_SLUGS = new Set([
+  "motorcycle-helmets",
+  "helmets",
+  "riding-gear",
+  "motorcycle-bags-bike-luggage",
+  "luggage",
+  "bike-luggage",
+  "motorcycle-bags",
+  "motorcycle-accessories-online",
+  "motorcycle-accessories-bike-accessories",
+  "bike-accessories",
+  "accessories",
+  "spares",
+  "bike-spares",
+  "bike-spare-parts-online",
+  "exhausts",
+  "bike-exhausts",
+  "gadgets",
+]);
+
+/**
+ * Returns true if the given slug is a top-level L0 department root.
+ */
+export function isL0RootCategorySlug(slug?: string): boolean {
+  if (!slug) return false;
+  return L0_ROOT_CATEGORY_SLUGS.has(slug.replace(/\.html$/i, "").toLowerCase().trim());
+}
+
+/**
+ * Extracts unique non-ObjectId leaf category slugs from a raw (possibly
+ * comma-separated or slash-delimited) `category` query parameter.
+ */
+export function extractCategoryLeafSlugs(categoryParam?: string): string[] {
+  if (!categoryParam || typeof categoryParam !== "string") return [];
+  const slugs = new Set<string>();
+  for (const raw of categoryParam.split(",")) {
+    let clean = raw.replace(/\.html$/i, "").toLowerCase().trim();
+    if (!clean || /^[0-9a-fA-F]{24}$/.test(clean)) continue;
+    if (clean.includes("/")) {
+      clean = clean.split("/").filter(Boolean).pop() || clean;
+    }
+    if (clean && !L0_ROOT_CATEGORY_SLUGS.has(clean)) {
+      slugs.add(clean);
+    }
+  }
+  return Array.from(slugs);
+}
+
+/**
+ * Resolves the direct non-root parent (L1 or deeper) slug for any L2+ category
+ * in the live category tree — covering BOTH price-SEO L2s (e.g.
+ * `best-helmets-under-rs-5000` -> `full-face-helmets`) AND model/custom L2s
+ * (e.g. `buy-smk-stellar-helmets-online` -> `full-face-helmets`,
+ * `smk-allterra-helmets` -> `off-road-helmets`, `smk-gullwing-helmets` -> `modular-helmets`).
+ *
+ * Returns null for L0 roots, L1 categories directly under an L0 root, soft-deleted
+ * categories, or when the tree is empty.
+ */
+export function resolveDirectL1ParentSlugInTree(tree: any[], targetSlug?: string): string | null {
+  if (!Array.isArray(tree) || tree.length === 0 || !targetSlug) return null;
+  const cleanTarget = targetSlug.replace(/\.html$/i, "").toLowerCase().trim();
+  if (!cleanTarget || L0_ROOT_CATEGORY_SLUGS.has(cleanTarget)) return null;
+
+  let explicitlySoftDeleted = false;
+  let exactParentSlug: string | null = null;
+  let exactFallbackParentIdSlug: string | null = null;
+  let singularPluralParentSlug: string | null = null;
+  const targetSingular = cleanTarget.replace(/s$/, "");
+  const isObjectId = (val: string) => /^[0-9a-fA-F]{24}$/.test(val);
+
+  const walk = (nodes: any[], ancestorSlugs: string[]) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      const nSlug = String(node.slug || "").replace(/\.html$/i, "").toLowerCase().trim();
+      if (node.isDeleted) {
+        if (nSlug === cleanTarget) {
+          explicitlySoftDeleted = true;
+        }
+        continue;
+      }
+
+      const directParent = ancestorSlugs.length > 0 ? ancestorSlugs[ancestorSlugs.length - 1] : null;
+      const isNonRootParent =
+        Boolean(directParent) &&
+        ancestorSlugs.length >= 2 &&
+        !L0_ROOT_CATEGORY_SLUGS.has(directParent!);
+
+      if (nSlug) {
+        const rawPid =
+          typeof node.parentId === "string"
+            ? node.parentId.replace(/\.html$/i, "").toLowerCase().trim()
+            : "";
+        if (nSlug === cleanTarget) {
+          if (exactParentSlug === null && isNonRootParent && directParent) {
+            exactParentSlug = directParent;
+          } else if (
+            exactFallbackParentIdSlug === null &&
+            ancestorSlugs.length === 0 &&
+            rawPid &&
+            rawPid !== "null" &&
+            !isObjectId(rawPid) &&
+            !L0_ROOT_CATEGORY_SLUGS.has(rawPid)
+          ) {
+            exactFallbackParentIdSlug = rawPid;
+          }
+        } else if (
+          nSlug.replace(/s$/, "") === targetSingular &&
+          singularPluralParentSlug === null &&
+          isNonRootParent &&
+          directParent
+        ) {
+          singularPluralParentSlug = directParent;
+        }
+      }
+
+      if (Array.isArray(node.children) && node.children.length > 0) {
+        walk(node.children, nSlug ? [...ancestorSlugs, nSlug] : ancestorSlugs);
+      }
+    }
+  };
+
+  walk(tree, []);
+
+  if (explicitlySoftDeleted) return null;
+  return exactParentSlug || exactFallbackParentIdSlug || singularPluralParentSlug || null;
+}
+
 function buildRootSpecialPriceDateAnd(todayUtcMidnight: Date): Record<string, unknown>[] {
   return [
     {

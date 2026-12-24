@@ -7,6 +7,7 @@ import { ProductImage } from "../types/product-detail.types";
 import { normalizeExternalImageUrl, getVideoEmbedInfo, detectImageColor, normalizeForCompare, toCatalogCdnWebpUrl, preloadImageUrls, buildImageFallbackCandidates } from "@/core/utils/mediaUrlHelper";
 import { useBodyScrollLock } from "@/core/hooks/useBodyScrollLock";
 import { isDesktopViewport } from "@/core/utils/viewport";
+import { scheduleAfterLoadAndIdle } from "@/core/utils/scheduleIdle";
 
 const FALLBACK_IMAGE = "/no-image.svg";
 
@@ -201,18 +202,33 @@ export const ProductGallery: React.FC<{
 
   useBodyScrollLock(isLightboxOpen);
 
-  useEffect(() => {
-    const urlsToWarm = [
-      ...displayedImages.slice(1, 5).map((img) => img?.url),
-      ...(colors || []).slice(0, 4).map((c) => c?.imageUrl),
-    ];
-    if (urlsToWarm.length === 0) return;
+  const lastPreloadedKeyRef = useRef<string>("");
 
-    const timer = window.setTimeout(() => {
-      preloadImageUrls(urlsToWarm, { convertToCdnWebp: true });
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [displayedImages, colors]);
+  const urlsToWarm = useMemo(
+    () =>
+      [
+        ...displayedImages.slice(1, 5).map((img) => img?.url),
+        ...(colors || []).slice(0, 4).map((c) => c?.imageUrl),
+      ].filter((u): u is string => typeof u === "string" && u.trim().length > 0),
+    [displayedImages, colors]
+  );
+
+  const warmGalleryImages = useCallback(() => {
+    if (urlsToWarm.length === 0) return;
+    const key = urlsToWarm.join("|");
+    if (lastPreloadedKeyRef.current === key) return;
+    lastPreloadedKeyRef.current = key;
+    preloadImageUrls(urlsToWarm, { convertToCdnWebp: true });
+  }, [urlsToWarm]);
+
+  useEffect(() => {
+    if (urlsToWarm.length === 0) return;
+    return scheduleAfterLoadAndIdle(warmGalleryImages, {
+      loadFallbackMs: 2000,
+      idleTimeoutMs: 2500,
+      fallbackDelayMs: 1800,
+    });
+  }, [urlsToWarm, warmGalleryImages]);
 
   useEffect(() => {
     if (!isLightboxOpen) return;
@@ -394,10 +410,14 @@ export const ProductGallery: React.FC<{
         className={`relative aspect-square w-full max-w-[500px] md:max-w-[580px] max-h-[500px] md:max-h-[580px] mx-auto lg:mx-0 bg-white rounded-xl border border-neutral-200 overflow-hidden will-change-transform touch-pan-y ${
           isVideoActive ? "cursor-default" : "cursor-zoom-in lg:cursor-none"
         }`}
+        onPointerEnter={warmGalleryImages}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onMouseMove={handleMouseMove}
-        onTouchStart={handleTouchStart}
+        onTouchStart={(e) => {
+          warmGalleryImages();
+          handleTouchStart(e);
+        }}
         onTouchEnd={handleTouchEnd}
         onClick={() => {
           if (!isVideoActive) {
@@ -459,7 +479,7 @@ export const ProductGallery: React.FC<{
               fill
               unoptimized
               referrerPolicy="no-referrer"
-              className="object-contain mix-blend-multiply transition-opacity duration-150"
+              className="object-contain mix-blend-multiply"
               priority
               fetchPriority="high"
               sizes="(max-width: 768px) 100vw, 50vw"

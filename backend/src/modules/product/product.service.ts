@@ -42,13 +42,17 @@ import {
   buildSearchSlugs,
   CategoryDocLike,
   doesProductMatchCategoryFacet,
+  extractCategoryLeafSlugs,
   formatCategoryPathsFromSlugs,
+  isL0RootCategorySlug,
   isPriceSeoCategorySlug,
   normalizeCategorySlugList,
   parsePriceSeoCategory,
   resolveCategoriesWithDb,
   resolveCanonicalCategorySlugs,
   resolveCsvExistingCategoryUpdate,
+  resolveDirectL1ParentSlugInTree,
+  resolveDirectParentSlugInTree,
 } from "./product.category-constants";
 import { supportsTransactions } from "../../core/database/transaction";
 import {
@@ -323,6 +327,51 @@ export class ProductService {
     }
   }
 
+  /**
+   * Resolves direct non-root parent (L1+) slugs from the cached category tree for
+   * ALL L2+ categories present in a storefront query — covering both price-SEO L2s
+   * (`best-helmets-under-rs-5000` -> `full-face-helmets`) AND model/custom L2s
+   * (`buy-smk-stellar-helmets-online` -> `full-face-helmets`, `smk-allterra-helmets`
+   * -> `off-road-helmets`, `smk-gullwing-helmets` -> `modular-helmets`).
+   *
+   * Returns `{}` cleanly for L0/L1 categories or when the tree is unavailable.
+   */
+  static async resolveCategoryParentOverrides(
+    categoryParam?: string
+  ): Promise<Record<string, string>> {
+    const leafSlugs = extractCategoryLeafSlugs(categoryParam);
+    if (leafSlugs.length === 0) return {};
+
+    try {
+      const { CategoryService } = await import("../category/category.service");
+      const tree = await CategoryService.getCategoryTree("nav");
+      if (!Array.isArray(tree) || tree.length === 0) return {};
+
+      const overrides: Record<string, string> = {};
+      for (const slug of leafSlugs) {
+        const isPriceSeo = Boolean(parsePriceSeoCategory(slug));
+        const directParent = isPriceSeo
+          ? resolveDirectParentSlugInTree(tree, slug)
+          : resolveDirectL1ParentSlugInTree(tree, slug);
+        if (directParent) {
+          overrides[slug] = directParent;
+        }
+      }
+      return overrides;
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Backwards-compatible alias for `resolveCategoryParentOverrides`.
+   */
+  static async resolvePriceSeoParentOverrides(
+    categoryParam?: string
+  ): Promise<Record<string, string>> {
+    return this.resolveCategoryParentOverrides(categoryParam);
+  }
+
   static async getProducts(
     filters: Record<string, unknown>, 
     page: number, 
@@ -385,7 +434,7 @@ export class ProductService {
     const seoPrioritySlug = options.seoPrioritySlug;
     const isDefaultFeaturedSort = sort && sort.createdAt === -1 && Object.keys(sort).length <= 2;
     const useSeoAdminPriority = Boolean(seoPrioritySlug && isDefaultFeaturedSort);
-    const cacheKey = `products_v24_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}`;
+    const cacheKey = `products_v27_${page}_${limit}_${filterKey}_${serializeFilter(sort)}_${useSeoAdminPriority ? seoPrioritySlug : ""}`;
     const cached = await getCache<{ items: IProduct[]; totalCount: number }>(cacheKey);
     if (cached) {
       const flaggedItems = await this.applyBestSellerFlags(cached.items || []);
@@ -396,7 +445,7 @@ export class ProductService {
     }
 
     const skip = (page - 1) * limit;
-    const countCacheKey = `products_count_v4_${filterKey}`;
+    const countCacheKey = `products_count_v7_${filterKey}`;
     const cachedCount = await getCache(countCacheKey);
 
     let items: IProduct[];
@@ -1267,7 +1316,10 @@ export class ProductService {
       return Object.entries(obj).map(([k, v]) => `${k}:${serializeFilter(v)}`).sort().join(";");
     };
 
-    const cacheKey = `aggs_v50_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}`;
+    const priceSeoParentOverrides = await this.resolveCategoryParentOverrides(
+      rawActiveFilters?.category || categorySlug
+    );
+    const cacheKey = `aggs_v53_${categorySlug || 'all'}_${serializeFilter(rawActiveFilters || {})}_${serializeFilter(priceSeoParentOverrides)}`;
     const cached = await getCache(cacheKey);
     if (cached) return cached;
 
@@ -1304,13 +1356,19 @@ export class ProductService {
     
     if (rawActiveFilters?.category) {
       const rawSlugs = String(rawActiveFilters.category).split(",").map((s: string) => s.trim()).filter(Boolean);
-      const buildLeafAggCondition = (slugStr: string) => {
+      const buildLeafAggCondition = (slugStr: string, includeParentScope = false) => {
         const searchSlugs = buildSearchSlugs(slugStr);
         const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
         const excludeConditions = buildCategoryExclusionConditions(slugStr);
         const hiddenCategoryCondition = buildHiddenCategoryCondition(slugStr);
         const parts: any[] = [categoryMatchCondition, ...excludeConditions];
         if (hiddenCategoryCondition) parts.push(hiddenCategoryCondition);
+        const parentOverride = includeParentScope ? priceSeoParentOverrides[slugStr] : undefined;
+        if (parentOverride && parentOverride !== slugStr) {
+          parts.push(...buildCategoryExclusionConditions(parentOverride));
+          const parentHiddenCond = buildHiddenCategoryCondition(parentOverride);
+          if (parentHiddenCond) parts.push(parentHiddenCond);
+        }
         return parts.length === 1 ? parts[0] : { $and: parts };
       };
       const buildAggCatCondition = (rawCat: string) => {
@@ -1320,9 +1378,10 @@ export class ProductService {
         }
         const priceSeo = parsePriceSeoCategory(cleanSlug);
         if (!priceSeo) {
-          return buildLeafAggCondition(cleanSlug);
+          return buildLeafAggCondition(cleanSlug, true);
         }
-        const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
+        const effectiveParentSlug = priceSeoParentOverrides[cleanSlug] || priceSeo.parentSlug;
+        const parentCond = buildLeafAggCondition(effectiveParentSlug);
         const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
         const priceSeoOr = {
           $or: [
@@ -1332,7 +1391,14 @@ export class ProductService {
           ],
         };
         const priceSeoHiddenCond = buildHiddenCategoryCondition(cleanSlug);
-        return priceSeoHiddenCond ? { $and: [priceSeoOr, priceSeoHiddenCond] } : priceSeoOr;
+        const priceSeoParts: any[] = [priceSeoOr];
+        if (priceSeoHiddenCond) priceSeoParts.push(priceSeoHiddenCond);
+        if (priceSeoParentOverrides[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
+          priceSeoParts.push(...buildCategoryExclusionConditions(effectiveParentSlug));
+          const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+          if (parentHiddenCond) priceSeoParts.push(parentHiddenCond);
+        }
+        return priceSeoParts.length === 1 ? priceSeoParts[0] : { $and: priceSeoParts };
       };
       if (rawSlugs.length === 1) {
         let cleanSlug = rawSlugs[0].toLowerCase().trim();
@@ -1341,7 +1407,8 @@ export class ProductService {
         }
         const priceSeo = parsePriceSeoCategory(cleanSlug);
         if (priceSeo) {
-          const parentCond = buildLeafAggCondition(priceSeo.parentSlug);
+          const effectiveParentSlug = priceSeoParentOverrides[cleanSlug] || priceSeo.parentSlug;
+          const parentCond = buildLeafAggCondition(effectiveParentSlug);
           const priceCond = buildPriceRangeFilterCondition(priceSeo.minPrice, priceSeo.maxPrice, false);
           const priceSeoOr = {
             $or: [
@@ -1355,6 +1422,16 @@ export class ProductService {
           if (priceSeoHiddenCond) {
             baseFilters.$and.push(priceSeoHiddenCond);
           }
+          if (priceSeoParentOverrides[cleanSlug] && !isL0RootCategorySlug(effectiveParentSlug)) {
+            const parentExcludes = buildCategoryExclusionConditions(effectiveParentSlug);
+            if (parentExcludes.length > 0) {
+              baseFilters.$and.push(...parentExcludes);
+            }
+            const parentHiddenCond = buildHiddenCategoryCondition(effectiveParentSlug);
+            if (parentHiddenCond) {
+              baseFilters.$and.push(parentHiddenCond);
+            }
+          }
         } else {
           const searchSlugs = buildSearchSlugs(cleanSlug);
           const categoryMatchCondition = { categorySlugs: { $in: searchSlugs } };
@@ -1366,6 +1443,17 @@ export class ProductService {
           }
           if (hiddenCategoryCondition) {
             baseFilters.$and.push(hiddenCategoryCondition);
+          }
+          const directL1Parent = priceSeoParentOverrides[cleanSlug];
+          if (directL1Parent && directL1Parent !== cleanSlug) {
+            const parentExcludes = buildCategoryExclusionConditions(directL1Parent);
+            if (parentExcludes.length > 0) {
+              baseFilters.$and.push(...parentExcludes);
+            }
+            const parentHiddenCond = buildHiddenCategoryCondition(directL1Parent);
+            if (parentHiddenCond) {
+              baseFilters.$and.push(parentHiddenCond);
+            }
           }
         }
       } else if (rawSlugs.length > 1) {
@@ -1953,8 +2041,14 @@ export class ProductService {
     // categories should NEVER show clothing Size, Gender, etc.
     // ───────────────────────────────────────────────────────────────────
     const rawAggCat = (rawActiveFilters?.category || '').toLowerCase();
-    const parsedSeoAggCat = parsePriceSeoCategory(rawAggCat);
-    const cat = parsedSeoAggCat ? parsedSeoAggCat.parentSlug : rawAggCat;
+    const rawAggLeaf = rawAggCat.includes('/') ? rawAggCat.split('/').filter(Boolean).pop() || rawAggCat : rawAggCat;
+    const parsedSeoAggCat = parsePriceSeoCategory(rawAggLeaf);
+    const aggParentOverride = priceSeoParentOverrides[rawAggLeaf];
+    const cat = parsedSeoAggCat
+      ? (aggParentOverride || parsedSeoAggCat.parentSlug)
+      : aggParentOverride
+      ? `${rawAggLeaf} ${aggParentOverride}`
+      : rawAggCat;
 
     // Category Family Detection
     const isProtection = ['protector', 'armour', 'armor', 'guard', 'knee'].some(kw => cat.includes(kw));
