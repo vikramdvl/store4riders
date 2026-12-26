@@ -183,3 +183,108 @@ export const checkCouponCartScopeEligibility = (
 
   return { eligible: true };
 };
+
+export const IST_TIME_ZONE = "Asia/Kolkata";
+
+/**
+ * Formats a Date/string/timestamp as YYYY-MM-DD in IST (Asia/Kolkata).
+ */
+export const formatDateIST = (value?: Date | string | number | null): string => {
+  if (value === undefined || value === null || value === "") return "";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: IST_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+};
+
+/**
+ * Formats a Date/string/timestamp into a readable IST timestamp (e.g. "26 Dec 2026, 05:15 pm IST").
+ */
+export const formatDateTimeIST = (value?: Date | string | number | null): string => {
+  if (value === undefined || value === null || value === "") return "";
+  const d = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const formatted = new Intl.DateTimeFormat("en-IN", {
+    timeZone: IST_TIME_ZONE,
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
+  return `${formatted} IST`;
+};
+
+/**
+ * Parses an incoming timestamp robustly:
+ * - Epoch numbers (< 1e12 treated as seconds, >= 1e12 as milliseconds)
+ * - Strings with explicit timezone (`Z` or `+HH:MM`/`-HH:MM`) parsed directly
+ * - Naive ISO/space-separated strings (e.g. "2026-12-26 17:15:00") interpreted explicitly as IST (+05:30)
+ */
+export const parseTimestampAssumingIST = (value: Date | string | number): Date | null => {
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const ms = value < 1e12 ? value * 1000 : value;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const raw = String(value || "").trim();
+  if (!raw) return null;
+
+  // Numeric string epoch
+  if (/^\d{10,13}$/.test(raw)) {
+    const num = Number(raw);
+    const ms = raw.length === 10 ? num * 1000 : num;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // Date-only string YYYY-MM-DD -> start of day IST
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const d = new Date(`${raw}T00:00:00.000+05:30`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  // Naive datetime without explicit timezone offset -> treat as IST (+05:30)
+  const naiveMatch = raw.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)$/
+  );
+  if (naiveMatch) {
+    const timePart = naiveMatch[2].length === 5 ? `${naiveMatch[2]}:00` : naiveMatch[2];
+    const d = new Date(`${naiveMatch[1]}T${timePart}+05:30`);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+};
+
+/**
+ * Returns exact IST day start (00:00:00.000+05:30) and end (23:59:59.999+05:30) Date bounds.
+ */
+export const getIstDayBounds = (dateStr: string): { start: Date; end: Date } | null => {
+  const clean = String(dateStr || "").trim();
+  if (!clean) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    const start = new Date(`${clean}T00:00:00.000+05:30`);
+    const end = new Date(`${clean}T23:59:59.999+05:30`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return null;
+    return { start, end };
+  }
+  const parsed = parseTimestampAssumingIST(clean);
+  if (!parsed) return null;
+  const istDate = formatDateIST(parsed);
+  if (!istDate) return null;
+  return {
+    start: new Date(`${istDate}T00:00:00.000+05:30`),
+    end: new Date(`${istDate}T23:59:59.999+05:30`),
+  };
+};

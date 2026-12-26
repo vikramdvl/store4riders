@@ -386,4 +386,78 @@ export class OrderValidator {
       }>;
     };
   }
+
+  static async validateEdgistifyInboundOrderStatus(req: NextRequest) {
+    const { z } = require("zod");
+    const schema = z.object({
+      orderId: z.string().trim().min(1, "orderId is required").max(120),
+      status: z.string().trim().min(1, "status is required").max(80),
+      timestamp: z.union([
+        z.string().trim().min(1, "timestamp is required").max(80),
+        z.number().finite().positive(),
+      ]),
+      awb: z.string().trim().max(100).optional(),
+      courierName: z.string().trim().max(120).optional(),
+      trackingUrl: z
+        .string()
+        .trim()
+        .max(500)
+        .refine(
+          (val: string) => !val || /^https?:\/\//i.test(val),
+          "trackingUrl must start with http:// or https://"
+        )
+        .optional(),
+      remarks: z.string().trim().max(500).optional(),
+    });
+    const body = await req.json();
+    const parsed = schema.parse(body);
+    return {
+      orderId: parsed.orderId as string,
+      status: parsed.status as string,
+      timestamp: parsed.timestamp as string | number,
+      ...(parsed.awb ? { awb: parsed.awb as string } : {}),
+      ...(parsed.courierName ? { courierName: parsed.courierName as string } : {}),
+      ...(parsed.trackingUrl ? { trackingUrl: parsed.trackingUrl as string } : {}),
+      ...(parsed.remarks
+        ? {
+            remarks: String(parsed.remarks)
+              .replace(/<[^>]*>?/gm, "")
+              .trim(),
+          }
+        : {}),
+    };
+  }
+
+  static async validateEdgistifyInboundInventory(req: NextRequest) {
+    const { z } = require("zod");
+    const itemSchema = z.object({
+      sku: z.string().trim().min(1, "sku is required").max(120),
+      qty: z.number().int("qty must be an integer").min(0, "qty cannot be negative").max(100000),
+      rate: z.number().finite().min(0, "rate cannot be negative").max(10_000_000).optional(),
+    });
+    const batchSchema = z.object({
+      items: z.array(itemSchema).min(1, "items must contain at least 1 SKU").max(500),
+    });
+
+    const raw = await req.json();
+    if (Array.isArray(raw)) {
+      return z.array(itemSchema).min(1).max(500).parse(raw) as Array<{
+        sku: string;
+        qty: number;
+        rate?: number;
+      }>;
+    }
+    if (raw && typeof raw === "object" && "items" in raw) {
+      return batchSchema.parse(raw).items as Array<{
+        sku: string;
+        qty: number;
+        rate?: number;
+      }>;
+    }
+    return [itemSchema.parse(raw)] as Array<{
+      sku: string;
+      qty: number;
+      rate?: number;
+    }>;
+  }
 }

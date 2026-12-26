@@ -8,6 +8,7 @@
  * - Non-blocking at checkout (failures are recorded on the order with attempts & retry queue).
  * - Snapshot-based (`submittedItems[]` ensures future CSV SKU changes never break cancel/return).
  */
+import crypto from "crypto";
 import ExcelJS from "exceljs";
 import mongoose from "mongoose";
 import type {
@@ -16,7 +17,14 @@ import type {
   IEdgistifySubmittedItem,
   IOrderEdgistifySync,
 } from "@store4riders/shared-types";
-import { AppError, NotFoundError, ValidationError } from "../errors/AppError";
+import {
+  formatDateIST,
+  formatDateTimeIST,
+  getIstDayBounds,
+  parseTimestampAssumingIST,
+} from "@store4riders/shared-utils";
+import { ENV } from "../config/env";
+import { AppError, NotFoundError, UnauthorizedError, ValidationError } from "../errors/AppError";
 import { logger } from "../utils/logger";
 import { OrderModel } from "../../modules/order/order.model";
 import { ProductModel } from "../../modules/product/product.model";
@@ -34,6 +42,8 @@ import {
   buildCreateOrderPayload,
   buildReturnOrderPayload,
   computePostActionSyncStatus,
+  getConfiguredEdgistifyBrandTerms,
+  isEdgistifyBrand,
   isOrderAlreadyExistsMessage,
   round2,
   splitOrderItemsByBrand,
@@ -128,6 +138,19 @@ async function resolveStoreGstPricingMode(): Promise<"inclusive" | "exclusive"> 
     return settings?.gstPricingMode === "exclusive" ? "exclusive" : "inclusive";
   } catch {
     return "inclusive";
+  }
+}
+
+async function invalidateLogisticsPipelineCache(): Promise<void> {
+  try {
+    const redisCache = await import("../cache/redis");
+    if (typeof redisCache.clearLogisticsPipelineCaches === "function") {
+      await redisCache.clearLogisticsPipelineCaches();
+    } else if (typeof redisCache.deleteCache === "function") {
+      await redisCache.deleteCache("admin_logistics_pipeline_totals_v3");
+    }
+  } catch {
+    // Non-blocking cache invalidation
   }
 }
 
@@ -390,6 +413,17 @@ export class EdgistifyService {
     }
 
     if (!built) {
+      await OrderModel.updateOne(
+        { _id: dbId },
+        {
+          $set: {
+            "edgistify.fulfillmentMode": "internal",
+            "edgistify.syncStatus": "not_applicable",
+            "edgistify.lastActionAt": new Date(),
+          },
+        }
+      ).exec();
+      await invalidateLogisticsPipelineCache();
       return {
         ok: true,
         skipped: true,
@@ -443,6 +477,7 @@ export class EdgistifyService {
           },
         }
       ).exec();
+      await invalidateLogisticsPipelineCache();
 
       return {
         ok: true,
@@ -477,6 +512,7 @@ export class EdgistifyService {
         },
       }
     ).exec();
+    await invalidateLogisticsPipelineCache();
 
     if (isManual) {
       throw new AppError(`Edgistify order creation failed: ${res.message}`, res.status >= 400 ? res.status : 502);
@@ -602,6 +638,7 @@ export class EdgistifyService {
         },
       }
     ).exec();
+    await invalidateLogisticsPipelineCache();
 
     return { ok: true, status: res.status, message: res.message, syncStatus: nextStatus };
   }
@@ -712,6 +749,7 @@ export class EdgistifyService {
         },
       }
     ).exec();
+    await invalidateLogisticsPipelineCache();
 
     return { ok: true, status: res.status, message: res.message, syncStatus: nextStatus };
   }
@@ -794,6 +832,7 @@ export class EdgistifyService {
         },
       }
     ).exec();
+    await invalidateLogisticsPipelineCache();
 
     if (!treatedAsSuccess && options?.throwOnReject) {
       throw new AppError(`Edgistify replacement creation failed: ${res.message}`, 400);
@@ -821,15 +860,12 @@ export class EdgistifyService {
     if (query.fromDate || query.toDate) {
       const createdAt: Record<string, Date> = {};
       if (query.fromDate) {
-        const d = new Date(query.fromDate);
-        if (!Number.isNaN(d.getTime())) createdAt.$gte = d;
+        const bounds = getIstDayBounds(query.fromDate);
+        if (bounds) createdAt.$gte = bounds.start;
       }
       if (query.toDate) {
-        const d = new Date(query.toDate);
-        if (!Number.isNaN(d.getTime())) {
-          d.setHours(23, 59, 59, 999);
-          createdAt.$lte = d;
-        }
+        const bounds = getIstDayBounds(query.toDate);
+        if (bounds) createdAt.$lte = bounds.end;
       }
       if (Object.keys(createdAt).length > 0) filter.createdAt = createdAt;
     }
@@ -845,9 +881,13 @@ export class EdgistifyService {
 
     sheet.columns = [
       { header: "Order ID", key: "orderId", width: 20 },
-      { header: "Order Date", key: "orderDate", width: 14 },
+      { header: "Order Date (IST)", key: "orderDate", width: 16 },
       { header: "Mode", key: "mode", width: 12 },
       { header: "Edgistify Status", key: "syncStatus", width: 20 },
+      { header: "Courier Status", key: "externalStatus", width: 20 },
+      { header: "AWB", key: "awb", width: 20 },
+      { header: "Courier", key: "courierName", width: 16 },
+      { header: "Last Status Time (IST)", key: "externalStatusAt", width: 24 },
       { header: "Payment Method", key: "paymentMethod", width: 15 },
       { header: "SKUs (Ordered / Cancelled / Returned)", key: "skus", width: 42 },
       { header: "Edgistify Gross (INR)", key: "edgGross", width: 18 },
@@ -871,9 +911,13 @@ export class EdgistifyService {
 
       sheet.addRow({
         orderId: edg.externalOrderId || order.orderNumber,
-        orderDate: order.createdAt ? new Date(order.createdAt).toISOString().slice(0, 10) : "",
+        orderDate: order.createdAt ? formatDateIST(order.createdAt) : "",
         mode: edg.fulfillmentMode || "",
         syncStatus: edg.syncStatus || "",
+        externalStatus: edg.externalStatus || "",
+        awb: edg.awb || "",
+        courierName: edg.courierName || "",
+        externalStatusAt: edg.externalStatusAt ? formatDateTimeIST(edg.externalStatusAt) : "",
         paymentMethod: String(order.paymentMethod || "").toUpperCase(),
         skus: skuSummary,
         edgGross: s?.edgGrossSubtotal ?? 0,
@@ -890,10 +934,594 @@ export class EdgistifyService {
 
     sheet.getRow(1).font = { bold: true };
     const arrayBuffer = await workbook.xlsx.writeBuffer();
-    const today = new Date().toISOString().slice(0, 10);
+    const today = formatDateIST(new Date());
     return {
       buffer: Buffer.from(arrayBuffer),
       filename: `edgistify-settlement-${today}.xlsx`,
+    };
+  }
+
+  /**
+   * Verifies the shared secret header for inbound Edgistify -> Store4Riders webhooks.
+   * Fails closed if EDGISTIFY_WEBHOOK_SECRET is not configured.
+   */
+  static verifyInboundWebhookAuth(headers: {
+    apiKey?: string | null;
+    authorization?: string | null;
+  }): void {
+    const expected = String(
+      process.env.EDGISTIFY_WEBHOOK_SECRET ?? ENV.EDGISTIFY_WEBHOOK_SECRET ?? ""
+    ).trim();
+    if (!expected) {
+      throw new AppError("Edgistify inbound webhook secret is not configured", 503);
+    }
+
+    const headerKey = String(headers.apiKey || "").trim();
+    const authHeader = String(headers.authorization || "").trim();
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const provided = headerKey || (bearerMatch ? bearerMatch[1].trim() : "");
+
+    if (!provided) {
+      throw new UnauthorizedError("Missing webhook API key");
+    }
+
+    const expectedDigest = crypto.createHash("sha256").update(expected, "utf8").digest();
+    const providedDigest = crypto.createHash("sha256").update(provided, "utf8").digest();
+    if (!crypto.timingSafeEqual(expectedDigest, providedDigest)) {
+      throw new UnauthorizedError("Invalid webhook API key");
+    }
+  }
+
+  /**
+   * Processes inbound Order Status & AWB updates pushed by Edgistify.
+   * Updates `edgistify.*` tracking metadata on both pure and mixed orders.
+   * Main `order.status` is only auto-transitioned for pure `edgistify` orders so mixed
+   * orders never close before Store4Riders' own parcel is delivered/cancelled.
+   */
+  static async handleInboundOrderStatusUpdate(input: {
+    orderId: string;
+    status: string;
+    timestamp: string | number;
+    awb?: string;
+    courierName?: string;
+    trackingUrl?: string;
+    remarks?: string;
+  }): Promise<{
+    ok: boolean;
+    duplicate?: boolean;
+    staleIgnored?: boolean;
+    isReplacement?: boolean;
+    orderNumber: string;
+    fulfillmentMode: string;
+    externalStatus: string;
+    externalStatusAtIst: string;
+    orderStatus: string;
+    syncStatus: string;
+    awb?: string;
+  }> {
+    const cleanOrderId = String(input.orderId || "").trim();
+    const rawStatus = String(input.status || "").trim();
+    const normalizedStatus = rawStatus.toUpperCase().replace(/[\s-]+/g, "_");
+    const parsedTime = parseTimestampAssumingIST(input.timestamp);
+    if (!parsedTime) {
+      throw new ValidationError("Invalid timestamp format");
+    }
+    const eventTimeIst = formatDateTimeIST(parsedTime);
+
+    const cleanAwb = input.awb ? String(input.awb).trim() : undefined;
+    const cleanCourier = input.courierName ? String(input.courierName).trim() : undefined;
+    const cleanTrackingUrl = input.trackingUrl ? String(input.trackingUrl).trim() : undefined;
+    const cleanRemarks = input.remarks ? String(input.remarks).trim() : undefined;
+
+    const order = await OrderModel.findOne({
+      $or: [
+        { "edgistify.externalOrderId": cleanOrderId },
+        { orderNumber: cleanOrderId },
+        { "edgistify.replacementOrders.orderId": cleanOrderId },
+      ],
+    })
+      .select("orderNumber status deliveredAt cancelledAt cancelledBy edgistify notes")
+      .lean()
+      .exec();
+
+    if (!order) {
+      throw new NotFoundError(`Order ${cleanOrderId}`);
+    }
+
+    const edg: IOrderEdgistifySync | undefined = (order as any).edgistify;
+    if (!edg || (edg.fulfillmentMode !== "edgistify" && edg.fulfillmentMode !== "mixed")) {
+      throw new ValidationError("Order is not fulfilled by Edgistify");
+    }
+
+    const now = new Date();
+
+    // Replacement order (-EX1, -EX2...) update: keep main parent order status untouched
+    const replacementOrders = Array.isArray(edg.replacementOrders) ? edg.replacementOrders : [];
+    const replacementIndex =
+      edg.externalOrderId !== cleanOrderId && (order as any).orderNumber !== cleanOrderId
+        ? replacementOrders.findIndex((r) => String(r?.orderId || "").trim() === cleanOrderId)
+        : -1;
+
+    if (replacementIndex >= 0) {
+      const targetRep = replacementOrders[replacementIndex];
+      const repPrevTs = targetRep.externalStatusAt
+        ? new Date(targetRep.externalStatusAt).getTime()
+        : NaN;
+      const isRepDup =
+        String(targetRep.externalStatus || "").toUpperCase() === normalizedStatus &&
+        String(targetRep.awb || "") === String(cleanAwb ?? targetRep.awb ?? "") &&
+        !Number.isNaN(repPrevTs) &&
+        repPrevTs === parsedTime.getTime();
+      if (isRepDup) {
+        return {
+          ok: true,
+          duplicate: true,
+          isReplacement: true,
+          orderNumber: (order as any).orderNumber,
+          fulfillmentMode: edg.fulfillmentMode,
+          externalStatus: normalizedStatus,
+          externalStatusAtIst: eventTimeIst,
+          orderStatus: (order as any).status,
+          syncStatus: edg.syncStatus,
+          ...(targetRep.awb ? { awb: targetRep.awb } : {}),
+        };
+      }
+
+      const isRepStale = !Number.isNaN(repPrevTs) && parsedTime.getTime() < repPrevTs;
+      const repSet: Record<string, any> = {
+        "edgistify.lastActionAt": now,
+      };
+      if (!isRepStale) {
+        repSet[`edgistify.replacementOrders.${replacementIndex}.externalStatus`] = normalizedStatus;
+        repSet[`edgistify.replacementOrders.${replacementIndex}.externalStatusAt`] = parsedTime;
+      }
+      if (cleanAwb && (!isRepStale || !targetRep.awb)) {
+        repSet[`edgistify.replacementOrders.${replacementIndex}.awb`] = cleanAwb;
+      }
+      if (cleanCourier && (!isRepStale || !targetRep.courierName)) {
+        repSet[`edgistify.replacementOrders.${replacementIndex}.courierName`] = cleanCourier;
+      }
+      if (cleanTrackingUrl && (!isRepStale || !targetRep.trackingUrl)) {
+        repSet[`edgistify.replacementOrders.${replacementIndex}.trackingUrl`] = cleanTrackingUrl;
+      }
+
+      const repParts = [`Edgistify replacement (${cleanOrderId}) status: ${normalizedStatus}`];
+      if (cleanAwb) repParts.push(`AWB: ${cleanAwb}`);
+      if (cleanCourier) repParts.push(`Courier: ${cleanCourier}`);
+      repParts.push(`Time: ${eventTimeIst}`);
+      if (cleanRemarks) repParts.push(cleanRemarks);
+      const repNote = repParts.join(" | ").slice(0, 500);
+
+      await OrderModel.updateOne(
+        { _id: (order as any)._id },
+        {
+          $set: repSet,
+          $push: {
+            "edgistify.events": {
+              $each: [
+                {
+                  action: "status_update",
+                  externalOrderId: cleanOrderId,
+                  ok: true,
+                  status: 200,
+                  message: repNote,
+                  payloadSkus: targetRep.sku ? [targetRep.sku] : [],
+                  timestamp: parsedTime,
+                },
+              ],
+              $slice: -MAX_EVENT_LOG_ENTRIES,
+            },
+            notes: {
+              text: repNote,
+              author: "edgistify-webhook",
+              timestamp: now,
+            },
+          },
+        }
+      ).exec();
+      await invalidateLogisticsPipelineCache();
+
+      return {
+        ok: true,
+        ...(isRepStale ? { staleIgnored: true } : {}),
+        isReplacement: true,
+        orderNumber: (order as any).orderNumber,
+        fulfillmentMode: edg.fulfillmentMode,
+        externalStatus: isRepStale
+          ? String(targetRep.externalStatus || normalizedStatus)
+          : normalizedStatus,
+        externalStatusAtIst: eventTimeIst,
+        orderStatus: (order as any).status,
+        syncStatus: edg.syncStatus,
+        ...(cleanAwb || targetRep.awb ? { awb: cleanAwb || targetRep.awb } : {}),
+      };
+    }
+
+    const prevTs = edg.externalStatusAt ? new Date(edg.externalStatusAt).getTime() : NaN;
+    const isDuplicate =
+      String(edg.externalStatus || "").toUpperCase() === normalizedStatus &&
+      String(edg.awb || "") === String(cleanAwb ?? edg.awb ?? "") &&
+      !Number.isNaN(prevTs) &&
+      prevTs === parsedTime.getTime();
+
+    if (isDuplicate) {
+      return {
+        ok: true,
+        duplicate: true,
+        orderNumber: (order as any).orderNumber,
+        fulfillmentMode: edg.fulfillmentMode,
+        externalStatus: normalizedStatus,
+        externalStatusAtIst: eventTimeIst,
+        orderStatus: (order as any).status,
+        syncStatus: edg.syncStatus,
+        ...(edg.awb ? { awb: edg.awb } : {}),
+      };
+    }
+
+    const isStaleEvent = !Number.isNaN(prevTs) && parsedTime.getTime() < prevTs;
+    const currentOrderStatus = String((order as any).status || "");
+    const terminalStatuses = new Set(["cancelled", "returned", "refunded"]);
+    const isPureEdgistify = edg.fulfillmentMode === "edgistify";
+
+    let nextSyncStatus = edg.syncStatus;
+    let nextOrderStatus = currentOrderStatus;
+    const setFields: Record<string, any> = {
+      "edgistify.lastActionAt": now,
+    };
+
+    if (!isStaleEvent) {
+      setFields["edgistify.externalStatus"] = normalizedStatus;
+      setFields["edgistify.externalStatusAt"] = parsedTime;
+    }
+    if (cleanAwb && (!isStaleEvent || !edg.awb)) {
+      setFields["edgistify.awb"] = cleanAwb;
+    }
+    if (cleanCourier && (!isStaleEvent || !edg.courierName)) {
+      setFields["edgistify.courierName"] = cleanCourier;
+    }
+    if (cleanTrackingUrl && (!isStaleEvent || !edg.trackingUrl)) {
+      setFields["edgistify.trackingUrl"] = cleanTrackingUrl;
+    }
+
+    if (!isStaleEvent) {
+      const packedStages = new Set([
+        "PACKED",
+        "PICKLIST_PRINTED",
+        "INVOICE_PRINTED",
+        "LABEL_PRINTED",
+        "LABEL_INVOICE_PRINTED",
+        "READY_TO_DISPATCH",
+      ]);
+      const shippedStages = new Set([
+        "SHIPPED",
+        "DISPATCHED",
+        "PARCEL_PICKED_UP",
+        "HANDOVER_GENERATED",
+        "IN_TRANSIT",
+        "OUT_FOR_DELIVERY",
+      ]);
+
+      if (normalizedStatus === "CANCELLED" || normalizedStatus === "CANCELED") {
+        nextSyncStatus = "cancelled";
+        if (isPureEdgistify && currentOrderStatus !== "refunded") {
+          nextOrderStatus = "cancelled";
+          if (!(order as any).cancelledAt) setFields.cancelledAt = parsedTime;
+          if (!(order as any).cancelledBy) setFields.cancelledBy = "edgistify-webhook";
+        }
+      } else if (normalizedStatus === "RETURNED") {
+        nextSyncStatus = "returned";
+        if (isPureEdgistify && currentOrderStatus !== "refunded") {
+          nextOrderStatus = "returned";
+        }
+      } else if (normalizedStatus === "PARTIALLY_RETURNED") {
+        nextSyncStatus = "partially_returned";
+      } else if (normalizedStatus === "PARTIALLY_CANCELLED") {
+        nextSyncStatus = "partially_cancelled";
+      } else if (normalizedStatus === "DELIVERED") {
+        if (isPureEdgistify && !terminalStatuses.has(currentOrderStatus)) {
+          nextOrderStatus = "delivered";
+          if (!(order as any).deliveredAt) {
+            setFields.deliveredAt = parsedTime;
+          }
+        }
+      } else if (shippedStages.has(normalizedStatus)) {
+        if (
+          isPureEdgistify &&
+          !terminalStatuses.has(currentOrderStatus) &&
+          currentOrderStatus !== "delivered"
+        ) {
+          nextOrderStatus = "shipped";
+        }
+      } else if (packedStages.has(normalizedStatus)) {
+        if (
+          isPureEdgistify &&
+          (currentOrderStatus === "confirmed" || currentOrderStatus === "processing")
+        ) {
+          nextOrderStatus = "packed";
+        }
+      }
+
+      setFields["edgistify.syncStatus"] = nextSyncStatus;
+      if (nextOrderStatus !== currentOrderStatus) {
+        setFields.status = nextOrderStatus;
+      }
+    }
+
+    const detailParts = [
+      `Edgistify status: ${normalizedStatus}${isStaleEvent ? " (out-of-order audit log)" : ""}`,
+    ];
+    if (cleanAwb) detailParts.push(`AWB: ${cleanAwb}`);
+    if (cleanCourier) detailParts.push(`Courier: ${cleanCourier}`);
+    detailParts.push(`Time: ${eventTimeIst}`);
+    if (cleanRemarks) detailParts.push(cleanRemarks);
+    const noteText = detailParts.join(" | ").slice(0, 500);
+
+    await OrderModel.updateOne(
+      { _id: (order as any)._id },
+      {
+        $set: setFields,
+        $push: {
+          "edgistify.events": {
+            $each: [
+              {
+                action: "status_update",
+                externalOrderId: edg.externalOrderId || (order as any).orderNumber,
+                ok: true,
+                status: 200,
+                message: noteText,
+                payloadSkus: Array.isArray(edg.submittedItems)
+                  ? edg.submittedItems.map((i) => i.productSku)
+                  : [],
+                timestamp: parsedTime,
+              },
+            ],
+            $slice: -MAX_EVENT_LOG_ENTRIES,
+          },
+          notes: {
+            text: noteText,
+            author: "edgistify-webhook",
+            timestamp: now,
+          },
+        },
+      }
+    ).exec();
+
+    await invalidateLogisticsPipelineCache();
+
+    logger.info("[EdgistifyService] Inbound order status updated", {
+      orderNumber: (order as any).orderNumber,
+      externalStatus: normalizedStatus,
+      externalStatusAtIst: eventTimeIst,
+      staleIgnored: isStaleEvent,
+      nextOrderStatus,
+      hasAwb: Boolean(cleanAwb),
+    });
+
+    return {
+      ok: true,
+      ...(isStaleEvent ? { staleIgnored: true } : {}),
+      orderNumber: (order as any).orderNumber,
+      fulfillmentMode: edg.fulfillmentMode,
+      externalStatus: isStaleEvent
+        ? String(edg.externalStatus || normalizedStatus)
+        : normalizedStatus,
+      externalStatusAtIst: eventTimeIst,
+      orderStatus: nextOrderStatus,
+      syncStatus: nextSyncStatus,
+      ...(cleanAwb || edg.awb ? { awb: cleanAwb || edg.awb } : {}),
+    };
+  }
+
+  /**
+   * Processes inbound SKU/Qty/Rate inventory updates pushed by Edgistify.
+   * Strictly scoped to Rynox/Cramster products only; updates `basePrice`/variant `price`
+   * only when `EDGISTIFY_SYNC_PRICE=true` and `rate > 0` so wholesale cost rates never
+   * accidentally overwrite live storefront selling prices.
+   */
+  static async handleInboundInventoryUpdate(
+    items: Array<{ sku: string; qty: number; rate?: number }>
+  ): Promise<{
+    processed: number;
+    updated: number;
+    notFound: number;
+    rejected: number;
+    priceSyncEnabled: boolean;
+    results: Array<{
+      sku: string;
+      status: "updated" | "not_found" | "rejected";
+      target?: "variant" | "product";
+      qty?: number;
+      rateApplied?: number;
+      message?: string;
+    }>;
+  }> {
+    const syncPriceEnabled =
+      String(process.env.EDGISTIFY_SYNC_PRICE ?? ENV.EDGISTIFY_SYNC_PRICE ?? "")
+        .trim()
+        .toLowerCase() === "true";
+    const configuredTerms = getConfiguredEdgistifyBrandTerms();
+
+    const results: Array<{
+      sku: string;
+      status: "updated" | "not_found" | "rejected";
+      target?: "variant" | "product";
+      qty?: number;
+      rateApplied?: number;
+      message?: string;
+    }> = [];
+
+    const affectedProductIds = new Set<string>();
+    const brandCache = new Map<string, { name?: string; slug?: string } | null>();
+    let updated = 0;
+    let notFound = 0;
+    let rejected = 0;
+
+    for (const item of items) {
+      const sku = String(item.sku || "").trim();
+      const qty = Math.max(0, Math.floor(Number(item.qty)));
+      const rate =
+        typeof item.rate === "number" && Number.isFinite(item.rate) && item.rate > 0
+          ? round2(item.rate)
+          : undefined;
+
+      // Exact match first across variant edgistifySku / variant sku / parent edgistifySku / parent sku
+      const product = (await ProductModel.findOne({
+        $or: [
+          { "variants.edgistifySku": sku },
+          { "variants.sku": sku },
+          { edgistifySku: sku },
+          { sku },
+        ],
+      })
+        .select("_id sku edgistifySku brand brandId basePrice qty stockStatus allowBackorders variants")
+        .lean()
+        .exec()) as any;
+
+      if (!product) {
+        notFound++;
+        results.push({ sku, status: "not_found", message: "SKU not found in catalog" });
+        continue;
+      }
+
+      let brandDocSlug: string | undefined;
+      let brandDocName: string | undefined;
+      if (product.brandId && mongoose.Types.ObjectId.isValid(String(product.brandId))) {
+        const bKey = String(product.brandId);
+        let bDoc = brandCache.get(bKey);
+        if (bDoc === undefined) {
+          const fetched = ((await BrandModel.findById(bKey)
+            .select("name slug")
+            .lean()
+            .exec()) as any) || null;
+          bDoc = fetched;
+          brandCache.set(bKey, fetched);
+        }
+        brandDocSlug = bDoc?.slug;
+        brandDocName = bDoc?.name;
+      }
+
+      if (!isEdgistifyBrand([product.brand, brandDocName, brandDocSlug], configuredTerms)) {
+        rejected++;
+        results.push({
+          sku,
+          status: "rejected",
+          message: "SKU does not belong to an Edgistify-managed brand",
+        });
+        continue;
+      }
+
+      const variants = Array.isArray(product.variants) ? product.variants : [];
+      const variantIndex = variants.findIndex(
+        (v: any) =>
+          String(v?.edgistifySku || "").trim() === sku || String(v?.sku || "").trim() === sku
+      );
+
+      if (variantIndex >= 0) {
+        const targetVariant = variants[variantIndex];
+        const setPayload: Record<string, any> = {
+          [`variants.${variantIndex}.stock`]: qty,
+        };
+        let rateApplied: number | undefined;
+        if (syncPriceEnabled && rate !== undefined) {
+          setPayload[`variants.${variantIndex}.price`] = rate;
+          rateApplied = rate;
+        }
+
+        const nextVariants = variants.map((v: any, idx: number) =>
+          idx === variantIndex
+            ? {
+                ...v,
+                stock: qty,
+                ...(rateApplied !== undefined ? { price: rateApplied } : {}),
+              }
+            : v
+        );
+        const totalStock = nextVariants.reduce((sum: number, v: any) => sum + (Number(v?.stock) || 0), 0);
+        const hasInStock = nextVariants.some((v: any) => (Number(v?.stock) || 0) > 0);
+        setPayload.qty = totalStock;
+        setPayload.stockStatus = hasInStock || product.allowBackorders ? 1 : 0;
+
+        if (rateApplied !== undefined) {
+          const validPrices = nextVariants
+            .map((v: any) => Number(v?.price) || 0)
+            .filter((p: number) => p > 0);
+          if (validPrices.length > 0) {
+            setPayload.basePrice = Math.min(...validPrices);
+          }
+        }
+
+        await ProductModel.updateOne({ _id: product._id }, { $set: setPayload }).exec();
+        affectedProductIds.add(String(product._id));
+        updated++;
+        results.push({
+          sku: targetVariant.sku || sku,
+          status: "updated",
+          target: "variant",
+          qty,
+          ...(rateApplied !== undefined ? { rateApplied } : {}),
+        });
+      } else {
+        const setPayload: Record<string, any> = {
+          qty,
+          stockStatus: qty > 0 || product.allowBackorders ? 1 : 0,
+        };
+        let rateApplied: number | undefined;
+        if (syncPriceEnabled && rate !== undefined) {
+          setPayload.basePrice = rate;
+          rateApplied = rate;
+        }
+
+        await ProductModel.updateOne({ _id: product._id }, { $set: setPayload }).exec();
+        affectedProductIds.add(String(product._id));
+        updated++;
+        results.push({
+          sku: product.sku || sku,
+          status: "updated",
+          target: "product",
+          qty,
+          ...(rateApplied !== undefined ? { rateApplied } : {}),
+        });
+      }
+    }
+
+    if (affectedProductIds.size > 0) {
+      try {
+        const redisCache = await import("../cache/redis");
+        await redisCache.clearProductCaches();
+      } catch {
+        // Non-blocking cache invalidation
+      }
+      try {
+        const { indexProduct } = await import("../search/meilisearch");
+        const updatedDocs = await ProductModel.find({
+          _id: { $in: Array.from(affectedProductIds) },
+        })
+          .select(
+            "name slug sku description categoryId basePrice specialPrice specialPriceFromDate specialPriceToDate categorySlugs categoryIds hiddenCategorySlugs brand status visibility stockStatus qty salesCount createdAt variants tags metaKeywords images attributes"
+          )
+          .lean()
+          .exec();
+        await Promise.all(updatedDocs.map((doc: any) => indexProduct(doc)));
+      } catch {
+        // Non-blocking search reindex
+      }
+    }
+
+    logger.info("[EdgistifyService] Inbound inventory batch processed", {
+      processed: items.length,
+      updated,
+      notFound,
+      rejected,
+      priceSyncEnabled: syncPriceEnabled,
+    });
+
+    return {
+      processed: items.length,
+      updated,
+      notFound,
+      rejected,
+      priceSyncEnabled: syncPriceEnabled,
+      results,
     };
   }
 }

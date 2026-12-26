@@ -43,6 +43,75 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Orders imported into standard confirmed fulfillment flow
+ * /api/v1/orders/edgistify-webhook/order-status:
+ *   post:
+ *     summary: Inbound webhook for Edgistify to push order status, timestamp, and AWB updates
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: header
+ *         name: x-edgistify-api-key
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [orderId, status, timestamp]
+ *             properties:
+ *               orderId: { type: string }
+ *               status: { type: string }
+ *               timestamp: { type: string, format: date-time }
+ *               awb: { type: string }
+ *               courierName: { type: string }
+ *               trackingUrl: { type: string }
+ *               remarks: { type: string }
+ *     responses:
+ *       200:
+ *         description: Order status and AWB recorded
+ *       401:
+ *         description: Missing or invalid webhook API key
+ *       404:
+ *         description: Order not found
+ * /api/v1/orders/edgistify-webhook/inventory:
+ *   post:
+ *     summary: Inbound webhook for Edgistify to push SKU, Qty, and Rate updates (Rynox/Cramster only)
+ *     tags: [Orders]
+ *     parameters:
+ *       - in: header
+ *         name: x-edgistify-api-key
+ *         required: true
+ *         schema: { type: string }
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             oneOf:
+ *               - type: object
+ *                 required: [sku, qty]
+ *                 properties:
+ *                   sku: { type: string }
+ *                   qty: { type: integer }
+ *                   rate: { type: number }
+ *               - type: object
+ *                 required: [items]
+ *                 properties:
+ *                   items:
+ *                     type: array
+ *                     items:
+ *                       type: object
+ *                       required: [sku, qty]
+ *                       properties:
+ *                         sku: { type: string }
+ *                         qty: { type: integer }
+ *                         rate: { type: number }
+ *     responses:
+ *       200:
+ *         description: Per-SKU inventory update summary
+ *       401:
+ *         description: Missing or invalid webhook API key
  * /api/v1/orders/admin/edgistify/settlement-export:
  *   get:
  *     summary: Download Excel (.xlsx) settlement report for Edgistify-fulfilled Rynox/Cramster orders (Admin)
@@ -484,6 +553,15 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if ((method === "POST" || method === "GET") && routePath[0] === "webhook") {
     return await OrderController.webhook(req, routePath);
+  }
+
+  if (method === "POST" && pathLen === 2 && routePath[0] === "edgistify-webhook") {
+    if (routePath[1] === "order-status") {
+      return await OrderController.edgistifyInboundOrderStatusWebhook(req);
+    }
+    if (routePath[1] === "inventory") {
+      return await OrderController.edgistifyInboundInventoryWebhook(req);
+    }
   }
 
   if (method === "POST" && pathLen === 1 && routePath[0] === "sync-payment") {

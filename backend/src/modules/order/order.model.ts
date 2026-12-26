@@ -182,7 +182,7 @@ const edgistifySettlementSchema = new Schema(
 
 const edgistifyEventSchema = new Schema(
   {
-    action: { type: String, enum: ["create", "cancel", "return", "replacement"], required: true },
+    action: { type: String, enum: ["create", "cancel", "return", "replacement", "status_update"], required: true },
     externalOrderId: { type: String, required: true },
     ok: { type: Boolean, required: true },
     status: { type: Number, required: true },
@@ -202,6 +202,11 @@ const edgistifyReplacementSchema = new Schema(
     createdAt: { type: Date, default: Date.now },
     ok: { type: Boolean, required: true },
     message: { type: String, required: true },
+    externalStatus: { type: String },
+    externalStatusAt: { type: Date },
+    awb: { type: String },
+    courierName: { type: String },
+    trackingUrl: { type: String },
   },
   { _id: false }
 );
@@ -230,6 +235,11 @@ const edgistifySyncSchema = new Schema<IOrderEdgistifySync>(
       default: "pending",
     },
     externalOrderId: { type: String },
+    externalStatus: { type: String },
+    externalStatusAt: { type: Date },
+    awb: { type: String },
+    courierName: { type: String },
+    trackingUrl: { type: String },
     attempts: { type: Number, default: 0 },
     lastError: { type: String },
     lastHttpStatus: { type: Number },
@@ -418,6 +428,28 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("edgistify")) {
     cachedSchema.add({ edgistify: { type: edgistifySyncSchema, required: false } });
+  } else {
+    const edgSub = (cachedSchema.path("edgistify") as any)?.schema;
+    if (edgSub) {
+      if (!edgSub.path("externalStatus")) edgSub.add({ externalStatus: { type: String } });
+      if (!edgSub.path("externalStatusAt")) edgSub.add({ externalStatusAt: { type: Date } });
+      if (!edgSub.path("awb")) edgSub.add({ awb: { type: String } });
+      if (!edgSub.path("courierName")) edgSub.add({ courierName: { type: String } });
+      if (!edgSub.path("trackingUrl")) edgSub.add({ trackingUrl: { type: String } });
+      const eventsPath = edgSub.path("events") as any;
+      const actionEnum = eventsPath?.schema?.path("action")?.enumValues;
+      if (Array.isArray(actionEnum) && !actionEnum.includes("status_update")) {
+        actionEnum.push("status_update");
+      }
+      const repSub = (edgSub.path("replacementOrders") as any)?.schema;
+      if (repSub) {
+        if (!repSub.path("externalStatus")) repSub.add({ externalStatus: { type: String } });
+        if (!repSub.path("externalStatusAt")) repSub.add({ externalStatusAt: { type: Date } });
+        if (!repSub.path("awb")) repSub.add({ awb: { type: String } });
+        if (!repSub.path("courierName")) repSub.add({ courierName: { type: String } });
+        if (!repSub.path("trackingUrl")) repSub.add({ trackingUrl: { type: String } });
+      }
+    }
   }
 }
 

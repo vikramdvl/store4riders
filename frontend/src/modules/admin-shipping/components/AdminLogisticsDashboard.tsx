@@ -28,7 +28,7 @@ import {
   Download
 } from "lucide-react";
 import { apiClient } from "@/core/api/client";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatDateIST, formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
 import { useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
 import { ConfirmModal, useConfirmDialog } from "@/components/ui/ConfirmModal";
@@ -73,7 +73,7 @@ export function AdminLogisticsDashboard() {
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `edgistify-settlement-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      link.download = `edgistify-settlement-${formatDateIST(new Date())}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -976,6 +976,39 @@ export function AdminLogisticsDashboard() {
                                     <Truck className="w-3 h-3 text-blue-500 group-hover:translate-x-0.5 transition-transform" />
                                     <span>Live Tracking</span>
                                   </button>
+                                  {(order as any).edgistify?.fulfillmentMode === "mixed" && (
+                                    <div className="flex flex-col gap-0.5 pt-1">
+                                      <span
+                                        className={`inline-flex items-center self-start gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
+                                          (order as any).edgistify?.syncStatus === "synced"
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : (order as any).edgistify?.syncStatus === "failed"
+                                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                                              : "bg-amber-50 text-amber-700 border-amber-200"
+                                        }`}
+                                        title={(order as any).edgistify?.lastError || "Mixed Order — Split Fulfillment"}
+                                      >
+                                        Mixed · Edgistify · {String((order as any).edgistify?.syncStatus || "pending").replace(/_/g, " ")}
+                                      </span>
+                                      {((order as any).edgistify?.awb || (order as any).edgistify?.externalStatus) && (
+                                        <span className="text-[10px] font-semibold text-slate-600 leading-tight whitespace-nowrap">
+                                          {(order as any).edgistify?.externalStatus
+                                            ? String((order as any).edgistify.externalStatus).replace(/_/g, " ")
+                                            : ""}
+                                          {(order as any).edgistify?.externalStatus && (order as any).edgistify?.awb ? " · " : ""}
+                                          {(order as any).edgistify?.awb ? `AWB: ${(order as any).edgistify.awb}` : ""}
+                                        </span>
+                                      )}
+                                      {(order as any).edgistify?.syncStatus === "failed" && (order as any).edgistify?.lastError && (
+                                        <span
+                                          className="text-[10px] font-medium text-rose-700 leading-tight max-w-[260px] break-words"
+                                          title={(order as any).edgistify.lastError}
+                                        >
+                                          {(order as any).edgistify.lastError}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })() : (() => {
@@ -1009,6 +1042,15 @@ export function AdminLogisticsDashboard() {
                                           {(order as any).edgistify.lastError}
                                         </span>
                                       )}
+                                      {((order as any).edgistify?.awb || (order as any).edgistify?.externalStatus) && (
+                                        <span className="text-[10px] font-semibold text-slate-600 leading-tight whitespace-nowrap">
+                                          {(order as any).edgistify?.externalStatus
+                                            ? String((order as any).edgistify.externalStatus).replace(/_/g, " ")
+                                            : ""}
+                                          {(order as any).edgistify?.externalStatus && (order as any).edgistify?.awb ? " · " : ""}
+                                          {(order as any).edgistify?.awb ? `AWB: ${(order as any).edgistify.awb}` : ""}
+                                        </span>
+                                      )}
                                     </div>
                                   ) : (order as any).edgistify?.fulfillmentMode === "mixed" ? (
                                     <div className="flex flex-col gap-0.5">
@@ -1036,6 +1078,15 @@ export function AdminLogisticsDashboard() {
                                           title={(order as any).edgistify.lastError}
                                         >
                                           {(order as any).edgistify.lastError}
+                                        </span>
+                                      )}
+                                      {((order as any).edgistify?.awb || (order as any).edgistify?.externalStatus) && (
+                                        <span className="text-[10px] font-semibold text-slate-600 leading-tight whitespace-nowrap">
+                                          {(order as any).edgistify?.externalStatus
+                                            ? String((order as any).edgistify.externalStatus).replace(/_/g, " ")
+                                            : ""}
+                                          {(order as any).edgistify?.externalStatus && (order as any).edgistify?.awb ? " · " : ""}
+                                          {(order as any).edgistify?.awb ? `AWB: ${(order as any).edgistify.awb}` : ""}
                                         </span>
                                       )}
                                     </div>

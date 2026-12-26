@@ -209,7 +209,7 @@ export interface IEdgistifySettlementSnapshot {
 }
 
 export interface IEdgistifyEventLog {
-  action: "create" | "cancel" | "return" | "replacement";
+  action: "create" | "cancel" | "return" | "replacement" | "status_update";
   externalOrderId: string;
   ok: boolean;
   status: number;
@@ -226,12 +226,22 @@ export interface IEdgistifyReplacementOrder {
   createdAt: Date | string;
   ok: boolean;
   message: string;
+  externalStatus?: string;
+  externalStatusAt?: Date | string;
+  awb?: string;
+  courierName?: string;
+  trackingUrl?: string;
 }
 
 export interface IOrderEdgistifySync {
   fulfillmentMode: IEdgistifyFulfillmentMode;
   syncStatus: IEdgistifySyncStatus;
   externalOrderId?: string;
+  externalStatus?: string;
+  externalStatusAt?: Date | string;
+  awb?: string;
+  courierName?: string;
+  trackingUrl?: string;
   attempts: number;
   lastError?: string;
   lastHttpStatus?: number;

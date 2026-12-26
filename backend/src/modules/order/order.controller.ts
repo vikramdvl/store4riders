@@ -1078,4 +1078,29 @@ export class OrderController {
       },
     });
   }
+
+  static async edgistifyInboundOrderStatusWebhook(req: NextRequest) {
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    EdgistifyService.verifyInboundWebhookAuth({
+      apiKey: req.headers.get("x-edgistify-api-key"),
+      authorization: req.headers.get("authorization"),
+    });
+    const payload = await OrderValidator.validateEdgistifyInboundOrderStatus(req);
+    const result = await EdgistifyService.handleInboundOrderStatusUpdate(payload);
+    return ApiResponse.success(
+      result,
+      result.duplicate ? "Duplicate status update ignored" : "Order status updated successfully"
+    );
+  }
+
+  static async edgistifyInboundInventoryWebhook(req: NextRequest) {
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    EdgistifyService.verifyInboundWebhookAuth({
+      apiKey: req.headers.get("x-edgistify-api-key"),
+      authorization: req.headers.get("authorization"),
+    });
+    const items = await OrderValidator.validateEdgistifyInboundInventory(req);
+    const result = await EdgistifyService.handleInboundInventoryUpdate(items);
+    return ApiResponse.success(result, "Inventory update processed");
+  }
 }

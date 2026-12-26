@@ -43,8 +43,21 @@ export async function enqueueEdgistifyRetry(
       return { queued: false, reason: "NO_ACTIVE_WORKER" };
     }
 
+    const jobId = `edgistify-${jobData.action}-${jobData.orderId}`;
+    try {
+      const existingJob = await queue.getJob(jobId);
+      if (existingJob) {
+        const existingState = await existingJob.getState();
+        if (existingState === "completed" || existingState === "failed") {
+          await existingJob.remove();
+        }
+      }
+    } catch {
+      // Proceed with queue.add; BullMQ dedupes if still active/delayed/waiting
+    }
+
     await queue.add("sync-edgistify-order", jobData, {
-      jobId: `edgistify-${jobData.action}-${jobData.orderId}`,
+      jobId,
       attempts: 5,
       backoff: {
         type: "exponential",

@@ -337,4 +337,26 @@ export const clearUrlRedirectCaches = async () => {
   }
 };
 
+export const clearLogisticsPipelineCaches = async () => {
+  const prefixes = ["admin_logistics_pipeline_totals_"];
+  const keysToDelete: string[] = [];
+  for (const key of memoryCache.keys()) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      keysToDelete.push(key);
+    }
+  }
+  keysToDelete.forEach((k) => memoryCache.delete(k));
+
+  if (redisClient && isRedisConnected) {
+    try {
+      const keys = await redisClient.keys("admin_logistics_pipeline_totals_*");
+      if (keys.length > 0) {
+        await redisClient.del(...keys);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+};
+
 export { redisClient, isRedisConnected };

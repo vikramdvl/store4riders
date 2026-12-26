@@ -101,6 +101,8 @@ const envSchema = z.object({
   EDGISTIFY_SLA_HOURS: z.string().optional(),
   EDGISTIFY_PRICE_INCLUDES_GST: z.string().optional(),
   EDGISTIFY_ALLOW_PRODUCTION: z.string().optional(),
+  EDGISTIFY_WEBHOOK_SECRET: z.string().optional(),
+  EDGISTIFY_SYNC_PRICE: z.string().optional(),
 });
 
 const apiUrl = 
@@ -195,6 +197,8 @@ export const ENV = envSchema.parse({
   EDGISTIFY_SLA_HOURS: process.env.EDGISTIFY_SLA_HOURS,
   EDGISTIFY_PRICE_INCLUDES_GST: process.env.EDGISTIFY_PRICE_INCLUDES_GST,
   EDGISTIFY_ALLOW_PRODUCTION: process.env.EDGISTIFY_ALLOW_PRODUCTION,
+  EDGISTIFY_WEBHOOK_SECRET: process.env.EDGISTIFY_WEBHOOK_SECRET,
+  EDGISTIFY_SYNC_PRICE: process.env.EDGISTIFY_SYNC_PRICE,
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

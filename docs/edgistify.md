@@ -343,3 +343,136 @@ Unit & integration tests (Vitest, mocked HTTP — never call production):
 - [x] Staging-only URL guard blocks production URL when `EDGISTIFY_ALLOW_PRODUCTION !== "true"`
 - [x] `tsc --noEmit` across `backend/` + existing order/shipping/exchange/CSV test suites pass
 - [x] Live staging smoke test (verified on `https://stagingapp.edgistify.com/api_c`, order `S4R-SMOKE-1798269224937` created & cancelled): login, create (`201`), duplicate (`200` `Order Already Exists!`), invalid SKU (`200` `success:false`), invalid `orderId` (`400`), return-before-dispatch (`200` `success:false`), cancel (`200`), double-cancel (`400`). *(Note: Return success requires a dispatched/delivered staging order.)*
+
+---
+
+## 10. Inbound Webhooks Specification (Edgistify → Store4Riders)
+
+Share this section directly with the Edgistify team so they can push **Order Status / AWB** and **Inventory (SKU, Qty, Rate)** updates to Store4Riders.com.
+
+### Authentication & Env Config
+Set on Store4Riders backend `.env` (never commit):
+```env
+EDGISTIFY_WEBHOOK_SECRET=<generate-strong-random-secret>
+EDGISTIFY_SYNC_PRICE=true    # Client confirmed "rate" is MRP / full selling price (GST included)
+```
+Edgistify must send the shared secret on every request using **either** header:
+- `x-edgistify-api-key: <EDGISTIFY_WEBHOOK_SECRET>` *(recommended)*
+- `Authorization: Bearer <EDGISTIFY_WEBHOOK_SECRET>`
+
+Fail-closed: returns `503` if secret is unset in env, `401` if missing or invalid.
+
+---
+
+### A. Order Status & AWB Update Webhook
+- **Endpoint:** `POST https://www.store4riders.com/api/v1/orders/edgistify-webhook/order-status`
+- **Headers:** `Content-Type: application/json`, `x-edgistify-api-key: <secret>`
+
+**Request Body:**
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `orderId` | string | Yes | Order ID originally sent to Edgistify (e.g. `OD-S4R-2612100195`) |
+| `status` | string | Yes | Current Edgistify order/courier status (e.g. `PACKED`, `READY_TO_DISPATCH`, `DISPATCHED`, `IN_TRANSIT`, `OUT_FOR_DELIVERY`, `DELIVERED`, `CANCELLED`, `PARTIALLY_RETURNED`, `RETURNED`) |
+| `timestamp` | ISO string or epoch ms | Yes | Event timestamp |
+| `awb` | string | No | Waybill / AWB tracking number |
+| `courierName` | string | No | Carrier name (e.g. `Delhivery`, `Bluedart`) |
+| `trackingUrl` | string (`http`/`https`) | No | Public courier tracking URL |
+| `remarks` | string | No | Optional note/reason |
+
+**Example cURL:**
+```bash
+curl -X POST 'https://www.store4riders.com/api/v1/orders/edgistify-webhook/order-status' \
+  -H 'Content-Type: application/json' \
+  -H 'x-edgistify-api-key: <secret>' \
+  -d '{
+    "orderId": "OD-S4R-2612100195",
+    "status": "DISPATCHED",
+    "timestamp": "2026-12-26T10:30:00.000Z",
+    "awb": "AWB987654321",
+    "courierName": "Delhivery",
+    "trackingUrl": "https://www.delhivery.com/track/package/AWB987654321"
+  }'
+```
+
+**Success Response (`200`):**
+```json
+{
+  "success": true,
+  "data": {
+    "ok": true,
+    "orderNumber": "OD-S4R-2612100195",
+    "fulfillmentMode": "edgistify",
+    "externalStatus": "DISPATCHED",
+    "orderStatus": "shipped",
+    "syncStatus": "synced",
+    "awb": "AWB987654321"
+  },
+  "message": "Order status updated successfully"
+}
+```
+
+**Behavior & Safety:**
+- **Pure `edgistify` orders:** Automatically transitions main `order.status` (`packed` → `shipped` → `delivered`, or `cancelled` / `returned`) without regressing terminal states (`cancelled`/`returned`/`refunded`). Records `cancelledAt` and `cancelledBy: "edgistify-webhook"` when cancelled via webhook.
+- **Mixed orders:** Updates `edgistify.*` status & AWB metadata only — never closes the main order prematurely while Store4Riders' own parcel is still open.
+- **Replacement orders (`-EX1`, `-EX2`):** Updates only the matching `replacementOrders[]` entry without modifying the parent order's status or AWB.
+- **IST timestamps & out-of-order safety:** ISO strings with `Z` or `+05:30` are parsed directly; naive timestamps (e.g. `"2026-12-26 17:15:00"`) are interpreted explicitly as **IST (`Asia/Kolkata`, `+05:30`)**. All Admin UI displays and settlement Excel dates/times are formatted in **IST**. Out-of-order events older than the latest recorded timestamp are logged for audit (`staleIgnored: true`) without regressing status.
+- **Idempotent:** Replaying the exact same `(status, awb, timestamp)` returns `200` with `duplicate: true`.
+- **Event history cap:** `edgistify.events[]` is capped at the latest 50 events.
+
+---
+
+### B. Inventory Update Webhook (`SKU`, `Qty`, `Rate`)
+- **Endpoint:** `POST https://www.store4riders.com/api/v1/orders/edgistify-webhook/inventory`
+- **Headers:** `Content-Type: application/json`, `x-edgistify-api-key: <secret>`
+
+Accepts a **single object**, `{ "items": [...] }`, or a **JSON array** (up to 500 SKUs per request).
+
+**Item Fields:**
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `sku` | string | Yes | Exact Edgistify catalog SKU with `/` (matches `variants.edgistifySku`, `variants.sku`, `edgistifySku`, or `sku`) |
+| `qty` | integer (`>= 0`) | Yes | Available sellable stock quantity |
+| `rate` | number (`>= 0`) | No | Selling price (INR). Applied to `basePrice`/variant `price` only when `EDGISTIFY_SYNC_PRICE=true` and `rate > 0` |
+
+**Example cURL (Batch):**
+```bash
+curl -X POST 'https://www.store4riders.com/api/v1/orders/edgistify-webhook/inventory' \
+  -H 'Content-Type: application/json' \
+  -H 'x-edgistify-api-key: <secret>' \
+  -d '{
+    "items": [
+      { "sku": "CR-TLB-GRAB-BK/BK-JC-75L", "qty": 12, "rate": 3799 },
+      { "sku": "CR-FW-FLUX-MID-BK/BK-EB-10", "qty": 5, "rate": 5999 }
+    ]
+  }'
+```
+
+**Success Response (`200`):**
+```json
+{
+  "success": true,
+  "data": {
+    "processed": 2,
+    "updated": 2,
+    "notFound": 0,
+    "rejected": 0,
+    "priceSyncEnabled": false,
+    "results": [
+      { "sku": "CR-TLB-GRAB-BK/BK-JC-75L", "status": "updated", "target": "product", "qty": 12 },
+      { "sku": "CR-FW-FLUX-MID-BK/BK-EB-10", "status": "updated", "target": "variant", "qty": 5 }
+    ]
+  },
+  "message": "Inventory update processed"
+}
+```
+
+**Behavior & Safety:**
+- Strictly scoped to **Rynox & Cramster** products only (any other brand SKU is rejected per item).
+- Automatically recalculates parent product total `qty` and `stockStatus`, clears Redis product cache, and reindexes Meilisearch.
+- Unknown SKUs do not fail the rest of the batch (reported as `status: "not_found"`).
+
+**Common Error Statuses (both webhooks):**
+- `400` — Invalid/missing required fields or non-Edgistify order
+- `401` — Missing or invalid `x-edgistify-api-key` / Bearer token
+- `404` — Order not found (order-status webhook)
+- `503` — `EDGISTIFY_WEBHOOK_SECRET` not configured on server

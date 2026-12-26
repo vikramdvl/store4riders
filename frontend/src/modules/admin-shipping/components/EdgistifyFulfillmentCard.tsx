@@ -9,7 +9,7 @@ import {
   ArrowUturnLeftIcon,
   CheckCircleIcon,
 } from "@heroicons/react/24/outline";
-import { formatPrice } from "@store4riders/shared-utils";
+import { formatDateTimeIST, formatPrice } from "@store4riders/shared-utils";
 import type { IOrderEdgistifySync } from "@store4riders/shared-types";
 import {
   useEdgistifyCancel,
@@ -173,6 +173,35 @@ export const EdgistifyFulfillmentCard: React.FC<EdgistifyFulfillmentCardProps> =
           <span className="font-semibold text-slate-600">Attempts:</span>{" "}
           <span className="font-bold text-slate-900">{edgistify.attempts ?? 0}</span>
         </span>
+        {edgistify.externalStatus && (
+          <span>
+            <span className="font-semibold text-slate-600">Courier Status:</span>{" "}
+            <span className="font-bold text-slate-900">
+              {edgistify.externalStatus.replace(/_/g, " ")}
+            </span>
+            {edgistify.externalStatusAt ? (
+              <span className="text-slate-500"> · {formatDateTimeIST(edgistify.externalStatusAt)}</span>
+            ) : null}
+          </span>
+        )}
+        {edgistify.awb && (
+          <span>
+            <span className="font-semibold text-slate-600">AWB:</span>{" "}
+            {edgistify.trackingUrl ? (
+              <a
+                href={edgistify.trackingUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono font-bold text-blue-700 underline hover:text-blue-900"
+              >
+                {edgistify.awb}
+              </a>
+            ) : (
+              <span className="font-mono font-bold text-slate-900">{edgistify.awb}</span>
+            )}
+            {edgistify.courierName ? ` (${edgistify.courierName})` : ""}
+          </span>
+        )}
       </div>
 
       {/* Last Error */}
@@ -270,7 +299,7 @@ export const EdgistifyFulfillmentCard: React.FC<EdgistifyFulfillmentCardProps> =
                     </span>
                   </span>
                   <span className="text-[10px] text-slate-500">
-                    {ev.timestamp ? new Date(ev.timestamp).toLocaleString() : ""}
+                    {ev.timestamp ? formatDateTimeIST(ev.timestamp) : ""}
                   </span>
                 </div>
                 {Array.isArray(ev.payloadSkus) && ev.payloadSkus.length > 0 && (

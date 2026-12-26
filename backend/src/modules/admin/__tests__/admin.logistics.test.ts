@@ -113,9 +113,10 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
 
     const result = await AdminService.getLogisticsDashboardStats();
 
-    // Verify countDocuments was called strictly with confirmed & processing for packing pipeline
+    // Verify countDocuments was called strictly with confirmed & processing (excluding pure Edgistify) for packing pipeline
     expect(OrderModel.countDocuments).toHaveBeenCalledWith({
       status: { $in: ["confirmed", "processing"] },
+      "edgistify.fulfillmentMode": { $ne: "edgistify" },
     });
     expect(result.overallPipeline.pendingPackingTotal).toBe(5);
   });
@@ -232,10 +233,13 @@ describe("AdminService - Logistics Dashboard Unpaid Order Guards", () => {
 
     const result = await AdminService.getLogisticsDashboardStats({ status: "NEW" });
 
-    // Verify NEW ("To Pack") query excludes unpaid/non-NEW order IDs via _id: { $nin: [...] }
+    // Verify NEW ("To Pack") query excludes pure Edgistify and unpaid/non-NEW order IDs via _id: { $nin: [...] }
     expect(mockFind).toHaveBeenCalledWith({
       $and: [
-        { status: { $in: ["confirmed", "processing"] } },
+        {
+          status: { $in: ["confirmed", "processing"] },
+          "edgistify.fulfillmentMode": { $ne: "edgistify" },
+        },
         { _id: { $nin: ["ord_gateway_pending_1"] } },
       ],
     });

@@ -258,9 +258,9 @@ describe("EdgistifyClient", () => {
     const prevBase = process.env.EDGISTIFY_BASE_URL;
     const prevUser = process.env.EDGISTIFY_USERNAME;
     const prevPass = process.env.EDGISTIFY_PASSWORD;
-    delete process.env.EDGISTIFY_BASE_URL;
-    delete process.env.EDGISTIFY_USERNAME;
-    delete process.env.EDGISTIFY_PASSWORD;
+    process.env.EDGISTIFY_BASE_URL = "";
+    process.env.EDGISTIFY_USERNAME = "";
+    process.env.EDGISTIFY_PASSWORD = "";
 
     try {
       const res = await EdgistifyClient.post("/clients/orders/create", { orderId: "OD-NO-ENV" });
@@ -269,8 +269,11 @@ describe("EdgistifyClient", () => {
       expect(res.retryable).toBe(false);
     } finally {
       if (prevBase !== undefined) process.env.EDGISTIFY_BASE_URL = prevBase;
+      else delete process.env.EDGISTIFY_BASE_URL;
       if (prevUser !== undefined) process.env.EDGISTIFY_USERNAME = prevUser;
+      else delete process.env.EDGISTIFY_USERNAME;
       if (prevPass !== undefined) process.env.EDGISTIFY_PASSWORD = prevPass;
+      else delete process.env.EDGISTIFY_PASSWORD;
     }
   });
 });
