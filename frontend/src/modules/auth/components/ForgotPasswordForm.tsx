@@ -40,6 +40,7 @@ export default function ForgotPasswordForm({
     setValue,
     setError,
     clearErrors,
+    watch,
     formState: { errors },
   } = useForm<ForgotPasswordInputs>({
     resolver: zodResolver(forgotPasswordSchema),
@@ -57,6 +58,8 @@ export default function ForgotPasswordForm({
 
   const [submitted, setSubmitted] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState(queryEmail);
+  const [whatsappSent, setWhatsappSent] = useState(false);
+  const [maskedPhone, setMaskedPhone] = useState<string | null>(null);
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -85,19 +88,36 @@ export default function ForgotPasswordForm({
   const confirmPassId = useId();
   const confirmPassErrorId = useId();
 
+  const watchedEmail = (watch("email") || "").trim().toLowerCase();
+  const activeCooldownEmail = (submitted ? submittedEmail : watchedEmail || queryEmail)
+    .trim()
+    .toLowerCase();
+  const cooldownStorageKey = activeCooldownEmail
+    ? `forgot:${scope}:${activeCooldownEmail}`
+    : undefined;
+
   const {
     retryAfterSeconds: cooldownSeconds,
     formattedWait,
     startCountdown,
-  } = useRetryCountdown(0);
+  } = useRetryCountdown(0, { storageKey: cooldownStorageKey });
 
   const forgotMutation = useForgotPassword({ scope, silentToast: true });
   const otpResetMutation = useResetPasswordWithOtp({ scope, redirectTo: loginHref });
 
-  const handleRateLimitOrError = (err: any, fallback: string, showInline = false) => {
+  const handleRateLimitOrError = (
+    err: any,
+    fallback: string,
+    showInline = false,
+    targetEmail?: string
+  ) => {
     const info = extractApiErrorInfo(err, fallback);
     if (info.isRateLimited && info.retryAfterSeconds) {
-      startCountdown(info.retryAfterSeconds);
+      const normalizedTarget = (targetEmail || activeCooldownEmail).trim().toLowerCase();
+      startCountdown(
+        info.retryAfterSeconds,
+        normalizedTarget ? `forgot:${scope}:${normalizedTarget}` : undefined
+      );
       setRateLimitMessage(info.message);
       if (showInline) setServerError(null);
     } else {
@@ -116,23 +136,31 @@ export default function ForgotPasswordForm({
     forgotMutation.mutate(
       { email: cleanEmail },
       {
-        onSuccess: () => {
+        onSuccess: (res: any) => {
+          const waSent = Boolean(res?.data?.whatsappSent);
+          const masked = typeof res?.data?.maskedPhone === "string" && res.data.maskedPhone.trim()
+            ? res.data.maskedPhone.trim()
+            : null;
           setSubmittedEmail(cleanEmail);
+          setWhatsappSent(waSent);
+          setMaskedPhone(masked);
           setSubmitted(true);
           setOtp("");
           setNewPassword("");
           setConfirmPassword("");
           setTouched({ otp: false, newPassword: false, confirmPassword: false });
           setResetSubmitted(false);
-          startCountdown(60);
+          startCountdown(60, `forgot:${scope}:${cleanEmail}`);
           toast.success(
             scope === "customer"
-              ? `Verification OTP sent to ${cleanEmail} & WhatsApp (if linked)`
-              : `If an account exists, a verification OTP has been sent to ${cleanEmail} & WhatsApp (if linked)`
+              ? waSent
+                ? `Verification OTP sent to ${cleanEmail} and WhatsApp${masked ? ` (${masked})` : ""}`
+                : `Verification OTP sent to ${cleanEmail}`
+              : `If an account exists, a verification OTP has been sent to ${cleanEmail}`
           );
         },
         onError: (err: any) => {
-          handleRateLimitOrError(err, "Failed to send verification OTP");
+          handleRateLimitOrError(err, "Failed to send verification OTP", false, cleanEmail);
           const info = extractApiErrorInfo(err, "Failed to send verification OTP");
           if (info.isRateLimited) return;
 
@@ -168,12 +196,22 @@ export default function ForgotPasswordForm({
     forgotMutation.mutate(
       { email: submittedEmail },
       {
-        onSuccess: () => {
-          startCountdown(60);
-          toast.success(`Verification OTP sent again to ${submittedEmail}`);
+        onSuccess: (res: any) => {
+          const waSent = Boolean(res?.data?.whatsappSent);
+          const masked = typeof res?.data?.maskedPhone === "string" && res.data.maskedPhone.trim()
+            ? res.data.maskedPhone.trim()
+            : null;
+          setWhatsappSent(waSent);
+          setMaskedPhone(masked);
+          startCountdown(60, `forgot:${scope}:${submittedEmail.trim().toLowerCase()}`);
+          toast.success(
+            scope === "customer" && waSent
+              ? `Verification OTP sent again to ${submittedEmail} and WhatsApp${masked ? ` (${masked})` : ""}`
+              : `Verification OTP sent again to ${submittedEmail}`
+          );
         },
         onError: (err: any) => {
-          handleRateLimitOrError(err, "Failed to resend verification OTP", true);
+          handleRateLimitOrError(err, "Failed to resend verification OTP", true, submittedEmail);
         },
       }
     );
@@ -263,12 +301,20 @@ export default function ForgotPasswordForm({
               <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
             </svg>
           </div>
-          <h3 className="text-base font-bold text-neutral-900">Check your email for OTP</h3>
+          <h3 className="text-base font-bold text-neutral-900">
+            {scope === "customer" && whatsappSent ? "Check your email & WhatsApp for OTP" : "Check your email for OTP"}
+          </h3>
           <p id={otpHintId} className="text-xs text-neutral-600 leading-relaxed break-words">
             {scope === "customer" ? (
               <>
                 We&apos;ve sent a 6-digit OTP to{" "}
-                <strong className="text-neutral-900 break-all">{submittedEmail}</strong>. Enter it below to set your new password.
+                <strong className="text-neutral-900 break-all">{submittedEmail}</strong>
+                {whatsappSent && (
+                  <>
+                    {" "}and WhatsApp{maskedPhone ? <> (<strong className="text-neutral-900">{maskedPhone}</strong>)</> : null}
+                  </>
+                )}
+                . Enter it below to set your new password.
               </>
             ) : (
               <>
@@ -421,9 +467,8 @@ export default function ForgotPasswordForm({
             type="button"
             onClick={() => {
               setServerError(null);
-              if (!rateLimitMessage) {
-                startCountdown(0);
-              }
+              setWhatsappSent(false);
+              setMaskedPhone(null);
               setSubmitted(false);
             }}
             className="text-neutral-500 hover:text-neutral-700 underline py-1 cursor-pointer"

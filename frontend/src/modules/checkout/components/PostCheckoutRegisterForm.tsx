@@ -6,6 +6,7 @@ import {
   useSendRegisterOtp,
   useResetPasswordWithOtp,
 } from "@/core/hooks/useAuth";
+import { useRetryCountdown } from "@/core/hooks/useRetryCountdown";
 import { apiClient } from "@/core/api/client";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import { useRouter } from "next/navigation";
@@ -45,6 +46,8 @@ export interface PostCheckoutRegisterProps {
   name: string;
   phone?: string;
   countryCode?: string;
+  orderNumber?: string;
+  guestToken?: string;
   shippingAddress?: {
     street: string;
     city: string;
@@ -53,19 +56,26 @@ export interface PostCheckoutRegisterProps {
     country: string;
     isDefault?: boolean;
   };
+  onAuthStart?: () => void;
+  onAuthError?: () => void;
 }
 
 export function PostCheckoutRegisterForm({
   email,
   name,
   phone,
+  orderNumber,
+  guestToken,
   shippingAddress,
+  onAuthStart,
+  onAuthError,
 }: PostCheckoutRegisterProps) {
   const [password, setPassword] = useState("");
   const [isExistingAccount, setIsExistingAccount] = useState(false);
   const [isChecking, setIsChecking] = useState(true);
   const [resetSent, setResetSent] = useState(false);
-  const [resetCooldownSeconds, setResetCooldownSeconds] = useState(0);
+  const [resetWhatsappSent, setResetWhatsappSent] = useState(false);
+  const [resetMaskedPhone, setResetMaskedPhone] = useState<string | null>(null);
   const [resetOtp, setResetOtp] = useState("");
   const [resetPassword, setResetPassword] = useState("");
   const [resetError, setResetError] = useState("");
@@ -74,9 +84,25 @@ export function PostCheckoutRegisterForm({
   const [otp, setOtp] = useState("");
   const [otpError, setOtpError] = useState("");
   const [sendError, setSendError] = useState("");
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [otpSentEmail, setOtpSentEmail] = useState<string | null>(null);
   const [otpExpiresAt, setOtpExpiresAt] = useState<number>(0);
+  const [otpWhatsappSent, setOtpWhatsappSent] = useState(false);
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState<string | null>(null);
+
+  const normalizedEmail = (email || "").trim().toLowerCase();
+  const displayPhone = (phone || "").trim();
+  const canSendWhatsappRegisterOtp = Boolean(orderNumber?.trim() && guestToken?.trim());
+  const registerCooldownKey = normalizedEmail ? `register:${normalizedEmail}` : undefined;
+  const resetCooldownKey = normalizedEmail ? `forgot:customer:${normalizedEmail}` : undefined;
+
+  const {
+    retryAfterSeconds: cooldownSeconds,
+    startCountdown: startRegisterCooldown,
+  } = useRetryCountdown(0, { storageKey: registerCooldownKey });
+  const {
+    retryAfterSeconds: resetCooldownSeconds,
+    startCountdown: startResetCooldown,
+  } = useRetryCountdown(0, { storageKey: resetCooldownKey });
 
   const emailFieldId = useId();
   const passwordFieldId = useId();
@@ -90,24 +116,6 @@ export function PostCheckoutRegisterForm({
   const resetOtpMutation = useResetPasswordWithOtp({ disableRedirect: true });
   const router = useRouter();
 
-  const normalizedEmail = (email || "").trim().toLowerCase();
-
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [cooldownSeconds]);
-
-  useEffect(() => {
-    if (resetCooldownSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setResetCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [resetCooldownSeconds]);
-
   const handleForgotPassword = (e: React.MouseEvent) => {
     e.preventDefault();
     if (!email || forgotMutation.isPending || resetCooldownSeconds > 0) return;
@@ -115,11 +123,21 @@ export function PostCheckoutRegisterForm({
     forgotMutation.mutate(
       { email },
       {
-        onSuccess: () => {
+        onSuccess: (res: any) => {
+          const waSent = Boolean(res?.data?.whatsappSent);
+          const masked = typeof res?.data?.maskedPhone === "string" && res.data.maskedPhone.trim()
+            ? res.data.maskedPhone.trim()
+            : null;
+          setResetWhatsappSent(waSent);
+          setResetMaskedPhone(masked);
           setResetSent(true);
           setResetOtp("");
-          setResetCooldownSeconds(60);
-          toast.success(`6-digit password reset OTP sent to ${email}`);
+          startResetCooldown(60, resetCooldownKey);
+          toast.success(
+            waSent
+              ? `6-digit password reset OTP sent to ${email} and WhatsApp${masked ? ` (${masked})` : ""}`
+              : `6-digit password reset OTP sent to ${email}`
+          );
         },
         onError: (err: any) => {
           const message = err.response?.data?.error || "Failed to send verification OTP";
@@ -147,12 +165,14 @@ export function PostCheckoutRegisterForm({
     setSendError("");
     setOtpSentEmail(null);
     setOtpExpiresAt(0);
-    setCooldownSeconds(0);
+    setOtpWhatsappSent(false);
+    setOtpMaskedPhone(null);
     setResetSent(false);
+    setResetWhatsappSent(false);
+    setResetMaskedPhone(null);
     setResetOtp("");
     setResetPassword("");
     setResetError("");
-    setResetCooldownSeconds(0);
     setIsChecking(true);
 
     let mounted = true;
@@ -202,15 +222,27 @@ export function PostCheckoutRegisterForm({
     setOtpError("");
     setSendError("");
     sendOtpMutation.mutate(
-      { email: normalizedEmail },
+      {
+        email: normalizedEmail,
+        ...(canSendWhatsappRegisterOtp
+          ? { orderNumber: orderNumber!.trim(), guestToken: guestToken!.trim() }
+          : {}),
+      },
       {
         onSuccess: (res: any) => {
           const ttlSec = Number(res?.data?.expiresInSeconds || 600);
           const cooldownSec = Number(res?.data?.cooldownSeconds || 60);
+          const waSent = Boolean(res?.data?.whatsappSent);
+          const masked =
+            typeof res?.data?.maskedPhone === "string" && res.data.maskedPhone.trim()
+              ? res.data.maskedPhone.trim()
+              : null;
           setOtpSentEmail(normalizedEmail);
           setOtpExpiresAt(Date.now() + ttlSec * 1000);
+          setOtpWhatsappSent(waSent);
+          setOtpMaskedPhone(masked);
           setOtp("");
-          setCooldownSeconds(cooldownSec);
+          startRegisterCooldown(cooldownSec, registerCooldownKey);
           setStep("otp");
         },
         onError: (err: any) => {
@@ -231,6 +263,7 @@ export function PostCheckoutRegisterForm({
     const checkoutFirstName = nameParts[0] || "";
     const checkoutLastName = nameParts.length > 1 ? nameParts.slice(1).join(" ") : "";
 
+    onAuthStart?.();
     loginMutation.mutate(
       { email, password: loginPassword },
       {
@@ -251,6 +284,9 @@ export function PostCheckoutRegisterForm({
               });
             } catch {}
           }
+        },
+        onError: () => {
+          onAuthError?.();
         },
       }
     );
@@ -318,6 +354,7 @@ export function PostCheckoutRegisterForm({
     }
 
     setOtpError("");
+    onAuthStart?.();
     registerMutation.mutate(
       {
         email: normalizedEmail,
@@ -339,6 +376,7 @@ export function PostCheckoutRegisterForm({
           }
         },
         onError: (err: any) => {
+          onAuthError?.();
           setOtpError(err?.response?.data?.error || "Verification failed. Please try again.");
         },
       }
@@ -395,6 +433,8 @@ export function PostCheckoutRegisterForm({
           backLabel="Edit password"
           submitLabel="Verify & Track Order"
           compact
+          whatsappSent={otpWhatsappSent}
+          maskedPhone={otpMaskedPhone}
         />
       </div>
     );
@@ -407,7 +447,13 @@ export function PostCheckoutRegisterForm({
           Reset Password
         </h3>
         <p className="text-[11px] text-neutral-500 mb-3 leading-normal">
-          Enter the 6-digit OTP sent to <strong className="text-neutral-800">{email}</strong> and set a new password.
+          Enter the 6-digit OTP sent to <strong className="text-neutral-800">{email}</strong>
+          {resetWhatsappSent && (
+            <>
+              {" "}and WhatsApp{resetMaskedPhone ? <> (<strong className="text-neutral-800">{resetMaskedPhone}</strong>)</> : null}
+            </>
+          )}{" "}
+          and set a new password.
         </p>
 
         <form noValidate onSubmit={handleResetPasswordWithOtp} className="flex flex-col gap-3">
@@ -432,7 +478,7 @@ export function PostCheckoutRegisterForm({
                 className="text-[10px] font-bold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {forgotMutation.isPending
-                  ? "Sending..."
+                  ? "Sending OTP..."
                   : resetCooldownSeconds > 0
                   ? `Resend in ${resetCooldownSeconds}s`
                   : "Resend OTP"}
@@ -524,7 +570,9 @@ export function PostCheckoutRegisterForm({
       <p className="text-[11px] text-neutral-500 mb-3 leading-normal">
         {isExistingAccount
           ? "This email is already registered. Please sign in to track your order."
-          : "Create an account to easily track this order. We'll verify your email with a quick 6-digit OTP."}
+          : canSendWhatsappRegisterOtp && displayPhone
+            ? "Create an account to easily track this order. We'll verify with a quick 6-digit OTP on your email & WhatsApp."
+            : "Create an account to easily track this order. We'll verify your email with a quick 6-digit OTP."}
       </p>
 
       <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-2.5">
@@ -554,6 +602,22 @@ export function PostCheckoutRegisterForm({
             disabled
             className="w-full border border-neutral-200 bg-neutral-100 px-3 py-2 text-base md:text-xs text-neutral-600 rounded-none cursor-not-allowed"
           />
+          {!isExistingAccount && displayPhone && (
+            <p className="text-[10px] text-neutral-500 mt-1.5 leading-relaxed">
+              {canSendWhatsappRegisterOtp ? (
+                <>
+                  We&apos;ll send the 6-digit OTP to your email and WhatsApp{" "}
+                  <strong className="text-neutral-700">{displayPhone}</strong> (if on WhatsApp).
+                  Order &amp; tracking updates will also go here.
+                </>
+              ) : (
+                <>
+                  OTP will be sent to your email. Order &amp; tracking updates will be sent to WhatsApp{" "}
+                  <strong className="text-neutral-700">{displayPhone}</strong>.
+                </>
+              )}
+            </p>
+          )}
         </div>
 
         <div>
@@ -572,9 +636,9 @@ export function PostCheckoutRegisterForm({
                 className="text-[10px] font-semibold text-brand hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {forgotMutation.isPending
-                  ? "Sending link..."
+                  ? "Sending OTP..."
                   : resetCooldownSeconds > 0
-                  ? `Link sent (${resetCooldownSeconds}s)`
+                  ? `OTP sent (${resetCooldownSeconds}s)`
                   : "Forgot password?"}
               </button>
             )}

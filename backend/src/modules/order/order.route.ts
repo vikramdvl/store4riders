@@ -43,6 +43,78 @@ import { extractAdminFromAuth } from "../../core/middlewares/auth";
  *     responses:
  *       200:
  *         description: Orders imported into standard confirmed fulfillment flow
+ * /api/v1/orders/admin/edgistify/settlement-export:
+ *   get:
+ *     summary: Download Excel (.xlsx) settlement report for Edgistify-fulfilled Rynox/Cramster orders (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: query
+ *         name: fromDate
+ *         schema: { type: string }
+ *       - in: query
+ *         name: toDate
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Excel settlement workbook stream
+ * /api/v1/orders/admin/{id}/edgistify/push:
+ *   post:
+ *     summary: Manually push or retry an order's Rynox/Cramster items to Edgistify (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Push result returned
+ * /api/v1/orders/admin/{id}/edgistify/cancel:
+ *   post:
+ *     summary: Cancel Rynox/Cramster items on Edgistify (partial or full) using submitted SKU snapshot (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Cancellation accepted by Edgistify
+ * /api/v1/orders/admin/{id}/edgistify/return:
+ *   post:
+ *     summary: Create a return for dispatched/delivered Rynox/Cramster items on Edgistify (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       200:
+ *         description: Return accepted by Edgistify
+ * /api/v1/orders/admin/{id}/edgistify/replacement:
+ *   post:
+ *     summary: Create a unique replacement order (e.g. ORDERID-EX1) on Edgistify (Admin)
+ *     tags: [Orders]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema: { type: string }
+ *     responses:
+ *       201:
+ *         description: Replacement order created on Edgistify
  * /api/v1/orders/admin/{id}/status:
  *   put:
  *     summary: Update order status (Admin)
@@ -456,6 +528,33 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
 
   if (method === "POST" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "import-snapmint") {
     return await OrderController.adminImportSnapmint(req);
+  }
+
+  if (
+    method === "GET" &&
+    pathLen === 3 &&
+    routePath[0] === "admin" &&
+    routePath[1] === "edgistify" &&
+    routePath[2] === "settlement-export"
+  ) {
+    return await OrderController.adminEdgistifySettlementExport(req);
+  }
+
+  if (method === "POST" && pathLen === 4 && routePath[0] === "admin" && routePath[2] === "edgistify") {
+    const orderId = routePath[1];
+    const action = routePath[3];
+    if (action === "push") {
+      return await OrderController.adminEdgistifyPush(req, orderId);
+    }
+    if (action === "cancel") {
+      return await OrderController.adminEdgistifyCancel(req, orderId);
+    }
+    if (action === "return") {
+      return await OrderController.adminEdgistifyReturn(req, orderId);
+    }
+    if (action === "replacement") {
+      return await OrderController.adminEdgistifyReplacement(req, orderId);
+    }
   }
 
   if (method === "GET" && pathLen === 2 && routePath[0] === "admin") {

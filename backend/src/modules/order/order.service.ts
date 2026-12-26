@@ -24,17 +24,21 @@ import {
   renderPaymentFailedEmail,
   renderProductReviewRequestEmail,
   renderServiceReviewRequestEmail,
+  renderShipmentDispatchedEmail,
   renderTransactionalNoticeEmail,
   EmailSubjects,
 } from "../../core/email/emailTemplates";
 import {
   buildOrderItemsSummary,
   sendExchangeUpdateWhatsApp,
+  sendInvoicePdfWhatsApp,
   sendOrderCancelledWhatsApp,
   sendOrderCancelledWhatsAppOnce,
   sendOrderConfirmedWhatsApp,
   sendOrderDeliveredWhatsApp,
   sendOrderDeliveredWhatsAppOnce,
+  sendOrderShippedWhatsApp,
+  sendOrderShippedWhatsAppOnce,
   sendPaymentFailedWhatsApp,
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
@@ -168,6 +172,71 @@ export class OrderService {
    * Generates the official GST Tax Invoice PDF (best-effort) + embeds inline logo CID (zero white flash)
    * and dispatches the Order Confirmation email.
    */
+  private static triggerEdgistifyAutoPush(orderId?: string): void {
+    if (!orderId) return;
+    void import("../../core/fulfillment/edgistify.service")
+      .then(({ EdgistifyService }) => {
+        EdgistifyService.triggerAutoPushAfterConfirmation(String(orderId));
+      })
+      .catch(() => {});
+  }
+
+  private static resolveColorFallbackImage(product: any, rawColor?: string): string {
+    const vCol = String(rawColor || "").trim().toLowerCase();
+    if (!vCol) return "";
+    if (product?.colorImages && typeof product.colorImages === "object") {
+      const cMap =
+        product.colorImages instanceof Map
+          ? Object.fromEntries(product.colorImages)
+          : product.colorImages;
+      const matchKey = Object.keys(cMap).find((k) => k.trim().toLowerCase() === vCol);
+      if (matchKey && typeof cMap[matchKey] === "string" && cMap[matchKey].trim()) {
+        return cMap[matchKey];
+      }
+    }
+    const images = Array.isArray(product?.images) ? product.images : [];
+    if (images.length === 0) return "";
+    const exact = images.find((img: any) => {
+      const detected = String(img?.detectedColor || "").trim().toLowerCase();
+      if (detected && detected === vCol) return true;
+      const alt = String(img?.altText || "").trim().toLowerCase();
+      const altColorPart = alt.includes(" - ") ? alt.split(" - ").pop()?.trim() || "" : "";
+      return Boolean(altColorPart && altColorPart === vCol);
+    });
+    if (exact?.url) return exact.url;
+    const token = images.find((img: any) => {
+      const alt = String(img?.altText || "").toLowerCase();
+      const url = String(img?.url || "").toLowerCase();
+      if (!vCol.includes("/") && (alt.includes(`${vCol}/`) || alt.includes(`/${vCol}`))) {
+        return false;
+      }
+      return alt.split(/[-_/\s]+/).includes(vCol) || url.includes(vCol);
+    });
+    if (token?.url) return token.url;
+    const loose = images.find((img: any) => {
+      const alt = String(img?.altText || "").toLowerCase();
+      const url = String(img?.url || "").toLowerCase();
+      return alt.includes(vCol) || url.includes(vCol);
+    });
+    return loose?.url || "";
+  }
+
+  private static matchesEdgistifySubmittedItem(orderItem: any, submitted: any): boolean {
+    const oiProdId = String(orderItem?.productId || "").trim().toLowerCase();
+    const subProdId = String(submitted?.productId || "").trim().toLowerCase();
+    const oiVarId = String(orderItem?.variantId || "").trim().toLowerCase();
+    const subVarId = String(submitted?.variantId || "").trim().toLowerCase();
+    const oiSku = String(orderItem?.sku || "").trim().toLowerCase();
+    const subStoreSku = String(submitted?.storeSku || "").trim().toLowerCase();
+    const subProdSku = String(submitted?.productSku || "").trim().toLowerCase();
+
+    if (oiSku && (oiSku === subStoreSku || oiSku === subProdSku)) return true;
+    if (oiProdId && subProdId && oiProdId === subProdId) {
+      if (!subVarId || !oiVarId || oiVarId === subVarId) return true;
+    }
+    return false;
+  }
+
   private static async dispatchMetaPurchaseEvent(order: any, user?: any): Promise<void> {
     try {
       const { MetaConversionService } = await import("../../core/services/MetaConversionService");
@@ -354,6 +423,132 @@ export class OrderService {
       }
     } catch (err: any) {
       logger.warn(`[OrderService] payment_failed email dispatch failed: ${err?.message || "Unknown error"}`);
+    }
+  }
+
+  /**
+   * Sends the Order Shipped/Dispatched Email (with PDF Tax Invoice attached when available) at most once per order
+   * using an atomic DB timestamp guard shared across courier webhooks, manual AWB dispatch, and admin status updates.
+   */
+  static async dispatchOrderShippedEmailOnce(
+    order: any,
+    shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string } = {},
+    user?: any
+  ): Promise<void> {
+    try {
+      if (!order || order.shippedEmailSentAt) return;
+      if (!isEmailConfigured()) return;
+
+      const resolvedUser =
+        user !== undefined
+          ? user
+          : order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+      const emailTarget = this.resolveOrderEmailRecipient(order, resolvedUser);
+      if (!emailTarget) return;
+
+      const orderDbId = String((order as any)?._id || (order as any)?.id || "").trim();
+      const { OrderModel } = await import("./order.model");
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+      let claimed = false;
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ shippedEmailSentAt: { $exists: false } }, { shippedEmailSentAt: null }],
+          },
+          { $set: { shippedEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
+
+      const orderNumber = String(order?.orderNumber || orderDbId);
+      const attachments: Array<{
+        filename: string;
+        content: string;
+        contentType?: string;
+        encoding?: string;
+        cid?: string;
+      }> = [];
+      let invoiceAttached = false;
+
+      try {
+        const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
+        const pdfBuffer = await InvoiceGenerator.generateInvoiceBuffer(order);
+        if (pdfBuffer && pdfBuffer.length > 0) {
+          attachments.push({
+            filename: `Store4Riders_Tax_Invoice_${orderNumber}.pdf`,
+            content: pdfBuffer.toString("base64"),
+            encoding: "base64",
+            contentType: "application/pdf",
+          });
+          invoiceAttached = true;
+        }
+      } catch (pdfErr: any) {
+        logger.warn(
+          `[OrderService] Could not generate PDF invoice for shipped email #${orderNumber}:`,
+          pdfErr?.message || pdfErr
+        );
+      }
+
+      const inlineLogoBase64 = getInlineBrandLogoBase64();
+      let logoSrcOverride: string | undefined;
+      if (inlineLogoBase64) {
+        attachments.push({
+          filename: "Store4riders-Logo.jpg",
+          content: inlineLogoBase64,
+          encoding: "base64",
+          contentType: "image/jpeg",
+          cid: "store4riders-logo",
+        });
+        logoSrcOverride = "cid:store4riders-logo";
+      }
+
+      const frontendBase = (ENV.FRONTEND_URL || "https://store4riders.com").trim().replace(/\/+$/, "");
+      const trackingUrl =
+        shipmentMeta.trackingUrl ||
+        `${frontendBase}/track-order${orderNumber ? `?order=${encodeURIComponent(orderNumber)}` : ""}`;
+      const itemsCount = Array.isArray(order?.items)
+        ? order.items.reduce((sum: number, it: any) => sum + (Number(it?.quantity) || 1), 0)
+        : undefined;
+      const html = renderShipmentDispatchedEmail({
+        orderNumber,
+        customerName: order?.shippingAddress?.fullName || order?.shippingAddress?.name || (resolvedUser as any)?.firstName,
+        courierName: shipmentMeta.courierName || "Courier Partner",
+        trackingAwb: shipmentMeta.awb || "Pending",
+        trackingUrl,
+        itemsCount,
+        invoiceAttached,
+        logoSrcOverride,
+      });
+
+      try {
+        await addEmailJob(
+          emailTarget,
+          EmailSubjects.shipmentDispatched(orderNumber, shipmentMeta.awb, invoiceAttached),
+          html,
+          attachments.length > 0 ? attachments : undefined
+        );
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { shippedEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
+    } catch (err: any) {
+      logger.warn(`[OrderService] order_shipped email dispatch failed: ${err?.message || "Unknown error"}`);
     }
   }
 
@@ -844,14 +1039,8 @@ export class OrderService {
         || (variantObj as any)?.images?.[0]?.url
         || "";
 
-      if (!itemImage && variantObj?.attributes?.color && Array.isArray(product.images) && product.images.length > 0) {
-        const vCol = String(variantObj.attributes.color).trim().toLowerCase();
-        const matched = product.images.find((img: any) => {
-          const alt = (img?.altText || "").toLowerCase();
-          const url = (img?.url || "").toLowerCase();
-          return alt.includes(vCol) || url.includes(vCol);
-        });
-        if (matched?.url) itemImage = matched.url;
+      if (!itemImage && variantObj?.attributes?.color) {
+        itemImage = this.resolveColorFallbackImage(product, variantObj.attributes.color);
       }
 
       if (!itemImage) {
@@ -1274,6 +1463,7 @@ export class OrderService {
     for (const entry of postCommitConfirmations) {
       void this.dispatchOrderConfirmationEmail(entry.order, entry.user, entry.emailTarget).catch(() => {});
       void sendOrderConfirmedWhatsApp(entry.order, entry.user).catch(() => {});
+      this.triggerEdgistifyAutoPush(String((entry.order as any)?._id || (entry.order as any)?.id || ""));
     }
 
     if (resultData) {
@@ -1432,9 +1622,11 @@ export class OrderService {
   ) {
     let stockFailed = false;
     let paymentRecord: any = null;
+    let verifiedOrderIdForEdgistify: string | undefined = undefined;
     let postCommitEmails: Array<[string, string, string]> = [];
     await withTransactionSafe(async (session) => {
       stockFailed = false;
+      verifiedOrderIdForEdgistify = undefined;
       postCommitEmails = [];
       const paymentByGateway =
         (await PaymentRepository.findByGatewayOrderId(gatewayOrderId, session)) ||
@@ -1550,6 +1742,7 @@ export class OrderService {
         }
 
         await OrderRepository.updateStatus(orderIdStr, "confirmed", { paymentId, paymentSignature: signature }, session);
+        verifiedOrderIdForEdgistify = orderIdStr;
         
         for (const itm of order.items) {
           await ProductRepository.incrementSalesCount(itm.productId, itm.quantity, session);
@@ -1570,6 +1763,10 @@ export class OrderService {
 
     for (const [to, subject, body] of postCommitEmails) {
       addEmailJob(to, subject, body);
+    }
+
+    if (verifiedOrderIdForEdgistify && !stockFailed) {
+      this.triggerEdgistifyAutoPush(verifiedOrderIdForEdgistify);
     }
 
     if (paymentRecord?.orderId) {
@@ -1657,11 +1854,13 @@ export class OrderService {
     let resolvedFailureReason = "";
     let isDuplicateEvent = false;
     let skippedReason = "";
+    let webhookConfirmedOrderIdForEdgistify: string | undefined = undefined;
     let postCommitEmails: Array<[string, string, string]> = [];
     let postCommitDisputeAlert: { orderId: string; orderNumber: string; noteText: string; gateway: string } | null = null;
 
     await withTransactionSafe(async (session) => {
       stockFailed = false;
+      webhookConfirmedOrderIdForEdgistify = undefined;
       postCommitEmails = [];
       postCommitDisputeAlert = null;
       const paymentByGateway =
@@ -1845,6 +2044,7 @@ export class OrderService {
           }
 
           await OrderRepository.updateStatus(orderIdStr, "confirmed", { paymentId: paymentEntity?.id }, session);
+          webhookConfirmedOrderIdForEdgistify = orderIdStr;
           
           for (const itm of order.items) {
             await ProductRepository.incrementSalesCount(itm.productId, itm.quantity, session);
@@ -2020,6 +2220,10 @@ export class OrderService {
 
     for (const [to, subject, body] of postCommitEmails) {
       addEmailJob(to, subject, body);
+    }
+
+    if (webhookConfirmedOrderIdForEdgistify && !stockFailed) {
+      this.triggerEdgistifyAutoPush(webhookConfirmedOrderIdForEdgistify);
     }
 
     if (postCommitDisputeAlert) {
@@ -2672,6 +2876,7 @@ export class OrderService {
           const confirmation = syncPostCommitConfirmation as { order: any; user: any };
           await this.dispatchOrderConfirmationEmail(confirmation.order, confirmation.user).catch(() => {});
           void sendOrderConfirmedWhatsApp(confirmation.order, confirmation.user).catch(() => {});
+          this.triggerEdgistifyAutoPush(orderIdStr);
         }
 
         if (syncStockFailed) {
@@ -3193,6 +3398,22 @@ export class OrderService {
     } catch (err) {
       if (err instanceof AppError) throw err;
       logger.warn("[OrderService.cancelOrderByCustomer] Shipment pre-check skipped safely", { error: (err as any)?.message });
+    }
+
+    // Verify Edgistify cancellation BEFORE cancelling in DB or issuing any refund
+    const initialEdgSync = (initialOrder as any)?.edgistify;
+    if (initialEdgSync?.syncStatus === "syncing") {
+      throw new ConflictError(
+        "This order is currently syncing with our fulfillment partner. Please try cancelling again in a few seconds."
+      );
+    }
+    if (
+      Array.isArray(initialEdgSync?.submittedItems) &&
+      initialEdgSync.submittedItems.length > 0 &&
+      initialEdgSync.syncStatus !== "cancelled"
+    ) {
+      const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+      await EdgistifyService.cancelOrder(dbId, undefined, cleanReason, { throwOnReject: true });
     }
 
     const cancelledAt = new Date();
@@ -3787,6 +4008,27 @@ export class OrderService {
     const isNowCancelledOrRefunded = newStatus === "cancelled" || newStatus === "refunded";
 
     if (wasConfirmed && isNowCancelledOrRefunded) {
+      if (newStatus === "cancelled") {
+        const edgSync = (order as any)?.edgistify;
+        if (edgSync?.syncStatus === "syncing") {
+          throw new ConflictError(
+            "This order is currently syncing with Edgistify. Please wait a few seconds and try again."
+          );
+        }
+        if (
+          Array.isArray(edgSync?.submittedItems) &&
+          edgSync.submittedItems.length > 0 &&
+          edgSync.syncStatus !== "cancelled"
+        ) {
+          const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+          await EdgistifyService.cancelOrder(
+            String((order as any)._id || order.id || orderId),
+            undefined,
+            "Cancelled by Store4Riders Admin",
+            { throwOnReject: true }
+          );
+        }
+      }
       await this.restoreInventoryAndCoupon(order);
     } else if ((order.status === "cancelled" || order.status === "refunded") && activeConfirmedStatuses.includes(newStatus)) {
       // Re-deduct stock & re-increment coupon if transitioning back to active
@@ -3814,6 +4056,58 @@ export class OrderService {
           await OrderModel.findByIdAndUpdate(dbId, { $unset: { invoiceUrl: 1 } });
         }
       } catch {}
+
+      if (newStatus === "shipped" && order.status !== "shipped") {
+        void (async () => {
+          const resolvedUser = order.userId
+            ? await UserRepository.findById(order.userId).catch(() => null)
+            : null;
+          let shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string } = {};
+          try {
+            const { ShipmentRepository } = await import("../shipping/shipment.repository");
+            if (this.isRepositoryAvailable(ShipmentRepository.findByOrderId)) {
+              const shipments = await ShipmentRepository.findByOrderId(dbId);
+              const activeForward = (shipments || []).find(
+                (s: any) =>
+                  s?.shipmentType !== "reverse" &&
+                  !["CANCELLED", "FAILED", "RTO_INITIATED", "RTO_IN_TRANSIT", "RTO_DELIVERED"].includes(
+                    String(s?.status || "").toUpperCase()
+                  )
+              );
+              if (activeForward) {
+                shipmentMeta = {
+                  courierName: (activeForward as any).courierName || (activeForward as any).provider || undefined,
+                  awb: (activeForward as any).awb || undefined,
+                  trackingUrl: (activeForward as any).trackingUrl || undefined,
+                };
+              }
+            }
+          } catch {}
+          const shippedTasks: Array<Promise<unknown>> = [
+            sendOrderShippedWhatsAppOnce(order, shipmentMeta, resolvedUser, sendOrderShippedWhatsApp),
+            this.dispatchOrderShippedEmailOnce(order, shipmentMeta, resolvedUser),
+          ];
+          if ((process.env.WHATSAPP_TEMPLATE_INVOICE_PDF || "").trim()) {
+            shippedTasks.push(
+              (async () => {
+                try {
+                  const { InvoiceGenerator } = await import("../../core/utils/invoiceGenerator");
+                  const invoiceUrl = await InvoiceGenerator.generateAndSaveInvoice(order);
+                  if (invoiceUrl) {
+                    await sendInvoicePdfWhatsApp(order, invoiceUrl, resolvedUser);
+                  }
+                } catch (err: any) {
+                  logger.warn(
+                    `[OrderService] Failed to send WhatsApp invoice PDF for #${order?.orderNumber || dbId}:`,
+                    err?.message || err
+                  );
+                }
+              })()
+            );
+          }
+          await Promise.allSettled(shippedTasks);
+        })().catch(() => {});
+      }
 
       if (newStatus === "delivered" && order.status !== "delivered") {
         void (async () => {
@@ -4255,18 +4549,57 @@ export class OrderService {
     let reverseMeta: Partial<IExchangeDetails> = {};
     let reverseLog = "";
 
+    const edgSyncForExchange = (order as any)?.edgistify;
+    const submittedEdgItems: any[] = Array.isArray(edgSyncForExchange?.submittedItems)
+      ? edgSyncForExchange.submittedItems
+      : [];
+    let exchangeItemsForInternalCourier = baseDetails.items;
+    let edgReturnNote = "";
+    if (submittedEdgItems.length > 0) {
+      const reqExchangeItems =
+        Array.isArray(baseDetails.items) && baseDetails.items.length > 0 ? baseDetails.items : order.items || [];
+      const edgExchangeLines = reqExchangeItems.filter((oi: any) =>
+        submittedEdgItems.some((sub: any) => this.matchesEdgistifySubmittedItem(oi, sub))
+      );
+      const ownExchangeLines = reqExchangeItems.filter(
+        (oi: any) => !submittedEdgItems.some((sub: any) => this.matchesEdgistifySubmittedItem(oi, sub))
+      );
+      if (edgExchangeLines.length > 0) {
+        const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+        const edgRetRes = await EdgistifyService.returnOrder(
+          dbId,
+          edgExchangeLines.map((l: any) => ({
+            sku: l.sku,
+            productId: l.productId,
+            variantId: l.variantId,
+            quantity: l.quantity,
+            reason: adminNote?.trim() || baseDetails.reasonType || "Customer exchange request",
+          })),
+          adminNote?.trim() || baseDetails.reasonType || "Customer exchange request",
+          { throwOnReject: true }
+        );
+        if (edgRetRes.ok && !edgRetRes.skipped) {
+          edgReturnNote = ` Edgistify return initiated for ${edgExchangeLines.map((l: any) => l.sku).join(", ")}.`;
+        }
+      }
+      exchangeItemsForInternalCourier = ownExchangeLines;
+    }
+
+    const hasInternalExchangeItems =
+      submittedEdgItems.length === 0 || (Array.isArray(exchangeItemsForInternalCourier) && exchangeItemsForInternalCourier.length > 0);
     const triggerProvider = options?.triggerCourier;
     if (
-      triggerProvider === "shiprocket" ||
+      hasInternalExchangeItems &&
+      (triggerProvider === "shiprocket" ||
       triggerProvider === "delhivery" ||
-      triggerProvider === "xpressbees"
+      triggerProvider === "xpressbees")
     ) {
       const { ShipmentService } = await import("../shipping/shipment.service");
       const rev = await ShipmentService.createExchangeReverseShipment({
         orderId: dbId,
         provider: triggerProvider,
         ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}),
-        ...(baseDetails.items?.length ? { exchangeItems: baseDetails.items } : {}),
+        ...(exchangeItemsForInternalCourier?.length ? { exchangeItems: exchangeItemsForInternalCourier } : {}),
       });
       reverseMeta = {
         reverseCourier: rev.courierName || `${triggerProvider.toUpperCase()} Reverse`,
@@ -4278,7 +4611,7 @@ export class OrderService {
       reverseLog = rev.awb
         ? ` Reverse pickup AWB: ${rev.awb} (${reverseMeta.reverseCourier}).`
         : ` Reverse pickup pushed to ${triggerProvider.toUpperCase()}.`;
-    } else if (triggerProvider === "manual" && options?.reverseCourier && options?.reverseAwb) {
+    } else if (hasInternalExchangeItems && triggerProvider === "manual" && options?.reverseCourier && options?.reverseAwb) {
       const { ShipmentService } = await import("../shipping/shipment.service");
       const rev = await ShipmentService.createExchangeReverseShipment({
         orderId: dbId,
@@ -4287,7 +4620,7 @@ export class OrderService {
         awb: options.reverseAwb,
         trackingUrl: options.reverseTrackingUrl,
         ...(options?.warehouseId ? { warehouseId: options.warehouseId } : {}),
-        ...(baseDetails.items?.length ? { exchangeItems: baseDetails.items } : {}),
+        ...(exchangeItemsForInternalCourier?.length ? { exchangeItems: exchangeItemsForInternalCourier } : {}),
       });
       reverseMeta = {
         reverseCourier: rev.courierName,
@@ -4298,6 +4631,7 @@ export class OrderService {
       };
       reverseLog = ` Reverse pickup AWB: ${rev.awb} (${rev.courierName}).`;
     }
+    reverseLog = `${edgReturnNote}${reverseLog}`;
 
     const updatedExchange: IExchangeDetails = {
       ...baseDetails,
@@ -5314,14 +5648,8 @@ export class OrderService {
         matchedVariant?.image ||
         matchedVariant?.images?.[0]?.url ||
         "";
-      if (!itemImage && matchedVariant?.attributes?.color && Array.isArray(product.images) && product.images.length > 0) {
-        const vCol = String(matchedVariant.attributes.color).trim().toLowerCase();
-        const matchedImg = product.images.find((img: any) => {
-          const alt = (img?.altText || "").toLowerCase();
-          const url = (img?.url || "").toLowerCase();
-          return alt.includes(vCol) || url.includes(vCol);
-        });
-        if (matchedImg?.url) itemImage = matchedImg.url;
+      if (!itemImage && matchedVariant?.attributes?.color) {
+        itemImage = this.resolveColorFallbackImage(product, matchedVariant.attributes.color);
       }
       if (!itemImage) {
         itemImage = product.images?.[0]?.url || product.thumbnail || product.image || "";
@@ -6950,6 +7278,7 @@ export class OrderService {
         const plainOrder = typeof createdOrder.toObject === "function" ? createdOrder.toObject() : createdOrder;
         void this.dispatchOrderConfirmationEmail(plainOrder, null).catch(() => {});
         void sendOrderConfirmedWhatsApp(plainOrder, null).catch(() => {});
+        this.triggerEdgistifyAutoPush(String(createdOrder._id));
         try {
           const { adminEventHub } = await import("../../core/events/adminEventHub");
           adminEventHub.publish("ORDER_UPDATED", { orderId: String(createdOrder._id) });

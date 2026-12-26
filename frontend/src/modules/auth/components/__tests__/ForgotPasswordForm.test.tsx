@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { toast } from "sonner";
 import ForgotPasswordForm from "../ForgotPasswordForm";
 
 const mockForgotMutate = vi.fn();
@@ -37,6 +38,7 @@ vi.mock("@/core/hooks/useAuth", () => ({
 describe("ForgotPasswordForm — Cooldown & Spam Protection", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
   afterEach(() => {
@@ -258,5 +260,53 @@ describe("ForgotPasswordForm — Cooldown & Spam Protection", () => {
       await screen.findByText(/Please enter a valid email address/i)
     ).toBeInTheDocument();
     expect(mockForgotMutate).not.toHaveBeenCalled();
+  });
+
+  it("shows email and WhatsApp masked phone in heading, text, and toast when backend confirms WhatsApp OTP delivery", async () => {
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onSuccess?.({
+        data: {
+          emailSent: true,
+          whatsappSent: true,
+          maskedPhone: "+91 ••••••4263",
+          channels: ["email", "whatsapp"],
+        },
+      });
+    });
+
+    render(<ForgotPasswordForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+
+    expect(
+      await screen.findByText(/Check your email & WhatsApp for OTP/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/\+91 ••••••4263/)).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith(
+      "Verification OTP sent to rider@example.com and WhatsApp (+91 ••••••4263)"
+    );
+  });
+
+  it("persists OTP resend cooldown across page refresh (unmount + remount)", async () => {
+    vi.useFakeTimers();
+    mockForgotMutate.mockImplementation((_data, options) => {
+      options?.onSuccess?.({ data: { emailSent: true, whatsappSent: false } });
+    });
+
+    const firstMount = render(<ForgotPasswordForm />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Send OTP/i }));
+    });
+    expect(screen.getByRole("button", { name: /Resend in 1 minute/i })).toBeDisabled();
+
+    // Simulate 20 seconds passing, then full page refresh
+    await act(async () => {
+      vi.advanceTimersByTime(20000);
+    });
+    firstMount.unmount();
+
+    render(<ForgotPasswordForm />);
+    const submitBtn = screen.getByRole("button", { name: /Please wait \(40 seconds\)/i });
+    expect(submitBtn).toBeDisabled();
   });
 });

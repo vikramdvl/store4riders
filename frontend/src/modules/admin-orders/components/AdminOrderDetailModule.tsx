@@ -85,6 +85,65 @@ const getStatusLabel = (status: string) => {
   }
 };
 
+const getStatusNotificationBadge = (
+  status: string,
+  order: any
+): { label: string; className: string; title: string } | null => {
+  const configs: Record<string, { waSent: boolean; emailSent: boolean; label: string }> = {
+    shipped: {
+      waSent: Boolean(order?.shippedWaSentAt),
+      emailSent: Boolean(order?.shippedEmailSentAt),
+      label: "Shipped",
+    },
+    delivered: {
+      waSent: Boolean(order?.deliveredWaSentAt),
+      emailSent: Boolean(order?.deliveredEmailSentAt),
+      label: "Delivered",
+    },
+    cancelled: {
+      waSent: Boolean(order?.cancelledWaSentAt),
+      emailSent: Boolean(order?.cancelledEmailSentAt),
+      label: "Cancelled",
+    },
+  };
+  const cfg = configs[status];
+  if (!cfg) return null;
+
+  if (cfg.waSent && cfg.emailSent) {
+    return {
+      label: "Sent",
+      className: "bg-neutral-100 text-neutral-600 border-neutral-200",
+      title: `${cfg.label} WhatsApp & Email already sent (no duplicate will be sent)`,
+    };
+  }
+
+  // Re-selecting the already active status does not trigger notifications in backend
+  if (order?.status === status) return null;
+
+  if (cfg.waSent && !cfg.emailSent) {
+    return {
+      label: "Email",
+      className: "bg-blue-50 text-blue-700 border-blue-200",
+      title: `${cfg.label} WhatsApp already sent; sends Email`,
+    };
+  }
+  if (!cfg.waSent && cfg.emailSent) {
+    return {
+      label: "WA",
+      className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+      title: `${cfg.label} Email already sent; sends WhatsApp`,
+    };
+  }
+  return {
+    label: status === "shipped" ? "WA + Email + PDF" : "WA + Email",
+    className: "bg-emerald-50 text-emerald-700 border-emerald-200",
+    title:
+      status === "shipped"
+        ? "Sends Shipped WhatsApp, Email & GST Invoice PDF"
+        : `Sends ${cfg.label} WhatsApp & Email`,
+  };
+};
+
 const isInterStateTax = (originState: string, buyerState: string): boolean => {
   const normalize = (st: string) => {
     const s = (st || "").toLowerCase().replace(/[^a-z]/g, "").trim();
@@ -1112,12 +1171,25 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                     {isCustomerCare ? (
                       /* Customer Care can only cancel active orders */
                       order.status !== "cancelled" ? (
-                        <button
-                          onClick={() => handleStatusChange("cancelled")}
-                          className="w-full text-left px-3 py-2 text-xs font-bold uppercase rounded text-red-600 hover:bg-red-50 transition-colors"
-                        >
-                          Cancel Order (Customer Request)
-                        </button>
+                        (() => {
+                          const cancelBadge = getStatusNotificationBadge("cancelled", order);
+                          return (
+                            <button
+                              onClick={() => handleStatusChange("cancelled")}
+                              className="w-full text-left px-3 py-2 text-xs font-bold uppercase rounded text-red-600 hover:bg-red-50 transition-colors flex items-center justify-between gap-2"
+                            >
+                              <span>Cancel Order (Customer Request)</span>
+                              {cancelBadge && (
+                                <span
+                                  title={cancelBadge.title}
+                                  className={`shrink-0 px-1.5 py-0.5 text-[9px] font-bold tracking-wide rounded border normal-case whitespace-nowrap ${cancelBadge.className}`}
+                                >
+                                  {cancelBadge.label}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })()
                       ) : (
                         <div className="px-3 py-2 text-xs text-neutral-400 italic">
                           Order is already cancelled
@@ -1125,26 +1197,39 @@ export const AdminOrderDetailModule = ({ orderId, isModal = false, onClose }: Ad
                       )
                     ) : (
                       /* Logistics and Admins can update through all statuses */
-                      STATUS_OPTIONS.map(s => (
-                        <button
-                          key={s}
-                          onClick={() => handleStatusChange(s)}
-                          className={`w-full text-left px-3 py-2 text-xs font-bold uppercase rounded flex items-center justify-between gap-2 transition-colors ${
-                            order.status === s 
-                              ? "bg-brand/10 text-brand" 
-                              : s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
-                              ? "text-amber-800 hover:bg-amber-50"
-                              : "text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900"
-                          }`}
-                        >
-                          <span>
-                            {s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
-                              ? "Refunded (Status Only — No Money Sent)"
-                              : getStatusLabel(s)}
-                          </span>
-                          {order.status === s && <CheckIcon className="w-4 h-4 shrink-0" />}
-                        </button>
-                      ))
+                      STATUS_OPTIONS.map(s => {
+                        const notifyBadge = getStatusNotificationBadge(s, order);
+                        return (
+                          <button
+                            key={s}
+                            onClick={() => handleStatusChange(s)}
+                            className={`w-full text-left px-3 py-2 text-xs font-bold uppercase rounded flex items-center justify-between gap-2 transition-colors ${
+                              order.status === s 
+                                ? "bg-brand/10 text-brand" 
+                                : s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
+                                ? "text-amber-800 hover:bg-amber-50"
+                                : "text-neutral-700 hover:bg-neutral-50 hover:text-neutral-900"
+                            }`}
+                          >
+                            <span className="truncate">
+                              {s === "refunded" && (paymentSummary?.refundableAmount || 0) > 0
+                                ? "Refunded (Status Only — No Money Sent)"
+                                : getStatusLabel(s)}
+                            </span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              {notifyBadge && (
+                                <span
+                                  title={notifyBadge.title}
+                                  className={`px-1.5 py-0.5 text-[9px] font-bold tracking-wide rounded border normal-case whitespace-nowrap ${notifyBadge.className}`}
+                                >
+                                  {notifyBadge.label}
+                                </span>
+                              )}
+                              {order.status === s && <CheckIcon className="w-4 h-4 shrink-0" />}
+                            </span>
+                          </button>
+                        );
+                      })
                     )}
                   </div>
                 </div>

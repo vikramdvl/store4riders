@@ -78,8 +78,25 @@ vi.mock("@/stores/useCartStore", () => ({
   useCartStore: () => mockCartState,
 }));
 
+let mockAuthUser: any = null;
+let mockAuthHasHydrated = true;
+let mockFinishHydrationCb: (() => void) | null = null;
+
 vi.mock("@/stores/useAuthStore", () => ({
-  useAuthStore: () => ({ user: null }),
+  useAuthStore: Object.assign(
+    () => ({ user: mockAuthUser }),
+    {
+      persist: {
+        hasHydrated: () => mockAuthHasHydrated,
+        onFinishHydration: (cb: () => void) => {
+          mockFinishHydrationCb = cb;
+          return () => {
+            if (mockFinishHydrationCb === cb) mockFinishHydrationCb = null;
+          };
+        },
+      },
+    }
+  ),
 }));
 
 vi.mock("@/core/hooks/useCoupons", () => ({
@@ -1032,5 +1049,91 @@ describe("Checkout Auto-Verification & Callback Flow Edge Cases", () => {
     await waitFor(() => {
       expect((window.dataLayer || []).filter((e: any) => e?.event === "begin_checkout")).toHaveLength(1);
     });
+  });
+
+  it("hides PostCheckoutRegisterForm and shows VIEW ORDER HISTORY for already logged-in users returning on ?success=true even if auth hydrates after mount", async () => {
+    mockAuthUser = null;
+    mockAuthHasHydrated = false;
+    mockFinishHydrationCb = null;
+    localStorage.setItem(
+      "s4r_checkout_contact",
+      JSON.stringify({ name: "Vikram", email: "vikuraj209@gmail.com", phone: "8789494263" })
+    );
+    currentSearchParams = new URLSearchParams("success=true&orderId=OD-S4R-LOGGEDIN");
+    vi.spyOn(checkoutHooks, "syncOrderPaymentStatus").mockResolvedValueOnce({
+      status: "confirmed",
+      orderNumber: "OD-S4R-LOGGEDIN",
+      paymentMethod: "payu",
+      isConfirmed: true,
+      message: "Confirmed",
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    // Simulate auth rehydrating with logged-in user after initial mount
+    mockAuthUser = { id: "u-1", email: "vikuraj209@gmail.com", name: "Vikram", role: "customer" };
+    mockAuthHasHydrated = true;
+    await act(async () => {
+      mockFinishHydrationCb?.();
+    });
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    expect(screen.getByText(/PAYMENT SUCCESS!/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /VIEW ORDER HISTORY/i })).toBeInTheDocument();
+    expect(screen.queryByText(/SIGN IN & TRACK/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/TRACK YOUR ORDER/i)).not.toBeInTheDocument();
+
+    localStorage.removeItem("s4r_checkout_contact");
+    mockAuthUser = null;
+    mockAuthHasHydrated = true;
+  });
+
+  it("hides VIEW ORDER HISTORY for guest users on ?success=true and sends guests to order confirmation on CheckoutCallbackModule success", async () => {
+    mockAuthUser = null;
+    mockAuthHasHydrated = true;
+    localStorage.setItem(
+      "s4r_checkout_contact",
+      JSON.stringify({ name: "Guest Rider", email: "guest@example.com", phone: "8789494263" })
+    );
+    currentSearchParams = new URLSearchParams("success=true&orderId=OD-S4R-GUEST");
+    vi.spyOn(checkoutHooks, "syncOrderPaymentStatus").mockResolvedValueOnce({
+      status: "confirmed",
+      orderNumber: "OD-S4R-GUEST",
+      paymentMethod: "payu",
+      isConfirmed: true,
+      message: "Confirmed",
+    });
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CheckoutPageModule />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText(/PAYMENT SUCCESS!/i)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /VIEW ORDER HISTORY/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /CONTINUE SHOPPING/i })).toBeInTheDocument();
+
+    // CheckoutCallbackModule guest success routes to confirmation screen, not /account/orders
+    currentSearchParams = new URLSearchParams("status=success&orderId=OD-S4R-GUEST&guestToken=tok123");
+    mockPush.mockClear();
+    render(<CheckoutCallbackModule />);
+    const guestBtn = screen.getByRole("button", { name: /View Order Confirmation/i });
+    fireEvent.click(guestBtn);
+    expect(mockPush).toHaveBeenCalledWith(
+      "/checkout?success=true&orderId=OD-S4R-GUEST&guestToken=tok123"
+    );
+
+    localStorage.removeItem("s4r_checkout_contact");
   });
 });

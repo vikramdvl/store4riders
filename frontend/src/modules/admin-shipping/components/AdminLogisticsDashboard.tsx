@@ -23,8 +23,11 @@ import {
   MessageCircle,
   Layers,
   Clock,
-  XCircle
+  XCircle,
+  Building2,
+  Download
 } from "lucide-react";
+import { apiClient } from "@/core/api/client";
 import { formatPrice } from "@store4riders/shared-utils";
 import { useAdminLogisticsStats } from "@/core/hooks/useAdminDashboard";
 import { useSyncTracking, useCancelShipment } from "@/core/hooks/useAdminShipments";
@@ -35,7 +38,7 @@ import { OrderQuickViewModal } from "@/modules/admin-orders/components/OrderQuic
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
 
-type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL";
+type FilterStatus = "ALL" | "NEW" | "PACKED" | "IN_TRANSIT" | "OUT_FOR_DELIVERY" | "DELIVERED" | "ISSUE" | "SNAPMINT_PORTAL" | "EDGISTIFY";
 
 export function AdminLogisticsDashboard() {
   const [activeFilter, setActiveFilter] = useState<FilterStatus>("NEW");
@@ -51,6 +54,37 @@ export function AdminLogisticsDashboard() {
   const [selectedTrackingOrder, setSelectedTrackingOrder] = useState<any | null>(null);
   const [syncingShipmentId, setSyncingShipmentId] = useState<string | null>(null);
   const [cancellingShipmentId, setCancellingShipmentId] = useState<string | null>(null);
+  const [isExportingEdgistify, setIsExportingEdgistify] = useState(false);
+
+  const handleExportEdgistifySettlement = async () => {
+    try {
+      setIsExportingEdgistify(true);
+      const params = new URLSearchParams();
+      if (fromDate) params.set("fromDate", fromDate);
+      if (toDate) params.set("toDate", toDate);
+      const qs = params.toString();
+      const res = await apiClient.get(
+        `/orders/admin/edgistify/settlement-export${qs ? `?${qs}` : ""}`,
+        { responseType: "blob" }
+      );
+      const blob = new Blob([res.data], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `edgistify-settlement-${new Date().toISOString().slice(0, 10)}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Edgistify settlement Excel downloaded!");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.message || "Failed to export Edgistify settlement");
+    } finally {
+      setIsExportingEdgistify(false);
+    }
+  };
   const syncTrackingMutation = useSyncTracking();
   const cancelShipmentMutation = useCancelShipment();
   const { confirmState, isConfirmLoading, askConfirm, closeConfirm, handleConfirm } = useConfirmDialog();
@@ -179,8 +213,8 @@ export function AdminLogisticsDashboard() {
         </div>
       </div>
 
-      {/* 5 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3.5">
+      {/* 6 Warehouse Pipeline Status Cards — Crisp White + Vibrant Active Hero Gradient + Optimized Shadow */}
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
         
         {/* Card 1: To Pack */}
         <button
@@ -330,6 +364,42 @@ export function AdminLogisticsDashboard() {
           </div>
         </button>
 
+        {/* Card 6: Edgistify (Rynox & Cramster) */}
+        <button
+          type="button"
+          onClick={() => handleFilterChange("EDGISTIFY")}
+          className={`relative overflow-hidden group p-4 rounded-2xl border text-left flex flex-col justify-between transition-colors ${
+            activeFilter === "EDGISTIFY"
+              ? "bg-gradient-to-br from-[#F97316] to-[#EA580C] border-[#EA580C] shadow-[0_10px_24px_-6px_rgba(234,88,12,0.42)]"
+              : "bg-white border-zinc-200/80 hover:border-orange-300 hover:bg-orange-50/35 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.08),0_2px_6px_-2px_rgba(15,23,42,0.04)]"
+          }`}
+        >
+          <div className="relative z-10 flex items-center justify-between w-full">
+            <span className={`text-[11px] font-bold uppercase tracking-[0.06em] ${activeFilter === "EDGISTIFY" ? "text-white/90" : "text-zinc-500"}`}>
+              Edgistify
+            </span>
+            <div className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors ${activeFilter === "EDGISTIFY" ? "bg-white text-orange-600 shadow-sm" : "bg-orange-50 text-orange-600 group-hover:bg-orange-100"}`}>
+              <Building2 className="w-4 h-4" />
+            </div>
+          </div>
+          <div className={`relative z-10 flex items-baseline gap-2 mt-3 ${activeFilter === "EDGISTIFY" ? "text-white" : "text-zinc-950"}`}>
+            <span className="text-[28px] font-extrabold tabular-nums tracking-[-0.03em] leading-none">
+              {isLoading ? "-" : Number(pipeline?.edgistifyTotal || 0)}
+            </span>
+            {Number(pipeline?.edgistifyFailedTotal || 0) > 0 && (
+              <span
+                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full tabular-nums ${
+                  activeFilter === "EDGISTIFY"
+                    ? "bg-white/25 text-white"
+                    : "bg-rose-100 text-rose-700"
+                }`}
+              >
+                {Number(pipeline?.edgistifyFailedTotal || 0)} failed
+              </span>
+            )}
+          </div>
+        </button>
+
       </div>
 
       {/* Orders Table Container (min-h-[580px] keeps layout 100% stable, zero jump) */}
@@ -368,9 +438,12 @@ export function AdminLogisticsDashboard() {
                 { label: "Delivered", key: "DELIVERED", icon: CheckCircle2 },
                 { label: "Issues", key: "ISSUE", icon: AlertTriangle },
                 { label: "Snapmint Portal", key: "SNAPMINT_PORTAL", icon: CreditCard },
+                { label: "Edgistify", key: "EDGISTIFY", icon: Building2 },
               ].map((filter) => {
                 const Icon = filter.icon;
                 const isActive = activeFilter === filter.key;
+                const isEdgTab = filter.key === "EDGISTIFY";
+                const edgCount = Number(pipeline?.edgistifyTotal || 0);
                 return (
                   <button
                     key={filter.key}
@@ -378,18 +451,61 @@ export function AdminLogisticsDashboard() {
                     onClick={() => handleFilterChange(filter.key as FilterStatus)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors ${
                       isActive
-                        ? "bg-zinc-900 text-white"
-                        : "bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-zinc-200"
+                        ? isEdgTab
+                          ? "bg-orange-600 text-white"
+                          : "bg-zinc-900 text-white"
+                        : isEdgTab
+                          ? "bg-orange-50 text-orange-800 hover:bg-orange-100 border border-orange-200"
+                          : "bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 border border-zinc-200"
                     }`}
                   >
-                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : "text-zinc-400"}`} />
+                    <Icon className={`w-3.5 h-3.5 ${isActive ? "text-white" : isEdgTab ? "text-orange-600" : "text-zinc-400"}`} />
                     <span>{filter.label}</span>
+                    {isEdgTab && edgCount > 0 && (
+                      <span
+                        className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                          isActive ? "bg-white/25 text-white" : "bg-orange-200/80 text-orange-900"
+                        }`}
+                      >
+                        {edgCount}
+                      </span>
+                    )}
                   </button>
                 );
               })}
             </div>
 
           </div>
+
+          {activeFilter === "EDGISTIFY" && (
+            <div className="px-4 py-2.5 bg-orange-50/80 border-b border-orange-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-orange-950">
+                <Building2 className="w-4 h-4 text-orange-600 shrink-0" />
+                <span className="font-semibold">Edgistify (Rynox &amp; Cramster):</span>
+                <span className="px-2 py-0.5 rounded-full bg-white border border-orange-200 text-[11px] font-bold text-slate-800">
+                  Total: {Number(pipeline?.edgistifyTotal || 0)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800">
+                  Synced: {Number(pipeline?.edgistifySyncedTotal || 0)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-rose-50 border border-rose-200 text-[11px] font-bold text-rose-800">
+                  Failed: {Number(pipeline?.edgistifyFailedTotal || 0)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700">
+                  Cxl/Ret: {Number(pipeline?.edgistifyCancelledReturnedTotal || 0)}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isExportingEdgistify}
+                onClick={handleExportEdgistifySettlement}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold transition-colors disabled:opacity-50 shrink-0 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{isExportingEdgistify ? "Exporting..." : "Settlement Excel"}</span>
+              </button>
+            </div>
+          )}
 
           {/* Table Content */}
           {isFetching && !isLoading && (
@@ -660,10 +776,16 @@ export function AdminLogisticsDashboard() {
                                 Refunded
                               </span>
                             )}
-                            {isNew && (
+                            {isNew && (order as any).edgistify?.fulfillmentMode !== "edgistify" && (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                 To Pack
+                              </span>
+                            )}
+                            {isNew && (order as any).edgistify?.fulfillmentMode === "edgistify" && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 text-orange-800 border border-orange-200 whitespace-nowrap">
+                                <span className="w-1.5 h-1.5 rounded-full bg-orange-500"></span>
+                                Partner Fulfilled
                               </span>
                             )}
                             {order.whatsappVerificationStatus === "confirmed" && (
@@ -865,10 +987,64 @@ export function AdminLogisticsDashboard() {
                                 : "";
                               return (
                                 <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                  <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-semibold whitespace-nowrap">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
-                                    {pendingProvider ? `${pendingProvider} · No AWB` : "No AWB"}
-                                  </span>
+                                  {(order as any).edgistify?.fulfillmentMode === "edgistify" ? (
+                                    <div className="flex flex-col gap-0.5">
+                                      <span
+                                        className={`inline-flex items-center self-start gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
+                                          (order as any).edgistify?.syncStatus === "synced"
+                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                            : (order as any).edgistify?.syncStatus === "failed"
+                                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                                              : "bg-orange-50 text-orange-700 border-orange-200"
+                                        }`}
+                                        title={(order as any).edgistify?.lastError || "Fulfilled by Edgistify (Rynox / Cramster)"}
+                                      >
+                                        Edgistify · {String((order as any).edgistify?.syncStatus || "pending").replace(/_/g, " ")}
+                                      </span>
+                                      {(order as any).edgistify?.syncStatus === "failed" && (order as any).edgistify?.lastError && (
+                                        <span
+                                          className="text-[10px] font-medium text-rose-700 leading-tight max-w-[260px] break-words"
+                                          title={(order as any).edgistify.lastError}
+                                        >
+                                          {(order as any).edgistify.lastError}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (order as any).edgistify?.fulfillmentMode === "mixed" ? (
+                                    <div className="flex flex-col gap-0.5">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-semibold whitespace-nowrap">
+                                          <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                          {pendingProvider ? `${pendingProvider} · No AWB` : "No AWB"}
+                                        </span>
+                                        <span
+                                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${
+                                            (order as any).edgistify?.syncStatus === "synced"
+                                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                              : (order as any).edgistify?.syncStatus === "failed"
+                                                ? "bg-rose-50 text-rose-700 border-rose-200"
+                                                : "bg-amber-50 text-amber-700 border-amber-200"
+                                          }`}
+                                          title={(order as any).edgistify?.lastError || "Mixed Order — Split Fulfillment"}
+                                        >
+                                          Mixed · Edgistify · {String((order as any).edgistify?.syncStatus || "pending").replace(/_/g, " ")}
+                                        </span>
+                                      </div>
+                                      {(order as any).edgistify?.syncStatus === "failed" && (order as any).edgistify?.lastError && (
+                                        <span
+                                          className="text-[10px] font-medium text-rose-700 leading-tight max-w-[260px] break-words"
+                                          title={(order as any).edgistify.lastError}
+                                        >
+                                          {(order as any).edgistify.lastError}
+                                        </span>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 text-[10px] text-slate-500 font-semibold whitespace-nowrap">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                                      {pendingProvider ? `${pendingProvider} · No AWB` : "No AWB"}
+                                    </span>
+                                  )}
                                   {pendingShipmentId && (
                                     <button
                                       type="button"
@@ -922,15 +1098,27 @@ export function AdminLogisticsDashboard() {
                             </button>
 
                             {isNew ? (
-                              <button
-                                type="button"
-                                onClick={() => setFulfillOrderId(order.id)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#4452F6] hover:bg-[#3745E5] text-white font-semibold text-xs transition-colors"
-                                title="Pack order and send to courier"
-                              >
-                                <Package className="w-3 h-3" />
-                                <span>Pack</span>
-                              </button>
+                              (order as any).edgistify?.fulfillmentMode === "edgistify" ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setFulfillOrderId(order.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-orange-600 hover:bg-orange-700 text-white font-semibold text-xs transition-colors"
+                                  title="Fulfilled by Edgistify — click to view sync status or retry"
+                                >
+                                  <Package className="w-3 h-3" />
+                                  <span>Edgistify</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setFulfillOrderId(order.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#4452F6] hover:bg-[#3745E5] text-white font-semibold text-xs transition-colors"
+                                  title="Pack order and send to courier"
+                                >
+                                  <Package className="w-3 h-3" />
+                                  <span>Pack</span>
+                                </button>
+                              )
                             ) : isUnsettled ? (
                               <span
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-100 text-slate-400 font-bold text-xs border border-slate-200 cursor-not-allowed"

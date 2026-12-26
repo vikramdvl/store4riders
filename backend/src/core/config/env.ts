@@ -91,6 +91,16 @@ const envSchema = z.object({
   WHATSAPP_TEMPLATE_ABANDONED_CART: z.string().optional(),
   WHATSAPP_TEMPLATE_AUTH_OTP: z.string().optional(),
   WHATSAPP_TEMPLATE_LANGUAGE: z.string().optional(),
+  EDGISTIFY_ENABLED: z.string().optional(),
+  EDGISTIFY_AUTO_SYNC: z.string().optional(),
+  EDGISTIFY_BASE_URL: z.string().optional(),
+  EDGISTIFY_USERNAME: z.string().optional(),
+  EDGISTIFY_PASSWORD: z.string().optional(),
+  EDGISTIFY_MARKETPLACE_NAME: z.string().optional(),
+  EDGISTIFY_BRAND_SLUGS: z.string().optional(),
+  EDGISTIFY_SLA_HOURS: z.string().optional(),
+  EDGISTIFY_PRICE_INCLUDES_GST: z.string().optional(),
+  EDGISTIFY_ALLOW_PRODUCTION: z.string().optional(),
 });
 
 const apiUrl = 
@@ -175,6 +185,16 @@ export const ENV = envSchema.parse({
   WHATSAPP_TEMPLATE_ABANDONED_CART: process.env.WHATSAPP_TEMPLATE_ABANDONED_CART,
   WHATSAPP_TEMPLATE_AUTH_OTP: process.env.WHATSAPP_TEMPLATE_AUTH_OTP,
   WHATSAPP_TEMPLATE_LANGUAGE: process.env.WHATSAPP_TEMPLATE_LANGUAGE,
+  EDGISTIFY_ENABLED: process.env.EDGISTIFY_ENABLED,
+  EDGISTIFY_AUTO_SYNC: process.env.EDGISTIFY_AUTO_SYNC,
+  EDGISTIFY_BASE_URL: process.env.EDGISTIFY_BASE_URL,
+  EDGISTIFY_USERNAME: process.env.EDGISTIFY_USERNAME,
+  EDGISTIFY_PASSWORD: process.env.EDGISTIFY_PASSWORD,
+  EDGISTIFY_MARKETPLACE_NAME: process.env.EDGISTIFY_MARKETPLACE_NAME,
+  EDGISTIFY_BRAND_SLUGS: process.env.EDGISTIFY_BRAND_SLUGS,
+  EDGISTIFY_SLA_HOURS: process.env.EDGISTIFY_SLA_HOURS,
+  EDGISTIFY_PRICE_INCLUDES_GST: process.env.EDGISTIFY_PRICE_INCLUDES_GST,
+  EDGISTIFY_ALLOW_PRODUCTION: process.env.EDGISTIFY_ALLOW_PRODUCTION,
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

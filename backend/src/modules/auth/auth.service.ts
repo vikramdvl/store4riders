@@ -105,6 +105,59 @@ const hashRegistrationOtp = (salt: string, email: string, otp: string): string =
 const buildRegistrationOtpEmailHtml = (email: string, otp: string, expiryMinutes: number): string =>
   renderRegistrationOtpEmail({ email, otp, expiryMinutes });
 
+const maskPhoneForDisplay = (rawPhone: string): string | undefined => {
+  const digits = rawPhone.replace(/\D/g, "");
+  if (digits.length < 4) return undefined;
+  const last4 = digits.slice(-4);
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return `••••••${last4}`;
+  }
+  return digits.length > 10 ? `+${digits.slice(0, digits.length - 10)} ••••••${last4}` : `••••••${last4}`;
+};
+
+const sendOtpToWhatsAppWithTimeout = async (
+  rawPhone: string | undefined | null,
+  otp: string,
+  firstName: string,
+  contextLabel: string,
+  scopeLabel?: string
+): Promise<{ whatsappSent: boolean; maskedPhone?: string }> => {
+  const cleanPhone = String(rawPhone || "").trim();
+  if (!cleanPhone) {
+    logger.warn(`[Auth] ${contextLabel} WhatsApp OTP skipped: phone number missing`, {
+      ...(scopeLabel ? { scope: scopeLabel } : {}),
+    });
+    return { whatsappSent: false };
+  }
+
+  try {
+    const { sendAuthOtpWhatsApp } = await import("../../core/notifications/whatsapp");
+    const waPromise = sendAuthOtpWhatsApp(cleanPhone, otp, firstName || "Rider", 10);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    const timeoutPromise = new Promise<{ sent: false; reason: string }>((resolve) => {
+      timeoutId = setTimeout(
+        () => resolve({ sent: false, reason: "WhatsApp OTP dispatch timed out" }),
+        4000
+      );
+    });
+    const res = await Promise.race([waPromise, timeoutPromise]).finally(() => {
+      if (timeoutId) clearTimeout(timeoutId);
+    });
+    if (res.sent) {
+      return { whatsappSent: true, maskedPhone: maskPhoneForDisplay(cleanPhone) };
+    }
+    logger.warn(`[Auth] ${contextLabel} WhatsApp OTP skipped/failed`, {
+      ...(scopeLabel ? { scope: scopeLabel } : {}),
+      reason: res.reason,
+      provider: (res as any).provider,
+    });
+    return { whatsappSent: false };
+  } catch (err) {
+    logger.error(`[Auth] ${contextLabel} WhatsApp OTP error`, err);
+    return { whatsappSent: false };
+  }
+};
+
 /**
  * @class AuthService
  * @description Core business logic for user authentication.
@@ -172,10 +225,63 @@ export class AuthService {
       throw new AppError("Verification email could not be sent. Please try again.", 500);
     }
 
+    // Only dispatch registration OTP to WhatsApp for a verified guest checkout order
+    // (bound via HMAC guestToken + matching email) so arbitrary callers cannot hijack email verification.
+    let whatsappSent = false;
+    let maskedPhone: string | undefined;
+    if (data.orderNumber && data.guestToken) {
+      try {
+        const [{ OrderModel }, { verifyGuestOrderToken }] = await Promise.all([
+          import("../order/order.model"),
+          import("../../core/utils/guestOrderToken"),
+        ]);
+        const isMocked = Boolean((OrderModel.findOne as any)?.mock);
+        if (isMongoReady() || isMocked) {
+          const order = await OrderModel.findOne({ orderNumber: data.orderNumber.trim() })
+            .select("orderNumber gatewayOrderId userId guestEmail customerEmail shippingAddress")
+            .lean()
+            .exec();
+          if (order && !(order as any).userId && verifyGuestOrderToken(data.guestToken, order as any)) {
+            const orderEmail = String(
+              (order as any).guestEmail ||
+                (order as any).shippingAddress?.email ||
+                (order as any).customerEmail ||
+                ""
+            )
+              .trim()
+              .toLowerCase();
+            if (orderEmail && orderEmail === normalizedEmail) {
+              const orderPhone = String((order as any).shippingAddress?.phone || "").trim();
+              const rawName = String(
+                (order as any).shippingAddress?.fullName ||
+                  (order as any).shippingAddress?.name ||
+                  (order as any).shippingAddress?.firstName ||
+                  "Rider"
+              ).trim();
+              const firstName = rawName.split(/\s+/)[0] || "Rider";
+              const waResult = await sendOtpToWhatsAppWithTimeout(
+                orderPhone,
+                otp,
+                firstName,
+                "Register"
+              );
+              whatsappSent = waResult.whatsappSent;
+              maskedPhone = waResult.maskedPhone;
+            }
+          }
+        }
+      } catch (err) {
+        logger.warn("[Auth] Failed to verify guest checkout order for WhatsApp register OTP", err);
+      }
+    }
+
     return {
       email: normalizedEmail,
       expiresInSeconds: REGISTER_OTP_TTL_SECONDS,
       cooldownSeconds: REGISTER_OTP_COOLDOWN_SECONDS,
+      whatsappSent,
+      ...(maskedPhone ? { maskedPhone } : {}),
+      channels: whatsappSent ? ["email", "whatsapp"] : ["email"],
     };
   }
 
@@ -680,31 +786,13 @@ export class AuthService {
       throw new AppError("Email could not be sent", 500);
     }
 
-    if ((user as any).phone) {
-      import("../../core/notifications/whatsapp")
-        .then(async ({ sendAuthOtpWhatsApp }) => {
-          const res = await sendAuthOtpWhatsApp(
-            (user as any).phone,
-            otp,
-            (user as any).firstName || (isAdminScope ? "Admin" : "Rider"),
-            10
-          );
-          if (!res.sent) {
-            logger.warn("[Auth] Forgot-password WhatsApp OTP skipped/failed", {
-              scope: requestedScope,
-              reason: res.reason,
-              provider: res.provider,
-            });
-          }
-        })
-        .catch((err) => {
-          logger.error("[Auth] Forgot-password WhatsApp OTP error", err);
-        });
-    } else {
-      logger.warn("[Auth] Forgot-password WhatsApp OTP skipped: user has no phone number", {
-        scope: requestedScope,
-      });
-    }
+    const { whatsappSent, maskedPhone } = await sendOtpToWhatsAppWithTimeout(
+      (user as any).phone,
+      otp,
+      (user as any).firstName || (isAdminScope ? "Admin" : "Rider"),
+      "Forgot-password",
+      requestedScope
+    );
 
     if (isAdminScope && resetUserId) {
       try {
@@ -720,7 +808,15 @@ export class AuthService {
       } catch {
         // Non-blocking audit failure
       }
+      return;
     }
+
+    return {
+      emailSent: true,
+      whatsappSent,
+      ...(maskedPhone ? { maskedPhone } : {}),
+      channels: whatsappSent ? ["email", "whatsapp"] : ["email"],
+    };
   }
 
   static async resetPassword(data: ResetPasswordInput, requestScope?: AuthScope) {

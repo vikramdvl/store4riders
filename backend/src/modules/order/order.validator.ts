@@ -319,4 +319,71 @@ export class OrderValidator {
       device?: "mobile" | "desktop" | "unknown";
     };
   }
+
+  static async validateEdgistifyCancelOrReturn(req: NextRequest, mode: "cancel" | "return") {
+    const { z } = require("zod");
+    const lineSchema = z.object({
+      sku: z.string().trim().min(1).max(120).optional(),
+      productSku: z.string().trim().min(1).max(120).optional(),
+      productId: z.string().trim().min(1).max(80).optional(),
+      variantId: z.string().trim().min(1).max(120).optional(),
+      quantity: z.number().int().min(1).max(999).optional(),
+      reason: z.string().trim().min(3).max(500).optional(),
+    });
+    const schema = z.object({
+      reason: z
+        .string()
+        .trim()
+        .min(3, `Please provide a valid ${mode} reason (minimum 3 characters)`)
+        .max(500, "Reason cannot exceed 500 characters"),
+      lines: z.array(lineSchema).max(100).optional(),
+    });
+    const body = await req.json().catch(() => ({}));
+    const parsed = schema.parse(body || {});
+    parsed.reason = parsed.reason.replace(/<[^>]*>?/gm, "").replace(/[<>{}$`\\]/g, "").trim();
+    if (parsed.reason.length < 3) {
+      throw new ValidationError(`Please provide a valid ${mode} reason (at least 3 characters)`);
+    }
+    return parsed as {
+      reason: string;
+      lines?: Array<{
+        sku?: string;
+        productSku?: string;
+        productId?: string;
+        variantId?: string;
+        quantity?: number;
+        reason?: string;
+      }>;
+    };
+  }
+
+  static async validateEdgistifyReplacement(req: NextRequest) {
+    const { z } = require("zod");
+    const schema = z.object({
+      items: z
+        .array(
+          z.object({
+            productId: z.string().trim().min(1).max(80),
+            variantId: z.string().trim().min(1).max(120).optional(),
+            sku: z.string().trim().min(1).max(120).optional(),
+            name: z.string().trim().min(1).max(300).optional(),
+            quantity: z.number().int().min(1).max(99),
+            unitPrice: z.number().min(0).optional(),
+          })
+        )
+        .min(1, "At least one replacement item is required")
+        .max(50),
+    });
+    const body = await req.json().catch(() => ({}));
+    return schema.parse(body || {}) as {
+      items: Array<{
+        productId: string;
+        variantId?: string;
+        sku?: string;
+        name?: string;
+        quantity: number;
+        unitPrice?: number;
+      }>;
+    };
+  }
 }

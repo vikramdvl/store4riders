@@ -1393,11 +1393,11 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
           {}
         );
 
-        await new Promise((r) => setTimeout(r, 30));
-
-        expect(waExSpy).toHaveBeenCalledTimes(2);
-        expect(waDelSpy).toHaveBeenCalledTimes(1);
-        expect(addEmailSpy).toHaveBeenCalledTimes(3);
+        await vi.waitFor(() => {
+          expect(waExSpy).toHaveBeenCalledTimes(2);
+          expect(waDelSpy).toHaveBeenCalledTimes(1);
+          expect(addEmailSpy).toHaveBeenCalledTimes(3);
+        }, { timeout: 2000 });
       } finally {
         if (prevWaProvider === undefined) delete process.env.WHATSAPP_PROVIDER;
         else process.env.WHATSAPP_PROVIDER = prevWaProvider;
@@ -1873,6 +1873,7 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
           {}
         );
         expect(mockShipment.status).toBe("PICKED_UP");
+        await new Promise((r) => setTimeout(r, 20));
         expect(waShipSpy).toHaveBeenCalledTimes(1);
 
         // 3. Subsequent In Transit scan -> MUST NOT duplicate WhatsApp tracking link

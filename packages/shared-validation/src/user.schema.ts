@@ -75,6 +75,8 @@ export const otpCodeSchema = z
 
 export const sendRegisterOtpSchema = z.object({
   email: z.string().trim().email("Please enter a valid email address").max(255, "Email is too long"),
+  orderNumber: z.string().trim().min(1).max(64).optional(),
+  guestToken: z.string().trim().min(1).max(256).optional(),
 });
 
 export const checkEmailSchema = z.object({

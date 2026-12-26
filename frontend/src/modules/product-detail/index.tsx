@@ -150,17 +150,28 @@ const resolveProductImageForSelection = (product: any, color?: string, variant?:
     if (!variantImageUrl && product.images && product.images.length > 0) {
       const normColor = color.trim().toLowerCase();
       const knownColors = (product.colors || []).map((c: any) => c.name);
-      const matchingImg = product.images.find((img: any) => {
-        const detected = img.detectedColor || detectImageColor(img, knownColors);
-        if (detected && detected.trim().toLowerCase() === normColor) return true;
-        const alt = (img.altText || "").toLowerCase();
-        const url = (img.url || "").toLowerCase();
-        return (
-          alt.split(/[-_/\s]+/).includes(normColor) ||
-          alt.includes(normColor) ||
-          url.includes(normColor)
-        );
-      });
+      // Pass 1: exact detected/alt color match (prevents "black" from stealing "black/flu green")
+      const matchingImg =
+        product.images.find((img: any) => {
+          const detected = (img.detectedColor || detectImageColor(img, knownColors) || "").trim().toLowerCase();
+          if (detected && detected === normColor) return true;
+          const alt = (img.altText || "").toLowerCase().trim();
+          const altColorPart = alt.includes(" - ") ? alt.split(" - ").pop()?.trim() || "" : "";
+          return Boolean(altColorPart && altColorPart === normColor);
+        }) ||
+        product.images.find((img: any) => {
+          const alt = (img.altText || "").toLowerCase();
+          const url = (img.url || "").toLowerCase();
+          if (!normColor.includes("/") && (alt.includes(`${normColor}/`) || alt.includes(`/${normColor}`))) {
+            return false;
+          }
+          return alt.split(/[-_/\s]+/).includes(normColor) || url.includes(normColor);
+        }) ||
+        product.images.find((img: any) => {
+          const alt = (img.altText || "").toLowerCase();
+          const url = (img.url || "").toLowerCase();
+          return alt.includes(normColor) || url.includes(normColor);
+        });
       if (matchingImg?.url) {
         variantImageUrl = matchingImg.url;
       }

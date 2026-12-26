@@ -43,6 +43,7 @@ import {
 } from "@/core/hooks/useAdminShipments";
 import { ShippingLabelModal } from "./ShippingLabelModal";
 import { AdminTrackingModal } from "./AdminTrackingModal";
+import { EdgistifyFulfillmentCard } from "./EdgistifyFulfillmentCard";
 
 interface OrderFulfillmentPanelProps {
   orderId: string;
@@ -659,7 +660,16 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                 })()}
               </div>
 
-              {/* Existing Active Shipment Guard (if order already has an active pre-pickup shipment from another warehouse) */}
+              {/* Edgistify (Rynox / Cramster) Fulfillment Guard & Actions */}
+              {order?.edgistify &&
+                (order.edgistify.fulfillmentMode === "edgistify" ||
+                  order.edgistify.fulfillmentMode === "mixed") && (
+                  <EdgistifyFulfillmentCard orderId={orderId} edgistify={order.edgistify} />
+                )}
+
+              {order?.edgistify?.fulfillmentMode !== "edgistify" && (
+                <>
+                  {/* Existing Active Shipment Guard (if order already has an active pre-pickup shipment from another warehouse) */}
               {(() => {
                 const activeExisting = (orderShipments || []).find(
                   (s: any) =>
@@ -1404,6 +1414,8 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                   </div>
                 )}
               </div>
+                </>
+              )}
             </>
           )}
         </div>

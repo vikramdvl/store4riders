@@ -311,7 +311,7 @@ describe("Subcategory Allocation, Parent Preservation & Deep Picker Regression S
       expect.objectContaining({
         type: "category",
         title: "LS2 FF800 Storm II Helmets (Touring Range)",
-        linkUrl: "/full-face-helmets/ls2-ff800-storm-ii-helmets-touring-range",
+        linkUrl: "/motorcycle-helmets/full-face-helmets/ls2-ff800-storm-ii-helmets-touring-range",
       })
     );
   });

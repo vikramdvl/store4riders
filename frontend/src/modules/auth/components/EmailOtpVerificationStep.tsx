@@ -18,6 +18,8 @@ export interface EmailOtpVerificationStepProps {
   backLabel?: string;
   submitLabel?: string;
   compact?: boolean;
+  whatsappSent?: boolean;
+  maskedPhone?: string | null;
 }
 
 /**
@@ -39,6 +41,8 @@ export function EmailOtpVerificationStep({
   backLabel = "Change Email",
   submitLabel = "VERIFY & CREATE ACCOUNT",
   compact = false,
+  whatsappSent = false,
+  maskedPhone = null,
 }: EmailOtpVerificationStepProps) {
   const otpId = useId();
   const hintId = useId();
@@ -87,10 +91,16 @@ export function EmailOtpVerificationStep({
             id={headingId}
             className="text-xs font-bold uppercase tracking-wider text-neutral-900"
           >
-            Verify Your Email
+            {whatsappSent ? "Verify Your Email & WhatsApp" : "Verify Your Email"}
           </h2>
           <p id={hintId} className="text-[11px] text-neutral-600 mt-0.5 leading-relaxed break-words">
-            Enter the 6-digit verification code sent to <strong className="text-neutral-900">{email}</strong>. Code expires in 10 minutes.
+            Enter the 6-digit verification code sent to <strong className="text-neutral-900">{email}</strong>
+            {whatsappSent && (
+              <>
+                {" "}and WhatsApp{maskedPhone ? <> (<strong className="text-neutral-900">{maskedPhone}</strong>)</> : null}
+              </>
+            )}
+            . Code expires in 10 minutes.
           </p>
         </div>
       </div>

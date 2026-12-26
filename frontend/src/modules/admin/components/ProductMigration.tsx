@@ -30,7 +30,7 @@ interface MigrationCompletionResult {
   skippedGarbageCount?: number;
   failCount?: number;
   revalidatedPaths?: string[];
-  errors?: Array<{ batch?: number; sku?: string; error: string }>;
+  errors?: Array<{ batch?: number; sku?: string; error?: string; reason?: string }>;
 }
 
 export function ProductMigration() {
@@ -601,7 +601,7 @@ export function ProductMigration() {
                       {completionResult.errors.map((err, idx) => (
                         <li key={idx}>
                           {err.sku ? `[${err.sku}] ` : err.batch ? `[Batch ${err.batch}] ` : ""}
-                          {err.error}
+                          {err.error || err.reason || "Unknown error"}
                         </li>
                       ))}
                     </ul>

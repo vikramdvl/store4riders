@@ -612,6 +612,7 @@ export interface ConfirmedOrderSnapshot {
   shippingAddress: ConfirmedOrderAddress;
   pricing: ConfirmedOrderPricing;
   paymentMethod: string;
+  guestOrderToken?: string;
   createdAt: number;
 }
 

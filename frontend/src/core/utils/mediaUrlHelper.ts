@@ -456,22 +456,67 @@ export function getCartItemImage(item: any, fallback: string = "/no-image.svg"):
     return normalizeExternalImageUrl(product.image);
   }
 
-  // 3. Match against product images by color
+  // 2b. Exact variant image match (by variantId or sku) when variants exist on item
+  const rawVariantRef = String(item.variantId || item.sku || "").trim().toLowerCase();
+  if (rawVariantRef && Array.isArray(product.variants) && product.variants.length > 0) {
+    const matchedVar = product.variants.find(
+      (v: any) =>
+        String(v?.id || "").trim().toLowerCase() === rawVariantRef ||
+        String(v?.sku || "").trim().toLowerCase() === rawVariantRef
+    );
+    const varImg = matchedVar?.imageUrl || matchedVar?.images?.[0]?.url;
+    if (varImg && typeof varImg === "string" && varImg !== "/no-image.svg") {
+      return normalizeExternalImageUrl(varImg);
+    }
+  }
+
+  // 2c. Exact colorImages map match
+  if (selectedColor && product.colorImages && typeof product.colorImages === "object") {
+    const cMap =
+      product.colorImages instanceof Map
+        ? Object.fromEntries(product.colorImages)
+        : product.colorImages;
+    const matchKey = Object.keys(cMap).find((k) => k.trim().toLowerCase() === selectedColor);
+    const cImg = matchKey ? cMap[matchKey] : undefined;
+    if (cImg && typeof cImg === "string" && cImg !== "/no-image.svg") {
+      return normalizeExternalImageUrl(cImg);
+    }
+  }
+
+  // 3. Match against product images by color (exact match first so "black" never steals "black/flu green")
   const images = Array.isArray(product.images) ? product.images : [];
   if (selectedColor && images.length > 0) {
-    const matchingImg = images.find((img: any) => {
+    const exactMatch = images.find((img: any) => {
+      const detected = (img?.detectedColor || "").toLowerCase().trim();
+      if (detected && detected === selectedColor) return true;
+      const alt = (img?.altText || "").toLowerCase().trim();
+      const altColorPart = alt.includes(" - ") ? alt.split(" - ").pop()?.trim() || "" : "";
+      if (altColorPart && altColorPart === selectedColor) return true;
+      return false;
+    });
+    if (exactMatch?.url) {
+      return normalizeExternalImageUrl(exactMatch.url);
+    }
+
+    const tokenMatch = images.find((img: any) => {
       const alt = (img?.altText || "").toLowerCase();
       const url = (img?.url || "").toLowerCase();
-      const detected = (img?.detectedColor || "").toLowerCase();
-      return (
-        detected === selectedColor ||
-        alt.split(/[-_/\s]+/).includes(selectedColor) ||
-        alt.includes(selectedColor) ||
-        url.includes(selectedColor)
-      );
+      if (!selectedColor.includes("/") && (alt.includes(`${selectedColor}/`) || alt.includes(`/${selectedColor}`))) {
+        return false;
+      }
+      return alt.split(/[-_/\s]+/).includes(selectedColor) || url.includes(selectedColor);
     });
-    if (matchingImg?.url) {
-      return normalizeExternalImageUrl(matchingImg.url);
+    if (tokenMatch?.url) {
+      return normalizeExternalImageUrl(tokenMatch.url);
+    }
+
+    const looseMatch = images.find((img: any) => {
+      const alt = (img?.altText || "").toLowerCase();
+      const url = (img?.url || "").toLowerCase();
+      return alt.includes(selectedColor) || url.includes(selectedColor);
+    });
+    if (looseMatch?.url) {
+      return normalizeExternalImageUrl(looseMatch.url);
     }
   }
 

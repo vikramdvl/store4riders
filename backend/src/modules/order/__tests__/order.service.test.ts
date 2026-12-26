@@ -809,6 +809,84 @@ describe('OrderService', () => {
     });
   });
 
+  describe('adminUpdateStatus shipped WhatsApp & Email trigger', () => {
+    it('triggers sendOrderShippedWhatsAppOnce and dispatchOrderShippedEmailOnce with active shipment metadata when transitioning to shipped', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const { ShipmentRepository } = await import('../../shipping/shipment.repository');
+      const findShipSpy = vi.spyOn(ShipmentRepository, 'findByOrderId').mockResolvedValue([
+        {
+          shipmentType: 'forward',
+          status: 'AWB_ASSIGNED',
+          courierName: 'Delhivery',
+          awb: 'DLV123456',
+          trackingUrl: 'https://www.delhivery.com/track/package/DLV123456',
+        },
+      ] as any);
+      const waOnceSpy = vi
+        .spyOn(whatsappMod, 'sendOrderShippedWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+      const emailOnceSpy = vi
+        .spyOn(OrderService, 'dispatchOrderShippedEmailOnce')
+        .mockResolvedValue(undefined);
+
+      const order = {
+        _id: '65f1234567890abcdef12356',
+        orderNumber: 'OD-S4R-SHP1',
+        status: 'packed',
+        items: [],
+        shippingAddress: { fullName: 'Vikram Kumar', phone: '8789494263', email: 'vikram@example.com' },
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue({ ...order, status: 'shipped' } as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'shipped');
+      await new Promise((r) => setTimeout(r, 20));
+
+      const expectedMeta = {
+        courierName: 'Delhivery',
+        awb: 'DLV123456',
+        trackingUrl: 'https://www.delhivery.com/track/package/DLV123456',
+      };
+      expect(waOnceSpy).toHaveBeenCalledWith(
+        order,
+        expectedMeta,
+        null,
+        whatsappMod.sendOrderShippedWhatsApp
+      );
+      expect(emailOnceSpy).toHaveBeenCalledWith(order, expectedMeta, null);
+      findShipSpy.mockRestore();
+      waOnceSpy.mockRestore();
+      emailOnceSpy.mockRestore();
+    });
+
+    it('does not re-trigger shipped WhatsApp or email when order is already shipped', async () => {
+      const whatsappMod = await import('../../../core/notifications/whatsapp');
+      const waOnceSpy = vi
+        .spyOn(whatsappMod, 'sendOrderShippedWhatsAppOnce')
+        .mockResolvedValue({ sent: true, provider: 'aisensy' });
+      const emailOnceSpy = vi
+        .spyOn(OrderService, 'dispatchOrderShippedEmailOnce')
+        .mockResolvedValue(undefined);
+
+      const order = {
+        _id: '65f1234567890abcdef12357',
+        orderNumber: 'OD-S4R-SHP2',
+        status: 'shipped',
+        items: [],
+      };
+      vi.mocked(OrderRepository.findById).mockResolvedValue(order as any);
+      vi.mocked(OrderRepository.updateStatus).mockResolvedValue(order as any);
+
+      await OrderService.adminUpdateStatus(order._id, 'shipped');
+      await new Promise((r) => setTimeout(r, 20));
+
+      expect(waOnceSpy).not.toHaveBeenCalled();
+      expect(emailOnceSpy).not.toHaveBeenCalled();
+      waOnceSpy.mockRestore();
+      emailOnceSpy.mockRestore();
+    });
+  });
+
   describe('processPostDeliveryReviewReminders', () => {
     const origEnv = { ...process.env };
 

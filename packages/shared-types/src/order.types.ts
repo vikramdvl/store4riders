@@ -163,6 +163,88 @@ export interface IPaymentSummary {
   refunds: IPaymentRefundSummary[];
 }
 
+export type IEdgistifyFulfillmentMode = "internal" | "edgistify" | "mixed";
+
+export type IEdgistifySyncStatus =
+  | "not_applicable"
+  | "pending"
+  | "syncing"
+  | "synced"
+  | "failed"
+  | "partially_cancelled"
+  | "cancelled"
+  | "partially_returned"
+  | "returned";
+
+export interface IEdgistifySubmittedItem {
+  productId: string;
+  variantId?: string;
+  productSku: string;
+  storeSku: string;
+  brand?: string;
+  name: string;
+  quantity: number;
+  cancelledQty: number;
+  returnedQty: number;
+  unitPrice: number;
+  basePrice: number;
+  mrp: number;
+  taxRate: number;
+  discount: number;
+}
+
+export interface IEdgistifySettlementSnapshot {
+  edgGrossSubtotal: number;
+  edgCouponShare: number;
+  edgAdditionalDiscount: number;
+  edgShippingAmount: number;
+  edgOtherCharges: number;
+  edgPayableTotal: number;
+  onlineAllocatedToEdgistify: number;
+  codSentToEdgistify: number;
+  internalPayableTotal: number;
+  internalCodAmount: number;
+  totalCodDue: number;
+  gstBasis: "exclusive" | "inclusive";
+}
+
+export interface IEdgistifyEventLog {
+  action: "create" | "cancel" | "return" | "replacement";
+  externalOrderId: string;
+  ok: boolean;
+  status: number;
+  message: string;
+  retryable?: boolean;
+  payloadSkus: string[];
+  timestamp: Date | string;
+}
+
+export interface IEdgistifyReplacementOrder {
+  orderId: string;
+  sku: string;
+  quantity: number;
+  createdAt: Date | string;
+  ok: boolean;
+  message: string;
+}
+
+export interface IOrderEdgistifySync {
+  fulfillmentMode: IEdgistifyFulfillmentMode;
+  syncStatus: IEdgistifySyncStatus;
+  externalOrderId?: string;
+  attempts: number;
+  lastError?: string;
+  lastHttpStatus?: number;
+  lastRetryable?: boolean;
+  lastAttemptAt?: Date | string;
+  syncedAt?: Date | string;
+  lastActionAt?: Date | string;
+  submittedItems?: IEdgistifySubmittedItem[];
+  settlement?: IEdgistifySettlementSnapshot;
+  replacementOrders?: IEdgistifyReplacementOrder[];
+  events?: IEdgistifyEventLog[];
+}
+
 export interface IOrder {
   id?: string;
   orderNumber: string;
@@ -187,6 +269,8 @@ export interface IOrder {
   paymentSignature?: string;
   idempotencyKey?: string;
   notes?: IOrderNote[];
+  shippedWaSentAt?: Date | string;
+  shippedEmailSentAt?: Date | string;
   deliveredAt?: Date | string;
   deliveredWaSentAt?: Date | string;
   deliveredEmailSentAt?: Date | string;
@@ -207,6 +291,7 @@ export interface IOrder {
   }>;
   exchangeDetails?: IExchangeDetails;
   exchanges?: IExchangeDetails[];
+  edgistify?: IOrderEdgistifySync;
   paymentSummary?: IPaymentSummary;
   createdAt: Date;
   updatedAt: Date;

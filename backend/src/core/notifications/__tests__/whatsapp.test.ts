@@ -9,6 +9,7 @@ import {
   sendOrderConfirmedWhatsApp,
   sendOrderDeliveredWhatsApp,
   sendOrderDeliveredWhatsAppOnce,
+  sendOrderShippedWhatsAppOnce,
   sendOrderReachedDestinationHubWhatsApp,
   sendOrderShippedWhatsApp,
   sendOrderVerificationWhatsApp,
@@ -555,6 +556,71 @@ describe("WhatsApp Template Notification Service", () => {
       expect(releaseSpy).toHaveBeenCalledWith(
         { _id: orderId },
         { $unset: { deliveredWaSentAt: 1 } }
+      );
+
+      claimSpy.mockRestore();
+      releaseSpy.mockRestore();
+    });
+
+    it("sendOrderShippedWhatsAppOnce claims shippedWaSentAt atomically, skips duplicates, and releases claim on failure", async () => {
+      const { OrderModel } = await import("../../../modules/order/order.model");
+      const orderId = "65f1234567890abcdef99999";
+      const claimSpy = vi.spyOn(OrderModel, "findOneAndUpdate").mockReturnValue({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      const releaseSpy = vi.spyOn(OrderModel, "updateOne").mockReturnValue({
+        exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }),
+      } as any);
+      const sendSpy = vi.fn().mockResolvedValue({ sent: true, provider: "aisensy" });
+
+      const firstRes = await sendOrderShippedWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-SHP-1" },
+        { courierName: "Delhivery", awb: "DLV999" },
+        undefined,
+        sendSpy
+      );
+      expect(firstRes).toEqual({ sent: true, provider: "aisensy" });
+      expect(claimSpy).toHaveBeenCalledWith(
+        {
+          _id: orderId,
+          $or: [{ shippedWaSentAt: { $exists: false } }, { shippedWaSentAt: null }],
+        },
+        { $set: { shippedWaSentAt: expect.any(Date) } },
+        { new: true }
+      );
+
+      // Duplicate call loses atomic claim -> skips
+      claimSpy.mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue(null) }),
+      } as any);
+      const dupRes = await sendOrderShippedWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-SHP-1" },
+        { courierName: "Delhivery", awb: "DLV999" },
+        undefined,
+        sendSpy
+      );
+      expect(dupRes).toEqual({
+        sent: false,
+        skipped: true,
+        reason: "Order shipped WhatsApp already sent",
+      });
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // Transient non-skipped failure releases claim for retry
+      claimSpy.mockReturnValueOnce({
+        lean: () => ({ exec: vi.fn().mockResolvedValue({ _id: orderId }) }),
+      } as any);
+      sendSpy.mockResolvedValueOnce({ sent: false, skipped: false, reason: "HTTP 502" });
+      const failRes = await sendOrderShippedWhatsAppOnce(
+        { _id: orderId, orderNumber: "OD-SHP-1" },
+        { courierName: "Delhivery", awb: "DLV999" },
+        undefined,
+        sendSpy
+      );
+      expect(failRes).toEqual({ sent: false, skipped: false, reason: "HTTP 502" });
+      expect(releaseSpy).toHaveBeenCalledWith(
+        { _id: orderId },
+        { $unset: { shippedWaSentAt: 1 } }
       );
 
       claimSpy.mockRestore();

@@ -19,6 +19,8 @@ const productSchema = new Schema<IProduct>(
     ],
     slug: { type: String, required: true, unique: true, index: true },
     sku: { type: String, required: true, unique: true, index: true },
+    edgistifySku: { type: String },
+    previousSkus: [{ type: String }],
     categoryId: { type: String, index: true },
     basePrice: { type: Number, required: true },
     specialPrice: { type: Number },
@@ -79,6 +81,8 @@ const productSchema = new Schema<IProduct>(
       {
         id: { type: String },
         sku: { type: String, required: true },
+        edgistifySku: { type: String },
+        previousSkus: [{ type: String }],
         price: { type: Number, required: true },
         specialPrice: { type: Number },
         specialPriceFromDate: { type: Date },
@@ -162,7 +166,9 @@ if (
   mongoose.models.Product &&
   (!mongoose.models.Product.schema.path("googleProductCategory") ||
     !mongoose.models.Product.schema.path("hiddenCategorySlugs") ||
-    !mongoose.models.Product.schema.path("categoryIds"))
+    !mongoose.models.Product.schema.path("categoryIds") ||
+    !mongoose.models.Product.schema.path("edgistifySku") ||
+    !mongoose.models.Product.schema.path("previousSkus"))
 ) {
   delete (mongoose.models as any).Product;
 }

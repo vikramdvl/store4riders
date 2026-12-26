@@ -52,6 +52,11 @@ vi.mock("../../../core/email/smtp", () => ({
   sendSmtpEmail: vi.fn().mockResolvedValue(undefined),
 }));
 
+const mockSendAuthOtpWhatsApp = vi.fn().mockResolvedValue({ sent: false, skipped: true });
+vi.mock("../../../core/notifications/whatsapp", () => ({
+  sendAuthOtpWhatsApp: (...args: any[]) => mockSendAuthOtpWhatsApp(...args),
+}));
+
 vi.mock("../../../core/utils/logger", () => ({
   logger: {
     info: vi.fn(),
@@ -83,8 +88,21 @@ vi.mock("../../order/order.repository", () => ({
   },
 }));
 
+const { mockOrderFindOneExec, mockOrderFindOne } = vi.hoisted(() => {
+  const exec = vi.fn().mockResolvedValue(null);
+  const findOne = vi.fn().mockReturnValue({
+    select: vi.fn().mockReturnValue({
+      lean: vi.fn().mockReturnValue({
+        exec,
+      }),
+    }),
+  });
+  return { mockOrderFindOneExec: exec, mockOrderFindOne: findOne };
+});
+
 vi.mock("../../order/order.model", () => ({
   OrderModel: {
+    findOne: mockOrderFindOne,
     find: vi.fn().mockReturnValue({
       sort: vi.fn().mockReturnValue({
         lean: vi.fn().mockReturnValue({
@@ -93,6 +111,11 @@ vi.mock("../../order/order.model", () => ({
       }),
     }),
   },
+}));
+
+const mockVerifyGuestOrderToken = vi.fn().mockReturnValue(false);
+vi.mock("../../../core/utils/guestOrderToken", () => ({
+  verifyGuestOrderToken: (...args: any[]) => mockVerifyGuestOrderToken(...args),
 }));
 
 function extractOtpFromLastEmail(): string {
@@ -411,7 +434,12 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
       save: mockSave,
     } as any);
 
-    await AuthService.forgotPassword({ email: "  RIDER@Example.com " });
+    const result = await AuthService.forgotPassword({ email: "  RIDER@Example.com " });
+    expect(result).toEqual({
+      emailSent: true,
+      whatsappSent: false,
+      channels: ["email"],
+    });
     expect(sendSmtpEmail).toHaveBeenCalledTimes(1);
     const htmlSent = vi.mocked(sendSmtpEmail).mock.calls[0][2];
     expect(htmlSent).toMatch(/>\s*\d{6}\s*</);
@@ -419,6 +447,122 @@ describe("AuthService - Registration Email OTP Flow & Hardening", () => {
     // Second request within 60s is silently dropped without throwing
     await AuthService.forgotPassword({ email: "rider@example.com" });
     expect(sendSmtpEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns whatsappSent and maskedPhone for customer forgotPassword when WhatsApp OTP succeeds", async () => {
+    mockSendAuthOtpWhatsApp.mockResolvedValueOnce({ sent: true, provider: "aisensy" });
+    vi.mocked(UserModel.findOne).mockResolvedValue({
+      _id: "fp_user_wa",
+      email: "wa-rider@example.com",
+      firstName: "Vikram",
+      phone: "+918789494263",
+      role: "customer",
+      isActive: true,
+      save: vi.fn().mockResolvedValue(undefined),
+    } as any);
+
+    const result = await AuthService.forgotPassword(
+      { email: "wa-rider@example.com", scope: "customer" },
+      "customer"
+    );
+    expect(mockSendAuthOtpWhatsApp).toHaveBeenCalledWith(
+      "+918789494263",
+      expect.stringMatching(/^\d{6}$/),
+      "Vikram",
+      10
+    );
+    expect(result).toEqual({
+      emailSent: true,
+      whatsappSent: true,
+      maskedPhone: "+91 ••••••4263",
+      channels: ["email", "whatsapp"],
+    });
+  });
+
+  it("sends WhatsApp OTP during sendRegisterOtp only for a verified guest checkout order with matching email", async () => {
+    vi.mocked(UserRepository.findByEmail).mockResolvedValue(null);
+    mockOrderFindOne.mockClear();
+    mockSendAuthOtpWhatsApp.mockClear();
+
+    // 1. Direct /register without orderNumber/guestToken never touches OrderModel or WhatsApp
+    const directRes = await AuthService.sendRegisterOtp({ email: "direct@example.com" });
+    expect(directRes.whatsappSent).toBe(false);
+    expect(directRes.channels).toEqual(["email"]);
+    expect(mockOrderFindOne).not.toHaveBeenCalled();
+    expect(mockSendAuthOtpWhatsApp).not.toHaveBeenCalled();
+
+    // 2. Invalid/tampered guestToken does not send WhatsApp OTP
+    mockOrderFindOneExec.mockResolvedValueOnce({
+      orderNumber: "OD-S4R-GUEST-1",
+      guestEmail: "guest@example.com",
+      shippingAddress: { fullName: "Vikram Kumar", phone: "+918789494263", email: "guest@example.com" },
+    });
+    mockVerifyGuestOrderToken.mockReturnValueOnce(false);
+    const tamperedRes = await AuthService.sendRegisterOtp({
+      email: "guest@example.com",
+      orderNumber: "OD-S4R-GUEST-1",
+      guestToken: "bad.token",
+    });
+    expect(tamperedRes.whatsappSent).toBe(false);
+    expect(mockSendAuthOtpWhatsApp).not.toHaveBeenCalled();
+
+    // 3. Mismatched email does not send WhatsApp OTP even with valid token
+    mockOrderFindOneExec.mockResolvedValueOnce({
+      orderNumber: "OD-S4R-GUEST-MISMATCH",
+      guestEmail: "other@example.com",
+      shippingAddress: { fullName: "Vikram Kumar", phone: "+918789494263", email: "other@example.com" },
+    });
+    mockVerifyGuestOrderToken.mockReturnValueOnce(true);
+    const mismatchRes = await AuthService.sendRegisterOtp({
+      email: "attacker@example.com",
+      orderNumber: "OD-S4R-GUEST-MISMATCH",
+      guestToken: "valid.token",
+    });
+    expect(mismatchRes.whatsappSent).toBe(false);
+    expect(mockSendAuthOtpWhatsApp).not.toHaveBeenCalled();
+
+    // 4. Already-linked order (userId set) does not send WhatsApp OTP
+    mockOrderFindOneExec.mockResolvedValueOnce({
+      orderNumber: "OD-S4R-LINKED",
+      userId: "existing-user-id",
+      guestEmail: "linked@example.com",
+      shippingAddress: { fullName: "Vikram Kumar", phone: "+918789494263", email: "linked@example.com" },
+    });
+    mockVerifyGuestOrderToken.mockReturnValueOnce(true);
+    const linkedRes = await AuthService.sendRegisterOtp({
+      email: "linked@example.com",
+      orderNumber: "OD-S4R-LINKED",
+      guestToken: "valid.token",
+    });
+    expect(linkedRes.whatsappSent).toBe(false);
+    expect(mockSendAuthOtpWhatsApp).not.toHaveBeenCalled();
+
+    // 5. Valid guestToken + matching email sends WhatsApp OTP to order's DB phone (and masks leading-0 cleanly)
+    mockOrderFindOneExec.mockResolvedValueOnce({
+      orderNumber: "OD-S4R-GUEST-2",
+      guestEmail: "guest2@example.com",
+      shippingAddress: { fullName: "Vikram Kumar", phone: "08789494263", email: "guest2@example.com" },
+    });
+    mockVerifyGuestOrderToken.mockReturnValueOnce(true);
+    mockSendAuthOtpWhatsApp.mockResolvedValueOnce({ sent: true, provider: "aisensy" });
+
+    const verifiedRes = await AuthService.sendRegisterOtp({
+      email: "guest2@example.com",
+      orderNumber: "OD-S4R-GUEST-2",
+      guestToken: "valid.token",
+    });
+    expect(mockSendAuthOtpWhatsApp).toHaveBeenCalledWith(
+      "08789494263",
+      expect.stringMatching(/^\d{6}$/),
+      "Vikram",
+      10
+    );
+    expect(verifiedRes).toMatchObject({
+      email: "guest2@example.com",
+      whatsappSent: true,
+      maskedPhone: "••••••4263",
+      channels: ["email", "whatsapp"],
+    });
   });
 
   it("throws 404 NotFoundError for unregistered customer email in forgotPassword while keeping admin scope silent", async () => {

@@ -4,6 +4,7 @@ import { useEffect, useState, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import Button from "@/components/ui/Button";
+import { useAuthStore } from "@/stores/useAuthStore";
 import {
   publishPaymentWindowResult,
   isManagedGatewayWindow,
@@ -13,11 +14,17 @@ import { reportCheckoutClientError } from "@/core/utils/checkoutTelemetry";
 export const CheckoutCallbackModule = () => {
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { user } = useAuthStore();
   
   const status = searchParams.get("status");
   const orderId = searchParams.get("orderId");
   const guestToken = searchParams.get("guestToken");
   const guestTokenSuffix = guestToken ? `&guestToken=${encodeURIComponent(guestToken)}` : "";
+  const successTargetUrl = user
+    ? "/account/orders"
+    : orderId
+      ? `/checkout?success=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`
+      : "/checkout?success=true";
   
   const [countdown, setCountdown] = useState(5);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
@@ -81,7 +88,7 @@ export const CheckoutCallbackModule = () => {
   useEffect(() => {
     if (countdown <= 0 || isVerifying) {
       if (isSuccess) {
-        router.push("/account/orders");
+        router.push(successTargetUrl);
       } else if (isCancelled) {
         const cancelledUrl = orderId
           ? `/checkout?cancelled=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}`
@@ -98,7 +105,7 @@ export const CheckoutCallbackModule = () => {
         router.push("/checkout?failed=true");
       }
     }
-  }, [countdown, router, isSuccess, isCancelled, isFailed, isVerifying, orderId, guestTokenSuffix]);
+  }, [countdown, router, isSuccess, isCancelled, isFailed, isVerifying, orderId, guestTokenSuffix, successTargetUrl]);
 
   return (
     <div className="min-h-[60vh] flex flex-col items-center justify-center p-4">
@@ -134,7 +141,7 @@ export const CheckoutCallbackModule = () => {
         <Button 
           onClick={() => {
             if (isSuccess) {
-              router.push("/account/orders");
+              router.push(successTargetUrl);
             } else if (isCancelled) {
               router.push(orderId ? `/checkout?cancelled=true&orderId=${encodeURIComponent(orderId)}${guestTokenSuffix}` : "/checkout?cancelled=true");
             } else if (isFailed) {
@@ -147,7 +154,7 @@ export const CheckoutCallbackModule = () => {
           }}
           className="w-full"
         >
-          {isSuccess ? "View Orders Now" : isCancelled || isFailed ? "Back to Checkout" : "Verify Payment Status"}
+          {isSuccess ? (user ? "View Orders Now" : "View Order Confirmation") : isCancelled || isFailed ? "Back to Checkout" : "Verify Payment Status"}
         </Button>
       </div>
     </div>

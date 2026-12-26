@@ -9,7 +9,7 @@ export interface IProductSpecification {
   value: string;
   isHighlight?: boolean;
 }
-export interface IProductVariant { id: string; sku: string; price: number; specialPrice?: number; specialPriceFromDate?: Date | string | null; specialPriceToDate?: Date | string | null; stock: number; attributes: Record<string, string>; imageUrl?: string; altText?: string; weight?: number; weightUnit?: "kg" | "g" | "ml" | "L" | string; length?: number; breadth?: number; height?: number; dimensionUnit?: "cm" | "in" | "mm" | string; status?: "enabled" | "disabled"; visibility?: string; images?: IProductImage[]; hsnCode?: string; }
+export interface IProductVariant { id: string; sku: string; edgistifySku?: string; previousSkus?: string[]; price: number; specialPrice?: number; specialPriceFromDate?: Date | string | null; specialPriceToDate?: Date | string | null; stock: number; attributes: Record<string, string>; imageUrl?: string; altText?: string; weight?: number; weightUnit?: "kg" | "g" | "ml" | "L" | string; length?: number; breadth?: number; height?: number; dimensionUnit?: "cm" | "in" | "mm" | string; status?: "enabled" | "disabled"; visibility?: string; images?: IProductImage[]; hsnCode?: string; }
 export interface IProduct {
   _id: string;
   name: string;
@@ -18,6 +18,8 @@ export interface IProduct {
   customSpecs?: ICustomSpec[];
   slug: string;
   sku: string;
+  edgistifySku?: string;
+  previousSkus?: string[];
   categoryId?: string; // made optional for migration
   category?: string;
   categorySlug?: string;

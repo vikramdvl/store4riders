@@ -1,6 +1,7 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { toast } from "sonner";
 import { PostCheckoutRegisterForm } from "../PostCheckoutRegisterForm";
 import { apiClient } from "@/core/api/client";
 
@@ -9,6 +10,7 @@ const mockRegisterMutate = vi.fn();
 const mockLoginMutate = vi.fn();
 const mockForgotMutate = vi.fn();
 const mockResetOtpMutate = vi.fn();
+let mockForgotIsPending = false;
 const mockPush = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -47,7 +49,7 @@ vi.mock("@/core/hooks/useAuth", () => ({
   }),
   useForgotPassword: () => ({
     mutate: mockForgotMutate,
-    isPending: false,
+    isPending: mockForgotIsPending,
   }),
   useResetPasswordWithOtp: () => ({
     mutate: mockResetOtpMutate,
@@ -58,6 +60,12 @@ vi.mock("@/core/hooks/useAuth", () => ({
 describe("PostCheckoutRegisterForm — Email OTP & Edge Cases", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockForgotIsPending = false;
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("requires email OTP verification before creating a new post-checkout account and saves shipping address", async () => {
@@ -298,5 +306,178 @@ describe("PostCheckoutRegisterForm — Email OTP & Edge Cases", () => {
         expect.any(Object)
       );
     });
+  });
+
+  it("shows 'Sending OTP...' (not 'Sending link...') while forgot-password request is pending and 'OTP sent (60s)' on cooldown", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: true } },
+    });
+    mockForgotIsPending = true;
+
+    const { rerender } = render(
+      <PostCheckoutRegisterForm email="existing@example.com" name="Aarav Mehta" phone="8789494263" />
+    );
+
+    expect(await screen.findByRole("button", { name: /Sending OTP\.\.\./i })).toBeDisabled();
+    expect(screen.queryByText(/Sending link/i)).not.toBeInTheDocument();
+
+    mockForgotIsPending = false;
+    mockForgotMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        data: {
+          emailSent: true,
+          whatsappSent: true,
+          maskedPhone: "+91 ••••••4263",
+          channels: ["email", "whatsapp"],
+        },
+      });
+    });
+
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: true } },
+    });
+    rerender(
+      <PostCheckoutRegisterForm email="existing2@example.com" name="Aarav Mehta" phone="8789494263" />
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Forgot password\?/i }));
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith(
+        "6-digit password reset OTP sent to existing2@example.com and WhatsApp (+91 ••••••4263)"
+      );
+    });
+    expect(screen.getByText(/\+91 ••••••4263/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Back to Sign In/i }));
+    expect(await screen.findByRole("button", { name: /OTP sent \(60s\)/i })).toBeDisabled();
+    expect(screen.queryByText(/Link sent/i)).not.toBeInTheDocument();
+  });
+
+  it("displays checkout WhatsApp number clearly under email for guest users and keeps email-only toast when WhatsApp OTP was not sent", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: false } },
+    });
+
+    const { rerender } = render(
+      <PostCheckoutRegisterForm email="guest@example.com" name="Aarav Mehta" phone="8789494263" />
+    );
+
+    expect(
+      await screen.findByText(/Order & tracking updates will be sent to WhatsApp/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("8789494263")).toBeInTheDocument();
+
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: true } },
+    });
+    mockForgotMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        data: {
+          emailSent: true,
+          whatsappSent: false,
+          channels: ["email"],
+        },
+      });
+    });
+
+    rerender(
+      <PostCheckoutRegisterForm email="registered@example.com" name="Aarav Mehta" phone="8789494263" />
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Forgot password\?/i }));
+
+    await waitFor(() => {
+      expect(toast.success).toHaveBeenCalledWith(
+        "6-digit password reset OTP sent to registered@example.com"
+      );
+    });
+    expect(screen.queryByText(/and WhatsApp/i)).not.toBeInTheDocument();
+  });
+
+  it("sends guestToken + orderNumber for post-checkout guest OTP and shows email + WhatsApp confirmation when sent", async () => {
+    vi.mocked(apiClient.post).mockResolvedValueOnce({
+      data: { data: { exists: false } },
+    });
+    mockSendOtpMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        data: {
+          email: "guest@example.com",
+          expiresInSeconds: 600,
+          cooldownSeconds: 60,
+          whatsappSent: true,
+          maskedPhone: "+91 ••••••4263",
+          channels: ["email", "whatsapp"],
+        },
+      });
+    });
+
+    render(
+      <PostCheckoutRegisterForm
+        email="guest@example.com"
+        name="Aarav Mehta"
+        phone="8789494263"
+        orderNumber="OD-S4R-1001"
+        guestToken="exp.sig"
+      />
+    );
+
+    expect(
+      await screen.findByText(/We'll send the 6-digit OTP to your email and WhatsApp/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText("8789494263")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Set a Password/i), { target: { value: "Rider@1234" } });
+    fireEvent.click(screen.getByRole("button", { name: /Verify Email & Create Account/i }));
+
+    await waitFor(() => {
+      expect(mockSendOtpMutate).toHaveBeenCalledWith(
+        { email: "guest@example.com", orderNumber: "OD-S4R-1001", guestToken: "exp.sig" },
+        expect.any(Object)
+      );
+    });
+
+    expect(await screen.findByText(/Verify Your Email & WhatsApp/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+91 ••••••4263/)).toBeInTheDocument();
+  });
+
+  it("persists forgot-password resend cooldown across page refresh on checkout success", async () => {
+    vi.useFakeTimers();
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: { data: { exists: true } },
+    });
+    mockForgotMutate.mockImplementation((_payload, options) => {
+      options?.onSuccess?.({
+        data: { emailSent: true, whatsappSent: false, channels: ["email"] },
+      });
+    });
+
+    const firstMount = render(
+      <PostCheckoutRegisterForm email="refresh-user@example.com" name="Vikram" />
+    );
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Forgot password\?/i }));
+    });
+    expect(screen.getByRole("button", { name: /Resend in 60s/i })).toBeDisabled();
+
+    // Simulate 20 seconds elapsed and page refresh
+    await act(async () => {
+      vi.advanceTimersByTime(20000);
+    });
+    firstMount.unmount();
+
+    render(<PostCheckoutRegisterForm email="refresh-user@example.com" name="Vikram" />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const cooldownBtn = screen.getByRole("button", { name: /OTP sent \(40s\)/i });
+    expect(cooldownBtn).toBeDisabled();
+
+    // Clicking disabled button must not call forgot-password again
+    fireEvent.click(cooldownBtn);
+    expect(mockForgotMutate).toHaveBeenCalledTimes(1);
   });
 });

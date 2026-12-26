@@ -741,10 +741,15 @@ export class AdminService {
       const filterSt = options.status.toUpperCase();
       if (filterSt === "NEW") {
         const excludedNonNewIds = await getExcludedNonNewIds();
-        andConditions.push({ status: { $in: ["confirmed", "processing"] } });
+        andConditions.push({
+          status: { $in: ["confirmed", "processing"] },
+          "edgistify.fulfillmentMode": { $ne: "edgistify" },
+        });
         if (excludedNonNewIds.length > 0) {
           andConditions.push({ _id: { $nin: excludedNonNewIds } });
         }
+      } else if (filterSt === "EDGISTIFY") {
+        andConditions.push({ "edgistify.fulfillmentMode": { $in: ["edgistify", "mixed"] } });
       } else if (filterSt === "PACKED") {
         andConditions.push(await buildPackedOrderCondition());
       } else if (filterSt === "IN_TRANSIT") {
@@ -784,7 +789,7 @@ export class AdminService {
         .sort(tableSort)
         .skip(skip)
         .limit(limit)
-        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus userId guestEmail")
+        .select("orderNumber createdAt deliveredAt status shippingAddress paymentMethod pricing items whatsappVerificationStatus edgistify userId guestEmail")
         .populate("userId", "email")
         .lean()
         .exec(),
@@ -953,6 +958,7 @@ export class AdminService {
         },
         orderStatus: order.status,
         whatsappVerificationStatus: (order as any).whatsappVerificationStatus || undefined,
+        ...(order.edgistify ? { edgistify: order.edgistify } : {}),
         fulfillmentStatus,
         slaBreached,
         itemsCount,
@@ -986,7 +992,7 @@ export class AdminService {
     });
 
     // 3. Global Warehouse Operational Counts (scoped to fromDate/toDate when provided; cached with 20s TTL)
-    const pipelineCacheKey = `admin_logistics_pipeline_totals:${appliedFromKey}:${appliedToKey}`;
+    const pipelineCacheKey = `admin_logistics_pipeline_totals_v3:${appliedFromKey}:${appliedToKey}`;
     let pipelineCounts = await getCache(pipelineCacheKey);
 
     if (!pipelineCounts) {
@@ -1011,10 +1017,15 @@ export class AdminService {
         outForDeliveryTotal,
         deliveredTotal,
         deliveredTodayTotal,
-        exceptionsTotal
+        exceptionsTotal,
+        edgistifyTotal,
+        edgistifySyncedTotal,
+        edgistifyFailedTotal,
+        edgistifyCancelledReturnedTotal,
       ] = await Promise.all([
         OrderModel.countDocuments({
           status: { $in: ["confirmed", "processing"] },
+          "edgistify.fulfillmentMode": { $ne: "edgistify" },
           ...(excludedNonNewIds.length > 0 ? { _id: { $nin: excludedNonNewIds } } : {}),
           ...orderCreatedDateQuery,
         }),
@@ -1040,6 +1051,25 @@ export class AdminService {
               status: { $nin: [...UNSETTLED_ORDER_STATUSES] },
             })
           : Promise.resolve(0),
+        OrderModel.countDocuments({
+          "edgistify.fulfillmentMode": { $in: ["edgistify", "mixed"] },
+          ...orderCreatedDateQuery,
+        }),
+        OrderModel.countDocuments({
+          "edgistify.fulfillmentMode": { $in: ["edgistify", "mixed"] },
+          "edgistify.syncStatus": "synced",
+          ...orderCreatedDateQuery,
+        }),
+        OrderModel.countDocuments({
+          "edgistify.fulfillmentMode": { $in: ["edgistify", "mixed"] },
+          "edgistify.syncStatus": "failed",
+          ...orderCreatedDateQuery,
+        }),
+        OrderModel.countDocuments({
+          "edgistify.fulfillmentMode": { $in: ["edgistify", "mixed"] },
+          "edgistify.syncStatus": { $in: ["cancelled", "partially_cancelled", "returned", "partially_returned"] },
+          ...orderCreatedDateQuery,
+        }),
       ]);
 
       pipelineCounts = {
@@ -1049,7 +1079,11 @@ export class AdminService {
         outForDeliveryTotal,
         deliveredTotal,
         deliveredTodayTotal,
-        exceptionsTotal
+        exceptionsTotal,
+        edgistifyTotal,
+        edgistifySyncedTotal,
+        edgistifyFailedTotal,
+        edgistifyCancelledReturnedTotal,
       };
       await setCache(pipelineCacheKey, pipelineCounts, 20); // 20s TTL
     }

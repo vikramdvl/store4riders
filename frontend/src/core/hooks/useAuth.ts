@@ -63,12 +63,21 @@ export function useLogin(options?: { disableRedirect?: boolean; scope?: "admin" 
 
 export function useSendRegisterOtp() {
   return useMutation({
-    mutationFn: async (payload: { email: string }) => {
+    mutationFn: async (payload: { email: string; orderNumber?: string; guestToken?: string }) => {
       const response = await apiClient.post("/auth/send-register-otp", payload);
       return response.data;
     },
-    onSuccess: (_data, variables) => {
-      toast.success(`Verification code sent to ${variables.email}`);
+    onSuccess: (res, variables) => {
+      const waSent = Boolean(res?.data?.whatsappSent);
+      const masked =
+        typeof res?.data?.maskedPhone === "string" && res.data.maskedPhone.trim()
+          ? res.data.maskedPhone.trim()
+          : "";
+      toast.success(
+        waSent
+          ? `Verification code sent to ${variables.email} and WhatsApp${masked ? ` (${masked})` : ""}`
+          : `Verification code sent to ${variables.email}`
+      );
     },
     onError: (error: any) => {
       toast.error(extractApiErrorInfo(error, "Failed to send verification code").message);

@@ -15,6 +15,7 @@ import { CreateShipmentInput } from "../../core/shipping/ShippingProvider";
 import { logger } from "../../core/utils/logger";
 import {
   sendOrderShippedWhatsApp,
+  sendOrderShippedWhatsAppOnce,
   sendOrderReachedDestinationHubWhatsApp,
   sendOrderDeliveredWhatsApp,
   sendOrderDeliveredWhatsAppOnce,
@@ -446,6 +447,20 @@ export class ShipmentService {
 
     await this.assertOrderDispatchable(order);
 
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const shipmentScope = await EdgistifyService.resolveShipmentScope(order);
+    if (shipmentScope.mode === "edgistify") {
+      throw new AppError(
+        shipmentScope.blockedReason || "This order contains only Rynox/Cramster items fulfilled by Edgistify.",
+        400
+      );
+    }
+    const shippableItems = shipmentScope.mode === "mixed" ? shipmentScope.items : order.items;
+    const shippableTotalAmount =
+      shipmentScope.mode === "mixed"
+        ? shipmentScope.totalAmount
+        : order.pricing?.codAmountToCollect || order.pricing?.total || 0;
+
     if (opts.recipientPhone) {
       const cleanPhone = opts.recipientPhone.replace(/\D/g, "").slice(-10);
       if (cleanPhone.length === 10) {
@@ -526,7 +541,11 @@ export class ShipmentService {
         : order.orderNumber;
 
     // Determine package weight & dimensions: user-provided > product/variant DB specs + warehouse presets > defaults
-    const resolvedDims = await this.resolveOrderPackageDimensions(order, {
+    const plainOrderForDims =
+      shipmentScope.mode === "mixed"
+        ? { ...(typeof order.toObject === "function" ? order.toObject() : order), items: shippableItems }
+        : order;
+    const resolvedDims = await this.resolveOrderPackageDimensions(plainOrderForDims, {
       weightKg,
       length: customL,
       breadth: customB,
@@ -545,7 +564,7 @@ export class ShipmentService {
       weight: totalWeight,
       volumetricWeight,
       chargeableWeight,
-      skuList: (order.items || []).map((i: any) => i.sku).filter(Boolean),
+      skuList: (shippableItems || []).map((i: any) => i.sku).filter(Boolean),
     };
 
     // Resolve warehouse: explicitly passed > order.warehouseId > default warehouse
@@ -564,7 +583,7 @@ export class ShipmentService {
       orderId: String(order._id),
       orderNumber: shiprocketOrderNumber,
       paymentMethod: order.paymentMethod === "cod" ? "cod" : "prepaid",
-      totalAmount: order.pricing.codAmountToCollect || order.pricing.total,
+      totalAmount: shippableTotalAmount,
       shippingAddress: {
         fullName: order.shippingAddress.fullName,
         phone: order.shippingAddress.phone,
@@ -576,7 +595,7 @@ export class ShipmentService {
         country: order.shippingAddress.country || "India",
       },
       email: order.guestEmail || "customer@store4riders.com",
-      items: order.items.map((i: any) => ({
+      items: (shippableItems || []).map((i: any) => ({
         name: i.name,
         sku: i.sku,
         quantity: i.quantity,
@@ -720,6 +739,20 @@ export class ShipmentService {
 
     await this.assertOrderDispatchable(order);
 
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const directScope = await EdgistifyService.resolveShipmentScope(order);
+    if (directScope.mode === "edgistify") {
+      throw new AppError(
+        directScope.blockedReason || "This order contains only Rynox/Cramster items fulfilled by Edgistify.",
+        400
+      );
+    }
+    const directShippableItems = directScope.mode === "mixed" ? directScope.items : order.items;
+    const directTotalAmount =
+      directScope.mode === "mixed"
+        ? directScope.totalAmount
+        : order.pricing?.codAmountToCollect || order.pricing?.total || 0;
+
     if (recipientPhone) {
       const cleanPhone = recipientPhone.replace(/\D/g, "").slice(-10);
       if (cleanPhone.length === 10) {
@@ -731,7 +764,11 @@ export class ShipmentService {
       }
     }
 
-    const resolvedDims = await this.resolveOrderPackageDimensions(order, {
+    const plainDirectOrderForDims =
+      directScope.mode === "mixed"
+        ? { ...(typeof order.toObject === "function" ? order.toObject() : order), items: directShippableItems }
+        : order;
+    const resolvedDims = await this.resolveOrderPackageDimensions(plainDirectOrderForDims, {
       weightKg,
       length: params.length,
       breadth: params.breadth,
@@ -750,7 +787,7 @@ export class ShipmentService {
       weight: finalWeight,
       volumetricWeight,
       chargeableWeight,
-      skuList: (order.items || []).map((i: any) => i.sku).filter(Boolean),
+      skuList: (directShippableItems || []).map((i: any) => i.sku).filter(Boolean),
     };
 
     const warehouse = await WarehouseRepository.findById(warehouseId);
@@ -763,7 +800,7 @@ export class ShipmentService {
       orderId: String(order._id),
       orderNumber: order.orderNumber,
       paymentMethod: order.paymentMethod === "cod" ? "cod" : "prepaid",
-      totalAmount: order.pricing.codAmountToCollect || order.pricing.total,
+      totalAmount: directTotalAmount,
       shippingAddress: {
         fullName: order.shippingAddress.fullName,
         phone: order.shippingAddress.phone,
@@ -775,7 +812,7 @@ export class ShipmentService {
         country: order.shippingAddress.country || "India",
       },
       email: order.guestEmail || "customer@store4riders.com",
-      items: order.items.map((i: any) => ({
+      items: (directShippableItems || []).map((i: any) => ({
         name: i.name,
         sku: i.sku,
         quantity: i.quantity,
@@ -914,6 +951,15 @@ export class ShipmentService {
     }
 
     await this.assertOrderDispatchable(order);
+
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const manualScope = await EdgistifyService.resolveShipmentScope(order);
+    if (manualScope.mode === "edgistify") {
+      throw new AppError(
+        manualScope.blockedReason || "This order contains only Rynox/Cramster items fulfilled by Edgistify.",
+        400
+      );
+    }
 
     if (!awb || !courierName) {
       throw new ValidationError("Courier name and AWB number are required");
@@ -1612,8 +1658,18 @@ export class ShipmentService {
       throw new AppError(`Please select a return warehouse before scheduling a ${provider} reverse pickup`, 400);
     }
 
-    const scopedItems = this.resolveScopedExchangeItems(order, exchangeItems);
-    const dims = await this.resolveOrderPackageDimensions({ ...order, items: scopedItems }, params);
+    const plainRevOrder = typeof order.toObject === "function" ? order.toObject() : order;
+    const rawScopedRevItems = this.resolveScopedExchangeItems(order, exchangeItems);
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const revScope = await EdgistifyService.resolveShipmentScope({ ...plainRevOrder, items: rawScopedRevItems });
+    if (revScope.mode === "edgistify") {
+      throw new AppError(
+        "Rynox/Cramster exchange returns are fulfilled via Edgistify return API, not Store4Riders couriers.",
+        400
+      );
+    }
+    const scopedItems = revScope.mode === "mixed" ? revScope.items : rawScopedRevItems;
+    const dims = await this.resolveOrderPackageDimensions({ ...plainRevOrder, items: scopedItems }, params);
     const reverseOrderRef = `${order.orderNumber}-REV-${Date.now().toString().slice(-4)}`;
 
     const providerInstance = ShippingProviderFactory.create(provider);
@@ -1778,8 +1834,18 @@ export class ShipmentService {
       throw new AppError("Please select a dispatch warehouse for direct carrier replacement dispatch", 400);
     }
 
-    const scopedItems = this.resolveScopedExchangeItems(order, exchangeItems);
-    const dims = await this.resolveOrderPackageDimensions({ ...order, items: scopedItems }, params);
+    const plainRepOrder = typeof order.toObject === "function" ? order.toObject() : order;
+    const rawScopedRepItems = this.resolveScopedExchangeItems(order, exchangeItems);
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const repScope = await EdgistifyService.resolveShipmentScope({ ...plainRepOrder, items: rawScopedRepItems });
+    if (repScope.mode === "edgistify") {
+      throw new AppError(
+        "Rynox/Cramster replacement shipments are fulfilled via Edgistify, not Store4Riders couriers.",
+        400
+      );
+    }
+    const scopedItems = repScope.mode === "mixed" ? repScope.items : rawScopedRepItems;
+    const dims = await this.resolveOrderPackageDimensions({ ...plainRepOrder, items: scopedItems }, params);
     const replacementOrderRef = `${order.orderNumber}-EX-${Date.now().toString().slice(-4)}`;
 
     // When collecting ONLY the 2-way exchange shipping fee as COD (e.g. Rs. 299),
@@ -2469,9 +2535,31 @@ export class ShipmentService {
     shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
   ): Promise<void> {
     const orderNumber = String(order?.orderNumber || order?._id || order?.id || "");
+    const orderDbId = String(order?._id || order?.id || "").trim();
+    let claimed = false;
     try {
+      if (order?.shippedEmailSentAt) return;
       const emailTarget = await this.resolveOrderEmailRecipient(order);
       if (!emailTarget) return;
+
+      const canUseDbClaim =
+        Boolean(orderDbId) &&
+        mongoose.Types.ObjectId.isValid(orderDbId) &&
+        (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+      if (canUseDbClaim) {
+        const claimedDoc = await OrderModel.findOneAndUpdate(
+          {
+            _id: orderDbId,
+            $or: [{ shippedEmailSentAt: { $exists: false } }, { shippedEmailSentAt: null }],
+          },
+          { $set: { shippedEmailSentAt: new Date() } },
+          { new: true }
+        )
+          .lean()
+          .exec();
+        if (!claimedDoc) return;
+        claimed = true;
+      }
 
       const attachments: QueuedAttachment[] = [];
       let invoiceAttached = false;
@@ -2526,7 +2614,17 @@ export class ShipmentService {
         logoSrcOverride,
       });
 
-      await addEmailJob(emailTarget, subject, html, attachments.length > 0 ? attachments : undefined);
+      try {
+        await addEmailJob(emailTarget, subject, html, attachments.length > 0 ? attachments : undefined);
+      } catch (sendErr) {
+        if (claimed) {
+          await OrderModel.updateOne(
+            { _id: orderDbId },
+            { $unset: { shippedEmailSentAt: 1 } }
+          ).exec();
+        }
+        throw sendErr;
+      }
     } catch (err: any) {
       logger.warn(
         `[ShipmentService] Failed to dispatch shipment email for #${orderNumber}:`,
@@ -2765,7 +2863,7 @@ export class ShipmentService {
     shipmentMeta: { courierName?: string; awb?: string; trackingUrl?: string }
   ) {
     void this.dispatchShipmentDispatchedEmail(order, shipmentMeta).catch(() => {});
-    void sendOrderShippedWhatsApp(order, shipmentMeta).catch(() => {});
+    void sendOrderShippedWhatsAppOnce(order, shipmentMeta, undefined, sendOrderShippedWhatsApp).catch(() => {});
     if ((process.env.WHATSAPP_TEMPLATE_INVOICE_PDF || "").trim()) {
       void (async () => {
         try {

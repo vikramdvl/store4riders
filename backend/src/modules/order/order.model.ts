@@ -1,5 +1,13 @@
 import mongoose, { Schema } from "mongoose";
-import { IOrder, IOrderItem, IOrderPricing, IOrderAddress, IExchangeDetails, IExchangeItem } from "@store4riders/shared-types";
+import {
+  IOrder,
+  IOrderItem,
+  IOrderPricing,
+  IOrderAddress,
+  IExchangeDetails,
+  IExchangeItem,
+  IOrderEdgistifySync,
+} from "@store4riders/shared-types";
 
 const orderItemSchema = new Schema<IOrderItem>({
   productId: { type: String, required: true },
@@ -134,6 +142,109 @@ const exchangeDetailsSchema = new Schema<IExchangeDetails>(
   { _id: false }
 );
 
+const edgistifySubmittedItemSchema = new Schema(
+  {
+    productId: { type: String, required: true },
+    variantId: { type: String },
+    productSku: { type: String, required: true },
+    storeSku: { type: String, required: true },
+    brand: { type: String },
+    name: { type: String, required: true },
+    quantity: { type: Number, required: true },
+    cancelledQty: { type: Number, default: 0 },
+    returnedQty: { type: Number, default: 0 },
+    unitPrice: { type: Number, required: true },
+    basePrice: { type: Number, required: true },
+    mrp: { type: Number, required: true },
+    taxRate: { type: Number, required: true },
+    discount: { type: Number, default: 0 },
+  },
+  { _id: false }
+);
+
+const edgistifySettlementSchema = new Schema(
+  {
+    edgGrossSubtotal: { type: Number, required: true },
+    edgCouponShare: { type: Number, required: true, default: 0 },
+    edgAdditionalDiscount: { type: Number, required: true, default: 0 },
+    edgShippingAmount: { type: Number, required: true, default: 0 },
+    edgOtherCharges: { type: Number, required: true, default: 0 },
+    edgPayableTotal: { type: Number, required: true },
+    onlineAllocatedToEdgistify: { type: Number, required: true, default: 0 },
+    codSentToEdgistify: { type: Number, required: true, default: 0 },
+    internalPayableTotal: { type: Number, required: true, default: 0 },
+    internalCodAmount: { type: Number, required: true, default: 0 },
+    totalCodDue: { type: Number, required: true, default: 0 },
+    gstBasis: { type: String, enum: ["exclusive", "inclusive"], required: true },
+  },
+  { _id: false }
+);
+
+const edgistifyEventSchema = new Schema(
+  {
+    action: { type: String, enum: ["create", "cancel", "return", "replacement"], required: true },
+    externalOrderId: { type: String, required: true },
+    ok: { type: Boolean, required: true },
+    status: { type: Number, required: true },
+    message: { type: String, required: true },
+    retryable: { type: Boolean },
+    payloadSkus: { type: [String], default: [] },
+    timestamp: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const edgistifyReplacementSchema = new Schema(
+  {
+    orderId: { type: String, required: true },
+    sku: { type: String, required: true },
+    quantity: { type: Number, required: true },
+    createdAt: { type: Date, default: Date.now },
+    ok: { type: Boolean, required: true },
+    message: { type: String, required: true },
+  },
+  { _id: false }
+);
+
+const edgistifySyncSchema = new Schema<IOrderEdgistifySync>(
+  {
+    fulfillmentMode: {
+      type: String,
+      enum: ["internal", "edgistify", "mixed"],
+      required: true,
+    },
+    syncStatus: {
+      type: String,
+      enum: [
+        "not_applicable",
+        "pending",
+        "syncing",
+        "synced",
+        "failed",
+        "partially_cancelled",
+        "cancelled",
+        "partially_returned",
+        "returned",
+      ],
+      required: true,
+      default: "pending",
+    },
+    externalOrderId: { type: String },
+    attempts: { type: Number, default: 0 },
+    lastError: { type: String },
+    lastHttpStatus: { type: Number },
+    lastRetryable: { type: Boolean },
+    lastAttemptAt: { type: Date },
+    syncedAt: { type: Date },
+    lastActionAt: { type: Date },
+    submittedItems: { type: [edgistifySubmittedItemSchema], default: undefined },
+    settlement: { type: edgistifySettlementSchema, default: undefined },
+    replacementOrders: { type: [edgistifyReplacementSchema], default: undefined },
+    events: { type: [edgistifyEventSchema], default: undefined },
+  },
+  { _id: false }
+);
+
 const orderSchema = new Schema<IOrder>(
   {
     orderNumber: { type: String, required: true, unique: true },
@@ -164,6 +275,8 @@ const orderSchema = new Schema<IOrder>(
         timestamp: { type: Date, default: Date.now },
       },
     ],
+    shippedWaSentAt: { type: Date },
+    shippedEmailSentAt: { type: Date },
     deliveredAt: { type: Date },
     deliveredWaSentAt: { type: Date },
     deliveredEmailSentAt: { type: Date },
@@ -190,6 +303,7 @@ const orderSchema = new Schema<IOrder>(
     ],
     exchangeDetails: { type: exchangeDetailsSchema, required: false },
     exchanges: { type: [exchangeDetailsSchema], required: false },
+    edgistify: { type: edgistifySyncSchema, required: false },
   },
   { timestamps: true }
 );
@@ -204,6 +318,9 @@ orderSchema.index({ paymentMethod: 1 });
 orderSchema.index({ "shippingAddress.phone": 1 });
 orderSchema.index({ "shippingAddress.fullName": 1 });
 orderSchema.index({ "shippingAddress.email": 1 });
+orderSchema.index({ "edgistify.syncStatus": 1, createdAt: -1 });
+orderSchema.index({ "edgistify.fulfillmentMode": 1, createdAt: -1 });
+orderSchema.index({ "edgistify.externalOrderId": 1 }, { sparse: true });
 
 // Patch cached Mongoose model during Next.js dev hot-reloads so newly added paths aren't stripped by strict mode
 const cachedOrderModel = (mongoose.models as Record<string, mongoose.Model<IOrder>> | undefined)?.Order;
@@ -251,6 +368,12 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   if (!cachedSchema.path("exchanges")) {
     cachedSchema.add({ exchanges: { type: [exchangeDetailsSchema], required: false } });
   }
+  if (!cachedSchema.path("shippedWaSentAt")) {
+    cachedSchema.add({ shippedWaSentAt: { type: Date } });
+  }
+  if (!cachedSchema.path("shippedEmailSentAt")) {
+    cachedSchema.add({ shippedEmailSentAt: { type: Date } });
+  }
   if (!cachedSchema.path("deliveredAt")) {
     cachedSchema.add({ deliveredAt: { type: Date } });
   }
@@ -292,6 +415,9 @@ if ((cachedOrderModel as any)?.schema && typeof (cachedOrderModel as any).schema
   }
   if (!cachedSchema.path("cancelledBy")) {
     cachedSchema.add({ cancelledBy: { type: String } });
+  }
+  if (!cachedSchema.path("edgistify")) {
+    cachedSchema.add({ edgistify: { type: edgistifySyncSchema, required: false } });
   }
 }
 

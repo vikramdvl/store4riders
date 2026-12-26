@@ -88,9 +88,14 @@ export async function sendWhatsAppTemplate(
     const languageCode = (process.env.WHATSAPP_TEMPLATE_LANGUAGE || "en").trim();
     const endpoint = `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
 
+    const controllerSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(8000)
+      : undefined;
+
     try {
       const response = await fetch(endpoint, {
         method: "POST",
+        ...(controllerSignal ? { signal: controllerSignal } : {}),
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",
@@ -590,6 +595,72 @@ export async function sendOrderShippedWhatsApp(
       trackingUrl,
     ],
   });
+}
+
+/**
+ * Dispatches the Order Shipped/Dispatched WhatsApp template at most once per order using an atomic
+ * DB timestamp claim on `shippedWaSentAt`, shared between courier webhooks, manual AWB dispatch, and admin status updates.
+ */
+export async function sendOrderShippedWhatsAppOnce(
+  order: any,
+  shipment: { courierName?: string; awb?: string; trackingUrl?: string },
+  user?: any,
+  sendImpl: typeof sendOrderShippedWhatsApp = sendOrderShippedWhatsApp
+): Promise<WhatsAppSendResult> {
+  if (!order || order.shippedWaSentAt) {
+    return { sent: false, skipped: true, reason: "Order shipped WhatsApp already sent" };
+  }
+  if (
+    sendImpl === sendOrderShippedWhatsApp &&
+    (!(process.env.WHATSAPP_PROVIDER || "").trim() ||
+      !(process.env.WHATSAPP_TEMPLATE_ORDER_SHIPPED || "").trim())
+  ) {
+    return { sent: false, skipped: true, reason: "WHATSAPP_TEMPLATE_ORDER_SHIPPED is not configured" };
+  }
+
+  const orderDbId = String(order?._id || order?.id || "").trim();
+  let claimed = false;
+  let OrderModelRef: any = null;
+
+  try {
+    const mongoose = (await import("mongoose")).default;
+    const { OrderModel } = await import("../../modules/order/order.model");
+    OrderModelRef = OrderModel;
+    const canUseDbClaim =
+      Boolean(orderDbId) &&
+      mongoose.Types.ObjectId.isValid(orderDbId) &&
+      (mongoose.connection?.readyState === 1 || Boolean((OrderModel.findOneAndUpdate as any)?.mock));
+
+    if (canUseDbClaim) {
+      const claimedDoc = await OrderModel.findOneAndUpdate(
+        {
+          _id: orderDbId,
+          $or: [{ shippedWaSentAt: { $exists: false } }, { shippedWaSentAt: null }],
+        },
+        { $set: { shippedWaSentAt: new Date() } },
+        { new: true }
+      )
+        .lean()
+        .exec();
+      if (!claimedDoc) {
+        return { sent: false, skipped: true, reason: "Order shipped WhatsApp already sent" };
+      }
+      claimed = true;
+    }
+  } catch {
+    // Non-blocking: proceed cleanly if DB claim check cannot run
+  }
+
+  const res = await sendImpl(order, shipment, user);
+  if (!res?.sent && !res?.skipped && claimed && OrderModelRef) {
+    await OrderModelRef.updateOne(
+      { _id: orderDbId },
+      { $unset: { shippedWaSentAt: 1 } }
+    )
+      .exec()
+      .catch(() => {});
+  }
+  return res;
 }
 
 /**
@@ -1257,9 +1328,14 @@ export async function sendWhatsAppTextReply(
     const graphVersion = (process.env.WHATSAPP_META_API_VERSION || DEFAULT_META_GRAPH_VERSION).trim();
     const endpoint = `https://graph.facebook.com/${graphVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
 
+    const controllerSignal = typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? AbortSignal.timeout(8000)
+      : undefined;
+
     try {
       const response = await fetch(endpoint, {
         method: "POST",
+        ...(controllerSignal ? { signal: controllerSignal } : {}),
         headers: {
           Authorization: `Bearer ${accessToken}`,
           "Content-Type": "application/json",

@@ -1031,4 +1031,51 @@ export class OrderController {
 
     return ApiResponse.success({ recorded: true }, "Client checkout error recorded");
   }
+
+  static async adminEdgistifyPush(req: NextRequest, id: string) {
+    OrderValidator.extractAdminId(req);
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const result = await EdgistifyService.pushOrder(id, { trigger: "manual" });
+    return ApiResponse.success(result, result.message);
+  }
+
+  static async adminEdgistifyCancel(req: NextRequest, id: string) {
+    OrderValidator.extractAdminId(req);
+    const { reason, lines } = await OrderValidator.validateEdgistifyCancelOrReturn(req, "cancel");
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const result = await EdgistifyService.cancelOrder(id, lines, reason, { throwOnReject: true });
+    return ApiResponse.success(result, result.message);
+  }
+
+  static async adminEdgistifyReturn(req: NextRequest, id: string) {
+    OrderValidator.extractAdminId(req);
+    const { reason, lines } = await OrderValidator.validateEdgistifyCancelOrReturn(req, "return");
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const result = await EdgistifyService.returnOrder(id, lines, reason, { throwOnReject: true });
+    return ApiResponse.success(result, result.message);
+  }
+
+  static async adminEdgistifyReplacement(req: NextRequest, id: string) {
+    OrderValidator.extractAdminId(req);
+    const { items } = await OrderValidator.validateEdgistifyReplacement(req);
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const result = await EdgistifyService.createReplacementOrder(id, items, { throwOnReject: true });
+    return ApiResponse.success(result, result.message, 201);
+  }
+
+  static async adminEdgistifySettlementExport(req: NextRequest) {
+    OrderValidator.extractAdminId(req);
+    const fromDate = req.nextUrl?.searchParams?.get("fromDate") || undefined;
+    const toDate = req.nextUrl?.searchParams?.get("toDate") || undefined;
+    const { EdgistifyService } = await import("../../core/fulfillment/edgistify.service");
+    const { buffer, filename } = await EdgistifyService.exportSettlementXlsx({ fromDate, toDate });
+    return new NextResponse(new Uint8Array(buffer), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
 }

@@ -55,9 +55,9 @@
      * @swagger
      * /auth/send-register-otp:
      *   post:
-     *     summary: Send 6-digit email verification OTP for registration
+     *     summary: Send 6-digit verification OTP for registration
      *     operationId: authSendRegisterOtp
-     *     description: Sends a single-use 6-digit verification OTP to the provided email address (valid for 10 minutes, 60s resend cooldown).
+     *     description: Sends a single-use 6-digit verification OTP to the provided email address (valid for 10 minutes, 60s resend cooldown). When called from post-checkout with a valid HMAC-signed `guestToken` and matching `orderNumber`, also sends the OTP via WhatsApp to the order's verified shipping phone number if available.
      *     tags: [Auth]
      *     requestBody:
      *       required: true
@@ -72,9 +72,16 @@
      *                 type: string
      *                 format: email
      *                 example: newuser@example.com
+     *               orderNumber:
+     *                 type: string
+     *                 description: Optional guest checkout order number (used with `guestToken` to deliver OTP on WhatsApp).
+     *                 example: OD-S4R-2612100193
+     *               guestToken:
+     *                 type: string
+     *                 description: Optional HMAC-signed guest order token authorizing WhatsApp OTP delivery to the order's phone number.
      *     responses:
      *       200:
-     *         description: Verification code sent to email
+     *         description: Verification code sent (includes `whatsappSent`, optional `maskedPhone`, and `channels`)
      *       409:
      *         description: Email already in use
      *       429:

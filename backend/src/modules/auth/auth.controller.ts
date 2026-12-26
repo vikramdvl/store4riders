@@ -48,7 +48,10 @@ export class AuthController {
     const validatedData = await AuthValidator.validateSendRegisterOtp(req);
     try {
       const result = await AuthService.sendRegisterOtp(validatedData);
-      return ApiResponse.success(result, "Verification code sent to your email", 200);
+      const message = result.whatsappSent
+        ? "Verification code sent to your email and WhatsApp"
+        : "Verification code sent to your email";
+      return ApiResponse.success(result, message, 200);
     } catch (err: any) {
       if (err?.statusCode === 429) {
         try {
@@ -339,8 +342,13 @@ export class AuthController {
   static async forgotPassword(req: NextRequest) {
     const validatedData = await AuthValidator.validateForgotPassword(req);
     const requestScope = resolveRequestedScope(req, validatedData.scope) || "customer";
-    await AuthService.forgotPassword(validatedData, requestScope);
-    return ApiResponse.success(null, "If an account exists with that email, a verification OTP has been sent");
+    const result = await AuthService.forgotPassword(validatedData, requestScope);
+    const payload = requestScope === "customer" && result ? result : null;
+    const message =
+      payload?.whatsappSent
+        ? "A verification OTP has been sent to your email and WhatsApp"
+        : "If an account exists with that email, a verification OTP has been sent";
+    return ApiResponse.success(payload, message);
   }
 
   static async resetPassword(req: NextRequest) {

@@ -20,6 +20,7 @@ vi.mock("@/core/hooks/useAuth", () => ({
 describe("RegisterForm — Email OTP Verification & Edge Cases", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
   });
 
   afterEach(() => {

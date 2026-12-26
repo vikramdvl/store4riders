@@ -481,6 +481,33 @@ export const CartPageModule = () => {
                 });
                 const atMinLimit = bounds.minQty > 1 && item.quantity <= bounds.minQty;
 
+                const liveVariantImg =
+                  stockState.matchedVariant?.imageUrl ||
+                  stockState.matchedVariant?.images?.[0]?.url ||
+                  (() => {
+                    if (!selectedColor || !stockState.liveProd?.colorImages) return undefined;
+                    const cMap =
+                      stockState.liveProd.colorImages instanceof Map
+                        ? Object.fromEntries(stockState.liveProd.colorImages)
+                        : stockState.liveProd.colorImages;
+                    const matchKey = Object.keys(cMap).find(
+                      (k) => k.trim().toLowerCase() === selectedColor.trim().toLowerCase()
+                    );
+                    return matchKey ? cMap[matchKey] : undefined;
+                  })();
+                const cartImageItem = liveVariantImg
+                  ? { ...item, image: liveVariantImg }
+                  : stockState.liveProd
+                    ? {
+                        ...item,
+                        product: {
+                          ...product,
+                          variants: stockState.liveProd.variants || (product as any).variants,
+                          colorImages: stockState.liveProd.colorImages || (product as any).colorImages,
+                        },
+                      }
+                    : item;
+
                 return (
                   <div key={itemKey} className="py-6 first:pt-0 last:pb-0 flex flex-col gap-3">
                     {/* Item row */}
@@ -492,7 +519,7 @@ export const CartPageModule = () => {
                           className="relative w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 bg-neutral-100 rounded-sm overflow-hidden shrink-0 border border-neutral-200"
                         >
                           <CartItemImage
-                            item={item}
+                            item={cartImageItem}
                             alt={name}
                             className="object-contain p-2 hover:scale-105 transition-transform duration-500"
                             sizes="(max-width: 640px) 96px, 128px"

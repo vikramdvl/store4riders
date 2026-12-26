@@ -394,7 +394,14 @@ export const CheckoutPageModule = () => {
     isSuccessParam ? 3 : isPendingUrlParam || isFailedParam || isCancelledParam ? 2 : 1
   );
   const [confirmedOrder, setConfirmedOrder] = useState<ConfirmedOrderSnapshot | null>(null);
-  const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string) => ConfirmedOrderSnapshot | void) | null>(null);
+  const [confirmedGuestToken, setConfirmedGuestToken] = useState<string>(guestTokenParam || "");
+  const buildAndSaveConfirmedOrderRef = useRef<((orderNum: string, method?: string, guestOrderToken?: string) => ConfirmedOrderSnapshot | void) | null>(null);
+
+  useEffect(() => {
+    if (guestTokenParam && guestTokenParam !== confirmedGuestToken) {
+      setConfirmedGuestToken(guestTokenParam);
+    }
+  }, [guestTokenParam, confirmedGuestToken]);
   const hasTrackedBeginCheckoutRef = useRef(false);
   const trackedPurchasesRef = useRef<Set<string>>(new Set());
 
@@ -606,13 +613,44 @@ export const CheckoutPageModule = () => {
     }
   };
 
-  // Keep register form mounted on success screen even after user auth state changes
+  // Keep register form mounted only when a guest authenticates inside PostCheckoutRegisterForm.
+  // Wait for auth hydration so already logged-in users returning from a gateway redirect never see "Sign In & Track".
+  const [isAuthHydrated, setIsAuthHydrated] = useState<boolean>(() =>
+    typeof useAuthStore.persist?.hasHydrated === "function"
+      ? useAuthStore.persist.hasHydrated()
+      : true
+  );
   const [showRegisterForm, setShowRegisterForm] = useState(false);
+  const [didAuthInPostCheckout, setDidAuthInPostCheckout] = useState(false);
+
   useEffect(() => {
+    const persistApi = useAuthStore.persist;
+    if (!persistApi) {
+      setIsAuthHydrated(true);
+      return;
+    }
+    if (persistApi.hasHydrated()) {
+      setIsAuthHydrated(true);
+      return;
+    }
+    const unsub = persistApi.onFinishHydration(() => {
+      setIsAuthHydrated(true);
+    });
+    return () => {
+      unsub?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!mounted || !isAuthHydrated) return;
+    if (user && !didAuthInPostCheckout) {
+      setShowRegisterForm(false);
+      return;
+    }
     if (currentStep === 3 && !user) {
       setShowRegisterForm(true);
     }
-  }, [currentStep, user]);
+  }, [currentStep, user, mounted, isAuthHydrated, didAuthInPostCheckout]);
 
   const handleSetDefaultAddress = async (id: string) => {
     setSettingDefaultAddressId(id);
@@ -1001,8 +1039,20 @@ export const CheckoutPageModule = () => {
         setPaymentOption(confirmedMethod as PaymentMethodType);
       }
       setCurrentStep(3);
+      const effectiveGuestToken =
+        guestTokenParam ||
+        confirmedGuestToken ||
+        loadPendingPaymentOrder()?.guestOrderToken ||
+        "";
+      if (effectiveGuestToken) {
+        setConfirmedGuestToken(effectiveGuestToken);
+      }
       const snapshot = buildAndSaveConfirmedOrderRef.current
-        ? buildAndSaveConfirmedOrderRef.current(confirmedOrderNumber, confirmedMethod)
+        ? buildAndSaveConfirmedOrderRef.current(
+            confirmedOrderNumber,
+            confirmedMethod,
+            effectiveGuestToken || undefined
+          )
         : undefined;
       emitPurchaseAnalytics(confirmedOrderNumber, snapshot);
       clearCart();
@@ -1012,15 +1062,18 @@ export const CheckoutPageModule = () => {
         try {
           localStorage.removeItem("s4r_checkout_coupon");
         } catch {}
+        const guestSuffix = effectiveGuestToken
+          ? `&guestToken=${encodeURIComponent(effectiveGuestToken)}`
+          : "";
         window.history.replaceState(
           null,
           "",
-          `/checkout?success=true&orderId=${encodeURIComponent(confirmedOrderNumber)}`
+          `/checkout?success=true&orderId=${encodeURIComponent(confirmedOrderNumber)}${guestSuffix}`
         );
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     },
-    [clearCart]
+    [clearCart, guestTokenParam, confirmedGuestToken]
   );
 
   // Crash / battery-off / tab-kill recovery: if user reopens /checkout without gateway callback query params,
@@ -1825,7 +1878,7 @@ export const CheckoutPageModule = () => {
     : 0;
 
   const buildAndSaveConfirmedOrder = React.useCallback(
-    (orderNum: string, method?: string) => {
+    (orderNum: string, method?: string, guestOrderToken?: string): ConfirmedOrderSnapshot => {
       const selectedAddr = effectiveAddresses.find(
         (a) => (a.id || String((a as any)?._id || "")) === selectedAddressId
       );
@@ -1858,13 +1911,38 @@ export const CheckoutPageModule = () => {
           selectedColor: (item.product as any)?.selectedColor,
           selectedSize: (item.product as any)?.selectedSize,
         });
+        const liveVarImg =
+          matchedVar?.imageUrl ||
+          matchedVar?.images?.[0]?.url ||
+          (() => {
+            const selCol = String((item.product as any)?.selectedColor || "").trim().toLowerCase();
+            if (!selCol || !liveProd?.colorImages) return undefined;
+            const cMap =
+              liveProd.colorImages instanceof Map
+                ? Object.fromEntries(liveProd.colorImages)
+                : liveProd.colorImages;
+            const matchKey = Object.keys(cMap).find((k) => k.trim().toLowerCase() === selCol);
+            return matchKey ? cMap[matchKey] : undefined;
+          })();
+        const imgItem = liveVarImg
+          ? { ...item, image: liveVarImg }
+          : liveProd
+            ? {
+                ...item,
+                product: {
+                  ...(item.product || {}),
+                  variants: liveProd.variants || (item.product as any)?.variants,
+                  colorImages: liveProd.colorImages || (item.product as any)?.colorImages,
+                },
+              }
+            : item;
         return {
           id: item.productId,
           sku: catalogSku || undefined,
           name: item.product?.name || "Product",
           price: resolveLiveItemPrices(item).unitPrice,
           quantity: item.quantity,
-          image: getCartItemImage(item),
+          image: getCartItemImage(imgItem),
           selectedColor: (item.product as any)?.selectedColor,
           selectedSize: (item.product as any)?.selectedSize,
         };
@@ -1891,6 +1969,7 @@ export const CheckoutPageModule = () => {
           total,
         },
         paymentMethod: (method || confirmedDisplayMethod || paymentOption || "online").toUpperCase(),
+        ...(guestOrderToken ? { guestOrderToken } : {}),
         createdAt: Date.now(),
       };
 
@@ -2482,13 +2561,24 @@ export const CheckoutPageModule = () => {
           clearPendingPaymentOrder();
           setIsOrderCompleted(true);
           const ordId = data?.data?.orderNumber || data?.data?.orderId || generatedOrderNumber;
+          const codGuestToken = data?.data?.guestOrderToken ? String(data.data.guestOrderToken) : "";
+          if (codGuestToken) {
+            setConfirmedGuestToken(codGuestToken);
+          }
           setGeneratedOrderNumber(ordId);
-          const snapshot = buildAndSaveConfirmedOrder(ordId, "cod");
+          const snapshot = buildAndSaveConfirmedOrder(ordId, "cod", codGuestToken || undefined);
           emitPurchaseAnalytics(ordId, snapshot);
           setCurrentStep(3);
           clearCart();
           if (typeof window !== "undefined") {
-            window.history.replaceState(null, "", `/checkout?success=true&orderId=${ordId}`);
+            const guestSuffix = codGuestToken
+              ? `&guestToken=${encodeURIComponent(codGuestToken)}`
+              : "";
+            window.history.replaceState(
+              null,
+              "",
+              `/checkout?success=true&orderId=${encodeURIComponent(ordId)}${guestSuffix}`
+            );
           }
           window.scrollTo({ top: 0, behavior: "smooth" });
         }
@@ -2497,16 +2587,32 @@ export const CheckoutPageModule = () => {
   };
 
   const handleUpiSuccess = (confirmedOrderNumber: string) => {
+    const upiGuestToken =
+      guestTokenParam || confirmedGuestToken || loadPendingPaymentOrder()?.guestOrderToken || "";
+    if (upiGuestToken) {
+      setConfirmedGuestToken(upiGuestToken);
+    }
     clearPendingPaymentOrder();
     setUpiModalData((prev) => ({ ...prev, isOpen: false }));
     setIsOrderCompleted(true);
     setGeneratedOrderNumber(confirmedOrderNumber);
-    const snapshot = buildAndSaveConfirmedOrder(confirmedOrderNumber, "upi");
+    const snapshot = buildAndSaveConfirmedOrder(
+      confirmedOrderNumber,
+      "upi",
+      upiGuestToken || undefined
+    );
     emitPurchaseAnalytics(confirmedOrderNumber, snapshot);
     setCurrentStep(3);
     clearCart();
     if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", `/checkout?success=true&orderId=${encodeURIComponent(confirmedOrderNumber)}`);
+      const guestSuffix = upiGuestToken
+        ? `&guestToken=${encodeURIComponent(upiGuestToken)}`
+        : "";
+      window.history.replaceState(
+        null,
+        "",
+        `/checkout?success=true&orderId=${encodeURIComponent(confirmedOrderNumber)}${guestSuffix}`
+      );
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
@@ -2737,9 +2843,47 @@ export const CheckoutPageModule = () => {
         const renderSummaryItemRow = (item: any, compact = true) => {
           const product = item.product || {};
           const name = product.name || "Riding Gear";
+          const liveProd =
+            liveProductMap.get(String(item.productId)) ||
+            (item.product?.sku ? liveProductMap.get(String(item.product.sku)) : undefined) ||
+            (item.sku ? liveProductMap.get(String(item.sku)) : undefined) ||
+            (item.variantId ? liveProductMap.get(String(item.variantId)) : undefined);
+          const normVar = item.variantId ? String(item.variantId).trim().toLowerCase() : "";
+          const matchedVariant = normVar
+            ? liveProd?.variants?.find(
+                (v: any) =>
+                  String(v.id || "").trim().toLowerCase() === normVar ||
+                  String(v.sku || "").trim().toLowerCase() === normVar
+              )
+            : undefined;
           const { unitPrice: price, originalPrice: mrp } = resolveLiveItemPrices(item);
           const hasItemDiscount = mrp > price && price > 0;
           const itemShipFee = getItemShipFee(item);
+          const liveVarImg =
+            matchedVariant?.imageUrl ||
+            matchedVariant?.images?.[0]?.url ||
+            (() => {
+              const selCol = String((item.product as any)?.selectedColor || "").trim().toLowerCase();
+              if (!selCol || !liveProd?.colorImages) return undefined;
+              const cMap =
+                liveProd.colorImages instanceof Map
+                  ? Object.fromEntries(liveProd.colorImages)
+                  : liveProd.colorImages;
+              const matchKey = Object.keys(cMap).find((k) => k.trim().toLowerCase() === selCol);
+              return matchKey ? cMap[matchKey] : undefined;
+            })();
+          const checkoutImgItem = liveVarImg
+            ? { ...item, image: liveVarImg }
+            : liveProd
+              ? {
+                  ...item,
+                  product: {
+                    ...(item.product || {}),
+                    variants: liveProd.variants || (item.product as any)?.variants,
+                    colorImages: liveProd.colorImages || (item.product as any)?.colorImages,
+                  },
+                }
+              : item;
           return (
             <div
               key={`${item.productId}-${item.variantId}`}
@@ -2751,7 +2895,7 @@ export const CheckoutPageModule = () => {
                 } bg-slate-50 rounded-lg overflow-hidden shrink-0 border border-slate-200 group-hover:border-slate-300 transition-colors`}
               >
                 <CartItemImage
-                  item={item}
+                  item={checkoutImgItem}
                   alt={name}
                   className="object-contain p-0.5"
                   sizes={compact ? "40px" : "56px"}
@@ -3493,12 +3637,14 @@ export const CheckoutPageModule = () => {
               </div>
             )}
             
-            {showRegisterForm && formData.email && (
+            {showRegisterForm && (didAuthInPostCheckout || !user) && formData.email && (
               <PostCheckoutRegisterForm
                 email={formData.email}
                 name={formData.name || ""}
-                phone={formData.phone}
+                phone={formData.phone || confirmedOrder?.shippingAddress?.phone}
                 countryCode={formData.countryCode}
+                orderNumber={generatedOrderNumber || orderIdParam || confirmedOrder?.orderNumber || ""}
+                guestToken={guestTokenParam || confirmedGuestToken || confirmedOrder?.guestOrderToken || ""}
                 shippingAddress={formData.address ? {
                   street: formData.address,
                   city: formData.city,
@@ -3507,6 +3653,8 @@ export const CheckoutPageModule = () => {
                   country: formData.country || "India",
                   isDefault: true,
                 } : undefined}
+                onAuthStart={() => setDidAuthInPostCheckout(true)}
+                onAuthError={() => setDidAuthInPostCheckout(false)}
               />
             )}
             
@@ -3517,12 +3665,14 @@ export const CheckoutPageModule = () => {
               >
                 CONTINUE SHOPPING
               </Link>
-              <Link
-                href="/account/orders"
-                className="w-full sm:flex-1 bg-neutral-900 hover:bg-black text-white font-bold tracking-wider text-xs uppercase py-3 rounded-lg transition-colors text-center shadow-xs"
-              >
-                VIEW ORDER HISTORY
-              </Link>
+              {user && (
+                <Link
+                  href="/account/orders"
+                  className="w-full sm:flex-1 bg-neutral-900 hover:bg-black text-white font-bold tracking-wider text-xs uppercase py-3 rounded-lg transition-colors text-center shadow-xs"
+                >
+                  VIEW ORDER HISTORY
+                </Link>
+              )}
             </div>
           </div>
         ) : (

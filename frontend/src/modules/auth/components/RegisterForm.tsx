@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useEffect, useId, useState } from "react";
+import React, { useId, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { strongPasswordSchema } from "@store4riders/shared-validation";
 import { useRegister, useSendRegisterOtp } from "@/core/hooks/useAuth";
+import { useRetryCountdown } from "@/core/hooks/useRetryCountdown";
 import { extractApiErrorInfo } from "@/core/utils/apiError";
 import { EyeIcon, EyeSlashIcon, CheckCircleIcon, XCircleIcon } from "@heroicons/react/24/solid";
 import { EmailOtpVerificationStep } from "./EmailOtpVerificationStep";
@@ -42,7 +43,6 @@ export function RegisterForm() {
   const [otp, setOtp] = useState("");
   const [otpError, setOtpError] = useState("");
   const [detailsError, setDetailsError] = useState("");
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [pendingData, setPendingData] = useState<PendingRegistration | null>(null);
   const [otpSentEmail, setOtpSentEmail] = useState<string | null>(null);
   const [otpExpiresAt, setOtpExpiresAt] = useState<number>(0);
@@ -67,16 +67,17 @@ export function RegisterForm() {
   });
 
   const passwordValue = watch("password", "");
+  const watchedEmail = (watch("email", "") || "").trim().toLowerCase();
+  const activeCooldownEmail = (step === "otp" && pendingData ? pendingData.email : watchedEmail)
+    .trim()
+    .toLowerCase();
+  const registerCooldownKey = activeCooldownEmail ? `register:${activeCooldownEmail}` : undefined;
+  const {
+    retryAfterSeconds: cooldownSeconds,
+    startCountdown: startRegisterCooldown,
+  } = useRetryCountdown(0, { storageKey: registerCooldownKey });
   const sendOtpMutation = useSendRegisterOtp();
   const registerMutation = useRegister();
-
-  useEffect(() => {
-    if (cooldownSeconds <= 0) return;
-    const timer = setInterval(() => {
-      setCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [cooldownSeconds]);
 
   // Password validation checks for the UI checklist
   const hasMinLength = passwordValue.length >= 8;
@@ -108,7 +109,7 @@ export function RegisterForm() {
           setOtpSentEmail(payload.email);
           setOtpExpiresAt(Date.now() + ttlSec * 1000);
           setOtp("");
-          setCooldownSeconds(cooldownSec);
+          startRegisterCooldown(cooldownSec, `register:${payload.email}`);
           setStep("otp");
         },
         onError: (err: any) => {

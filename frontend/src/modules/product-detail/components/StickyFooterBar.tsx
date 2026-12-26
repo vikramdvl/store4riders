@@ -166,6 +166,11 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
 
   const activeColor = selectedColor || (colors.length === 1 ? colors[0]?.name : "") || "";
   const activeSize = selectedSize || "";
+  const longestColorLabel = React.useMemo(() => {
+    const names = colors.map((c) => c.name || "");
+    names.push("Select");
+    return names.reduce((longest, curr) => (curr.length > longest.length ? curr : longest), "");
+  }, [colors]);
 
   const handleColorClick = React.useCallback((colorName: string) => {
     if (disabledColors.includes(colorName)) return;
@@ -512,14 +517,27 @@ export const StickyFooterBar: React.FC<StickyFooterBarProps> = React.memo(({
             {/* Desktop: Full Color Selector */}
             {hasColors && (
               <div className="flex flex-col gap-1 shrink-0">
-                <div className="flex items-center gap-1.5 text-[9px] uppercase font-bold tracking-wider text-neutral-500">
-                  <span className={colorError && !activeColor ? "text-red-600" : ""}>COLOR:</span>
-                  <span className={`font-extrabold ${colorError && !activeColor ? "text-red-600" : "text-neutral-900"}`}>{activeColor || "Select"}</span>
-                  {colorError && !activeColor && (
-                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-red-600 animate-pulse">
-                      • Required
+                <div className="inline-grid text-[9px] uppercase font-bold tracking-wider text-neutral-500 whitespace-nowrap">
+                  {/* Reserve exact width of longest color name via CSS pseudo-element (no duplicate DOM text) */}
+                  <span
+                    data-reserve={`COLOR: ${longestColorLabel}`}
+                    aria-hidden="true"
+                    className="col-start-1 row-start-1 invisible pointer-events-none select-none font-extrabold truncate max-w-[180px] before:content-[attr(data-reserve)]"
+                  />
+                  <div className="col-start-1 row-start-1 flex items-center gap-1.5 min-w-0">
+                    <span className={`shrink-0 ${colorError && !activeColor ? "text-red-600" : ""}`}>COLOR:</span>
+                    <span
+                      className={`font-extrabold truncate max-w-[140px] ${colorError && !activeColor ? "text-red-600" : "text-neutral-900"}`}
+                      title={activeColor || "Select"}
+                    >
+                      {activeColor || "Select"}
                     </span>
-                  )}
+                    {colorError && !activeColor && (
+                      <span className="text-[9px] font-extrabold uppercase tracking-wider text-red-600 animate-pulse shrink-0">
+                        • Required
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="flex items-center gap-1.5" suppressHydrationWarning>
                   {colors.map((colorObj, idx) => {
