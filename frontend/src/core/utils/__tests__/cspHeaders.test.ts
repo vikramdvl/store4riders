@@ -101,6 +101,36 @@ describe("next.config.js Content-Security-Policy — media & embed regression gu
     expect(isUrlAllowedByCspSource("https://www.youtube.com/embed/dQw4w9WgXcQ", frameSrc)).toBe(true);
   });
 
+  it("defines media-src allowing CloudFront, S3, Instagram CDN, and API proxy reel streams", async () => {
+    const directives = await getGlobalCsp();
+    expect(
+      directives.has("media-src"),
+      "CSP must explicitly define media-src so HTML5 <video> reels do not fall back to default-src 'self'"
+    ).toBe(true);
+    const mediaSrc = directives.get("media-src") ?? [];
+
+    const requiredMediaUrls = [
+      "/uploads/reel-local.mp4",
+      "data:video/mp4;base64,abc",
+      "blob:https://www.store4riders.com/reel-1",
+      "https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-1.mp4",
+      "https://store4riders.s3.ap-south-2.amazonaws.com/uploads/reel-1.mp4",
+      "https://instagram.fbom19-6.fna.fbcdn.net/o1/v/t2/f2/m86/sample.mp4",
+      "https://scontent.cdninstagram.com/v/t50/sample.mp4",
+      "https://api.store4riders.com/api/v1/homepage/reel-video/upload-1",
+    ];
+
+    for (const url of requiredMediaUrls) {
+      expect(
+        isUrlAllowedByCspSource(url, mediaSrc),
+        `CSP media-src must allow ${url}; got: ${mediaSrc.join(" ")}`
+      ).toBe(true);
+    }
+
+    // Never allow insecure http:// videos in production media-src
+    expect(isUrlAllowedByCspSource("http://example.com/video.mp4", mediaSrc)).toBe(false);
+  });
+
   it("allows Meta Pixel CAPI Gateway endpoints in connect-src", async () => {
     const directives = await getGlobalCsp();
     const connectSrc = directives.get("connect-src") ?? [];

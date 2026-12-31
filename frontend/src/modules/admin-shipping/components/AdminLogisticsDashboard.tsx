@@ -592,7 +592,7 @@ export function AdminLogisticsDashboard() {
                     const isPacked = order.fulfillmentStatus === "PACKED" && !isUnsettled;
                     const isInTransit = (order.fulfillmentStatus === "IN_TRANSIT" || order.fulfillmentStatus === "OUT_FOR_DELIVERY") && !isUnsettled;
                     const isDelivered = order.fulfillmentStatus === "DELIVERED" && !isUnsettled;
-                    const isIssue = order.fulfillmentStatus === "ISSUE" || isUnsettled;
+                    const isIssue = order.fulfillmentStatus === "ISSUE" && !isUnsettled;
 
                     const customerPhone = order.customer?.phone || "";
                     const cleanPhone = customerPhone.replace(/[^0-9]/g, "");
@@ -924,7 +924,7 @@ export function AdminLogisticsDashboard() {
                                 Delivered
                               </span>
                             )}
-                            {!isUnsettled && isIssue && (() => {
+                            {isIssue && (() => {
                               const shSt = String(order.shipment?.status || "").toUpperCase();
                               const ordSt = String(order.orderStatus || "").toLowerCase();
                               const issueLabel =

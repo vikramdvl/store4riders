@@ -2,7 +2,7 @@
 
 import { DeferredMedia } from "@/components/ui/DeferredMedia";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useCallback } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
@@ -96,6 +96,14 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
 }) => {
   const [activeModalReel, setActiveModalReel] = useState<IInstagramReel | null>(null);
   const [activeTab, setActiveTab] = useState<"all" | "reels">("all");
+
+  const handleCloseModal = useCallback(() => {
+    setActiveModalReel(null);
+  }, []);
+
+  const handleSelectModalReel = useCallback((r: IInstagramReel) => {
+    setActiveModalReel(r);
+  }, []);
 
   // Compile full active reels list from props (prefer playable direct-video reels so every card plays natively)
   const allActiveReels: IInstagramReel[] = useMemo(() => {
@@ -578,10 +586,10 @@ export const SocialMediaSection: React.FC<SocialMediaSectionProps> = ({
       {/* Video Modal Player (Plays video/embed on reel click) */}
       <ReelVideoModal
         isOpen={!!activeModalReel}
-        onClose={() => setActiveModalReel(null)}
+        onClose={handleCloseModal}
         activeReel={activeModalReel}
         reels={allModalReels}
-        onSelectReel={(r) => setActiveModalReel(r)}
+        onSelectReel={handleSelectModalReel}
         instagramHandle={instagramHandle}
         instagramProfileUrl={instagramProfileUrl}
         profileAvatarUrl={profileAvatarUrl}

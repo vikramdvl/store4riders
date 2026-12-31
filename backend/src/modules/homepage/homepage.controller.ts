@@ -3,6 +3,7 @@
  * @description HTTP Controller handling requests for Homepage & SEO configuration.
  */
 import { NextResponse } from "next/server";
+import { isDirectVideoUrl } from "@store4riders/shared-utils";
 import { HomepageService } from "./homepage.service";
 import { HomepageValidator } from "./homepage.validator";
 import { ApiResponse } from "../../core/response/ApiResponse";
@@ -79,31 +80,102 @@ export class HomepageController {
 
   /**
    * Public endpoint to stream a synced reel MP4 with Range support when direct CDN is blocked by client.
+   * Supports GET and HEAD, clears connect timeout before streaming body, normalizes MIME type for iOS Safari,
+   * and auto-refreshes expired Meta CDN signed URLs once from the reel's Instagram permalink.
    */
   static async streamReelVideo(req: any, reelId: string) {
-    const videoUrl = await HomepageService.getReelVideoUrlById(reelId);
-    const rangeHeader = req.headers?.get?.("range");
+    const isMetaCdnHost = (rawUrl: string): boolean => {
+      try {
+        const host = new URL(rawUrl).hostname.toLowerCase();
+        return (
+          host === "fbcdn.net" ||
+          host.endsWith(".fbcdn.net") ||
+          host === "cdninstagram.com" ||
+          host.endsWith(".cdninstagram.com")
+        );
+      } catch {
+        return false;
+      }
+    };
 
-    const upstream = await fetch(videoUrl, {
-      headers: rangeHeader ? { Range: rangeHeader } : undefined,
-      signal: AbortSignal.timeout(15000),
-    });
+    const fetchWithConnectTimeout = async (
+      url: string,
+      rangeHeader: string | null,
+      method: string
+    ): Promise<Response | null> => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10000);
+      try {
+        const headers: Record<string, string> = { Accept: "*/*" };
+        if (rangeHeader) headers.Range = rangeHeader;
+        const response = await fetch(url, {
+          method: method === "HEAD" ? "HEAD" : "GET",
+          headers,
+          signal: controller.signal,
+        });
+        return response;
+      } catch {
+        return null;
+      } finally {
+        // Clear connect timeout once headers arrive so slow mobile streams never abort mid-playback
+        clearTimeout(timeoutId);
+      }
+    };
 
-    if (!upstream.ok && upstream.status !== 206) {
+    const target = await HomepageService.getReelPlaybackTargetById(reelId);
+    const rangeHeader = req.headers?.get?.("range") || null;
+    const reqMethod = String(req.method || "GET").toUpperCase();
+
+    let upstream = await fetchWithConnectTimeout(target.videoUrl, rangeHeader, reqMethod);
+
+    // If a stored Meta CDN signed URL has expired (403/404/410), refresh it once from the Instagram permalink
+    const isExpiredMetaStatus =
+      upstream && (upstream.status === 403 || upstream.status === 404 || upstream.status === 410);
+    if (upstream && isExpiredMetaStatus && target.instagramUrl && isMetaCdnHost(target.videoUrl)) {
+      upstream.body?.cancel?.().catch(() => {});
+      const refreshed = await HomepageService.extractVideoData(target.instagramUrl);
+      if (
+        refreshed.videoUrl &&
+        refreshed.videoUrl.startsWith("https://") &&
+        isDirectVideoUrl(refreshed.videoUrl) &&
+        isMetaCdnHost(refreshed.videoUrl) &&
+        refreshed.videoUrl !== target.videoUrl
+      ) {
+        upstream = await fetchWithConnectTimeout(refreshed.videoUrl, rangeHeader, reqMethod);
+      }
+    }
+
+    if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+      upstream?.body?.cancel?.().catch(() => {});
       return ApiResponse.error("Upstream reel video unavailable", 502);
     }
 
+    const rawContentType = (upstream.headers.get("content-type") || "").toLowerCase();
+    const contentType =
+      !rawContentType || rawContentType.includes("octet-stream")
+        ? "video/mp4"
+        : upstream.headers.get("content-type")!;
+
     const headers = new Headers();
-    headers.set("Content-Type", upstream.headers.get("content-type") || "video/mp4");
+    headers.set("Content-Type", contentType);
     headers.set("Accept-Ranges", upstream.headers.get("accept-ranges") || "bytes");
     headers.set("Cache-Control", "public, max-age=3600");
     headers.set("Cross-Origin-Resource-Policy", "cross-origin");
+    headers.set("X-Content-Type-Options", "nosniff");
 
     const contentRange = upstream.headers.get("content-range");
     if (contentRange) headers.set("Content-Range", contentRange);
 
     const contentLength = upstream.headers.get("content-length");
     if (contentLength) headers.set("Content-Length", contentLength);
+
+    if (reqMethod === "HEAD") {
+      upstream.body?.cancel?.().catch(() => {});
+      return new NextResponse(null, {
+        status: upstream.status,
+        headers,
+      });
+    }
 
     return new NextResponse(upstream.body, {
       status: upstream.status,

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { IntentPrefetchLink } from "@/components/ui/IntentPrefetchLink";
 import CdnImage from "@/components/ui/CdnImage";
 import {
   CategoryShowcaseCardData,
@@ -103,9 +103,8 @@ export const CategoryShowcaseSection: React.FC<CategoryShowcaseSectionProps> = (
               className="snap-start shrink-0 w-[210px] min-[360px]:w-[230px] min-[390px]:w-[250px] sm:w-[270px] md:w-[290px] lg:w-full flex flex-col group cursor-pointer h-full"
             >
               {/* Image Container matching exact site card size */}
-              <Link
+              <IntentPrefetchLink
                 href={card.linkUrl}
-                prefetch={false}
                 className="relative aspect-square w-full bg-[#f4f4f4] overflow-hidden mb-2 md:mb-3 group/image flex items-center justify-center rounded-lg block"
               >
                 {card.imageUrl ? (
@@ -147,26 +146,25 @@ export const CategoryShowcaseSection: React.FC<CategoryShowcaseSectionProps> = (
                     EXPLORE NOW
                   </span>
                 </div>
-              </Link>
+              </IntentPrefetchLink>
 
               {/* Card Details with Store Theme */}
               <div className="flex flex-col space-y-0.5 md:space-y-1 mt-1">
-                <Link href={card.linkUrl} prefetch={false} className="block">
+                <IntentPrefetchLink href={card.linkUrl} className="block">
                   <h3 className="font-sans font-bold text-[12px] md:text-[14px] text-neutral-900 line-clamp-1 leading-tight group-hover:text-brand transition-colors uppercase no-underline">
                     {card.title}
                   </h3>
-                </Link>
+                </IntentPrefetchLink>
 
                 <p className="text-[11px] md:text-xs text-neutral-600 font-sans line-clamp-2 leading-relaxed">
                   {card.description}
                   {card.guideLinkText && (
-                    <Link
+                    <IntentPrefetchLink
                       href={card.guideLinkUrl || "/products"}
-                      prefetch={false}
                       className="text-banner font-bold hover:underline ml-0.5 inline"
                     >
                       {card.guideLinkText}
-                    </Link>
+                    </IntentPrefetchLink>
                   )}
                 </p>
               </div>
@@ -178,13 +176,12 @@ export const CategoryShowcaseSection: React.FC<CategoryShowcaseSectionProps> = (
       {/* Bottom Motocross Note */}
       <div className="mt-8 md:mt-10 text-center text-neutral-700 text-xs sm:text-sm font-medium">
         <span>{bottomNoteText}</span>
-        <Link
+        <IntentPrefetchLink
           href={bottomNoteLinkUrl}
-          prefetch={false}
           className="text-banner font-bold hover:underline transition-colors ml-1"
         >
           {bottomNoteLinkText}
-        </Link>
+        </IntentPrefetchLink>
       </div>
     </section>
   );

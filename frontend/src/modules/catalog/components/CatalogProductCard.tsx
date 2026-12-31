@@ -168,6 +168,15 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
       <Link 
         href={dynamicHref} 
         prefetch={false}
+        onMouseEnter={() => {
+          if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+        }}
+        onTouchStart={() => {
+          if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+        }}
+        onFocus={() => {
+          if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+        }}
         className="absolute inset-0 z-0"
         aria-label={`View ${product.name}`}
       />
@@ -392,7 +401,20 @@ export const CatalogProductCard: React.FC<{ product: CatalogProduct; priority?: 
             </span>
           )}
           <h3 className="product-title text-[13px] md:text-[14px] font-heading font-medium text-neutral-900 line-clamp-1 leading-tight m-0 no-underline">
-            <Link href={dynamicHref} prefetch={false} className="pointer-events-auto block group-hover:text-brand transition-colors">
+            <Link
+              href={dynamicHref}
+              prefetch={false}
+              onMouseEnter={() => {
+                if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+              }}
+              onTouchStart={() => {
+                if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+              }}
+              onFocus={() => {
+                if (dynamicHref.startsWith("/")) router.prefetch(dynamicHref);
+              }}
+              className="pointer-events-auto block group-hover:text-brand transition-colors"
+            >
               {product.name}
             </Link>
           </h3>

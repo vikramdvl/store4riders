@@ -4,7 +4,8 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { formatPrice } from "@store4riders/shared-utils";
-import { useAdminOrders } from "@/core/hooks/useAdminOrders";
+import { useAdminOrders, exportAdminCancelledFailedCsv } from "@/core/hooks/useAdminOrders";
+import { toast } from "sonner";
 import { formatISTDayMonthYear, formatISTTime } from "@/core/utils/istDate";
 import { 
   MagnifyingGlassIcon, 
@@ -12,6 +13,7 @@ import {
   EnvelopeIcon, 
   ChatBubbleLeftRightIcon,
   ArrowTopRightOnSquareIcon,
+  ArrowDownTrayIcon,
   ClockIcon,
   ExclamationCircleIcon
 } from "@heroicons/react/24/outline";
@@ -58,6 +60,7 @@ export const FailedTransactionsModule = () => {
   const [limit, setLimit] = useState(15);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
 
   React.useEffect(() => {
     const handler = setTimeout(() => {
@@ -117,6 +120,28 @@ export const FailedTransactionsModule = () => {
             Track uncaptured gateway attempts and abandoned checkouts to reach out and recover lost sales.
           </p>
         </div>
+        <button
+          type="button"
+          disabled={isExportingCsv}
+          onClick={async () => {
+            try {
+              setIsExportingCsv(true);
+              await exportAdminCancelledFailedCsv({
+                status: "failed",
+                search: debouncedSearch || undefined,
+              });
+              toast.success("Failed transactions CSV downloaded");
+            } catch (err: any) {
+              toast.error(err?.message || "Failed to export CSV");
+            } finally {
+              setIsExportingCsv(false);
+            }
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors disabled:opacity-50 shrink-0"
+        >
+          <ArrowDownTrayIcon className="w-4 h-4" />
+          <span>{isExportingCsv ? "Exporting..." : "Export CSV"}</span>
+        </button>
       </div>
 
       {/* Navigation Tabs */}

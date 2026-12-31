@@ -172,3 +172,108 @@ describe("OrderService.buildTallySalesCsv", () => {
     expect(html).toContain("Pune, Maharashtra - 411001");
   });
 });
+
+describe("OrderService Cancelled & Failed CSV export (SR-42)", () => {
+  it("builds exact status filters matching Admin Orders tabs", () => {
+    const cancelledQ = (OrderService as any).buildCancelledFailedCsvQuery({ status: "cancelled" });
+    expect(cancelledQ.status).toBe("cancelled");
+
+    const failedQ = (OrderService as any).buildCancelledFailedCsvQuery({ status: "failed" });
+    expect(failedQ.status).toEqual({ $in: ["failed", "pending_payment"] });
+
+    const bothQ = (OrderService as any).buildCancelledFailedCsvQuery({ status: "both" });
+    expect(bothQ.status).toEqual({ $in: ["cancelled", "failed", "pending_payment"] });
+  });
+
+  it("applies IST date boundaries and throws when fromDate is after toDate", () => {
+    const filter = (OrderService as any).buildCancelledFailedCsvQuery({
+      status: "cancelled",
+      fromDate: "2026-12-20",
+      toDate: "2026-12-20",
+      paymentMethod: "prepaid",
+      search: "#OD-S4R-100",
+    });
+
+    expect(filter.paymentMethod).toEqual({ $ne: "cod" });
+    expect(Array.isArray(filter.$and)).toBe(true);
+    const dateCond = filter.$and[0];
+    expect(dateCond.$or[0].cancelledAt.$gte.toISOString()).toBe("2026-12-19T18:30:00.000Z");
+    expect(dateCond.$or[0].cancelledAt.$lte.toISOString()).toBe("2026-12-20T18:29:59.999Z");
+    expect(dateCond.$or[1]["cancellationRequest.reviewedAt"].$gte.toISOString()).toBe("2026-12-19T18:30:00.000Z");
+    expect(dateCond.$or[2].createdAt.$gte.toISOString()).toBe("2026-12-19T18:30:00.000Z");
+    expect(Array.isArray(filter.$and[1].$or)).toBe(true);
+
+    expect(() =>
+      (OrderService as any).buildCancelledFailedCsvQuery({
+        status: "failed",
+        fromDate: "2026-12-25",
+        toDate: "2026-12-20",
+      })
+    ).toThrow("From date cannot be later than To date");
+  });
+
+  it("formats cancelled & failed rows with formula-injection protection and accurate reason mapping", () => {
+    const cancelledRow = OrderService.formatCancelledFailedCsvRow({
+      orderNumber: "OD-CXL-1",
+      status: "cancelled",
+      createdAt: "2026-12-20T09:00:00.000Z",
+      cancelledAt: "2026-12-20T10:00:00.000Z",
+      cancelledBy: "admin",
+      cancelReason: '=SUM(A1:A2),"Wrong size"',
+      guestEmail: "rider@example.com",
+      shippingAddress: { fullName: "Amit", phone: "+919876543210", city: "Pune", state: "Maharashtra", pincode: "411001" },
+      paymentMethod: "payu",
+      pricing: { total: 2499.5 },
+      items: [{ name: "Gloves", quantity: 2 }],
+      paymentId: "PAYU_123",
+    });
+
+    expect(cancelledRow).toContain("OD-CXL-1,cancelled,");
+    expect(cancelledRow).toContain("2499.50");
+    expect(cancelledRow).toContain("Gloves x 2");
+    expect(cancelledRow).toContain(`"'=SUM(A1:A2),""Wrong size"""`);
+    expect(cancelledRow).toContain("admin,PAYU_123");
+
+    const failedRow = OrderService.formatCancelledFailedCsvRow(
+      {
+        orderNumber: "OD-FAIL-1",
+        status: "failed",
+        createdAt: "2026-12-21T09:00:00.000Z",
+        failureReason: "Card declined",
+        userId: { email: "user@example.com" },
+        shippingAddress: { fullName: "Rohan", phone: "9876543211", city: "Mumbai", state: "Maharashtra", pincode: "400001" },
+        paymentMethod: "ccavenue",
+        pricing: { total: 1000 },
+        items: [{ name: "Helmet", quantity: 1 }],
+      },
+      "failed"
+    );
+
+    expect(failedRow).toContain("OD-FAIL-1,failed,");
+    expect(failedRow).toContain("user@example.com");
+    expect(failedRow).toContain("Card declined");
+    expect(failedRow).toContain("1000.00");
+    // Failed-only CSV has 14 columns (no blank Cancelled Date / Cancelled By columns)
+    expect(failedRow.split(",")).toHaveLength(14);
+
+    // Cancelled fallback: reads cancellationRequest.reason & reviewedAt when top-level cancelReason is missing
+    const legacyCancelledRow = OrderService.formatCancelledFailedCsvRow(
+      {
+        orderNumber: "OD-CXL-LEGACY",
+        status: "cancelled",
+        createdAt: "2026-12-19T09:00:00.000Z",
+        cancellationRequest: {
+          reason: "Ordered wrong size",
+          reviewedAt: "2026-12-19T12:00:00.000Z",
+        },
+        shippingAddress: { fullName: "Vikram", phone: "9876543212", city: "Pune", state: "Maharashtra", pincode: "411001" },
+        paymentMethod: "cod",
+        pricing: { total: 1500 },
+        items: [{ name: "Visor", quantity: 1 }],
+      },
+      "cancelled"
+    );
+    expect(legacyCancelledRow).toContain("Ordered wrong size");
+    expect(legacyCancelledRow).toContain("19/12/2026");
+  });
+});

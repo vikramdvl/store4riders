@@ -63,18 +63,37 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   onClose,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [isPlaying, setIsPlaying] = useState<boolean>(true);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevActiveRef = useRef<boolean>(false);
+  const prevEffectiveUrlRef = useRef<string | undefined>(undefined);
+  const prevRetryNonceRef = useRef<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [isBuffering, setIsBuffering] = useState<boolean>(false);
   const [progress, setProgress] = useState<number>(0);
   const [showPlayIconFeedback, setShowPlayIconFeedback] = useState<boolean>(false);
   const [isCaptionExpanded, setIsCaptionExpanded] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
   const [useProxyFallback, setUseProxyFallback] = useState<boolean>(false);
+  const [retryNonce, setRetryNonce] = useState<number>(0);
 
   // Reset error & proxy state whenever the reel or its video URL changes
   useEffect(() => {
     setVideoError(false);
     setUseProxyFallback(false);
+    setIsPlaying(false);
+    setIsBuffering(false);
+    setProgress(0);
+    setRetryNonce(0);
   }, [reel.id, reel._id, reel.videoUrl]);
+
+  // Cleanup tap feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const reelStreamId = reel.id || reel._id;
   const proxyVideoUrl = useMemo(() => {
@@ -86,51 +105,117 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
   const effectiveVideoUrl =
     useProxyFallback && proxyVideoUrl ? proxyVideoUrl : reel.videoUrl;
 
-  const isUploadedVideo =
-    !videoError &&
+  const hasDirectStream =
     Boolean(effectiveVideoUrl) &&
     (reel.videoType === "upload" || isDirectVideoUrl(reel.videoUrl));
+
+  const isUploadedVideo = !videoError && hasDirectStream;
 
   const attemptPlay = useCallback(() => {
     const videoEl = videoRef.current;
     if (!videoEl || !isActive) return;
 
+    // Ensure mobile WebKit / Chrome always see the DOM muted property & playsInline before play()
+    if (isMuted) {
+      videoEl.defaultMuted = true;
+      videoEl.muted = true;
+    }
+
     const playPromise = videoEl.play();
     if (playPromise !== undefined) {
       playPromise
-        .then(() => setIsPlaying(true))
-        .catch(() => {
-          // Autoplay policy fallback: mute and retry playback
-          videoEl.muted = true;
-          onForceMute();
-          videoEl
-            .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
+        .then(() => {
+          setIsPlaying(true);
+          setIsBuffering(false);
+        })
+        .catch((err: unknown) => {
+          const errName = (err as { name?: string } | null)?.name;
+          // Autoplay policy fallback: force mute ONLY when browser rejected unmuted autoplay
+          if (errName === "NotAllowedError" && !videoEl.muted) {
+            videoEl.defaultMuted = true;
+            videoEl.muted = true;
+            onForceMute();
+            const retryPromise = videoEl.play();
+            if (retryPromise !== undefined) {
+              retryPromise
+                .then(() => {
+                  setIsPlaying(true);
+                  setIsBuffering(false);
+                })
+                .catch(() => {
+                  setIsPlaying(false);
+                  setIsBuffering(false);
+                });
+              return;
+            }
+          }
+          // AbortError happens transiently while a new src is loading; wait for onCanPlay/onPlaying
+          if (errName !== "AbortError") {
+            setIsPlaying(false);
+            setIsBuffering(false);
+          }
         });
     }
-  }, [isActive, onForceMute]);
+  }, [isActive, isMuted, onForceMute]);
 
-  // Play / Pause when active slide changes
+  // Play / Pause ONLY when slide active state actually transitions (prevents restarts on mute/re-render)
   useEffect(() => {
-    if (!videoRef.current) return;
+    const videoEl = videoRef.current;
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = isActive;
 
-    if (isActive) {
-      videoRef.current.currentTime = 0;
+    if (!videoEl) return;
+
+    if (isActive && !wasActive) {
+      if (videoEl.readyState > 0) {
+        try {
+          videoEl.currentTime = 0;
+        } catch {
+          // Ignore seek errors on unready mobile streams
+        }
+      }
+      setIsBuffering(true);
       attemptPlay();
-    } else {
-      videoRef.current.pause();
+    } else if (!isActive && wasActive) {
+      videoEl.pause();
       setIsPlaying(false);
+      setIsBuffering(false);
       setProgress(0);
     }
   }, [isActive, attemptPlay]);
 
-  // Sync mute state
+  // When effectiveVideoUrl switches (e.g., direct CDN -> backend proxy fallback) or user clicks Retry,
+  // explicitly reload the <video> element and resume playback on the active slide.
   useEffect(() => {
-    if (videoRef.current) {
-      videoRef.current.muted = isMuted;
+    const videoEl = videoRef.current;
+    const urlChanged = prevEffectiveUrlRef.current !== undefined && prevEffectiveUrlRef.current !== effectiveVideoUrl;
+    const retried = retryNonce !== prevRetryNonceRef.current && retryNonce > 0;
+    prevEffectiveUrlRef.current = effectiveVideoUrl;
+    prevRetryNonceRef.current = retryNonce;
+
+    if (!videoEl || !isUploadedVideo) return;
+    if (urlChanged || retried) {
+      try {
+        videoEl.load();
+      } catch {
+        // Ignore load errors in non-browser environments
+      }
+      if (isActive) {
+        setIsBuffering(true);
+        attemptPlay();
+      }
     }
-  }, [isMuted]);
+  }, [effectiveVideoUrl, retryNonce, isActive, isUploadedVideo, attemptPlay]);
+
+  // Sync mute state + mobile webkit-playsinline attribute directly on the DOM node
+  useEffect(() => {
+    const videoEl = videoRef.current;
+    if (!videoEl) return;
+    videoEl.defaultMuted = isMuted;
+    videoEl.muted = isMuted;
+    videoEl.setAttribute("webkit-playsinline", "true");
+    videoEl.setAttribute("playsinline", "true");
+  }, [isMuted, isUploadedVideo]);
 
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
@@ -141,29 +226,76 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
     }
   };
 
-  // Single tap directly toggles Play / Pause instantly
+  const triggerPlayFeedback = useCallback(() => {
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    setShowPlayIconFeedback(true);
+    feedbackTimerRef.current = setTimeout(() => {
+      setShowPlayIconFeedback(false);
+    }, 500);
+  }, []);
+
+  // Single tap directly toggles Play / Pause instantly (falls back to proxy or reloads if stream errored)
   const handleVideoClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const videoEl = videoRef.current;
     if (!videoEl) return;
-    if (videoEl.paused) {
-      videoEl
-        .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => {
-          videoEl.muted = true;
-          onForceMute();
-          videoEl
-            .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
-        });
+
+    if (videoEl.paused || videoEl.ended) {
+      if (videoEl.error || videoEl.networkState === 3) {
+        if (!useProxyFallback && proxyVideoUrl) {
+          setIsBuffering(true);
+          setUseProxyFallback(true);
+          triggerPlayFeedback();
+          return;
+        }
+        try {
+          videoEl.load();
+        } catch {
+          // Ignore load errors
+        }
+      }
+      setIsBuffering(true);
+      const playPromise = videoEl.play();
+      if (playPromise !== undefined) {
+        playPromise
+          .then(() => {
+            setIsPlaying(true);
+            setIsBuffering(false);
+          })
+          .catch((err: unknown) => {
+            const errName = (err as { name?: string } | null)?.name;
+            if (errName === "NotAllowedError" && !videoEl.muted) {
+              videoEl.defaultMuted = true;
+              videoEl.muted = true;
+              onForceMute();
+              const retryPromise = videoEl.play();
+              if (retryPromise !== undefined) {
+                retryPromise
+                  .then(() => {
+                    setIsPlaying(true);
+                    setIsBuffering(false);
+                  })
+                  .catch(() => {
+                    setIsPlaying(false);
+                    setIsBuffering(false);
+                  });
+                return;
+              }
+            }
+            if (errName !== "AbortError") {
+              setIsPlaying(false);
+              setIsBuffering(false);
+            }
+          });
+      }
     } else {
       videoEl.pause();
       setIsPlaying(false);
+      setIsBuffering(false);
     }
-    setShowPlayIconFeedback(true);
-    setTimeout(() => setShowPlayIconFeedback(false), 500);
+    triggerPlayFeedback();
   };
 
   return (
@@ -198,13 +330,36 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               controlsList="nodownload noplaybackrate"
               loop
               muted={isMuted}
+              onLoadStart={() => {
+                if (isActive) setIsBuffering(true);
+              }}
+              onWaiting={() => {
+                if (isActive) setIsBuffering(true);
+              }}
+              onPlay={() => {
+                setIsPlaying(true);
+              }}
+              onPlaying={() => {
+                setIsPlaying(true);
+                setIsBuffering(false);
+              }}
+              onPause={() => {
+                setIsPlaying(false);
+                setIsBuffering(false);
+              }}
+              onLoadedData={() => {
+                setIsBuffering(false);
+              }}
               onCanPlay={() => {
+                setIsBuffering(false);
                 if (isActive && videoRef.current?.paused) {
                   attemptPlay();
                 }
               }}
               onTimeUpdate={handleTimeUpdate}
               onError={() => {
+                setIsBuffering(false);
+                setIsPlaying(false);
                 if (!useProxyFallback && proxyVideoUrl) {
                   setUseProxyFallback(true);
                 } else {
@@ -213,6 +368,13 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               }}
               className="w-full h-full object-cover"
             />
+
+            {/* Buffering Spinner (Shown while active video is loading or stalling) */}
+            {isActive && isBuffering && !showPlayIconFeedback && (
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-[25]">
+                <div className="w-10 h-10 border-4 border-white/80 border-t-transparent rounded-full animate-spin" />
+              </div>
+            )}
 
             {/* Play / Pause Animated Feedback Icon */}
             {showPlayIconFeedback && (
@@ -228,7 +390,7 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
             )}
 
             {/* Inactive Pause Indicator */}
-            {!isPlaying && !showPlayIconFeedback && (
+            {!isPlaying && !isBuffering && !showPlayIconFeedback && (
               <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none z-20">
                 <div className="w-14 h-14 rounded-full bg-black/60 backdrop-blur-sm border border-white/20 flex items-center justify-center text-white shadow-xl">
                   <PlayIcon className="w-7 h-7 ml-0.5 text-white" />
@@ -258,20 +420,41 @@ const ReelSlide: React.FC<ReelSlideProps> = ({
               </p>
 
               <p className="text-[11px] text-neutral-300 mb-4 max-w-[240px] leading-relaxed">
-                Video stream unavailable for this reel.
+                {hasDirectStream
+                  ? "Video stream unavailable for this reel."
+                  : "This reel is available to watch on Instagram."}
               </p>
 
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setVideoError(false);
-                  setUseProxyFallback(false);
-                }}
-                className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 text-white font-medium text-xs flex items-center gap-1.5 backdrop-blur-md border border-white/20 transition-all cursor-pointer"
-              >
-                <span>Retry Playback</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {hasDirectStream && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setVideoError(false);
+                      setUseProxyFallback(false);
+                      setIsBuffering(true);
+                      setRetryNonce((n) => n + 1);
+                    }}
+                    className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 active:scale-95 text-white font-medium text-xs flex items-center gap-1.5 backdrop-blur-md border border-white/20 transition-all cursor-pointer"
+                  >
+                    <span>Retry Playback</span>
+                  </button>
+                )}
+
+                {reel.instagramUrl && (
+                  <a
+                    href={reel.instagramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="px-4 py-2 rounded-full bg-gradient-to-r from-[#f09433] via-[#dc2743] to-[#bc1888] hover:opacity-90 active:scale-95 text-white font-medium text-xs flex items-center gap-1.5 transition-all"
+                  >
+                    <span>Watch on Instagram</span>
+                    <ArrowTopRightOnSquareIcon className="w-3.5 h-3.5" />
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -509,21 +692,64 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef<boolean>(false);
+  const isInitialPositioningRef = useRef<boolean>(false);
   const [activeIndex, setActiveIndex] = useState<number>(initialIndex);
+  const activeIndexRef = useRef<number>(initialIndex);
   const [isMuted, setIsMuted] = useState<boolean>(true);
 
-  // Synchronously position the snap container on the clicked reel before paint (no reel #0 flash)
+  useEffect(() => {
+    activeIndexRef.current = activeIndex;
+  }, [activeIndex]);
+
+  // Clamp activeIndex if the reels list shrinks while modal is open
+  useEffect(() => {
+    if (isOpen && reels.length > 0 && activeIndex >= reels.length) {
+      const clamped = reels.length - 1;
+      activeIndexRef.current = clamped;
+      setActiveIndex(clamped);
+    }
+  }, [isOpen, reels.length, activeIndex]);
+
+  const handleToggleMute = useCallback(() => {
+    setIsMuted((prev) => !prev);
+  }, []);
+
+  const handleForceMute = useCallback(() => {
+    setIsMuted(true);
+  }, []);
+
+  // Synchronously position the snap container on the clicked reel before paint (no reel #0 flash).
+  // Temporarily disable smooth scrolling so jumping to initialIndex never animates past slide 0.
   useLayoutEffect(() => {
+    let rafId: number | null = null;
     if (isOpen && !wasOpenRef.current) {
+      isInitialPositioningRef.current = true;
+      activeIndexRef.current = initialIndex;
       setActiveIndex(initialIndex);
-      if (containerRef.current) {
-        containerRef.current.scrollTop = initialIndex * containerRef.current.clientHeight;
+      const container = containerRef.current;
+      if (container) {
+        const prevBehavior = container.style.scrollBehavior;
+        container.style.scrollBehavior = "auto";
+        container.scrollTop = initialIndex * container.clientHeight;
+        container.style.scrollBehavior = prevBehavior;
+      }
+      if (typeof requestAnimationFrame === "function") {
+        rafId = requestAnimationFrame(() => {
+          isInitialPositioningRef.current = false;
+        });
+      } else {
+        isInitialPositioningRef.current = false;
       }
     }
     wasOpenRef.current = isOpen;
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(rafId);
+      }
+    };
   }, [isOpen, initialIndex]);
 
-  // Handle vertical scroll with IntersectionObserver
+  // Handle vertical scroll with IntersectionObserver (created once per modal open, never recreated per swipe)
   useEffect(() => {
     if (!isOpen || !containerRef.current) return;
 
@@ -532,10 +758,12 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (isInitialPositioningRef.current) return;
         entries.forEach((entry) => {
           if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
             const idx = Number(entry.target.getAttribute("data-reel-index"));
-            if (!isNaN(idx) && idx !== activeIndex) {
+            if (!isNaN(idx) && idx !== activeIndexRef.current) {
+              activeIndexRef.current = idx;
               setActiveIndex(idx);
               if (reels[idx]) {
                 onSelectReel(reels[idx]);
@@ -555,7 +783,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
     return () => {
       observer.disconnect();
     };
-  }, [isOpen, reels, onSelectReel, activeIndex]);
+  }, [isOpen, reels, onSelectReel]);
 
   // Navigation helpers
   const scrollToIndex = useCallback(
@@ -563,6 +791,7 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
       if (!containerRef.current || index < 0 || index >= reels.length) return;
       const targetTop = index * containerRef.current.clientHeight;
       containerRef.current.scrollTo({ top: targetTop, behavior: "smooth" });
+      activeIndexRef.current = index;
       setActiveIndex(index);
       if (reels[index]) {
         onSelectReel(reels[index]);
@@ -720,8 +949,8 @@ export const ReelVideoModal: React.FC<ReelVideoModalProps> = ({
             isNext={idx === activeIndex + 1}
             isNearActive={Math.abs(idx - activeIndex) <= 1}
             isMuted={isMuted}
-            onToggleMute={() => setIsMuted(!isMuted)}
-            onForceMute={() => setIsMuted(true)}
+            onToggleMute={handleToggleMute}
+            onForceMute={handleForceMute}
             instagramHandle={instagramHandle}
             instagramProfileUrl={instagramProfileUrl}
             profileAvatarUrl={profileAvatarUrl}

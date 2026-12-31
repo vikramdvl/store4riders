@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
+import { IntentPrefetchLink } from "@/components/ui/IntentPrefetchLink";
 import CdnImage from "@/components/ui/CdnImage";
 import { DeferredMedia } from "@/components/ui/DeferredMedia";
 import {
@@ -83,10 +83,9 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
           const isPlaceholder = product.name === "[PRODUCT NAME]";
 
           return (
-            <Link
+            <IntentPrefetchLink
               key={product.id}
               href={product.productUrl || "/products"}
-              prefetch={false}
               className="flex flex-col group cursor-pointer w-full h-full"
             >
               {/* Image Container matching exact site card size */}
@@ -152,7 +151,7 @@ export const RidersFavouritesSection: React.FC<RidersFavouritesSectionProps> = (
                   {product.priceFormatted}
                 </span>
               </div>
-            </Link>
+            </IntentPrefetchLink>
           );
         })}
       </div>

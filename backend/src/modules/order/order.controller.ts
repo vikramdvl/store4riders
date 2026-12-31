@@ -786,6 +786,25 @@ export class OrderController {
     });
   }
 
+  static async adminExportCancelledFailedCsv(req: NextRequest) {
+    const userId = OrderValidator.extractUserId(req);
+    const role = await UserService.getRole(userId);
+    const allowed = ["super_admin", "admin", "order_manager", "customer_care", "customer_support"];
+    if (!allowed.includes(role)) {
+      throw new ForbiddenError("Staff access required to export cancelled or failed orders");
+    }
+    const query = OrderValidator.validateAdminExportCancelledFailedCsvQuery(req);
+    const { stream, filename } = await OrderService.exportCancelledFailedCsvStream(query);
+    return new NextResponse(stream, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   static async adminImportSnapmint(req: NextRequest) {
     const userId = OrderValidator.extractUserId(req);
     const role = await UserService.getRole(userId);

@@ -213,6 +213,26 @@ export class OrderValidator {
     });
   }
 
+  static validateAdminExportCancelledFailedCsvQuery(req: NextRequest) {
+    const { z } = require("zod");
+    const searchParams = req.nextUrl.searchParams;
+    const schema = z.object({
+      status: z.enum(["cancelled", "failed", "both"]).default("both"),
+      fromDate: z.string().max(30).optional(),
+      toDate: z.string().max(30).optional(),
+      paymentMethod: z.enum(["prepaid", "cod"]).optional(),
+      search: z.string().max(120).optional(),
+    });
+
+    return schema.parse({
+      status: searchParams.get("status") || "both",
+      fromDate: searchParams.get("fromDate") || undefined,
+      toDate: searchParams.get("toDate") || undefined,
+      paymentMethod: searchParams.get("paymentMethod") || undefined,
+      search: searchParams.get("search") || undefined,
+    });
+  }
+
   static validateAdminRefundsQuery(req: NextRequest) {
     const { z } = require("zod");
     const searchParams = req.nextUrl.searchParams;

@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+const mockExportCancelledFailedCsv = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("@/core/hooks/useAdminOrders", () => ({
+  exportAdminCancelledFailedCsv: (...args: any[]) => mockExportCancelledFailedCsv(...args),
   useAdminOrders: () => ({
     data: {
       items: [
@@ -76,5 +79,17 @@ describe("FailedTransactionsModule", () => {
     expect(screen.getByText("Cancelled by User")).toBeTruthy();
     expect(screen.getByText("Session Expired")).toBeTruthy();
     expect(screen.getByText("Transaction failed due to customer pressing cancel button.")).toBeTruthy();
+  });
+
+  it("triggers failed orders CSV download when clicking Export CSV", async () => {
+    render(<FailedTransactionsModule />);
+    const btn = screen.getByRole("button", { name: /Export CSV/i });
+    fireEvent.click(btn);
+    await waitFor(() => {
+      expect(mockExportCancelledFailedCsv).toHaveBeenCalledWith({
+        status: "failed",
+        search: undefined,
+      });
+    });
   });
 });

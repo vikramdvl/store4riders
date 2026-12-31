@@ -455,4 +455,77 @@ describe("AdminLogisticsDashboard - UI Unpaid Order Safety Guards", () => {
     const badgeEl = badgeText.closest("span[title]");
     expect(badgeEl?.getAttribute("title")).toContain("IST");
   });
+
+  it("renders courier-only issue badge (NDR) for paid orders and hides it for searched unpaid orders even with fulfillmentStatus ISSUE", () => {
+    mockLogisticsData = {
+      orders: [
+        {
+          id: "ord_ndr_paid",
+          orderNumber: "OD-NDR-1",
+          createdAt: "2026-12-28T09:00:00.000Z",
+          customer: {
+            fullName: "Amit Rider",
+            phone: "9876543210",
+            city: "Pune",
+            state: "Maharashtra",
+            pincode: "411001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "paid",
+          orderStatus: "shipped",
+          fulfillmentStatus: "ISSUE",
+          totalAmount: 3200,
+          pricing: { total: 3200 },
+          itemsCount: 1,
+          items: [{ name: "Riding Jacket", sku: "RJ-1", quantity: 1 }],
+          shipment: {
+            id: "ship_ndr_1",
+            awb: "AWB123",
+            provider: "shiprocket",
+            courierName: "Delhivery",
+            status: "NDR",
+          },
+        },
+        {
+          id: "ord_unpaid_ndr_edge",
+          orderNumber: "OD-UNPAID-EDGE",
+          createdAt: "2026-12-28T09:05:00.000Z",
+          customer: {
+            fullName: "Test Unpaid",
+            phone: "9876543211",
+            city: "Mumbai",
+            state: "Maharashtra",
+            pincode: "400001",
+          },
+          paymentMethod: "payu",
+          paymentStatus: "pending",
+          orderStatus: "pending_payment",
+          fulfillmentStatus: "ISSUE",
+          totalAmount: 1999,
+          pricing: { total: 1999 },
+          itemsCount: 1,
+          items: [{ name: "Gloves", sku: "GLV-9", quantity: 1 }],
+          shipment: {
+            id: "ship_ignored",
+            awb: "AWB999",
+            provider: "shiprocket",
+            courierName: "Delhivery",
+            status: "RTO_INITIATED",
+          },
+        },
+      ],
+      pagination: { totalCount: 2, page: 1, limit: 15, totalPages: 1 },
+      last24Summary: { newOrders: 0, packedOrders: 0, inTransit: 0, delivered: 0, issues: 1 },
+      overallPipeline: { pendingPackingTotal: 0, packedReadyTotal: 0, inTransitTotal: 0, exceptionsTotal: 1 },
+    };
+
+    render(<AdminLogisticsDashboard />);
+
+    // Paid courier issue order MUST show NDR badge
+    expect(screen.getByText("NDR (Delivery Attempt Failed)")).toBeDefined();
+
+    // Unpaid order MUST show Payment Pending and MUST NOT show RTO Initiated courier badge
+    expect(screen.getAllByText(/Payment Pending/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("RTO Initiated")).toBeNull();
+  });
 });

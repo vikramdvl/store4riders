@@ -1348,8 +1348,8 @@ export class ShipmentService {
       try {
         const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
         for (const ev of liveTracking.events.slice(0, 25)) {
-          const parsedTs = ev.timestamp ? new Date(ev.timestamp) : new Date();
-          const evTs = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
+          const parsedTs = this.parseCourierTimestamp(ev.timestamp) || new Date();
+          const evTs = parsedTs;
           const evState = this.normalizeCourierStatus(String(ev.providerStatus || ev.status || "")) || shipment.status;
           await ShippingTrackingEventModel.updateOne(
             {
@@ -2086,10 +2086,91 @@ export class ShipmentService {
     return null;
   }
 
+  static parseCourierTimestamp(raw: Date | string | number | null | undefined): Date | null {
+    if (raw === null || raw === undefined || raw === "") return null;
+    if (raw instanceof Date) {
+      return Number.isNaN(raw.getTime()) ? null : raw;
+    }
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+      const ms = raw < 1e12 ? raw * 1000 : raw;
+      const d = new Date(ms);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    let str = String(raw).trim();
+    if (!str) return null;
+
+    // Normalize numeric strings (Unix seconds or milliseconds)
+    if (/^\d{10,13}$/.test(str)) {
+      const num = Number(str);
+      const d = new Date(str.length <= 10 ? num * 1000 : num);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+
+    // Strip explicit trailing "IST" marker and treat as +05:30
+    const hadIstLabel = /\s+IST$/i.test(str);
+    if (hadIstLabel) {
+      str = str.replace(/\s+IST$/i, "").trim();
+    }
+
+    // Match 12h AM/PM suffix on naive ISO or DD-MM-YYYY strings
+    const ampmMatch = str.match(/\s*(AM|PM)$/i);
+    const meridiem = ampmMatch ? ampmMatch[1].toUpperCase() : null;
+    const baseStr = meridiem ? str.replace(/\s*(AM|PM)$/i, "").trim() : str;
+
+    const to24hTime = (timePart: string): string => {
+      if (!meridiem) return timePart;
+      const m = timePart.match(/^(\d{1,2}):(\d{2})(:\d{2}(?:\.\d+)?)?$/);
+      if (!m) return timePart;
+      let hh = Number(m[1]);
+      if (meridiem === "PM" && hh < 12) hh += 12;
+      if (meridiem === "AM" && hh === 12) hh = 0;
+      return `${String(hh).padStart(2, "0")}:${m[2]}${m[3] || ""}`;
+    };
+
+    const pad = (n: string) => n.padStart(2, "0");
+
+    // 1. Naive YYYY-MM-DD[ T]HH:MM(:SS)?(.fraction)? (no explicit timezone offset)
+    const naiveIsoMatch = baseStr.match(
+      /^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/
+    );
+    // 2. Naive DD-MM-YYYY or DD/MM/YYYY [ T]HH:MM(:SS)?
+    const naiveDmyMatch = !naiveIsoMatch
+      ? baseStr.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})[ T](\d{1,2}:\d{2}(?::\d{2})?)$/)
+      : null;
+
+    if (naiveIsoMatch || naiveDmyMatch) {
+      const year = naiveIsoMatch ? Number(naiveIsoMatch[1]) : Number(naiveDmyMatch![3]);
+      const month = naiveIsoMatch ? Number(naiveIsoMatch[2]) : Number(naiveDmyMatch![2]);
+      const day = naiveIsoMatch ? Number(naiveIsoMatch[3]) : Number(naiveDmyMatch![1]);
+      const time24 = to24hTime(naiveIsoMatch ? naiveIsoMatch[4] : naiveDmyMatch![4]);
+      const [hhRaw, mmRaw, ssRaw] = time24.split(":");
+      const hh = Number(hhRaw);
+      const mm = Number(mmRaw);
+      if (month < 1 || month > 12 || day < 1 || day > 31 || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+        return null;
+      }
+      // Guard calendar rollover (e.g. Feb 31 -> Mar 3)
+      const checkUtc = new Date(Date.UTC(year, month - 1, day));
+      if (
+        checkUtc.getUTCFullYear() !== year ||
+        checkUtc.getUTCMonth() !== month - 1 ||
+        checkUtc.getUTCDate() !== day
+      ) {
+        return null;
+      }
+      const ssPart = ssRaw ? `:${ssRaw.includes(".") ? `${pad(ssRaw.split(".")[0])}.${ssRaw.split(".")[1].slice(0, 3)}` : pad(ssRaw)}` : ":00";
+      const iso = `${year}-${pad(String(month))}-${pad(String(day))}T${pad(hhRaw)}:${pad(mmRaw)}${ssPart}+05:30`;
+      const parsed = new Date(iso);
+      return Number.isNaN(parsed.getTime()) ? null : parsed;
+    }
+
+    const parsed = new Date(hadIstLabel ? `${str} GMT+0530` : str);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
   private static parseValidEventDate(raw: Date | string | null | undefined): Date | null {
-    if (!raw) return null;
-    const parsed = raw instanceof Date ? raw : new Date(raw);
-    if (Number.isNaN(parsed.getTime())) return null;
+    const parsed = this.parseCourierTimestamp(raw);
+    if (!parsed) return null;
     // Reject absurd timestamps (>1 day in future or before 2020)
     if (parsed.getTime() > Date.now() + 24 * 60 * 60 * 1000) return null;
     if (parsed.getUTCFullYear() < 2020) return null;
@@ -3453,8 +3534,7 @@ export class ShipmentService {
         try {
           const { ShippingTrackingEventModel } = await import("./models/shipping-tracking-event.model");
           for (const ev of eventsToPersist) {
-            const parsedTs = ev.timestamp ? new Date(ev.timestamp) : new Date();
-            const evTimestamp = Number.isNaN(parsedTs.getTime()) ? new Date() : parsedTs;
+            const evTimestamp = this.parseCourierTimestamp(ev.timestamp) || new Date();
             const evState =
               this.normalizeCourierStatus(String(ev.providerStatus || ev.status || trackingInfo.currentStatus)) ||
               shipment.status;
@@ -3757,8 +3837,8 @@ export class ShipmentService {
       scanMessage = safePayload.scans?.[0]?.activity || safePayload.current_status || undefined;
       rawEtd = safePayload.etd || safePayload.edd || safePayload.estimated_delivery_date;
       if (safePayload.current_timestamp || safePayload.scans?.[0]?.date) {
-        const d = new Date(safePayload.current_timestamp || safePayload.scans?.[0]?.date);
-        if (!Number.isNaN(d.getTime())) scanTimestamp = d;
+        const d = this.parseCourierTimestamp(safePayload.current_timestamp || safePayload.scans?.[0]?.date);
+        if (d) scanTimestamp = d;
       }
     } else if (providerKey === "delhivery") {
       // Support both flat payloads and Delhivery Push API nested `{ Shipment: { ... } }` format
@@ -3777,8 +3857,8 @@ export class ShipmentService {
       scanMessage = dlvStatus?.Instructions || dlvStatus?.Status || safePayload.status || undefined;
       rawEtd = dlv.ExpectedDeliveryDate || dlv.PromisedDeliveryDate || safePayload.expected_delivery_date;
       if (dlvStatus?.StatusDateTime) {
-        const d = new Date(dlvStatus.StatusDateTime);
-        if (!Number.isNaN(d.getTime())) scanTimestamp = d;
+        const d = this.parseCourierTimestamp(dlvStatus.StatusDateTime);
+        if (d) scanTimestamp = d;
       }
     } else if (providerKey === "xpressbees") {
       const xb = safePayload.data && typeof safePayload.data === "object" ? { ...safePayload, ...safePayload.data } : safePayload;
@@ -3797,8 +3877,8 @@ export class ShipmentService {
       scanMessage = xb.activity || xb.message || xb.status || xb.current_status || undefined;
       rawEtd = xb.expected_delivery || xb.estimated_delivery_date || xb.edd;
       if (xb.status_time || xb.status_date) {
-        const d = new Date(xb.status_time || xb.status_date);
-        if (!Number.isNaN(d.getTime())) scanTimestamp = d;
+        const d = this.parseCourierTimestamp(xb.status_time || xb.status_date);
+        if (d) scanTimestamp = d;
       }
     }
 
@@ -4201,7 +4281,7 @@ export class ShipmentService {
             if (providerKey === "shiprocket" && Array.isArray(safePayload.scans) && safePayload.scans.length > 0) {
               for (const scan of safePayload.scans.slice(0, 25)) {
                 const scanActivity = String(scan?.activity || "").trim();
-                const scanDate = scan?.date ? new Date(scan.date) : null;
+                const scanDate = this.parseCourierTimestamp(scan?.date);
                 if (!scanActivity || !scanDate || Number.isNaN(scanDate.getTime())) continue;
                 const scanInternal = this.normalizeCourierStatus(scanActivity) || shipment.status;
                 webhookScans.push({

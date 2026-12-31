@@ -232,6 +232,7 @@ const handleRequest = async (
 };
 
 export const GET = handleRequest;
+export const HEAD = handleRequest;
 export const POST = handleRequest;
 export const PUT = handleRequest;
 export const PATCH = handleRequest;

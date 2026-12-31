@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { formatPrice, formatOrderStreetAddress, formatFullOrderAddress, formatIndianStateName } from "@store4riders/shared-utils";
-import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
+import { useAdminOrders, useAdminOrderCounts, exportAdminSalesCsv, exportAdminCancelledFailedCsv, useImportSnapmintOrders } from "@/core/hooks/useAdminOrders";
 import { format } from "date-fns";
 import { formatISTDate, formatISTTime } from "@/core/utils/istDate";
 import { 
@@ -44,7 +44,7 @@ export const AdminOrderListModule = () => {
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportFromDate, setExportFromDate] = useState("");
   const [exportToDate, setExportToDate] = useState("");
-  const [exportStatus, setExportStatus] = useState<"delivered" | "active_sales" | "all_placed">("delivered");
+  const [exportStatus, setExportStatus] = useState<"delivered" | "active_sales" | "all_placed" | "cancelled" | "failed">("delivered");
   const [exportPaymentMethod, setExportPaymentMethod] = useState<"" | "prepaid" | "cod">("");
   const [exportFormat, setExportFormat] = useState<"xlsx" | "csv">("xlsx");
   const [exportDatePreset, setExportDatePreset] = useState<"1d" | "7d" | "15d" | "30d" | "prev_month" | "1y" | "all" | "custom">("1d");
@@ -89,10 +89,16 @@ export const AdminOrderListModule = () => {
   };
 
   React.useEffect(() => {
-    if (showExportModal && !exportFromDate && !exportToDate) {
-      applyExportDatePreset("1d");
+    if (showExportModal) {
+      if (!exportFromDate && !exportToDate) {
+        applyExportDatePreset("1d");
+      }
+      if (statusFilter === "cancelled") {
+        setExportStatus("cancelled");
+        setExportFormat("csv");
+      }
     }
-  }, [showExportModal, earliestSaleDate]);
+  }, [showExportModal, earliestSaleDate, statusFilter]);
 
   React.useEffect(() => {
     setUserIdFilter(urlUserId);
@@ -264,7 +270,7 @@ export const AdminOrderListModule = () => {
             className="inline-flex items-center gap-2 px-4 py-2.5 bg-neutral-900 hover:bg-brand text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-sm transition-colors"
           >
             <ArrowDownTrayIcon className="w-4 h-4" />
-            <span>Export Sales CSV</span>
+            <span>Export CSV</span>
           </button>
         </div>
       </div>
@@ -885,6 +891,72 @@ export const AdminOrderListModule = () => {
                         </span>
                       </div>
                     </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportStatus("cancelled");
+                        setExportFormat("csv");
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all flex items-start gap-2.5 ${
+                        exportStatus === "cancelled"
+                          ? "border-brand bg-red-50/40 ring-1 ring-brand"
+                          : "border-neutral-200 hover:border-neutral-300 bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          exportStatus === "cancelled"
+                            ? "border-brand bg-brand"
+                            : "border-neutral-300 bg-white"
+                        }`}
+                      >
+                        {exportStatus === "cancelled" && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <div>
+                        <span className="block font-semibold text-neutral-900 text-xs">
+                          Cancelled Orders
+                        </span>
+                        <span className="block text-[11px] text-neutral-500 mt-0.5 leading-snug">
+                          Approved &amp; staff-cancelled orders with reason &amp; date (CSV).
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExportStatus("failed");
+                        setExportFormat("csv");
+                      }}
+                      className={`p-3 rounded-lg border text-left transition-all flex items-start gap-2.5 ${
+                        exportStatus === "failed"
+                          ? "border-brand bg-red-50/40 ring-1 ring-brand"
+                          : "border-neutral-200 hover:border-neutral-300 bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 ${
+                          exportStatus === "failed"
+                            ? "border-brand bg-brand"
+                            : "border-neutral-300 bg-white"
+                        }`}
+                      >
+                        {exportStatus === "failed" && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                        )}
+                      </span>
+                      <div>
+                        <span className="block font-semibold text-neutral-900 text-xs">
+                          Failed / Pending Payments
+                        </span>
+                        <span className="block text-[11px] text-neutral-500 mt-0.5 leading-snug">
+                          Gateway declines, back-click drop-offs &amp; abandoned checkouts (CSV).
+                        </span>
+                      </div>
+                    </button>
                   </div>
                 </div>
 
@@ -924,20 +996,26 @@ export const AdminOrderListModule = () => {
                       {[
                         { value: "xlsx", label: "Excel (.xlsx)" },
                         { value: "csv", label: "CSV (.csv)" },
-                      ].map((fmt) => (
-                        <button
-                          key={fmt.value}
-                          type="button"
-                          onClick={() => setExportFormat(fmt.value as any)}
-                          className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all ${
-                            exportFormat === fmt.value
-                              ? "bg-neutral-900 text-white shadow-xs"
-                              : "text-neutral-600 hover:text-neutral-900"
-                          }`}
-                        >
-                          {fmt.label}
-                        </button>
-                      ))}
+                      ].map((fmt) => {
+                        const isCancelledOrFailed =
+                          exportStatus === "cancelled" || exportStatus === "failed";
+                        const isDisabled = isCancelledOrFailed && fmt.value === "xlsx";
+                        return (
+                          <button
+                            key={fmt.value}
+                            type="button"
+                            disabled={isDisabled}
+                            onClick={() => setExportFormat(fmt.value as any)}
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-semibold transition-all disabled:opacity-40 disabled:cursor-not-allowed ${
+                              exportFormat === fmt.value
+                                ? "bg-neutral-900 text-white shadow-xs"
+                                : "text-neutral-600 hover:text-neutral-900"
+                            }`}
+                          >
+                            {fmt.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
@@ -946,7 +1024,9 @@ export const AdminOrderListModule = () => {
               {/* Clean Footer */}
               <div className="px-6 py-3.5 border-t border-neutral-200 bg-neutral-50/80 flex items-center justify-between gap-3">
                 <span className="text-[11px] text-neutral-500">
-                  {exportFormat === "xlsx"
+                  {exportStatus === "cancelled" || exportStatus === "failed"
+                    ? "Simple UTF-8 CSV (.csv) format for Cancelled / Failed orders"
+                    : exportFormat === "xlsx"
                     ? "Styled Tally Excel (.xlsx) with wrapped colored headers"
                     : "Plain Tally CSV (.csv) format"}
                 </span>
@@ -965,21 +1045,35 @@ export const AdminOrderListModule = () => {
                     onClick={async () => {
                       setIsExportingCsv(true);
                       try {
-                        await exportAdminSalesCsv({
-                          fromDate: exportDatePreset === "all" ? undefined : (exportFromDate || undefined),
-                          toDate: exportDatePreset === "all" ? undefined : (exportToDate || undefined),
-                          status: exportStatus,
-                          paymentMethod: exportPaymentMethod || undefined,
-                          format: exportFormat,
-                        });
-                        toast.success(`Sales ${exportFormat.toUpperCase()} exported successfully!`);
+                        const fromDate = exportDatePreset === "all" ? undefined : (exportFromDate || undefined);
+                        const toDate = exportDatePreset === "all" ? undefined : (exportToDate || undefined);
+                        if (exportStatus === "cancelled" || exportStatus === "failed") {
+                          await exportAdminCancelledFailedCsv({
+                            status: exportStatus,
+                            fromDate,
+                            toDate,
+                            paymentMethod: exportPaymentMethod || undefined,
+                          });
+                          toast.success(
+                            `${exportStatus === "cancelled" ? "Cancelled" : "Failed / Pending"} orders CSV exported!`
+                          );
+                        } else {
+                          await exportAdminSalesCsv({
+                            fromDate,
+                            toDate,
+                            status: exportStatus,
+                            paymentMethod: exportPaymentMethod || undefined,
+                            format: exportFormat,
+                          });
+                          toast.success(`Sales ${exportFormat.toUpperCase()} exported successfully!`);
+                        }
                         setShowExportModal(false);
                       } catch (err: any) {
                         toast.error(
                           err?.response?.data?.error ||
                             err?.response?.data?.message ||
                             err?.message ||
-                            "Failed to export sales file"
+                            "Failed to export file"
                         );
                       } finally {
                         setIsExportingCsv(false);

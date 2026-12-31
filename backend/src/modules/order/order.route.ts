@@ -696,6 +696,38 @@ export async function orderRouter(req: NextRequest, routePath: string[]): Promis
     return await OrderController.adminExportSalesCsv(req);
   }
 
+  /**
+   * @swagger
+   * /api/v1/orders/admin/export-cancelled-failed-csv:
+   *   get:
+   *     summary: Export Cancelled and/or Failed payment orders as CSV (Admin / Support)
+   *     tags: [Admin Orders]
+   *     parameters:
+   *       - in: query
+   *         name: status
+   *         schema: { type: string, enum: [cancelled, failed, both], default: both }
+   *       - in: query
+   *         name: fromDate
+   *         schema: { type: string }
+   *       - in: query
+   *         name: toDate
+   *         schema: { type: string }
+   *       - in: query
+   *         name: paymentMethod
+   *         schema: { type: string, enum: [prepaid, cod] }
+   *       - in: query
+   *         name: search
+   *         schema: { type: string }
+   *     responses:
+   *       200:
+   *         description: Streaming UTF-8 CSV file download
+   *       403:
+   *         description: Staff access required
+   */
+  if (method === "GET" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "export-cancelled-failed-csv") {
+    return await OrderController.adminExportCancelledFailedCsv(req);
+  }
+
   if (method === "POST" && pathLen === 2 && routePath[0] === "admin" && routePath[1] === "import-snapmint") {
     return await OrderController.adminImportSnapmint(req);
   }

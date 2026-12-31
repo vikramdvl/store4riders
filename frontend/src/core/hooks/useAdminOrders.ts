@@ -88,6 +88,49 @@ export async function exportAdminSalesCsv(params: {
   window.URL.revokeObjectURL(url);
 }
 
+export async function exportAdminCancelledFailedCsv(params: {
+  status: "cancelled" | "failed" | "both";
+  fromDate?: string;
+  toDate?: string;
+  paymentMethod?: "prepaid" | "cod";
+  search?: string;
+}) {
+  try {
+    const response = await apiClient.get("/orders/admin/export-cancelled-failed-csv", {
+      params,
+      responseType: "blob",
+    });
+    const disposition = String(response.headers?.["content-disposition"] || "");
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const filename =
+      match?.[1] ||
+      `orders-${params.status}-${new Date().toISOString().slice(0, 10)}.csv`;
+    const blob = new Blob([response.data], { type: "text/csv;charset=utf-8;" });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  } catch (err: any) {
+    let message = err?.message || "Failed to export CSV";
+    const data = err?.response?.data;
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text());
+        message = parsed?.error || parsed?.message || message;
+      } catch {
+        // Keep fallback message
+      }
+    } else if (data?.error || data?.message) {
+      message = data.error || data.message;
+    }
+    throw new Error(message);
+  }
+}
+
 export function useAdminUpdateOrderStatus() {
   const queryClient = useQueryClient();
   return useMutation({

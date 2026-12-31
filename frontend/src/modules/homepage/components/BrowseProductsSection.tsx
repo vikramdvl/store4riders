@@ -3,7 +3,7 @@
 import { DeferredMedia } from "@/components/ui/DeferredMedia";
 
 import React, { useRef, useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { IntentPrefetchLink } from "@/components/ui/IntentPrefetchLink";
 import { ChevronLeftIcon, ChevronRightIcon } from "@heroicons/react/24/solid";
 import CdnImage from "@/components/ui/CdnImage";
 import { BrowseProductData } from "../types/homepage.types";
@@ -189,10 +189,9 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
             ))
           ) : (
             products.map((product, idx) => (
-              <Link
+              <IntentPrefetchLink
                 key={product.id}
                 href={product.productUrl}
-                prefetch={false}
                 className={
                   isScroll
                     ? "block snap-start shrink-0 w-[165px] min-[375px]:w-[185px] sm:w-[220px] md:w-[260px] lg:w-[calc((100%-3*1.5rem)/4)]"
@@ -200,7 +199,7 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
                 }
               >
                 <GridProductCard product={product} deferImage={idx >= 2} />
-              </Link>
+              </IntentPrefetchLink>
             ))
           )}
         </div>
@@ -226,14 +225,13 @@ export const BrowseProductsSection: React.FC<BrowseProductsSectionProps> = ({
       {/* Conditional See More Button */}
       {showSeeMore && (
         <div className="mt-8 md:mt-12 flex justify-center">
-          <Link
+          <IntentPrefetchLink
             href={seeMoreLink || "/products?q=touring"}
-            prefetch={false}
             className="bg-banner hover:bg-orange-600 text-white px-8 md:px-12 py-3 md:py-3.5 text-xs sm:text-sm font-bold tracking-[0.2em] transition-all duration-300 rounded-sm active:scale-[0.99]"
           >
             {seeMoreText || "SEE MORE"}
             <span className="sr-only"> {title}</span>
-          </Link>
+          </IntentPrefetchLink>
         </div>
       )}
     </section>

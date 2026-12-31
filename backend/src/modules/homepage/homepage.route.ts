@@ -3,6 +3,7 @@
  * @description Route handler and Swagger documentation for Homepage and SEO configuration.
  */
 import { HomepageController } from "./homepage.controller";
+import { ApiResponse } from "../../core/response/ApiResponse";
 import { checkAdmin } from "../../core/middlewares/admin";
 import { extractUserFromAuth } from "../../core/middlewares/auth";
 import { UserService } from "../user/user.service";
@@ -72,9 +73,15 @@ export async function homepageRouter(req: any, routePath: string) {
     return HomepageController.handleWebhook(req);
   }
 
-  // GET /homepage/reel-video/:id
-  if (method === "GET" && routePath.startsWith("reel-video/")) {
-    const reelId = decodeURIComponent(routePath.slice("reel-video/".length).split("/")[0] || "");
+  // GET / HEAD /homepage/reel-video/:id
+  if ((method === "GET" || method === "HEAD") && routePath.startsWith("reel-video/")) {
+    const rawId = routePath.slice("reel-video/".length).split("/")[0] || "";
+    let reelId = "";
+    try {
+      reelId = decodeURIComponent(rawId);
+    } catch {
+      return ApiResponse.error("Invalid reel ID", 400);
+    }
     return HomepageController.streamReelVideo(req, reelId);
   }
 

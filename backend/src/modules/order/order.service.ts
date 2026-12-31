@@ -7922,6 +7922,314 @@ export class OrderService {
     };
   }
 
+  private static readonly CANCELLED_ONLY_CSV_HEADERS = [
+    "Order Number",
+    "Status",
+    "Order Date (IST)",
+    "Cancelled Date (IST)",
+    "Customer Name",
+    "Phone",
+    "Email",
+    "City",
+    "State",
+    "Pincode",
+    "Payment Method",
+    "Amount (INR)",
+    "Items",
+    "Cancel Reason",
+    "Cancelled By",
+    "Payment Ref",
+  ];
+
+  private static readonly FAILED_ONLY_CSV_HEADERS = [
+    "Order Number",
+    "Status",
+    "Order Date (IST)",
+    "Customer Name",
+    "Phone",
+    "Email",
+    "City",
+    "State",
+    "Pincode",
+    "Payment Method",
+    "Amount (INR)",
+    "Items",
+    "Failure Reason",
+    "Payment Ref",
+  ];
+
+  private static readonly CANCELLED_FAILED_CSV_HEADERS = [
+    "Order Number",
+    "Status",
+    "Order Date (IST)",
+    "Cancelled Date (IST)",
+    "Customer Name",
+    "Phone",
+    "Email",
+    "City",
+    "State",
+    "Pincode",
+    "Payment Method",
+    "Amount (INR)",
+    "Items",
+    "Reason",
+    "Cancelled By",
+    "Payment Ref",
+  ];
+
+  private static buildCancelledFailedCsvQuery(query: {
+    status?: "cancelled" | "failed" | "both";
+    fromDate?: string;
+    toDate?: string;
+    paymentMethod?: "prepaid" | "cod";
+    search?: string;
+  }): any {
+    const dbQuery: any = {};
+    const statusMode = query.status || "both";
+    if (statusMode === "cancelled") {
+      dbQuery.status = "cancelled";
+    } else if (statusMode === "failed") {
+      dbQuery.status = { $in: ["failed", "pending_payment"] };
+    } else {
+      dbQuery.status = { $in: ["cancelled", "failed", "pending_payment"] };
+    }
+
+    if (query.paymentMethod === "prepaid") {
+      dbQuery.paymentMethod = { $ne: "cod" };
+    } else if (query.paymentMethod === "cod") {
+      dbQuery.paymentMethod = "cod";
+    }
+
+    const andConditions: any[] = [];
+
+    if (query.fromDate || query.toDate) {
+      const dateRange: any = {};
+      if (query.fromDate) {
+        const isYmd = /^\d{4}-\d{2}-\d{2}$/.test(query.fromDate.trim());
+        const start = isYmd
+          ? new Date(`${query.fromDate.trim()}T00:00:00.000+05:30`)
+          : new Date(query.fromDate);
+        if (!Number.isNaN(start.getTime())) {
+          if (!isYmd) start.setHours(0, 0, 0, 0);
+          dateRange.$gte = start;
+        }
+      }
+      if (query.toDate) {
+        const isYmd = /^\d{4}-\d{2}-\d{2}$/.test(query.toDate.trim());
+        const end = isYmd
+          ? new Date(`${query.toDate.trim()}T23:59:59.999+05:30`)
+          : new Date(query.toDate);
+        if (!Number.isNaN(end.getTime())) {
+          if (!isYmd) end.setHours(23, 59, 59, 999);
+          dateRange.$lte = end;
+        }
+      }
+      if (dateRange.$gte && dateRange.$lte && dateRange.$gte > dateRange.$lte) {
+        throw new ValidationError("From date cannot be later than To date");
+      }
+      if (Object.keys(dateRange).length > 0) {
+        if (statusMode === "cancelled") {
+          andConditions.push({
+            $or: [
+              { cancelledAt: dateRange },
+              { "cancellationRequest.reviewedAt": dateRange },
+              { createdAt: dateRange },
+            ],
+          });
+        } else {
+          dbQuery.createdAt = dateRange;
+        }
+      }
+    }
+
+    if (query.search && query.search.trim()) {
+      const cleanSearch = query.search.trim();
+      const strippedOrder = cleanSearch.replace(/^(order|ord|#|\s)+/i, "").trim();
+      const escaped = cleanSearch.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+      const escapedOrder = strippedOrder.replace(/[-\/\\^$*+?.()|[\]{}]/g, "\\$&");
+      const orConds: any[] = [
+        { orderNumber: { $regex: escaped, $options: "i" } },
+        { "shippingAddress.fullName": { $regex: escaped, $options: "i" } },
+        { "shippingAddress.phone": { $regex: escaped, $options: "i" } },
+        { guestEmail: { $regex: escaped, $options: "i" } },
+        { "items.name": { $regex: escaped, $options: "i" } },
+        { "items.sku": { $regex: escaped, $options: "i" } },
+      ];
+      if (strippedOrder && strippedOrder !== cleanSearch) {
+        orConds.push({ orderNumber: { $regex: escapedOrder, $options: "i" } });
+      }
+      andConditions.push({ $or: orConds });
+    }
+
+    if (andConditions.length > 0) {
+      dbQuery.$and = andConditions;
+    }
+
+    return dbQuery;
+  }
+
+  static formatCancelledFailedCsvRow(
+    order: any,
+    mode: "cancelled" | "failed" | "both" = "both"
+  ): string {
+    const formatIstDateTime = (dateVal: any): string => {
+      if (!dateVal) return "";
+      const d = new Date(dateVal);
+      if (Number.isNaN(d.getTime())) return "";
+      return new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      })
+        .format(d)
+        .replace(",", "");
+    };
+
+    const status = String(order?.status || "");
+    const addr = order?.shippingAddress || {};
+    const email = order?.guestEmail || addr?.email || order?.userId?.email || "";
+    const itemsSummary = Array.isArray(order?.items)
+      ? order.items
+          .map((item: any) => `${item?.name || "Item"} x ${Number(item?.quantity || 1)}`)
+          .join("; ")
+      : "";
+    const cancelReason =
+      order?.cancelReason ||
+      order?.cancellationRequest?.reason ||
+      order?.cancellationRequest?.adminNote ||
+      "";
+    const reason =
+      status === "cancelled" ? cancelReason : order?.failureReason || "";
+    const cancelledAtValue =
+      order?.cancelledAt || order?.cancellationRequest?.reviewedAt || "";
+    const amount = Number(order?.pricing?.total ?? 0);
+
+    const cells: { val: unknown; isNumeric?: boolean }[] =
+      mode === "failed"
+        ? [
+            { val: order?.orderNumber || "" },
+            { val: status },
+            { val: formatIstDateTime(order?.createdAt) },
+            { val: addr?.fullName || "" },
+            { val: addr?.phone || "" },
+            { val: email },
+            { val: addr?.city || "" },
+            { val: addr?.state || "" },
+            { val: addr?.pincode || "" },
+            { val: String(order?.paymentMethod || "").toUpperCase() },
+            { val: Number.isFinite(amount) ? amount.toFixed(2) : "0.00", isNumeric: true },
+            { val: itemsSummary },
+            { val: order?.failureReason || "" },
+            { val: order?.paymentId || "" },
+          ]
+        : [
+            { val: order?.orderNumber || "" },
+            { val: status },
+            { val: formatIstDateTime(order?.createdAt) },
+            { val: status === "cancelled" ? formatIstDateTime(cancelledAtValue) : "" },
+            { val: addr?.fullName || "" },
+            { val: addr?.phone || "" },
+            { val: email },
+            { val: addr?.city || "" },
+            { val: addr?.state || "" },
+            { val: addr?.pincode || "" },
+            { val: String(order?.paymentMethod || "").toUpperCase() },
+            { val: Number.isFinite(amount) ? amount.toFixed(2) : "0.00", isNumeric: true },
+            { val: itemsSummary },
+            { val: reason },
+            { val: status === "cancelled" ? order?.cancelledBy || "" : "" },
+            { val: order?.paymentId || "" },
+          ];
+
+    return cells
+      .map((cell) => this.escapeTallyCsvCell(cell.val, Boolean(cell.isNumeric)))
+      .join(",");
+  }
+
+  /**
+   * Streams Cancelled and/or Failed payment orders in a simple, Excel-friendly UTF-8 CSV.
+   */
+  static async exportCancelledFailedCsvStream(query: {
+    status?: "cancelled" | "failed" | "both";
+    fromDate?: string;
+    toDate?: string;
+    paymentMethod?: "prepaid" | "cod";
+    search?: string;
+  }): Promise<{ stream: ReadableStream<Uint8Array>; filename: string }> {
+    const mode = query.status || "both";
+    const dbQuery = this.buildCancelledFailedCsvQuery(query);
+    const { OrderModel } = await import("./order.model");
+
+    const orders = await OrderModel.find(dbQuery)
+      .sort({ createdAt: -1 })
+      .select(
+        "orderNumber status createdAt cancelledAt cancelReason cancelledBy cancellationRequest failureReason guestEmail shippingAddress paymentMethod pricing items paymentId userId"
+      )
+      .lean()
+      .exec();
+
+    const userIds = Array.from(
+      new Set(
+        orders
+          .filter((o: any) => !o?.guestEmail && !o?.shippingAddress?.email && o?.userId)
+          .map((o: any) => String(o.userId))
+      )
+    );
+    const userEmailMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      try {
+        const { UserModel } = await import("../user/user.model");
+        const users = await UserModel.find({ _id: { $in: userIds } })
+          .select("_id email")
+          .lean()
+          .exec();
+        for (const u of users as any[]) {
+          if (u?._id && u?.email) {
+            userEmailMap.set(String(u._id), String(u.email));
+          }
+        }
+      } catch (err) {
+        logger.warn("[OrderService] Failed to resolve user emails for CSV export:", err);
+      }
+    }
+
+    const encoder = new TextEncoder();
+    const headers =
+      mode === "cancelled"
+        ? this.CANCELLED_ONLY_CSV_HEADERS
+        : mode === "failed"
+        ? this.FAILED_ONLY_CSV_HEADERS
+        : this.CANCELLED_FAILED_CSV_HEADERS;
+    const headerLine = headers.map((h) => this.escapeTallyCsvCell(h)).join(",");
+    const lines = [headerLine];
+    for (const order of orders as any[]) {
+      const uid = order?.userId ? String(order.userId) : "";
+      const enriched =
+        uid && !order?.guestEmail && !order?.shippingAddress?.email && userEmailMap.has(uid)
+          ? { ...order, guestEmail: userEmailMap.get(uid) }
+          : order;
+      lines.push(OrderService.formatCancelledFailedCsvRow(enriched, mode));
+    }
+    const csvBytes = encoder.encode(`\uFEFF${lines.join("\r\n")}`);
+
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(csvBytes);
+        controller.close();
+      },
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+    return {
+      stream,
+      filename: `orders-${mode}-${today}.csv`,
+    };
+  }
+
   /**
    * Imports pre-authorized/successful Snapmint orders from Snapmint's portal export (CSV/XLSX)
    * directly into the standard confirmed order flow (orderNumber, stock, payment, email, WhatsApp, invoice).

@@ -1234,9 +1234,12 @@ export class HomepageService {
   }
 
   /**
-   * Resolves a stored direct video stream URL for a reel by its ID (SSRF-safe lookup).
+   * Resolves a stored direct video stream URL (and optional Instagram permalink for expiry recovery)
+   * for a reel by its ID (SSRF-safe lookup).
    */
-  static async getReelVideoUrlById(reelId: string): Promise<string> {
+  static async getReelPlaybackTargetById(
+    reelId: string
+  ): Promise<{ videoUrl: string; instagramUrl?: string }> {
     if (!reelId) {
       throw new NotFoundError("Reel video");
     }
@@ -1248,7 +1251,20 @@ export class HomepageService {
     if (!match?.videoUrl || !match.videoUrl.startsWith("https://") || !isDirectVideoUrl(match.videoUrl)) {
       throw new NotFoundError("Reel video");
     }
-    return match.videoUrl;
+    return {
+      videoUrl: match.videoUrl,
+      ...(typeof match.instagramUrl === "string" && match.instagramUrl.startsWith("https://")
+        ? { instagramUrl: match.instagramUrl }
+        : {}),
+    };
+  }
+
+  /**
+   * Resolves a stored direct video stream URL for a reel by its ID (SSRF-safe lookup).
+   */
+  static async getReelVideoUrlById(reelId: string): Promise<string> {
+    const target = await this.getReelPlaybackTargetById(reelId);
+    return target.videoUrl;
   }
 
   /**
@@ -1298,15 +1314,28 @@ export class HomepageService {
       if (!res.ok) return result;
       const html = await res.text();
 
-      // 1. Direct high-definition MP4 stream
+      // 1. Direct high-definition MP4 stream (decode JSON unicode & HTML escapes before stripping slashes)
       const vIdx = html.indexOf("video_url");
       if (vIdx !== -1) {
         const httpIdx = html.indexOf("https:", vIdx);
-        const endIdx = html.indexOf(".mp4", httpIdx);
+        const endIdx = httpIdx !== -1 ? html.indexOf(".mp4", httpIdx) : -1;
         if (httpIdx !== -1 && endIdx !== -1) {
           const quoteIdx = html.indexOf('"', endIdx);
-          const rawUrl = html.slice(httpIdx, quoteIdx);
-          result.videoUrl = rawUrl.replace(/\\+/g, "").replace(/&amp;/g, "&");
+          if (quoteIdx > endIdx) {
+            const rawUrl = html.slice(httpIdx, quoteIdx);
+            const decodedUrl = rawUrl
+              .replace(/\\u0026/gi, "&")
+              .replace(/\\u0025/gi, "%")
+              .replace(/\\u003d/gi, "=")
+              .replace(/\\u002f/gi, "/")
+              .replace(/\\\//g, "/")
+              .replace(/\\+$/g, "")
+              .replace(/\\+/g, "")
+              .replace(/&amp;/g, "&");
+            if (decodedUrl.startsWith("https://") && isDirectVideoUrl(decodedUrl)) {
+              result.videoUrl = decodedUrl;
+            }
+          }
         }
       }
 

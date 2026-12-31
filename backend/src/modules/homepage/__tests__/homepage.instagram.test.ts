@@ -36,6 +36,7 @@ vi.mock("../../category/category.repository", () => ({
 }));
 
 import { HomepageService } from "../homepage.service";
+import { HomepageController } from "../homepage.controller";
 import { HomepageRepository } from "../homepage.repository";
 import { setCache, deleteCache } from "@/core/cache/redis";
 import { deleteS3ObjectsByUrls, isS3Configured, uploadBufferToS3 } from "@/core/storage/s3";
@@ -375,5 +376,125 @@ describe("HomepageService Instagram Sync & Embed Fallback", () => {
     expect(deletedUrls).toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/evicted-video.mp4");
     expect(deletedUrls).not.toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-thumb.webp");
     expect(deletedUrls).not.toContain("https://d2zuvpvc0pfkya.cloudfront.net/uploads/kept-video.mp4");
+  });
+
+  it("extractVideoData properly decodes JSON unicode-escaped Meta URLs (\\u0026, \\u003d, \\/)", async () => {
+    const escapedHtml =
+      '{"video_url":"https:\\/\\/instagram.fbom19-6.fna.fbcdn.net\\/o1\\/v\\/t2\\/f2\\/m86\\/sample.mp4?efg\\u003dabc\\u0026oh\\u003d123\\u0026oe\\u003d456","video_view_count":1234}';
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => escapedHtml,
+    }) as any;
+
+    const data = await HomepageService.extractVideoData(
+      "https://www.instagram.com/reel/ESCAPED123/"
+    );
+
+    expect(data.videoUrl).toBe(
+      "https://instagram.fbom19-6.fna.fbcdn.net/o1/v/t2/f2/m86/sample.mp4?efg=abc&oh=123&oe=456"
+    );
+    expect(data.viewsCount).toBe(1234);
+  });
+
+  it("streamReelVideo forwards Range/206, normalizes octet-stream to video/mp4, and supports HEAD without body", async () => {
+    const baseConfig = buildMinimalHomepageConfig();
+    baseConfig.sections.socialMedia!.reels = [
+      {
+        id: "stream-1",
+        title: "Stream Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/thumb.webp",
+        videoType: "upload",
+        videoUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/reel-1.mp4",
+        instagramUrl: "https://www.instagram.com/reel/STREAM1/",
+        order: 1,
+        isActive: true,
+      },
+    ];
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+
+    globalThis.fetch = vi.fn().mockImplementation(async () =>
+      new Response(new Uint8Array([0, 1, 2, 3]), {
+        status: 206,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-range": "bytes 0-3/1000",
+          "content-length": "4",
+        },
+      })
+    ) as any;
+
+    const getRes = await HomepageController.streamReelVideo(
+      { method: "GET", headers: new Headers({ range: "bytes=0-3" }) },
+      "stream-1"
+    );
+    expect(getRes.status).toBe(206);
+    expect(getRes.headers.get("content-type")).toBe("video/mp4");
+    expect(getRes.headers.get("accept-ranges")).toBe("bytes");
+    expect(getRes.headers.get("content-range")).toBe("bytes 0-3/1000");
+    expect(getRes.headers.get("x-content-type-options")).toBe("nosniff");
+
+    const headRes = await HomepageController.streamReelVideo(
+      { method: "HEAD", headers: new Headers() },
+      "stream-1"
+    );
+    expect(headRes.status).toBe(206);
+    expect(headRes.body).toBeNull();
+  });
+
+  it("streamReelVideo auto-refreshes expired Meta CDN URL (403) once from Instagram permalink and returns 502 on upstream failure", async () => {
+    const expiredUrl = "https://instagram.fbom19-6.fna.fbcdn.net/o1/v/t2/f2/m86/expired.mp4?oh=old";
+    const freshUrl = "https://instagram.fbom19-6.fna.fbcdn.net/o1/v/t2/f2/m86/fresh.mp4?oh=new";
+    const baseConfig = buildMinimalHomepageConfig();
+    baseConfig.sections.socialMedia!.reels = [
+      {
+        id: "meta-1",
+        title: "Meta Reel",
+        thumbnailUrl: "https://d2zuvpvc0pfkya.cloudfront.net/uploads/thumb.webp",
+        videoType: "upload",
+        videoUrl: expiredUrl,
+        instagramUrl: "https://www.instagram.com/reel/META1/",
+        order: 1,
+        isActive: true,
+      },
+    ];
+    vi.mocked(HomepageRepository.getConfig).mockResolvedValue(baseConfig);
+
+    vi.spyOn(HomepageService, "extractVideoData").mockResolvedValue({
+      videoUrl: freshUrl,
+      viewsCount: null,
+      likesCount: null,
+    });
+
+    globalThis.fetch = vi.fn().mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === expiredUrl) {
+        return new Response("expired", { status: 403 });
+      }
+      if (url === freshUrl) {
+        return new Response(new Uint8Array([1, 2]), {
+          status: 206,
+          headers: {
+            "content-type": "video/mp4",
+            "content-range": "bytes 0-1/100",
+          },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as any;
+
+    const refreshedRes = await HomepageController.streamReelVideo(
+      { method: "GET", headers: new Headers({ range: "bytes=0-1" }) },
+      "meta-1"
+    );
+    expect(refreshedRes.status).toBe(206);
+    expect(refreshedRes.headers.get("content-type")).toBe("video/mp4");
+
+    // Simulate network failure on both stored and refreshed URL -> clean 502 instead of crash
+    globalThis.fetch = vi.fn().mockRejectedValue(new Error("ECONNRESET")) as any;
+    const failedRes = await HomepageController.streamReelVideo(
+      { method: "GET", headers: new Headers() },
+      "meta-1"
+    );
+    expect(failedRes.status).toBe(502);
   });
 });

@@ -2,7 +2,7 @@
 
 import React from "react";
 import Image from "next/image";
-import Link from "next/link";
+import { IntentPrefetchLink } from "@/components/ui/IntentPrefetchLink";
 import { CategoryCardData } from "../types/homepage.types";
 import { normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
 
@@ -24,9 +24,8 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
   className = "",
 }) => {
   return (
-    <Link
+    <IntentPrefetchLink
       href={data.linkUrl}
-      prefetch={false}
       className={`group relative overflow-hidden block w-full bg-neutral-900 rounded-lg ${className}`}
     >
       <Image
@@ -54,7 +53,7 @@ const CategoryCard: React.FC<{ data: CategoryCardData; className?: string }> = (
           </div>
         </div>
       </div>
-    </Link>
+    </IntentPrefetchLink>
   );
 };
 

@@ -47,9 +47,10 @@ export const isOriginAllowed = (rawOrigin: string): boolean => {
   );
 };
 
-export const ALLOWED_CORS_METHODS = "GET, POST, PUT, PATCH, DELETE, OPTIONS";
+export const ALLOWED_CORS_METHODS = "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS";
 export const ALLOWED_CORS_HEADERS =
-  "Content-Type, Authorization, x-auth-scope, X-Auth-Scope, x-csrf-token, X-CSRF-Token, x-request-id, idempotency-key, Idempotency-Key, Accept, Cache-Control, X-Requested-With, Pragma";
+  "Content-Type, Authorization, x-auth-scope, X-Auth-Scope, x-csrf-token, X-CSRF-Token, x-request-id, idempotency-key, Idempotency-Key, Accept, Cache-Control, X-Requested-With, Pragma, Range";
+export const EXPOSED_CORS_HEADERS = "Content-Range, Content-Length, Accept-Ranges";
 
 export const resolveAllowedCorsOrigin = (rawOrigin: string): string => {
   const origin = normalizeOrigin(rawOrigin);
@@ -84,6 +85,7 @@ export const applyCors = (req: NextRequest, res: NextResponse): NextResponse => 
   res.headers.set("Access-Control-Allow-Origin", allowedOrigin);
   res.headers.set("Access-Control-Allow-Methods", ALLOWED_CORS_METHODS);
   res.headers.set("Access-Control-Allow-Headers", ALLOWED_CORS_HEADERS);
+  res.headers.set("Access-Control-Expose-Headers", EXPOSED_CORS_HEADERS);
   res.headers.set("Access-Control-Allow-Credentials", "true");
   res.headers.set("Access-Control-Max-Age", "86400"); // Cache preflight for 24 hours
   return res;

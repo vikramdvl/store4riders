@@ -5,14 +5,13 @@ import { redirectIfMatchedOrNotFound } from "@/core/utils/urlRedirects";
 import { ProductsPageModule } from "@/modules/catalog/components/ProductsPageModule";
 import { ProductDetailPageModule } from "@/modules/product-detail/components/ProductDetailPageModule";
 import {
-  resolveActiveSpecialPrice,
   resolveProductSpecificationsFromTree,
   normalizeLegacyMediaUrl,
   pickMetaSupportedImageUrl,
 } from "@store4riders/shared-utils";
 import { PolicyPageLayout } from "@/components/layout/PolicyPageLayout";
 import ProductsLoading from "../products/loading";
-import ProductDetailLoading from "../products/[slug]/loading";
+import { getSharedPublicSettings } from "@/core/utils/serverPublicSettings";
 import {
   buildProductSchema,
   buildProductOpenGraphTags,
@@ -98,32 +97,6 @@ const getProduct = cache(async (slug: string) => {
   }
 });
 
-function slimRecommendationProduct(p: any) {
-  if (!p || typeof p !== "object") return p;
-  let effectiveBase = Number(p.basePrice) || 0;
-  if (effectiveBase === 0 && Array.isArray(p.variants) && p.variants.length > 0) {
-    const vp = p.variants.map((v: any) => Number(v?.price) || 0).filter((pr: number) => pr > 0);
-    if (vp.length > 0) effectiveBase = Math.min(...vp);
-  }
-  const resolvedThumb = getProductThumbnailUrl(p);
-  const validThumb = resolvedThumb && resolvedThumb !== "/no-image.svg" ? resolvedThumb : "";
-  return {
-    _id: p._id,
-    name: p.name,
-    slug: p.slug,
-    basePrice: effectiveBase,
-    specialPrice: resolveActiveSpecialPrice({
-      basePrice: effectiveBase > 0 ? effectiveBase : undefined,
-      specialPrice: p.specialPrice,
-      specialPriceFromDate: p.specialPriceFromDate,
-      specialPriceToDate: p.specialPriceToDate,
-    }),
-    magentoCategories: p.magentoCategories,
-    thumbnail: validThumb || p.thumbnail,
-    images: validThumb ? [{ url: validThumb }] : [],
-  };
-}
-
 const getCategoryInitialAggregations = cache(async (slug: string) => {
   try {
     const cleanSlug = (slug || "").split("/").filter(Boolean).pop() || slug;
@@ -134,34 +107,6 @@ const getCategoryInitialAggregations = cache(async (slug: string) => {
     if (!res.ok) return undefined;
     const json = await res.json();
     return json?.data || undefined;
-  } catch {
-    return undefined;
-  }
-});
-
-const getProductKit = cache(async (slug: string) => {
-  try {
-    const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/kit`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(2500),
-    });
-    if (!res.ok) return undefined;
-    const json = await res.json();
-    return Array.isArray(json?.data) ? json.data.map(slimRecommendationProduct) : undefined;
-  } catch {
-    return undefined;
-  }
-});
-
-const getProductUpsell = cache(async (slug: string) => {
-  try {
-    const res = await fetch(`${API_BASE}/products/${encodeURIComponent(slug)}/upsell`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(2500),
-    });
-    if (!res.ok) return undefined;
-    const json = await res.json();
-    return Array.isArray(json?.data) ? json.data.map(slimRecommendationProduct) : undefined;
   } catch {
     return undefined;
   }
@@ -216,23 +161,9 @@ const getCategoryInitialProducts = cache(async (category: string) => {
   };
 });
 
-const getStoreSettings = cache(async (): Promise<any | null> => {
-  try {
-    const res = await fetch(`${API_BASE}/settings`, {
-      next: { revalidate: 300 },
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    return json?.data || null;
-  } catch {
-    return null;
-  }
-});
-
 const getPolicyPage = cache(async (candidateSlug: string) => {
   try {
-    const settings = await getStoreSettings();
+    const settings = await getSharedPublicSettings();
     const cleanTarget = candidateSlug.toLowerCase().trim();
     const policyPages: any[] = settings?.policyPages || [];
     return (
@@ -389,18 +320,10 @@ async function ProductPageBody({
   const needsSpecEnrichment = Boolean(
     product && (needsTreeResolution || (hasBackendTemplate && !hasBackendSpecs))
   );
-  const hasRelatedSkus = Boolean(
-    Array.isArray(product?.relatedSkus) && product.relatedSkus.some((s: string) => Boolean(s?.trim()))
-  );
-  const hasUpsellSkus = Boolean(
-    Array.isArray(product?.upsellSkus) && product.upsellSkus.some((s: string) => Boolean(s?.trim()))
-  );
-
-  const [tree, initialKitProducts, initialUpsellProducts, storeSettings] = await Promise.all([
+  const [tree, storeSettings] = await Promise.all([
     needsTreeResolution ? getCategoryTree() : Promise.resolve([] as any[]),
-    hasRelatedSkus ? getProductKit(candidateSlug) : Promise.resolve(undefined),
-    hasUpsellSkus ? getProductUpsell(candidateSlug) : Promise.resolve(undefined),
-    getStoreSettings(),
+    // Reuse request-deduplicated public settings shared with RootLayout (GET /settings is admin-only)
+    getSharedPublicSettings(),
   ]);
 
   if (needsSpecEnrichment) {
@@ -472,8 +395,6 @@ async function ProductPageBody({
       )}
       <ProductDetailPageModule
         initialProduct={product}
-        initialKitProducts={initialKitProducts}
-        initialUpsellProducts={initialUpsellProducts}
         serverFullDescription={serverFullDescription}
         slug={candidateSlug}
         initialColorQuery={initialColorQuery}
@@ -582,6 +503,13 @@ async function renderProductPage(
   const productOgTags = buildProductOpenGraphTags(rawProduct);
   const heroPreloadUrl = resolveInitialHeroPreloadUrl(rawProduct, initialColorQuery);
 
+  const productBody = await ProductPageBody({
+    rawProduct,
+    candidateSlug,
+    initialColorQuery,
+    initialSizeQuery,
+  });
+
   return (
     <>
       {heroPreloadUrl && (
@@ -596,14 +524,7 @@ async function renderProductPage(
       {productOgTags.map((tag) => (
         <meta key={tag.property} property={tag.property} content={tag.content} />
       ))}
-      <Suspense fallback={<ProductDetailLoading />}>
-        <ProductPageBody
-          rawProduct={rawProduct}
-          candidateSlug={candidateSlug}
-          initialColorQuery={initialColorQuery}
-          initialSizeQuery={initialSizeQuery}
-        />
-      </Suspense>
+      {productBody}
     </>
   );
 }

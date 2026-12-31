@@ -2424,5 +2424,29 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       }
     });
   });
+
+  describe("parseCourierTimestamp", () => {
+    it("interprets naive IST courier timestamps as +05:30 instead of UTC", () => {
+      const sr = ShipmentService.parseCourierTimestamp("2026-12-31 19:37:00");
+      expect(sr?.toISOString()).toBe("2026-12-31T14:07:00.000Z");
+
+      const dlv = ShipmentService.parseCourierTimestamp("2026-12-31T17:52:00.123");
+      expect(dlv?.toISOString()).toBe("2026-12-31T12:22:00.123Z");
+
+      const dmy = ShipmentService.parseCourierTimestamp("31-12-2026 19:37:00");
+      expect(dmy?.toISOString()).toBe("2026-12-31T14:07:00.000Z");
+
+      const slash = ShipmentService.parseCourierTimestamp("31/12/2026 12:52");
+      expect(slash?.toISOString()).toBe("2026-12-31T07:22:00.000Z");
+    });
+
+    it("preserves explicit timezone offsets (Z or +05:30) without double shifting", () => {
+      const utc = ShipmentService.parseCourierTimestamp("2026-12-31T14:07:00.000Z");
+      expect(utc?.toISOString()).toBe("2026-12-31T14:07:00.000Z");
+
+      const ist = ShipmentService.parseCourierTimestamp("2026-12-31T19:37:00+05:30");
+      expect(ist?.toISOString()).toBe("2026-12-31T14:07:00.000Z");
+    });
+  });
 });
 
