@@ -18,6 +18,9 @@ import {
   extractVariantColorFromAttributes,
   extractVariantSecondaryOption,
   formatPrice,
+  isMeaningfulVariantValue,
+  isVariantColorKey,
+  parseConfigurableVariationLabels,
   resolveActiveSpecialPrice,
   resolveOrderQuantityBounds,
   sortSizes,
@@ -39,8 +42,35 @@ export interface QuickAddModalProps {
   initialSelectedSize?: string | null;
 }
 
-const isJunkVariantVal = (val?: string) =>
-  Boolean(val && ["standard", "default", "none", "n/a", "na", "-", "--"].includes(val.trim().toLowerCase()));
+const isJunkVariantVal = (val?: string) => !isMeaningfulVariantValue(val);
+
+const getVariantAttrs = (variant: any): Record<string, any> =>
+  variant?.attributes instanceof Map
+    ? Object.fromEntries(variant.attributes)
+    : (variant?.attributes || {});
+
+const normalizeColorKey = (color: string): string => {
+  if (!color) return "";
+  return color
+    .toLowerCase()
+    .replace(/\./g, " ")
+    .replace(/\s*\/\s*/g, "/")
+    .replace(/\s+/g, " ")
+    .trim();
+};
+
+const parseVariantStock = (variant: any): number | null => {
+  if (variant?.stock === undefined || variant?.stock === null || variant?.stock === "") {
+    return null;
+  }
+  const parsed = Number(variant.stock);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : null;
+};
+
+const toTitleCaseLabel = (upperLabel: string): string =>
+  upperLabel
+    .toLowerCase()
+    .replace(/\b\w/g, (ch) => ch.toUpperCase());
 
 export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   isOpen,
@@ -58,6 +88,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   const [quantity, setQuantity] = useState<number>(1);
   const [sizeError, setSizeError] = useState<boolean>(false);
   const [isAddedSuccess, setIsAddedSuccess] = useState<boolean>(false);
+  const initializedSessionRef = React.useRef<string | null>(null);
+  const userTouchedSelectionRef = React.useRef<boolean>(false);
 
   useEffect(() => {
     setMounted(true);
@@ -72,6 +104,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   );
 
   const activeProduct = fullProduct || product.rawProduct || (product as any);
+  const variationLabels = activeProduct?.configurableVariationLabels;
   const rawVariants = useMemo(() => {
     return Array.isArray(activeProduct?.variants) ? activeProduct.variants : [];
   }, [activeProduct]);
@@ -84,7 +117,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     if (product.colors && Array.isArray(product.colors)) {
       product.colors.forEach((c) => {
         if (c.name && !isJunkVariantVal(c.name)) {
-          map.set(c.name.trim().toLowerCase(), c);
+          map.set(normalizeColorKey(c.name), c);
         }
       });
     }
@@ -92,14 +125,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     // From rawVariants (only in-stock colors when variants carry stock data)
     if (rawVariants.length > 0) {
       const allowBackorders = Boolean(activeProduct?.allowBackorders);
-      const hasAnyInStockVariant = allowBackorders || rawVariants.some((v: any) => (Number(v?.stock) || 0) > 0);
+      const hasAnyInStockVariant =
+        allowBackorders ||
+        rawVariants.some((v: any) => {
+          const st = parseVariantStock(v);
+          return st === null || st > 0;
+        });
       rawVariants.forEach((v: any) => {
-        const isAvailable = allowBackorders || !hasAnyInStockVariant || (Number(v?.stock) || 0) > 0;
+        const st = parseVariantStock(v);
+        const isAvailable = allowBackorders || !hasAnyInStockVariant || st === null || st > 0;
         if (!isAvailable) return;
-        const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-        const cVal = attrs.color || attrs.colour;
+        const attrs = getVariantAttrs(v);
+        const cVal = extractVariantColorFromAttributes(attrs);
         if (cVal && !isJunkVariantVal(cVal)) {
-          const key = cVal.trim().toLowerCase();
+          const key = normalizeColorKey(cVal);
           if (!map.has(key)) {
             map.set(key, {
               name: cVal.trim(),
@@ -115,10 +154,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
     // From legacy configurableVariations
     if (map.size === 0 && activeProduct?.configurableVariations) {
-      const parsed = parseVariations(activeProduct.configurableVariations);
+      const parsed = parseVariations(activeProduct.configurableVariations, variationLabels);
       parsed.colors.forEach((c) => {
         if (c && !isJunkVariantVal(c)) {
-          const key = c.trim().toLowerCase();
+          const key = normalizeColorKey(c);
           if (!map.has(key)) {
             map.set(key, {
               name: c.trim(),
@@ -130,83 +169,172 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     }
 
     return Array.from(map.values());
-  }, [product.colors, rawVariants, activeProduct?.configurableVariations]);
+  }, [
+    product.colors,
+    rawVariants,
+    activeProduct?.allowBackorders,
+    activeProduct?.configurableVariations,
+    variationLabels,
+  ]);
 
-  // 2. Resolve sizes
-  const sizes = useMemo(() => {
-    const set = new Set<string>();
+  // 2. Resolve secondary option values and heading label (Size, Pack Size, EU Size, Bike Model, etc.)
+  const { sizes, optionLabel } = useMemo(() => {
+    const optionMap = new Map<string, string>();
+    let resolvedLabel = "SIZE";
+
+    const addOption = (rawVal: string) => {
+      const trimmed = rawVal.trim();
+      if (!trimmed || isJunkVariantVal(trimmed)) return;
+      const key = trimmed.toLowerCase();
+      if (!optionMap.has(key)) {
+        optionMap.set(key, trimmed);
+      }
+    };
+
+    const parsedLabelMap = parseConfigurableVariationLabels(variationLabels);
+    for (const [k, lbl] of Object.entries(parsedLabelMap)) {
+      if (!isVariantColorKey(k) && lbl) {
+        resolvedLabel = lbl.toUpperCase();
+        break;
+      }
+    }
 
     if (rawVariants.length > 0) {
       rawVariants.forEach((v: any) => {
-        const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-        const sVal = extractVariantSecondaryOption(attrs, activeProduct?.configurableVariationLabels)?.value;
-        if (sVal && !isJunkVariantVal(sVal)) {
-          set.add(sVal.trim());
+        const attrs = getVariantAttrs(v);
+        const secondaryOpt = extractVariantSecondaryOption(attrs, variationLabels);
+        if (secondaryOpt && !isJunkVariantVal(secondaryOpt.value)) {
+          addOption(secondaryOpt.value);
+          if (resolvedLabel === "SIZE" && secondaryOpt.label && secondaryOpt.label !== "SIZE") {
+            resolvedLabel = secondaryOpt.label;
+          }
         }
       });
     }
 
-    if (set.size === 0 && activeProduct?.configurableVariations) {
-      const parsed = parseVariations(activeProduct.configurableVariations);
+    if (optionMap.size === 0 && activeProduct?.configurableVariations) {
+      const parsed = parseVariations(activeProduct.configurableVariations, variationLabels);
       parsed.sizes.forEach((s) => {
-        if (s && !isJunkVariantVal(s)) {
-          set.add(s.trim());
-        }
+        if (s) addOption(s);
       });
+      if (parsed.sizeLabel && parsed.sizeLabel !== "SIZE") {
+        resolvedLabel = parsed.sizeLabel;
+      }
     }
 
-    return sortSizes(Array.from(set));
-  }, [rawVariants, activeProduct?.configurableVariations]);
+    return {
+      sizes: sortSizes(Array.from(optionMap.values())),
+      optionLabel: resolvedLabel,
+    };
+  }, [rawVariants, activeProduct?.configurableVariations, variationLabels]);
 
-  // Helper to check if a color+size combo has stock
+  const optionLabelTitle = toTitleCaseLabel(optionLabel);
+  const optionLabelLower = optionLabel.toLowerCase();
+
+  // Helper to check if a color+option combo has stock
   const isComboAvailable = React.useCallback((targetColor: string, targetSize: string): boolean => {
     if (!targetSize) return false;
     if (rawVariants.length === 0 || activeProduct?.allowBackorders) {
       return activeProduct?.stockStatus !== 0 || Boolean(activeProduct?.allowBackorders);
     }
     const normSize = targetSize.trim().toLowerCase();
-    const normCol = targetColor.trim().toLowerCase();
+    const normCol = normalizeColorKey(targetColor);
     const matching = rawVariants.filter((v: any) => {
-      const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-      const vSize = extractVariantSecondaryOption(attrs, activeProduct?.configurableVariationLabels)?.value;
+      const attrs = getVariantAttrs(v);
+      const vSize = extractVariantSecondaryOption(attrs, variationLabels)?.value;
       if (!vSize || String(vSize).trim().toLowerCase() !== normSize) return false;
       if (!normCol) return true;
       const vColor = extractVariantColorFromAttributes(attrs);
-      return !vColor || isJunkVariantVal(String(vColor)) || String(vColor).trim().toLowerCase() === normCol;
+      return !vColor || isJunkVariantVal(String(vColor)) || normalizeColorKey(String(vColor)) === normCol;
     });
     if (matching.length === 0) return false;
-    return matching.some((v: any) => (typeof v.stock === "number" ? v.stock > 0 : true));
+    return matching.some((v: any) => {
+      const st = parseVariantStock(v);
+      return st === null || st > 0;
+    });
+  }, [rawVariants, activeProduct?.allowBackorders, activeProduct?.stockStatus, variationLabels]);
+
+  // Helper to check whether a color has any in-stock variant
+  const isColorInStock = React.useCallback((targetColor: string): boolean => {
+    if (rawVariants.length === 0 || activeProduct?.allowBackorders) {
+      return activeProduct?.stockStatus !== 0 || Boolean(activeProduct?.allowBackorders);
+    }
+    const normCol = normalizeColorKey(targetColor);
+    const matching = rawVariants.filter((v: any) => {
+      const attrs = getVariantAttrs(v);
+      const vColor = extractVariantColorFromAttributes(attrs);
+      return !vColor || isJunkVariantVal(String(vColor)) || normalizeColorKey(String(vColor)) === normCol;
+    });
+    if (matching.length === 0) return false;
+    return matching.some((v: any) => {
+      const st = parseVariantStock(v);
+      return st === null || st > 0;
+    });
   }, [rawVariants, activeProduct?.allowBackorders, activeProduct?.stockStatus]);
 
-  // Initialize or reset selections whenever modal opens or product changes
+  const disabledColors = useMemo(() => {
+    if (rawVariants.length === 0 || activeProduct?.allowBackorders) return new Set<string>();
+    const hasAnyInStockColor = colors.some((c) => isColorInStock(c.name));
+    if (!hasAnyInStockColor) return new Set<string>();
+    const out = new Set<string>();
+    colors.forEach((c) => {
+      if (!isColorInStock(c.name)) {
+        out.add(normalizeColorKey(c.name));
+      }
+    });
+    return out;
+  }, [rawVariants.length, activeProduct?.allowBackorders, colors, isColorInStock]);
+
+  // Initialize or reset selections once per modal open / product change
+  // (never clobber an explicit user selection when fullProduct arrives asynchronously).
   useEffect(() => {
-    if (isOpen) {
+    if (!isOpen) {
+      initializedSessionRef.current = null;
+      userTouchedSelectionRef.current = false;
+      return;
+    }
+
+    const sessionKey = `${product.id}::${initialSelectedColor || ""}::${initialSelectedSize || ""}`;
+    const isFreshSession = initializedSessionRef.current !== sessionKey;
+    if (!isFreshSession && userTouchedSelectionRef.current) {
+      return;
+    }
+    if (isFreshSession) {
+      initializedSessionRef.current = sessionKey;
+      userTouchedSelectionRef.current = false;
       setSizeError(false);
       setQuantity(1);
       setIsAddedSuccess(false);
+    }
 
-      const candidateSize = initialSelectedSize
-        ? sizes.find((s) => s.trim().toLowerCase() === initialSelectedSize.trim().toLowerCase()) || ""
-        : "";
+    const candidateSize = initialSelectedSize
+      ? sizes.find((s) => s.trim().toLowerCase() === initialSelectedSize.trim().toLowerCase()) || ""
+      : "";
 
-      // Initialize color (if initialSelectedSize exists and no color was explicitly picked, prefer a color with that size in stock)
-      let resolvedColor = "";
-      if (initialSelectedColor && colors.some((c) => c.name.toLowerCase() === initialSelectedColor.toLowerCase())) {
-        resolvedColor = colors.find((c) => c.name.toLowerCase() === initialSelectedColor.toLowerCase())!.name;
-      } else if (colors.length > 0) {
-        if (candidateSize) {
-          const colorWithSize = colors.find((c) => isComboAvailable(c.name, candidateSize));
-          resolvedColor = colorWithSize ? colorWithSize.name : colors[0].name;
-        } else {
-          resolvedColor = colors[0].name;
-        }
+    let resolvedColor = "";
+    if (initialSelectedColor) {
+      const matched = colors.find(
+        (c) => normalizeColorKey(c.name) === normalizeColorKey(initialSelectedColor)
+      );
+      if (matched) resolvedColor = matched.name;
+    }
+    if (!resolvedColor && colors.length > 0) {
+      if (candidateSize) {
+        const colorWithSize = colors.find((c) => isComboAvailable(c.name, candidateSize));
+        resolvedColor = colorWithSize ? colorWithSize.name : (colors.find((c) => isColorInStock(c.name))?.name || colors[0].name);
+      } else {
+        resolvedColor = colors.find((c) => isColorInStock(c.name))?.name || colors[0].name;
       }
+    }
+    if (isFreshSession || (!selectedColor && resolvedColor)) {
       setSelectedColor(resolvedColor);
+    }
 
-      // Initialize size:
-      // 1) Pre-select explicit filtered size if available in stock for the resolved color
-      // 2) Else if only 1 size option exists, auto-select it
-      // 3) Otherwise leave empty so user explicitly chooses their size (Flipkart style)
+    // Initialize secondary option:
+    // 1) Pre-select explicit filtered option if available in stock for the resolved color
+    // 2) Else if only 1 option exists, auto-select it
+    // 3) Otherwise leave empty so user explicitly chooses their option
+    if (isFreshSession || (!selectedSize && sizes.length === 1)) {
       if (candidateSize && isComboAvailable(resolvedColor, candidateSize)) {
         setSelectedSize(candidateSize);
       } else if (sizes.length === 1) {
@@ -215,53 +343,96 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         setSelectedSize("");
       }
     }
-  }, [isOpen, product.id, initialSelectedColor, initialSelectedSize, colors.length, sizes.length, isComboAvailable]);
+  }, [
+    isOpen,
+    product.id,
+    initialSelectedColor,
+    initialSelectedSize,
+    colors,
+    sizes,
+    isComboAvailable,
+    isColorInStock,
+    selectedColor,
+    selectedSize,
+  ]);
 
-  // 3. Size availability for the selected color
+  // 3. Secondary option availability for the selected color (aligned with PDP variant matching)
   const sizeAvailability = useMemo(() => {
-    const availability: Record<string, { available: boolean; stock: number; variant?: any }> = {};
+    const availability: Record<string, { available: boolean; stock: number | null; variant?: any }> = {};
+    const normCol = normalizeColorKey(selectedColor);
 
     sizes.forEach((size) => {
+      const normSize = size.trim().toLowerCase();
       const matching = rawVariants.filter((v: any) => {
-        const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-        const vSize = attrs.size || attrs.eu_size || attrs.eu_size_for_boots;
-        if (!vSize || vSize.trim().toLowerCase() !== size.trim().toLowerCase()) return false;
-        if (!selectedColor) return true;
-        const vColor = attrs.color || attrs.colour;
-        return !vColor || vColor.trim().toLowerCase() === selectedColor.trim().toLowerCase();
+        const attrs = getVariantAttrs(v);
+        const vSize = extractVariantSecondaryOption(attrs, variationLabels)?.value || "";
+        if (!vSize || vSize.trim().toLowerCase() !== normSize) return false;
+        if (!normCol) return true;
+        const vColor = extractVariantColorFromAttributes(attrs);
+        return !vColor || isJunkVariantVal(vColor) || normalizeColorKey(vColor) === normCol;
       });
 
       if (matching.length > 0) {
-        const totalStock = matching.reduce((acc: number, v: any) => acc + (typeof v.stock === "number" ? v.stock : 1), 0);
+        const hasUntrackedStock = matching.some((v: any) => parseVariantStock(v) === null);
+        const totalStock = hasUntrackedStock
+          ? null
+          : matching.reduce((acc: number, v: any) => acc + (parseVariantStock(v) ?? 0), 0);
+        const inStockMatch = matching.find((v: any) => {
+          const st = parseVariantStock(v);
+          return activeProduct?.allowBackorders || st === null || st > 0;
+        });
         availability[size] = {
-          available: totalStock > 0 || Boolean(activeProduct?.allowBackorders),
+          available: Boolean(activeProduct?.allowBackorders) || totalStock === null || totalStock > 0,
           stock: totalStock,
-          variant: matching[0],
+          variant: inStockMatch || matching[0],
+        };
+      } else if (rawVariants.length > 0) {
+        availability[size] = {
+          available: Boolean(activeProduct?.allowBackorders),
+          stock: activeProduct?.allowBackorders ? null : 0,
         };
       } else {
         const isOverallInStock = activeProduct?.stockStatus !== 0;
         availability[size] = {
           available: isOverallInStock,
-          stock: isOverallInStock ? 99 : 0,
+          stock: isOverallInStock ? null : 0,
         };
       }
     });
 
     return availability;
-  }, [sizes, rawVariants, selectedColor, activeProduct?.allowBackorders, activeProduct?.stockStatus]);
+  }, [sizes, rawVariants, selectedColor, activeProduct?.allowBackorders, activeProduct?.stockStatus, variationLabels]);
 
-  // 4. Resolve active variant when both color & size are selected
-  const activeVariant = useMemo(() => {
-    if (rawVariants.length === 0) return null;
-    return rawVariants.find((v: any) => {
-      const attrs = v.attributes instanceof Map ? Object.fromEntries(v.attributes) : (v.attributes || {});
-      const vColor = (attrs.color || attrs.colour || "").trim().toLowerCase();
-      const vSize = (attrs.size || attrs.eu_size || attrs.eu_size_for_boots || "").trim().toLowerCase();
-      const colorMatch = !selectedColor || vColor === selectedColor.trim().toLowerCase();
-      const sizeMatch = !selectedSize || vSize === selectedSize.trim().toLowerCase();
+  const isSelectionComplete =
+    (colors.length === 0 || Boolean(selectedColor)) &&
+    (sizes.length === 0 || Boolean(selectedSize));
+
+  // 4. Resolve matching variants & active variant (aligned with PDP: only lock to a specific variant once selection is complete)
+  const matchingVariants = useMemo(() => {
+    if (rawVariants.length === 0) return [];
+    const normCol = normalizeColorKey(selectedColor);
+    const normSize = selectedSize.trim().toLowerCase();
+    return rawVariants.filter((v: any) => {
+      const attrs = getVariantAttrs(v);
+      const vColor = extractVariantColorFromAttributes(attrs);
+      const vSize = extractVariantSecondaryOption(attrs, variationLabels)?.value || "";
+      const colorMatch =
+        !normCol || !isMeaningfulVariantValue(vColor) || normalizeColorKey(vColor) === normCol;
+      const sizeMatch =
+        !normSize || !isMeaningfulVariantValue(vSize) || vSize.trim().toLowerCase() === normSize;
       return colorMatch && sizeMatch;
     });
-  }, [rawVariants, selectedColor, selectedSize]);
+  }, [rawVariants, selectedColor, selectedSize, variationLabels]);
+
+  const activeVariant = useMemo(() => {
+    if (!isSelectionComplete || matchingVariants.length === 0) return null;
+    return (
+      matchingVariants.find((v: any) => {
+        const st = parseVariantStock(v);
+        return activeProduct?.allowBackorders || st === null || st > 0;
+      }) || matchingVariants[0]
+    );
+  }, [isSelectionComplete, matchingVariants, activeProduct?.allowBackorders]);
 
   // 5. Dynamic image matching the selected color
   const currentImage = useMemo(() => {
@@ -329,21 +500,35 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     };
   }, [activeProduct, activeVariant, product.priceFormatted]);
 
-  // Check if current selection is out of stock
-  const isSelectedOutOfStock = useMemo(() => {
-    if (selectedSize && sizeAvailability[selectedSize]) {
-      return !sizeAvailability[selectedSize].available;
-    }
-    return activeProduct?.stockStatus === 0;
-  }, [selectedSize, sizeAvailability, activeProduct?.stockStatus]);
-
-  const variantStock = useMemo(() => {
+  // Check if current selection is out of stock (mirrors PDP availability logic)
+  const variantStock = useMemo<number | null>(() => {
     if (activeProduct?.allowBackorders) return null;
-    if (activeVariant && typeof activeVariant.stock === "number") return Math.max(0, activeVariant.stock);
+    if (rawVariants.length > 0) {
+      if (isSelectionComplete && activeVariant) {
+        return parseVariantStock(activeVariant);
+      }
+      if (matchingVariants.length === 0) return 0;
+      const numericStocks = matchingVariants
+        .map((v: any) => parseVariantStock(v))
+        .filter((st: number | null): st is number => st !== null);
+      if (numericStocks.length === 0) return null;
+      return Math.max(...numericStocks);
+    }
     if (activeProduct?.stockStatus === 0) return 0;
     if (typeof activeProduct?.qty === "number") return Math.max(0, activeProduct.qty);
     return null;
-  }, [activeProduct, activeVariant]);
+  }, [activeProduct, rawVariants.length, isSelectionComplete, activeVariant, matchingVariants]);
+
+  const isSelectedOutOfStock = useMemo(() => {
+    if (activeProduct?.allowBackorders) return false;
+    if (selectedSize && sizeAvailability[selectedSize]) {
+      return !sizeAvailability[selectedSize].available;
+    }
+    if (rawVariants.length > 0) {
+      return variantStock !== null && variantStock <= 0;
+    }
+    return activeProduct?.stockStatus === 0;
+  }, [activeProduct?.allowBackorders, activeProduct?.stockStatus, selectedSize, sizeAvailability, rawVariants.length, variantStock]);
 
   const quantityBounds = useMemo(() => {
     return resolveOrderQuantityBounds({
@@ -387,10 +572,10 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
     e.preventDefault();
     e.stopPropagation();
 
-    // Size validation
+    // Secondary option validation (size, pack size, EU size, etc.)
     if (sizes.length > 0 && !selectedSize) {
       setSizeError(true);
-      toast.error("Please choose a size to continue");
+      toast.error(`Please choose a ${optionLabelLower} to continue`);
       return;
     }
 
@@ -562,12 +747,18 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
               <div className="flex flex-wrap items-center gap-2">
                 {colors.map((colorObj) => {
-                  const isSelected = selectedColor.trim().toLowerCase() === colorObj.name.trim().toLowerCase();
+                  const colorKey = normalizeColorKey(colorObj.name);
+                  const isSelected = normalizeColorKey(selectedColor) === colorKey;
+                  const isSoldOut = disabledColors.has(colorKey);
+                  const isDisabled = isSoldOut && !isSelected;
                   return (
                     <button
                       key={colorObj.name}
                       type="button"
+                      disabled={isDisabled}
                       onClick={() => {
+                        if (isDisabled) return;
+                        userTouchedSelectionRef.current = true;
                         setSelectedColor(colorObj.name);
                         if (selectedSize && sizes.length > 1 && !isComboAvailable(colorObj.name, selectedSize)) {
                           setSelectedSize("");
@@ -576,19 +767,31 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       className={`group relative flex items-center gap-2 px-2.5 py-1.5 rounded-xl border transition-all ${
                         isSelected
                           ? "border-neutral-900 bg-neutral-900 text-white shadow-xs"
+                          : isSoldOut
+                          ? "border-dashed border-neutral-200 bg-neutral-100/70 text-neutral-400 cursor-not-allowed line-through opacity-75"
                           : "border-neutral-200 hover:border-neutral-400 bg-white text-neutral-700"
                       }`}
-                      title={colorObj.name}
+                      title={isSoldOut ? `${colorObj.name} (Sold Out)` : colorObj.name}
+                      aria-label={isSoldOut ? `${colorObj.name} - Sold Out` : colorObj.name}
                     >
                       <span 
                         className={`w-4 h-4 rounded-full border shrink-0 transition-transform ${
-                          isSelected ? "border-white ring-1 ring-white/50 scale-105" : "border-black/15 group-hover:scale-105"
+                          isSelected
+                            ? "border-white ring-1 ring-white/50 scale-105"
+                            : isSoldOut
+                            ? "border-black/10 opacity-50"
+                            : "border-black/15 group-hover:scale-105"
                         }`}
                         style={{ background: (colorObj.background && isValidCssSwatch(colorObj.background)) ? colorObj.background : parseColorToBackground(colorObj.name) }}
                       />
                       <span className="text-xs font-bold capitalize truncate max-w-[140px]">
                         {colorObj.name}
                       </span>
+                      {isSoldOut && (
+                        <span className="text-[8px] font-semibold uppercase tracking-tighter no-underline text-neutral-400 leading-none">
+                          Sold Out
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -596,12 +799,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             </div>
           )}
 
-          {/* 2. SIZE SELECTION */}
+          {/* 2. SECONDARY OPTION SELECTION (Size, Pack Size, EU Size, etc.) */}
           {sizes.length > 0 && (
             <div>
               <div className="flex items-center justify-between mb-2.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-neutral-700 flex items-center gap-1.5">
-                  <span>Size:</span>
+                  <span>{optionLabelTitle}:</span>
                   <span className={`font-black ${sizeError && !selectedSize ? "text-red-500 animate-pulse" : "text-brand"}`}>
                     {selectedSize || "Please Select"}
                   </span>
@@ -613,7 +816,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 )}
               </div>
 
-              <div className="grid grid-cols-4 sm:grid-cols-5 gap-2">
+              <div className={sizes.some((s) => s.length > 5) ? "flex flex-wrap gap-2" : "grid grid-cols-4 sm:grid-cols-5 gap-2"}>
                 {sizes.map((size) => {
                   const isSelected = selectedSize.trim().toLowerCase() === size.trim().toLowerCase();
                   const info = sizeAvailability[size];
@@ -625,10 +828,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       type="button"
                       disabled={!isAvailable}
                       onClick={() => {
+                        userTouchedSelectionRef.current = true;
                         setSelectedSize(size);
                         setSizeError(false);
                       }}
-                      className={`relative py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-all flex flex-col items-center justify-center ${
+                      className={`relative py-2.5 ${sizes.some((s) => s.length > 5) ? "px-3.5 min-w-[68px]" : "px-2"} rounded-xl text-xs font-extrabold border transition-all flex flex-col items-center justify-center ${
                         isSelected
                           ? "bg-slate-900 text-white border-slate-900 shadow-md ring-2 ring-slate-900 ring-offset-1"
                           : isAvailable
@@ -717,7 +921,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
               ) : (
                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Ready to Ship</span>
+                  <span>
+                    {typeof variantStock === "number" && variantStock > 0
+                      ? `${variantStock} available in stock`
+                      : "Ready to Ship"}
+                  </span>
                 </span>
               )}
             </div>
@@ -751,7 +959,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             ) : sizes.length > 0 && !selectedSize ? (
               <>
                 <ShoppingBagIcon className="w-4 h-4" />
-                <span>CHOOSE SIZE TO ADD</span>
+                <span>CHOOSE {optionLabel} TO ADD</span>
               </>
             ) : (
               <>
@@ -767,7 +975,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
             onClick={onClose}
             className="w-full inline-flex items-center justify-center gap-1 text-[11px] font-bold text-neutral-500 hover:text-brand transition-colors pt-0.5"
           >
-            <span>View full details &amp; size chart</span>
+            <span>
+              {optionLabel.includes("SIZE") && !optionLabel.includes("PACK")
+                ? "View full details & size chart"
+                : "View full details"}
+            </span>
             <ArrowRightIcon className="w-3 h-3" />
           </Link>
         </div>
