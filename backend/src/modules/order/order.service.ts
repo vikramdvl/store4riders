@@ -5929,7 +5929,31 @@ export class OrderService {
 
     const user = order.userId ? await UserRepository.findById(order.userId) : null;
     const userEmail = user?.email || order.guestEmail || order.customerEmail;
-    const feeOrderNumber = `${order.orderNumber}-EXF-${Date.now().toString().slice(-4)}`;
+    const previousGatewayOrderId = String(details.shippingFeeGatewayOrderId || "");
+    const previousSuffix = previousGatewayOrderId.match(/-E(?:XF-)?(\d{4})$/)?.[1];
+    const existingGatewayOrderIds = new Set<string>(
+      [
+        previousGatewayOrderId,
+        String((order as any).exchangeDetails?.shippingFeeGatewayOrderId || ""),
+        ...(Array.isArray((order as any).exchanges)
+          ? (order as any).exchanges.map((ex: any) => String(ex?.shippingFeeGatewayOrderId || ""))
+          : []),
+      ].filter(Boolean)
+    );
+    let feeSuffix = String(crypto.randomInt(1000, 10000));
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidateFull = `${order.orderNumber}-EXF-${feeSuffix}`;
+      const candidateCompact = `${order.orderNumber}-E${feeSuffix}`;
+      if (
+        feeSuffix !== previousSuffix &&
+        !existingGatewayOrderIds.has(candidateFull) &&
+        !existingGatewayOrderIds.has(candidateCompact)
+      ) {
+        break;
+      }
+      feeSuffix = String(((Number(feeSuffix) - 1000 + 1) % 9000) + 1000);
+    }
+    const feeOrderNumber = `${order.orderNumber}-EXF-${feeSuffix}`;
 
     const gateway = PaymentGatewayFactory.create(paymentMethod);
     const gatewayResult = await gateway.createOrder(

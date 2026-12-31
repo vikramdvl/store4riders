@@ -504,5 +504,204 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       expect(resWithoutField9.payload.isCancelled).toBe(true);
       expect(resWithoutField9.payload.error_Message).toBe('');
     });
+
+    it('sends real orderNumber as txnid, udf1, and productinfo with valid request and reverse hashes', async () => {
+      const order: any = {
+        orderNumber: 'OD-S4R-2612100347',
+        guestEmail: 'rider@store4riders.com',
+        shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+      };
+
+      const res = await gateway.createOrder(order, 565);
+      const p = res.gatewayResponse;
+
+      expect(res.gatewayOrderId).toBe('OD-S4R-2612100347');
+      expect(p.txnid).toBe('OD-S4R-2612100347');
+      expect(p.txnid.length).toBeLessThanOrEqual(25);
+      expect(p.udf1).toBe('OD-S4R-2612100347');
+      expect(p.productinfo).toBe('Store4Riders Order OD-S4R-2612100347');
+
+      const expectedHash = crypto
+        .createHash('sha512')
+        .update(
+          `test_key|OD-S4R-2612100347|565.00|Store4Riders Order OD-S4R-2612100347|Vikram|rider@store4riders.com|OD-S4R-2612100347||||||||||test_salt`
+        )
+        .digest('hex');
+      expect(p.hash).toBe(expectedHash);
+
+      const reverseHash = crypto
+        .createHash('sha512')
+        .update(
+          `test_salt|success||||||||||OD-S4R-2612100347|rider@store4riders.com|Vikram|Store4Riders Order OD-S4R-2612100347|565.00|OD-S4R-2612100347|test_key`
+        )
+        .digest('hex');
+
+      const verifyRes = await gateway.verifyPayment(
+        { amount: 565, gatewayOrderId: res.gatewayOrderId } as any,
+        {
+          status: 'success',
+          txnid: p.txnid,
+          amount: p.amount,
+          productinfo: p.productinfo,
+          firstname: p.firstname,
+          email: p.email,
+          udf1: p.udf1,
+          hash: reverseHash,
+          mihpayid: '32610909819',
+        }
+      );
+      expect(verifyRes.success).toBe(true);
+      expect(verifyRes.gatewayPaymentId).toBe('32610909819');
+
+      const webhookRes = await gateway.handleWebhook(
+        {},
+        new URLSearchParams({
+          status: 'success',
+          txnid: p.txnid,
+          amount: p.amount,
+          productinfo: p.productinfo,
+          firstname: p.firstname,
+          email: p.email,
+          udf1: p.udf1,
+          hash: reverseHash,
+          mihpayid: '32610909819',
+          key: 'test_key',
+        }).toString()
+      );
+      expect(webhookRes.event).toBe('payment.captured');
+      expect(webhookRes.gatewayOrderId).toBe('OD-S4R-2612100347');
+    });
+
+    it('compacts 26-char exchange fee orderNumber cleanly into <=25-char txnid while keeping full udf1/productinfo', async () => {
+      const res1 = await gateway.createOrder(
+        {
+          orderNumber: 'OD-S4R-2612100347-EXF-4821',
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+        } as any,
+        299
+      );
+      const res2 = await gateway.createOrder(
+        {
+          orderNumber: 'OD-S4R-2612100347-EXF-4822',
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+        } as any,
+        299
+      );
+
+      expect(res1.gatewayOrderId).toBe('OD-S4R-2612100347-E4821');
+      expect(res1.gatewayResponse.txnid).toBe('OD-S4R-2612100347-E4821');
+      expect(res1.gatewayResponse.txnid.length).toBeLessThanOrEqual(25);
+      expect(res1.gatewayResponse.udf1).toBe('OD-S4R-2612100347-EXF-4821');
+      expect(res1.gatewayResponse.productinfo).toBe('Store4Riders Order OD-S4R-2612100347-EXF-4821');
+      expect(res2.gatewayOrderId).toBe('OD-S4R-2612100347-E4822');
+      expect(res1.gatewayOrderId).not.toBe(res2.gatewayOrderId);
+    });
+
+    it('caps overlong future order IDs deterministically at <=25 chars without truncation collisions and preserves udf1', async () => {
+      const longA = 'OD-S4R-261210000000000001-EXF-1111';
+      const longB = 'OD-S4R-261210000000000001-EXF-2222';
+      const resA = await gateway.createOrder(
+        {
+          orderNumber: longA,
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+        } as any,
+        1500
+      );
+      const resB = await gateway.createOrder(
+        {
+          orderNumber: longB,
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+        } as any,
+        1500
+      );
+
+      expect(resA.gatewayResponse.txnid.length).toBeLessThanOrEqual(25);
+      expect(resB.gatewayResponse.txnid.length).toBeLessThanOrEqual(25);
+      expect(resA.gatewayResponse.txnid).toMatch(/^[A-Za-z0-9_-]+$/);
+      expect(resA.gatewayResponse.txnid).not.toBe(resB.gatewayResponse.txnid);
+      expect(resA.gatewayOrderId).toBe(resA.gatewayResponse.txnid);
+      expect(resA.gatewayResponse.udf1).toBe(longA);
+      expect(resA.gatewayResponse.productinfo).toBe(`Store4Riders Order ${longA}`);
+
+      const ultraLong = `OD-S4R-${'9'.repeat(120)}`;
+      const resUltra = await gateway.createOrder(
+        {
+          orderNumber: ultraLong,
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram Kumar', phone: '9876543210' },
+        } as any,
+        100
+      );
+      expect(resUltra.gatewayResponse.txnid.length).toBeLessThanOrEqual(25);
+      expect(resUltra.gatewayResponse.productinfo.length).toBeLessThanOrEqual(100);
+      expect(resUltra.gatewayResponse.udf1).toBe(ultraLong);
+    });
+
+    it('sanitizes pipe and forbidden characters in order ref while keeping legacy fallback and 24-char ObjectId safe', async () => {
+      const dirtyRes = await gateway.createOrder(
+        {
+          orderNumber: '#OD-S4R|2612&100347',
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram', phone: '9876543210' },
+        } as any,
+        500
+      );
+      expect(dirtyRes.gatewayResponse.txnid).toBe('OD-S4R-2612-100347');
+      expect(dirtyRes.gatewayResponse.udf1).not.toMatch(/[|&]/);
+      expect(dirtyRes.gatewayResponse.productinfo).not.toMatch(/[|&]/);
+
+      const objectIdRes = await gateway.createOrder(
+        {
+          _id: '674ab1234567890123456789',
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram', phone: '9876543210' },
+        } as any,
+        500
+      );
+      expect(objectIdRes.gatewayOrderId).toBe('674ab1234567890123456789');
+
+      const emptyRefRes = await gateway.createOrder(
+        {
+          guestEmail: 'rider@store4riders.com',
+          shippingAddress: { fullName: 'Vikram', phone: '9876543210' },
+        } as any,
+        500
+      );
+      expect(emptyRefRes.gatewayResponse.txnid).toMatch(/^T\d{13}[a-f0-9]{4}$/);
+      expect(emptyRefRes.gatewayResponse.udf1).toBeUndefined();
+      expect(emptyRefRes.gatewayResponse.productinfo).toBe('Store4Riders Order');
+      const emptyHash = crypto
+        .createHash('sha512')
+        .update(
+          `test_key|${emptyRefRes.gatewayResponse.txnid}|500.00|Store4Riders Order|Vikram|rider@store4riders.com|||||||||||test_salt`
+        )
+        .digest('hex');
+      expect(emptyRefRes.gatewayResponse.hash).toBe(emptyHash);
+
+      // Legacy T... orders with empty udf1 continue verifying cleanly
+      const legacyTxn = 'T1798718095551abcd';
+      const legacyHash = crypto
+        .createHash('sha512')
+        .update(`test_salt|success|||||||||||rider@store4riders.com|Vikram|Store4Riders Order|565.00|${legacyTxn}|test_key`)
+        .digest('hex');
+      const legacyVerify = await gateway.verifyPayment(
+        { amount: 565, gatewayOrderId: legacyTxn } as any,
+        {
+          status: 'success',
+          txnid: legacyTxn,
+          amount: '565.00',
+          productinfo: 'Store4Riders Order',
+          firstname: 'Vikram',
+          email: 'rider@store4riders.com',
+          hash: legacyHash,
+          mihpayid: '32610909818',
+        }
+      );
+      expect(legacyVerify.success).toBe(true);
+    });
   });
 });

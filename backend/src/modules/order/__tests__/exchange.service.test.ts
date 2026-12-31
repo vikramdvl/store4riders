@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { OrderService } from "../order.service";
 import { OrderRepository } from "../order.repository";
@@ -630,6 +631,37 @@ describe("OrderService Exchange & Reverse Logistics Lifecycle", () => {
     expect(passedOrderArg?.cancelUrl).toBeUndefined();
     expect(passedOrderArg?.orderNumber).toMatch(/^OD-S4R-CC1-EXF-\d{4}$/);
     expect(createOrderMock.mock.calls[0]?.[1]).toBe(299);
+  });
+
+  it("avoids reusing the previous exchange fee suffix on PayU retry attempts", async () => {
+    const randomIntSpy = vi.spyOn(crypto, "randomInt").mockReturnValue(4821 as any);
+    try {
+      vi.mocked(OrderRepository.findById).mockResolvedValueOnce({
+        _id: "ord_payu_retry",
+        orderNumber: "OD-S4R-2612100347",
+        userId: "user_1",
+        status: "return_picked",
+        exchangeDetails: {
+          stage: "qc_passed",
+          qcStatus: "passed",
+          shippingFee: 299,
+          shippingFeeStatus: "pending",
+          shippingFeeGatewayOrderId: "OD-S4R-2612100347-E4821",
+        },
+      } as any);
+      const createOrderMock = vi.fn().mockResolvedValue({
+        gatewayOrderId: "OD-S4R-2612100347-E4822",
+        gatewayResponse: { txnid: "OD-S4R-2612100347-E4822" },
+      });
+      vi.mocked(PaymentGatewayFactory.create).mockReturnValueOnce({ createOrder: createOrderMock } as any);
+
+      await OrderService.initiateExchangeFeePayment("ord_payu_retry", "user_1", "payu");
+
+      const passedOrderArg = createOrderMock.mock.calls[0]?.[0];
+      expect(passedOrderArg?.orderNumber).toBe("OD-S4R-2612100347-EXF-4822");
+    } finally {
+      randomIntSpy.mockRestore();
+    }
   });
 
   it("allows individual item-level exchanges on a multi-item order and passes only the selected item to reverse courier", async () => {

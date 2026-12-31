@@ -61,6 +61,51 @@ function parseWebhookBody(rawBody: string): Record<string, string> {
   return out;
 }
 
+const PAYU_TXNID_MAX_LENGTH = 25;
+const PAYU_PRODUCT_INFO_MAX_LENGTH = 100;
+const PAYU_UDF_MAX_LENGTH = 255;
+
+function sanitizePayuText(value: unknown, maxLen: number): string {
+  return String(value ?? "")
+    .replace(/[^A-Za-z0-9\-_@()/. ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
+
+function buildPayuTxnId(rawOrderRef: string): string {
+  const trimmed = rawOrderRef.trim();
+  const cleaned = trimmed
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/-{2,}/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "");
+
+  if (!cleaned) {
+    // PayU txnid MUST be non-empty and strictly <= 25 chars.
+    return `T${Date.now()}${crypto.randomBytes(2).toString("hex")}`;
+  }
+
+  if (cleaned.length <= PAYU_TXNID_MAX_LENGTH) {
+    return cleaned;
+  }
+
+  // Compact exchange-fee refs (e.g. OD-S4R-2612100347-EXF-1234 -> OD-S4R-2612100347-E1234)
+  // so they stay human-readable and within PayU's 25-character txnid limit.
+  const exchangeMatch = cleaned.match(/^(.+)-EXF-([A-Za-z0-9]+)$/i);
+  if (exchangeMatch) {
+    const compacted = `${exchangeMatch[1]}-E${exchangeMatch[2]}`;
+    if (compacted.length <= PAYU_TXNID_MAX_LENGTH) {
+      return compacted;
+    }
+  }
+
+  // Future-proof deterministic cap for any ID > 25 chars while preventing truncation collisions.
+  const hashSuffix = crypto.createHash("sha256").update(trimmed).digest("hex").slice(0, 8);
+  const prefixMax = PAYU_TXNID_MAX_LENGTH - 1 - hashSuffix.length;
+  const prefix = cleaned.slice(0, prefixMax).replace(/[-_]+$/g, "");
+  return prefix ? `${prefix}-${hashSuffix}` : `T${hashSuffix}`;
+}
+
 export class PayUGateway implements PaymentGateway {
   
   async createOrder(order: IOrder, amount: number): Promise<GatewayOrderResult> {
@@ -75,10 +120,15 @@ export class PayUGateway implements PaymentGateway {
     const mode = (ENV.PAYU_MODE || process.env.PAYU_MODE || "test").trim().toLowerCase();
     const firstNameMaxLen = mode === "live" ? 60 : 20;
 
-    // PayU txnid MUST be strictly <= 25 characters.
-    // "T" (1) + Date.now() (13) + 4 random hex chars = 18 chars total.
-    const txnid = `T${Date.now()}${crypto.randomBytes(2).toString("hex")}`;
-    const productInfo = "Store4Riders Order".slice(0, 100);
+    // Use our real order number as PayU txnid (displayed as Merchant Reference ID on PayU),
+    // keeping it strictly <= 25 chars and [A-Za-z0-9_-]. Full reference is also stored in udf1/productinfo.
+    const rawOrderRef = String(order.orderNumber || (order as any)._id || order.id || "").trim();
+    const txnid = buildPayuTxnId(rawOrderRef);
+    const udf1 = sanitizePayuText(rawOrderRef, PAYU_UDF_MAX_LENGTH);
+    const productInfo = sanitizePayuText(
+      udf1 ? `Store4Riders Order ${udf1}` : "Store4Riders Order",
+      PAYU_PRODUCT_INFO_MAX_LENGTH
+    );
     const firstName =
       ((order.shippingAddress?.fullName?.split(" ")[0] || "Customer").replace(/\|/g, "").trim() || "Customer").slice(
         0,
@@ -93,8 +143,26 @@ export class PayUGateway implements PaymentGateway {
     const formattedAmount = Number(amount).toFixed(2);
     const phone = (order.shippingAddress?.phone || (order as any).phone || "").replace(/\D/g, "").slice(-10);
 
-    // PayU Hash formula: sha512(key|txnid|amount|productinfo|firstname|email|||||||||||salt)
-    const hashString = `${key}|${txnid}|${formattedAmount}|${productInfo}|${firstName}|${email}|||||||||||${salt}`;
+    // PayU Hash formula: sha512(key|txnid|amount|productinfo|firstname|email|udf1|udf2|udf3|udf4|udf5||||||salt)
+    const hashString = [
+      key,
+      txnid,
+      formattedAmount,
+      productInfo,
+      firstName,
+      email,
+      udf1,
+      "", // udf2
+      "", // udf3
+      "", // udf4
+      "", // udf5
+      "", // udf6
+      "", // udf7
+      "", // udf8
+      "", // udf9
+      "", // udf10
+      salt,
+    ].join("|");
     const hash = crypto.createHash("sha512").update(hashString).digest("hex");
 
     const rawApiUrl = (ENV.API_URL || ENV.NEXT_PUBLIC_API_URL || ENV.FRONTEND_URL || "").trim();
@@ -122,6 +190,7 @@ export class PayUGateway implements PaymentGateway {
       firstname: firstName,
       email,
       phone,
+      ...(udf1 ? { udf1 } : {}),
       ...(address1 ? { address1 } : {}),
       ...(city ? { city } : {}),
       ...(state ? { state } : {}),

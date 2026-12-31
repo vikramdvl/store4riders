@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ProductValidator } from '../product.validator';
+import { ProductService } from '../product.service';
+import { ProductRepository } from '../product.repository';
 import { NextRequest } from 'next/server';
 
 describe('ProductValidator', () => {
@@ -249,9 +251,6 @@ describe('ProductValidator', () => {
   });
 
   it('should progressively relax multi-word search queries on zero results (e.g. "axor module hel" -> "axor hel")', async () => {
-    const { ProductService } = await import('../product.service');
-    const { ProductRepository } = await import('../product.repository');
-
     const mockHelmet = {
       _id: '507f1f77bcf86cd799439055',
       name: 'Axor Apex Helmet',
