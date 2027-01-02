@@ -1131,6 +1131,29 @@ describe("csvMigrationHelper - Partial CSV Safety & L/B/H Parsing", () => {
     expect(mapped.gender).toBe("Unisex");
     expect(mapped.brand).toBe("Sena");
 
+    const multiGenderMapped = mapCsvRowToProductData(
+      {
+        sku: "SMK-STELLAR-1",
+        name: "SMK Stellar Fury Gloss Helmet",
+        price: "4999",
+        gender: 'Male"|"Unisex',
+      },
+      noopFormatImg
+    );
+    expect(multiGenderMapped.gender).toBe("Men, Unisex");
+
+    const attrMultiGenderMapped = mapCsvRowToProductData(
+      {
+        sku: "SMK-STELLAR-2",
+        name: "SMK Stellar Fury Gloss Helmet 2",
+        price: "4999",
+        additional_attributes: 'gender=Male"|"Unisex,brand="SMK"',
+      },
+      noopFormatImg
+    );
+    expect(attrMultiGenderMapped.gender).toBe("Men, Unisex");
+    expect(attrMultiGenderMapped.attributes.gender).toBe("Men, Unisex");
+
     const blankMapped = mapCsvRowToProductData(
       { sku: "FULL-META-1", price: "11999", video_url: "", tags: "", is_featured: "" },
       noopFormatImg

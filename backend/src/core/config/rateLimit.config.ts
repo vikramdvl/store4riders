@@ -294,6 +294,19 @@ export const RATE_LIMIT_CONFIG = {
   },
 
   /**
+   * 12b. RFC 8058 One-Click Unsubscribe Limiter
+   * Higher threshold because Gmail/Yahoo/Apple Mail proxy one-click POSTs from shared IP ranges.
+   */
+  NEWSLETTER_UNSUBSCRIBE: {
+    keyPrefix: isDev ? "rl_newsletter_unsub_dev" : "rl_newsletter_unsub",
+    points: isDev ? 200 : 120,
+    duration: 15 * 60,
+    inMemoryBlockOnConsumed: isDev ? 400 : 240,
+    inMemoryBlockDuration: 30,
+    errorMessage: "Too many unsubscribe requests right now. Please retry shortly.",
+  },
+
+  /**
    * 13. Coupon Validation Brute-Force Protection
    * Prevents automated coupon code guessing while allowing plenty of retries at checkout.
    */

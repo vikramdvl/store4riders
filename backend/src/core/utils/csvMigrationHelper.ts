@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import {
   convertToCm,
+  extractNormalizedGenders,
   extractProductDimensions,
   extractProductWeight,
   filterVariantOptionAttributes,
@@ -797,7 +798,13 @@ export function mapCsvRowToProductData(
     attributes["size_chart_01"] ||
     attributes["size_chart_02"] ||
     "";
-  const gender = getCsvColumnValue(row, ["gender", "gender_1"]) || attributes["gender"] || "";
+  const rawGender = getCsvColumnValue(row, ["gender", "gender_1"]) || attributes["gender"] || "";
+  const gender = extractNormalizedGenders(rawGender).join(", ");
+  if (gender) {
+    attributes["gender"] = gender;
+  } else if ("gender" in attributes) {
+    delete attributes["gender"];
+  }
   const countryOfManufacture = getCsvColumnValue(row, ["country_of_manufacture", "country_of_origin"]) || "";
   const attributeSetCode = getCsvColumnValue(row, ["attribute_set_code", "attribute_set"]) || "";
   const configurableVariationLabels = getCsvColumnValue(row, ["configurable_variation_labels"]) || "";

@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { emailWorker } from "./core/queue/email.worker";
+import { newsletterWorker } from "./core/queue/newsletter.worker";
 import { migrationWorker } from "./core/queue/migration.worker";
 import { snapmintWebhookWorker } from "./core/queue/snapmint-webhook.worker";
 import { edgistifyWebhookWorker } from "./core/queue/edgistify-webhook.worker";
@@ -10,9 +11,9 @@ import { startCacheWarmer, stopCacheWarmer } from "./core/cache/cacheWarmer";
 import { logger } from "./core/utils/logger";
 
 logger.info("Store4Riders BullMQ Workers starting...");
-logger.info("Listening on queues: [emailQueue, migrationQueue, snapmintWebhookQueue, edgistifyWebhookQueue]");
+logger.info("Listening on queues: [emailQueue, newsletterQueue, migrationQueue, snapmintWebhookQueue, edgistifyWebhookQueue]");
 
-// Poll due scheduled newsletter campaigns every 60 seconds (with overlap guard)
+// Poll due scheduled newsletter campaigns & next staggered batches every 60 seconds (with overlap guard)
 let isNewsletterTickRunning = false;
 const newsletterScheduleTimer = setInterval(async () => {
   if (isNewsletterTickRunning) {
@@ -75,6 +76,7 @@ const shutdown = async (signal: string) => {
   try {
     await Promise.allSettled([
       emailWorker.close(),
+      newsletterWorker.close(),
       migrationWorker.close(),
       snapmintWebhookWorker.close(),
       edgistifyWebhookWorker.close(),

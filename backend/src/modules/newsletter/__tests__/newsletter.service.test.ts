@@ -1,21 +1,61 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NewsletterService } from "../newsletter.service";
+import { NewsletterService, getNextAllowedSendTime } from "../newsletter.service";
 import { NewsletterRepository } from "../newsletter.repository";
 import { addEmailJob } from "../../../core/queue/email.queue";
+import { addNewsletterBatchJobs } from "../../../core/queue/newsletter.queue";
 import { renderNewsletterCampaignEmail } from "../../../core/email/emailTemplates";
 import { ValidationError } from "../../../core/errors/AppError";
 
 vi.mock("../newsletter.repository");
 vi.mock("../../../core/queue/email.queue", () => ({
-  addEmailJob: vi.fn().mockResolvedValue(undefined),
+  addEmailJob: vi.fn().mockResolvedValue("queued"),
+}));
+vi.mock("../../../core/queue/newsletter.queue", () => ({
+  addNewsletterBatchJobs: vi.fn().mockResolvedValue({ queued: 2, unavailable: false }),
+  getNewsletterQueueStatus: vi.fn().mockResolvedValue({
+    redisReady: true,
+    workerOnline: true,
+    activeWorkers: 1,
+    waiting: 0,
+    active: 0,
+    failed: 0,
+    delayed: 0,
+  }),
+}));
+vi.mock("../../../core/queue/newsletter.worker", () => ({
+  invalidateNewsletterCampaignCache: vi.fn(),
 }));
 vi.mock("../../../core/utils/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", () => {
+const BASE_CAMPAIGN_INPUT = {
+  category: "announcement" as const,
+  subject: "Helmet Sale",
+  headline: "Flat 15% Off",
+  bodyHtml: "<p>Limited offer</p>",
+  ctaText: "Shop",
+  ctaUrl: "/sale",
+  badgeText: "",
+  accentColor: "#AB1509",
+  heroImageUrl: "",
+  promoCode: "",
+  audienceType: "all" as const,
+  targetGroupIds: [] as string[],
+  targetEmails: [] as string[],
+  batchSize: 500,
+  batchIntervalMinutes: 15,
+  cooldownHours: 0,
+  sendWindowEnabled: false,
+  sendWindowStartHour: 9,
+  sendWindowEndHour: 21,
+};
+
+describe("NewsletterService — Legacy Flows, Grouping, Smart Segments & Staggered Batches", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(NewsletterRepository.acquireDispatchLease).mockResolvedValue(true);
+    vi.mocked(NewsletterRepository.releaseDispatchLease).mockResolvedValue(undefined);
   });
 
   it("enqueues welcome email with one-click unsubscribe link for new subscriber", async () => {
@@ -74,14 +114,10 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
     expect(templates).toHaveLength(1);
   });
 
-  it("sends single test email without creating a broadcast campaign", async () => {
+  it("sends single test email on emailQueue without creating a campaign", async () => {
     const res = await NewsletterService.sendCampaign(
       {
-        subject: "Helmet Sale",
-        headline: "Flat 15% Off",
-        bodyHtml: "<p>Limited offer</p>",
-        ctaText: "Shop",
-        ctaUrl: "/sale",
+        ...BASE_CAMPAIGN_INPUT,
         testEmail: "qa@store4riders.com",
       },
       "admin-1"
@@ -89,6 +125,7 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
 
     expect(res).toMatchObject({ isTest: true, recipientCount: 1, sentCount: 1 });
     expect(NewsletterRepository.createCampaign).not.toHaveBeenCalled();
+    expect(addNewsletterBatchJobs).not.toHaveBeenCalled();
     expect(addEmailJob).toHaveBeenCalledWith(
       "qa@store4riders.com",
       "[TEST] Helmet Sale",
@@ -96,63 +133,152 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
     );
   });
 
-  it("throws ValidationError on broadcast when there are 0 active subscribers", async () => {
-    vi.mocked(NewsletterRepository.getAllActiveSubscribers).mockResolvedValue([]);
+  it("throws ValidationError when there are 0 eligible recipients", async () => {
+    vi.mocked(NewsletterRepository.previewSubscriberFilter).mockResolvedValue({
+      totalMatched: 0,
+      suppressedCount: 0,
+      cooldownSkippedCount: 0,
+      eligibleCount: 0,
+      sampleEmails: [],
+    });
 
-    await expect(
-      NewsletterService.sendCampaign({
-        subject: "Helmet Sale",
-        headline: "Flat 15% Off",
-        bodyHtml: "<p>Limited offer</p>",
-        ctaText: "",
-        ctaUrl: "",
-      })
-    ).rejects.toThrow(ValidationError);
+    await expect(NewsletterService.sendCampaign(BASE_CAMPAIGN_INPUT)).rejects.toThrow(
+      ValidationError
+    );
   });
 
-  it("broadcasts campaign in batches and records sentCount / failedCount", async () => {
-    vi.mocked(NewsletterRepository.getAllActiveSubscribers).mockResolvedValue([
-      { _id: "1", email: "a@test.com", unsubscribeToken: "t1" },
-      { _id: "2", email: "b@test.com", unsubscribeToken: "t2" },
-    ]);
+  it("dispatches first staggered batch to dedicated newsletterQueue and never touches emailQueue", async () => {
+    vi.mocked(NewsletterRepository.previewSubscriberFilter).mockResolvedValue({
+      totalMatched: 1200,
+      suppressedCount: 10,
+      cooldownSkippedCount: 0,
+      eligibleCount: 1190,
+      sampleEmails: ["a@test.com", "b@test.com"],
+    });
     vi.mocked(NewsletterRepository.createCampaign).mockResolvedValue({
       _id: "camp-1",
-      recipientCount: 2,
+      audienceType: "all",
+      batchSize: 500,
+      batchIntervalMinutes: 15,
+      recipientCount: 1190,
+      batchesTotal: 3,
+      batchesDispatched: 0,
+      queuedCount: 0,
+      snapshotComplete: false,
+      status: "queued",
     });
-    vi.mocked(addEmailJob)
-      .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("SES transient"));
-    vi.mocked(NewsletterRepository.updateCampaignStats).mockResolvedValue({
+    vi.mocked(NewsletterRepository.materializeSubscriberRecipients).mockResolvedValue(1190);
+    vi.mocked(NewsletterRepository.countRecipientsByStatus).mockResolvedValue({
+      pending: 1190,
+      queued: 0,
+      sent: 0,
+      failed: 0,
+      skipped: 0,
+    });
+    vi.mocked(NewsletterRepository.claimNextPendingBatch).mockResolvedValue([
+      { _id: "r1", email: "a@test.com", unsubscribeToken: "t1" },
+      { _id: "r2", email: "b@test.com", unsubscribeToken: "t2" },
+    ]);
+    vi.mocked(addNewsletterBatchJobs).mockResolvedValue({ queued: 2, unavailable: false });
+    vi.mocked(NewsletterRepository.updateCampaignFields).mockResolvedValue({} as any);
+    vi.mocked(NewsletterRepository.findCampaignById).mockResolvedValue({
       _id: "camp-1",
-      recipientCount: 2,
-      sentCount: 1,
-      failedCount: 1,
-      status: "completed",
+      status: "sending",
+      batchSize: 500,
+      recipientCount: 1190,
+      batchesDispatched: 1,
+      batchesTotal: 3,
     });
 
-    const res = await NewsletterService.sendCampaign(
-      {
-        subject: "Helmet Sale",
-        headline: "Flat 15% Off",
-        bodyHtml: "<p>Offer</p>",
-        ctaText: "Shop",
-        ctaUrl: "/sale",
+    const res = await NewsletterService.sendCampaign(BASE_CAMPAIGN_INPUT, "admin-1");
+
+    expect(res.status).toBe("sending");
+    expect(addEmailJob).not.toHaveBeenCalled();
+    expect(addNewsletterBatchJobs).toHaveBeenCalledTimes(1);
+    expect(NewsletterRepository.claimNextPendingBatch).toHaveBeenCalledWith("camp-1", 500);
+  });
+
+  it("reverts claimed recipients to pending when newsletterQueue is unavailable (no direct SES fallback)", async () => {
+    vi.mocked(NewsletterRepository.claimNextPendingBatch).mockResolvedValue([
+      { _id: "r1", email: "a@test.com", unsubscribeToken: "t1" },
+    ]);
+    vi.mocked(addNewsletterBatchJobs).mockResolvedValue({
+      queued: 0,
+      unavailable: true,
+      reason: "No active newsletter worker process",
+    });
+
+    const res = await NewsletterService.dispatchNextBatch({
+      _id: "camp-offline",
+      status: "sending",
+      snapshotComplete: true,
+      recipientCount: 1,
+      batchSize: 100,
+      batchIntervalMinutes: 15,
+      sendWindowEnabled: false,
+    });
+
+    expect(res.deferred).toBe(true);
+    expect(res.queueUnavailable).toBe(true);
+    expect(addEmailJob).not.toHaveBeenCalled();
+    expect(NewsletterRepository.revertQueuedRecipientsToPending).toHaveBeenCalledWith(["r1"]);
+    expect(NewsletterRepository.updateCampaignFields).toHaveBeenCalledWith(
+      "camp-offline",
+      expect.objectContaining({ status: "queued" })
+    );
+  });
+
+  it("targets smart order-based segments (e.g., helmet buyers 5-15 days ago) and single emails", async () => {
+    vi.mocked(NewsletterRepository.hasOrderRules).mockReturnValue(true);
+    vi.mocked(NewsletterRepository.hasSubscriberRules).mockReturnValue(false);
+    vi.mocked(NewsletterRepository.resolveOrderSegmentEmails).mockResolvedValue([
+      "helmet1@test.com",
+      "helmet2@test.com",
+    ]);
+    vi.mocked(NewsletterRepository.evaluateCandidateEmails).mockResolvedValue({
+      totalMatched: 2,
+      suppressedCount: 1,
+      cooldownSkippedCount: 0,
+      eligible: [{ email: "helmet1@test.com", unsubscribeToken: "tok1" }],
+    });
+
+    const preview = await NewsletterService.previewAudience({
+      audienceType: "segment",
+      targetGroupIds: [],
+      targetEmails: [],
+      segmentRules: {
+        purchasedCategorySlugs: ["motorcycle-helmets"],
+        orderedMinDaysAgo: 5,
+        orderedMaxDaysAgo: 15,
       },
-      "admin-1"
+      batchSize: 250,
+      batchIntervalMinutes: 10,
+      cooldownHours: 48,
+    });
+
+    expect(preview.totalMatched).toBe(2);
+    expect(preview.suppressedCount).toBe(1);
+    expect(preview.eligibleCount).toBe(1);
+    expect(preview.estimatedBatches).toBe(1);
+    expect(preview.sampleEmails).toEqual(["helmet1@test.com"]);
+  });
+
+  it("computes IST daytime send window accurately", () => {
+    // 2027-01-02T01:00:00Z = 06:30 IST (before 09:00 IST) -> should defer to 09:00 IST = 03:30 UTC
+    const earlyUtc = new Date("2027-01-02T01:00:00.000Z");
+    const deferredMorning = getNextAllowedSendTime(earlyUtc, true, 9, 21);
+    expect(deferredMorning.toISOString()).toBe("2027-01-02T03:30:00.000Z");
+
+    // 2027-01-02T06:00:00Z = 11:30 IST (inside 09:00-21:00 IST) -> stays immediate
+    const middayUtc = new Date("2027-01-02T06:00:00.000Z");
+    expect(getNextAllowedSendTime(middayUtc, true, 9, 21).toISOString()).toBe(
+      middayUtc.toISOString()
     );
 
-    expect(res.sentCount).toBe(1);
-    expect(res.failedCount).toBe(1);
-    expect(NewsletterRepository.updateCampaignStats).toHaveBeenCalledWith(
-      "camp-1",
-      expect.objectContaining({
-        recipientCount: 2,
-        sentCount: 1,
-        failedCount: 1,
-        status: "completed",
-        sentAt: expect.any(Date),
-      })
-    );
+    // 2027-01-02T17:00:00Z = 22:30 IST (after 21:00 IST) -> next day 09:00 IST = 2027-01-03T03:30 UTC
+    const nightUtc = new Date("2027-01-02T17:00:00.000Z");
+    const deferredNextDay = getNextAllowedSendTime(nightUtc, true, 9, 21);
+    expect(deferredNextDay.toISOString()).toBe("2027-01-03T03:30:00.000Z");
   });
 
   it("sanitizes script tags and javascript: links in campaign email template", () => {
@@ -172,15 +298,17 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
   });
 
   it("schedules a future campaign and rejects past scheduledAt dates", async () => {
-    vi.mocked(NewsletterRepository.getAllActiveSubscribers).mockResolvedValue([
-      { _id: "1", email: "a@test.com", unsubscribeToken: "t1" },
-    ]);
+    vi.mocked(NewsletterRepository.previewSubscriberFilter).mockResolvedValue({
+      totalMatched: 100,
+      suppressedCount: 0,
+      cooldownSkippedCount: 0,
+      eligibleCount: 100,
+      sampleEmails: ["a@test.com"],
+    });
 
     await expect(
       NewsletterService.sendCampaign({
-        subject: "Past Sale",
-        headline: "Past",
-        bodyHtml: "<p>Hi</p>",
+        ...BASE_CAMPAIGN_INPUT,
         scheduledAt: new Date(Date.now() - 60_000).toISOString(),
       })
     ).rejects.toThrow(ValidationError);
@@ -194,9 +322,8 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
 
     const scheduled = await NewsletterService.sendCampaign(
       {
+        ...BASE_CAMPAIGN_INPUT,
         subject: "Weekend Drop",
-        headline: "New Gear",
-        bodyHtml: "<p>Check it out</p>",
         scheduledAt: futureIso,
       },
       "admin-1"
@@ -204,41 +331,129 @@ describe("NewsletterService — Subscribe, Unsubscribe, Templates & Broadcast", 
 
     expect(scheduled.status).toBe("scheduled");
     expect(addEmailJob).not.toHaveBeenCalled();
+    expect(addNewsletterBatchJobs).not.toHaveBeenCalled();
   });
 
-  it("cancels a scheduled campaign and processes due scheduled campaigns", async () => {
-    vi.mocked(NewsletterRepository.cancelScheduledCampaign).mockResolvedValueOnce(null);
-    await expect(NewsletterService.cancelScheduledCampaign("missing")).rejects.toThrow(
-      ValidationError
-    );
+  it("supports pause, resume, cancel (skipping remaining), and retry failed", async () => {
+    vi.mocked(NewsletterRepository.pauseCampaign).mockResolvedValueOnce({
+      _id: "c1",
+      status: "paused",
+    });
+    expect((await NewsletterService.pauseCampaign("c1")).status).toBe("paused");
+
+    vi.mocked(NewsletterRepository.resumeCampaign).mockResolvedValueOnce({
+      _id: "c1",
+      status: "sending",
+    });
+    expect((await NewsletterService.resumeCampaign("c1")).status).toBe("sending");
 
     vi.mocked(NewsletterRepository.cancelScheduledCampaign).mockResolvedValueOnce({
-      _id: "sched-1",
+      _id: "c1",
       status: "cancelled",
+      skippedCount: 0,
     });
-    const cancelled = await NewsletterService.cancelScheduledCampaign("sched-1");
+    vi.mocked(NewsletterRepository.cancelRemainingRecipients).mockResolvedValueOnce(5);
+    const cancelled = await NewsletterService.cancelScheduledCampaign("c1");
     expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.skippedCount).toBe(5);
 
+    vi.mocked(NewsletterRepository.findCampaignById).mockResolvedValueOnce({
+      _id: "c1",
+      status: "completed",
+      failedCount: 3,
+    });
+    vi.mocked(NewsletterRepository.requeueFailedRecipients).mockResolvedValueOnce(3);
+    vi.mocked(NewsletterRepository.updateCampaignFields).mockResolvedValueOnce({
+      _id: "c1",
+      status: "sending",
+      failedCount: 0,
+    });
+    const retried = await NewsletterService.retryFailedCampaign("c1");
+    expect(retried.requeuedCount).toBe(3);
+    expect(retried.status).toBe("sending");
+  });
+
+  it("processes due scheduled and active staggered campaigns cleanly without duplicates", async () => {
     vi.mocked(NewsletterRepository.claimDueScheduledCampaigns).mockResolvedValueOnce([
       {
         _id: "sched-2",
-        subject: "Due Now",
-        headline: "Live",
-        bodyHtml: "<p>Body</p>",
+        status: "queued",
+        snapshotComplete: true,
+        recipientCount: 1,
+        batchSize: 500,
+        batchIntervalMinutes: 15,
       },
     ]);
-    vi.mocked(NewsletterRepository.getAllActiveSubscribers).mockResolvedValueOnce([
-      { _id: "1", email: "a@test.com", unsubscribeToken: "t1" },
+    vi.mocked(NewsletterRepository.findDueActiveCampaigns).mockResolvedValueOnce([
+      {
+        _id: "sched-2",
+        status: "queued",
+        snapshotComplete: true,
+        recipientCount: 1,
+        batchSize: 500,
+        batchIntervalMinutes: 15,
+      },
     ]);
-    vi.mocked(NewsletterRepository.updateCampaignStats).mockResolvedValueOnce({
-      _id: "sched-2",
-      status: "completed",
-      sentCount: 1,
-      failedCount: 0,
+    vi.mocked(NewsletterRepository.claimNextPendingBatch).mockResolvedValueOnce([
+      { _id: "r1", email: "a@test.com", unsubscribeToken: "t1" },
+    ]);
+    vi.mocked(addNewsletterBatchJobs).mockResolvedValueOnce({
+      queued: 1,
+      unavailable: false,
     });
 
     const processed = await NewsletterService.processScheduledCampaigns();
     expect(processed.processed).toBe(1);
-    expect(addEmailJob).toHaveBeenCalledTimes(1);
+    expect(processed.batchesDispatched).toBe(1);
+    expect(addNewsletterBatchJobs).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects empty smart segment groups during creation", async () => {
+    vi.mocked(NewsletterRepository.hasOrderRules).mockReturnValue(false);
+    vi.mocked(NewsletterRepository.hasSubscriberRules).mockReturnValue(false);
+
+    await expect(
+      NewsletterService.createGroup({
+        name: "Empty Segment",
+        description: "",
+        type: "segment",
+        isActive: true,
+      })
+    ).rejects.toThrow(ValidationError);
+  });
+
+  it("defers dispatch safely when another worker holds the campaign lease", async () => {
+    vi.mocked(NewsletterRepository.acquireDispatchLease).mockResolvedValueOnce(false);
+
+    const res = await NewsletterService.dispatchNextBatch({
+      _id: "camp-locked",
+      status: "sending",
+      snapshotComplete: true,
+      recipientCount: 100,
+      batchSize: 50,
+    });
+
+    expect(res).toEqual({ dispatched: 0, deferred: true, completed: false });
+    expect(NewsletterRepository.claimNextPendingBatch).not.toHaveBeenCalled();
+    expect(addNewsletterBatchJobs).not.toHaveBeenCalled();
+    expect(NewsletterRepository.releaseDispatchLease).not.toHaveBeenCalled();
+  });
+
+  it("creates and verifies HMAC-signed 1-click unsubscribe tokens for non-subscribed order buyers", async () => {
+    const prevSecret = process.env.CSRF_SECRET;
+    process.env.CSRF_SECRET = "unit-test-hmac-secret-value";
+    try {
+      const actualRepo = await vi.importActual<typeof import("../newsletter.repository")>(
+        "../newsletter.repository"
+      );
+      const token = actualRepo.createSignedUnsubscribeToken("Buyer@Example.com");
+      expect(token).toMatch(/^s1\.[0-9a-f]{64}$/);
+      expect(actualRepo.verifySignedUnsubscribeToken("buyer@example.com", token!)).toBe(true);
+      expect(actualRepo.verifySignedUnsubscribeToken("other@example.com", token!)).toBe(false);
+      expect(actualRepo.verifySignedUnsubscribeToken("buyer@example.com", `${token!.slice(0, -1)}0`)).toBe(false);
+    } finally {
+      if (prevSecret === undefined) delete process.env.CSRF_SECRET;
+      else process.env.CSRF_SECRET = prevSecret;
+    }
   });
 });

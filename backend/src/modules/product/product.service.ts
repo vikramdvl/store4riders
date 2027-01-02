@@ -2474,6 +2474,17 @@ export class ProductService {
     if (!data.weightUnit) {
       data.weightUnit = "kg";
     }
+    if (typeof data.gender === "string") {
+      data.gender = extractNormalizedGenders(data.gender).join(", ");
+    }
+    if (data.attributes && typeof data.attributes === "object" && !(data.attributes instanceof Map)) {
+      const attrs = data.attributes as Record<string, any>;
+      if (typeof attrs.gender === "string") {
+        const normAttrGender = extractNormalizedGenders(attrs.gender).join(", ");
+        if (normAttrGender) attrs.gender = normAttrGender;
+        else delete attrs.gender;
+      }
+    }
     if (data.sku) {
       const check = await this.checkSkuAvailability(data.sku);
       if (!check.available && check.existingProduct) {
@@ -2772,6 +2783,17 @@ export class ProductService {
     }
     if (data.specialPriceToDate !== undefined) {
       data.specialPriceToDate = parseDateOrNull(data.specialPriceToDate) as any;
+    }
+    if (typeof data.gender === "string") {
+      data.gender = extractNormalizedGenders(data.gender).join(", ");
+    }
+    if (data.attributes && typeof data.attributes === "object" && !(data.attributes instanceof Map)) {
+      const attrs = data.attributes as Record<string, any>;
+      if (typeof attrs.gender === "string") {
+        const normAttrGender = extractNormalizedGenders(attrs.gender).join(", ");
+        if (normAttrGender) attrs.gender = normAttrGender;
+        else delete attrs.gender;
+      }
     }
     // Resolve real document if id is slug, SKU, or ObjectId
     let existingDoc = await ProductRepository.findById(id);
@@ -3309,7 +3331,10 @@ export class ProductService {
 
               const rawGender = getCol(["gender", "Gender"]);
               if (rawGender) {
-                updateData.gender = rawGender;
+                const normalizedGender = extractNormalizedGenders(rawGender).join(", ");
+                if (normalizedGender) {
+                  updateData.gender = normalizedGender;
+                }
               }
 
               const rawCountry = getCol(["country_of_manufacture", "countryOfManufacture", "country"]);
@@ -3798,7 +3823,7 @@ export class ProductService {
         p.upsellSkus?.join(",") || "",
         p.crosssellSkus?.join(",") || "",
         p.sizeChart || (p.attributes && p.attributes.size_chart) || "",
-        p.gender || "",
+        extractNormalizedGenders(p.gender).join(", "),
         p.countryOfManufacture || "",
         p.attributeSetCode || "",
         p.configurableVariationLabels || "",
@@ -3874,7 +3899,7 @@ export class ProductService {
             "", // upsell_skus
             "", // crosssell_skus
             p.sizeChart || "",
-            p.gender || "",
+            extractNormalizedGenders(p.gender).join(", "),
             p.countryOfManufacture || "",
             p.attributeSetCode || "",
             "", // configurable_variation_labels

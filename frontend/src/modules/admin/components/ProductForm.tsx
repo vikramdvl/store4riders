@@ -25,6 +25,7 @@ import {
   CustomAttribute, ProductFaq 
 } from "./product-form/product-form.types";
 import {
+  extractNormalizedGenders,
   findProductCategoryChainInTree,
   normalizeLookupKey,
 } from "@store4riders/shared-utils";
@@ -554,8 +555,11 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       }
       setVideoUrl(existingProduct.videoUrl || "");
 
-      if (existingProduct.gender) {
-        setGender(existingProduct.gender);
+      const loadedTopGender = existingProduct.gender
+        ? extractNormalizedGenders(existingProduct.gender).join(", ")
+        : "";
+      if (loadedTopGender) {
+        setGender(loadedTopGender);
       }
       setHasManualTemplateOverride(false);
       if (existingProduct.attributeSetCode) {
@@ -591,7 +595,12 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
           }
 
           if (k === "attribute_set_code") setAttributeSetCodeState(strV);
-          else if (k === "gender") setGender(strV);
+          else if (k === "gender") {
+            if (!loadedTopGender) {
+              const normalizedAttrGender = extractNormalizedGenders(strV).join(", ");
+              if (normalizedAttrGender) setGender(normalizedAttrGender);
+            }
+          }
           else if (k === "weight_unit") setWeightUnit(v as any);
           else if (k === "ship_cost") setShippingFee(Number(v) || "");
           else if (k !== "brand") {
@@ -770,7 +779,10 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
             if (draft.customTaxRateInput !== undefined) setCustomTaxRateInput(draft.customTaxRateInput);
             if (draft.hsnCode) setHsnCode(draft.hsnCode);
             if (draft.shippingFee !== undefined) setShippingFee(draft.shippingFee);
-            if (draft.gender) setGender(draft.gender);
+            if (draft.gender) {
+              const normalizedDraftGender = extractNormalizedGenders(draft.gender).join(", ");
+              if (normalizedDraftGender) setGender(normalizedDraftGender);
+            }
             if (draft.attributeSetCode) setAttributeSetCode(draft.attributeSetCode);
             if (draft.videoUrl) setVideoUrl(draft.videoUrl);
             if (draft.relatedSkusInput) setRelatedSkusInput(draft.relatedSkusInput);
@@ -1297,7 +1309,8 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
     const attributesMap: Record<string, string> = {};
     if (attributeSetCode) attributesMap.attribute_set_code = attributeSetCode;
     if (brand) attributesMap.brand = brand;
-    if (gender) attributesMap.gender = gender;
+    const normalizedGender = extractNormalizedGenders(gender).join(", ");
+    if (normalizedGender) attributesMap.gender = normalizedGender;
     if (weightUnit) attributesMap.weight_unit = weightUnit;
     const safeCountry = (countryOfManufacture || "India").trim();
     attributesMap.country_of_manufacture = safeCountry;
@@ -1429,7 +1442,7 @@ export function ProductForm({ mode, initialSlugOrId }: ProductFormProps) {
       videoUrl: videoUrl.trim() || null,
 
       attributes: attributesMap,
-      gender: gender.trim() || undefined,
+      gender: normalizedGender,
 
       variants: variants.map((v) => {
         const cleanColor = v.color ? v.color.trim().replace(/\./g, " ").replace(/\s+/g, " ").trim() : "";

@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { apiClient } from "@/core/api/client";
-import { findMatchingEmbeddedVariant, formatPrice } from "@store4riders/shared-utils";
+import { extractNormalizedGenders, findMatchingEmbeddedVariant, formatPrice } from "@store4riders/shared-utils";
 import { cleanRichContent } from "@/core/utils/cleanRichContent";
 import { CartItemImage } from "@/components/ui/CartItemImage";
 import { getProductCandidateImages, normalizeExternalImageUrl } from "@/core/utils/mediaUrlHelper";
@@ -379,10 +379,10 @@ export const OrderItemGalleryModal: React.FC<OrderItemGalleryModalProps> = ({
                     </div>
                   )}
 
-                  {product?.gender && (
+                  {extractNormalizedGenders(product?.gender).length > 0 && (
                     <div>
                       <span className="text-neutral-400 block text-[10px] uppercase">Rider Gender</span>
-                      <strong className="text-neutral-800 capitalize">{product.gender}</strong>
+                      <strong className="text-neutral-800">{extractNormalizedGenders(product.gender).join(", ")}</strong>
                     </div>
                   )}
                 </div>

@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { Mail, Send, Plus, Edit2, Trash2, Users, History, FileText, Eye, Upload, Clock, Monitor, Smartphone } from "lucide-react";
+import { Mail, Send, Plus, Edit2, Trash2, Users, History, FileText, Eye, Upload, Clock, Monitor, Smartphone, Pause, Play, RotateCcw, Layers, Activity, HelpCircle, ChevronDown, ChevronUp } from "lucide-react";
 import { toast } from "sonner";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
@@ -23,20 +23,41 @@ const RichTextEditor = dynamic(
 );
 import {
   useNewsletterSubscribers,
+  useNewsletterQueueStatus,
+  useNewsletterGroups,
+  useNewsletterSegmentOptions,
+  usePreviewNewsletterAudience,
   useNewsletterTemplates,
   useCreateNewsletterTemplate,
   useUpdateNewsletterTemplate,
   useDeleteNewsletterTemplate,
   useNewsletterCampaigns,
+  useNewsletterCampaignDetails,
   useSendNewsletterCampaign,
+  usePauseNewsletterCampaign,
+  useResumeNewsletterCampaign,
   useCancelNewsletterCampaign,
+  useRetryFailedNewsletterCampaign,
 } from "@/core/hooks/useNewsletter";
+import { useNavCategoryTree } from "@/core/hooks/useCategories";
+import { getStoreNavbarCategoryTree, type IStoreCategoryNode } from "@/core/utils/navCategories";
+import {
+  AdminNewsletterAudienceControls,
+  extractNewsletterError,
+  parseEmailList,
+  type CategoryFilterOption,
+} from "./AdminNewsletterAudienceControls";
+import { AdminNewsletterGroupsPanel } from "./AdminNewsletterGroupsPanel";
 import type {
+  INewsletterAudiencePreview,
+  INewsletterGroup,
+  INewsletterSegmentRules,
   INewsletterTemplate,
+  NewsletterAudienceType,
   NewsletterTemplateCategory,
 } from "@store4riders/shared-types";
 
-type TabType = "compose" | "templates" | "subscribers" | "history";
+type TabType = "compose" | "groups" | "templates" | "subscribers" | "history";
 
 const ACCENT_PRESETS = [
   { label: "Brand Red", hex: "#AB1509" },
@@ -58,17 +79,61 @@ function sanitizePreviewHtml(html: string): string {
 export function AdminNewsletter() {
   const [activeTab, setActiveTab] = useState<TabType>("compose");
   const [subPage, setSubPage] = useState(1);
+  const [subGroupFilter, setSubGroupFilter] = useState("");
+  const [subSourceFilter, setSubSourceFilter] = useState("");
+  const [subSearch, setSubSearch] = useState("");
   const [campPage, setCampPage] = useState(1);
+  const [inspectCampaignId, setInspectCampaignId] = useState<string | null>(null);
 
-  const { data: subsData, isLoading: subsLoading } = useNewsletterSubscribers(subPage, 20);
+  const { data: subsData, isLoading: subsLoading } = useNewsletterSubscribers(subPage, 20, {
+    groupId: subGroupFilter || undefined,
+    source: subSourceFilter || undefined,
+    search: subSearch || undefined,
+  });
+  const { data: allSubsCountData } = useNewsletterSubscribers(1, 1);
+  const { data: queueStatus } = useNewsletterQueueStatus();
+  const { data: groups = [], isLoading: groupsLoading } = useNewsletterGroups();
+  const { data: segmentOptions } = useNewsletterSegmentOptions();
+  const { data: navCategoryTree = [] } = useNavCategoryTree();
+
+  // Authoritative visible category list — exact same single source of truth as Admin Categories & Storefront Navbar.
+  // Automatically hides deleted / hidden categories and automatically shows newly unhidden ones.
+  const visibleCategoryOptions = useMemo<CategoryFilterOption[]>(() => {
+    const storeTree = getStoreNavbarCategoryTree(navCategoryTree as any[]);
+    const seen = new Set<string>();
+    const out: CategoryFilterOption[] = [];
+    const walk = (nodes: IStoreCategoryNode[], depth = 0, parentName?: string) => {
+      for (const node of nodes) {
+        if (node.isDeleted === true || node.includeInMenu === false) continue;
+        const slug = String(node.slug || "").trim();
+        const key = slug.toLowerCase();
+        const name = String(node.name || slug).trim();
+        if (slug && name && !seen.has(key)) {
+          seen.add(key);
+          out.push({ name, slug, depth, parentName });
+        }
+        if (Array.isArray(node.children) && node.children.length > 0) {
+          walk(node.children, depth + 1, name || parentName);
+        }
+      }
+    };
+    walk(storeTree, 0);
+    return out;
+  }, [navCategoryTree]);
+  const previewAudience = usePreviewNewsletterAudience();
   const { data: templates = [], isLoading: templatesLoading } = useNewsletterTemplates();
   const { data: campaignsData, isLoading: campaignsLoading } = useNewsletterCampaigns(campPage, 15);
+  const { data: inspectedCampaign, isLoading: inspectedLoading } =
+    useNewsletterCampaignDetails(inspectCampaignId);
 
   const createTemplate = useCreateNewsletterTemplate();
   const updateTemplate = useUpdateNewsletterTemplate();
   const deleteTemplate = useDeleteNewsletterTemplate();
   const sendCampaign = useSendNewsletterCampaign();
+  const pauseCampaign = usePauseNewsletterCampaign();
+  const resumeCampaign = useResumeNewsletterCampaign();
   const cancelCampaign = useCancelNewsletterCampaign();
+  const retryFailedCampaign = useRetryFailedNewsletterCampaign();
 
   const { confirmState, isConfirmLoading, askConfirm, closeConfirm, handleConfirm } = useConfirmDialog();
 
@@ -90,9 +155,23 @@ export function AdminNewsletter() {
   const [sendMode, setSendMode] = useState<"now" | "schedule">("now");
   const [scheduledAt, setScheduledAt] = useState("");
   const [showPreview, setShowPreview] = useState(true);
+  const [showQuickGuide, setShowQuickGuide] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [templateFilter, setTemplateFilter] = useState<"all" | NewsletterTemplateCategory>("all");
   const [hasInitializedComposer, setHasInitializedComposer] = useState(false);
+
+  // Audience & Staggered Batch Delivery state
+  const [audienceType, setAudienceType] = useState<NewsletterAudienceType>("all");
+  const [targetGroupIds, setTargetGroupIds] = useState<string[]>([]);
+  const [segmentRules, setSegmentRules] = useState<INewsletterSegmentRules>({});
+  const [targetEmailsText, setTargetEmailsText] = useState("");
+  const [batchSize, setBatchSize] = useState(500);
+  const [batchIntervalMinutes, setBatchIntervalMinutes] = useState(15);
+  const [cooldownHours, setCooldownHours] = useState(0);
+  const [sendWindowEnabled, setSendWindowEnabled] = useState(false);
+  const [sendWindowStartHour, setSendWindowStartHour] = useState(9);
+  const [sendWindowEndHour, setSendWindowEndHour] = useState(21);
+  const [audiencePreview, setAudiencePreview] = useState<INewsletterAudiencePreview | null>(null);
 
   // Template Modal state
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
@@ -109,7 +188,7 @@ export function AdminNewsletter() {
   const [tplHeroImageUrl, setTplHeroImageUrl] = useState("");
   const [tplPromoCode, setTplPromoCode] = useState("");
 
-  const activeSubscriberCount = subsData?.totalCount ?? 0;
+  const activeSubscriberCount = allSubsCountData?.totalCount ?? subsData?.totalCount ?? 0;
 
   // Preload first starter template once on initial load so preview looks crisp immediately
   useEffect(() => {
@@ -254,8 +333,8 @@ export function AdminNewsletter() {
         toast.success("Template created");
       }
       setIsTemplateModalOpen(false);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to save template");
+    } catch (err: unknown) {
+      toast.error(extractNewsletterError(err, "Failed to save template."));
     }
   };
 
@@ -270,8 +349,8 @@ export function AdminNewsletter() {
         try {
           await deleteTemplate.mutateAsync(id);
           toast.success("Template deleted");
-        } catch (err: any) {
-          toast.error(err?.response?.data?.error || "Failed to delete template");
+        } catch (err: unknown) {
+          toast.error(extractNewsletterError(err, "Failed to delete template."));
         }
       },
     });
@@ -299,12 +378,49 @@ export function AdminNewsletter() {
         accentColor,
         heroImageUrl: heroImageUrl.trim(),
         promoCode: promoCode.trim(),
+        audienceType: "emails",
+        targetGroupIds: [],
+        targetEmails: [],
+        batchSize: 1,
+        batchIntervalMinutes: 0,
+        cooldownHours: 0,
+        sendWindowEnabled: false,
+        sendWindowStartHour: 9,
+        sendWindowEndHour: 21,
         testEmail: testEmail.trim(),
       });
       toast.success(`Test email sent to ${testEmail.trim()}`);
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || err?.message || "Failed to send test email");
+    } catch (err: unknown) {
+      toast.error(extractNewsletterError(err, "Failed to send test email. Verify AWS SES credentials and recipient address."));
     }
+  };
+
+  const handlePreviewAudience = async () => {
+    try {
+      const res = await previewAudience.mutateAsync({
+        audienceType,
+        targetGroupIds: audienceType === "groups" ? targetGroupIds : [],
+        segmentRules: audienceType === "segment" ? segmentRules : undefined,
+        targetEmails: audienceType === "emails" ? parseEmailList(targetEmailsText) : [],
+        batchSize,
+        batchIntervalMinutes,
+        cooldownHours,
+      });
+      setAudiencePreview(res);
+      toast.success(`Audience ready: ${res.eligibleCount} eligible recipient(s)`);
+    } catch (err: unknown) {
+      setAudiencePreview(null);
+      toast.error(extractNewsletterError(err, "Could not preview audience. Please check your filters."));
+    }
+  };
+
+  const handleUseGroupInComposer = (group: INewsletterGroup) => {
+    const gid = String(group._id || group.id);
+    setAudienceType("groups");
+    setTargetGroupIds([gid]);
+    setAudiencePreview(null);
+    setActiveTab("compose");
+    toast.success(`Selected group "${group.name}"`);
   };
 
   const handleBroadcast = () => {
@@ -312,8 +428,17 @@ export function AdminNewsletter() {
       toast.error("Subject, headline, and body are required");
       return;
     }
-    if (activeSubscriberCount === 0) {
+    const targetEmails = audienceType === "emails" ? parseEmailList(targetEmailsText) : [];
+    if (audienceType === "all" && activeSubscriberCount === 0) {
       toast.error("No active subscribers available to send to.");
+      return;
+    }
+    if (audienceType === "groups" && targetGroupIds.length === 0) {
+      toast.error("Select at least one subscriber group.");
+      return;
+    }
+    if (audienceType === "emails" && targetEmails.length === 0) {
+      toast.error("Enter at least one valid target email address.");
       return;
     }
     let isoScheduledAt: string | undefined;
@@ -330,13 +455,22 @@ export function AdminNewsletter() {
       isoScheduledAt = dt.toISOString();
     }
 
+    const audienceLabel =
+      audienceType === "all"
+        ? `${activeSubscriberCount} active subscriber(s)`
+        : audienceType === "groups"
+          ? `${targetGroupIds.length} selected group(s)`
+          : audienceType === "segment"
+            ? "matching smart segment buyers/subscribers"
+            : `${targetEmails.length} specific email(s)`;
+
     askConfirm({
-      title: sendMode === "schedule" ? "Schedule Newsletter Broadcast" : "Send Newsletter Broadcast",
+      title: sendMode === "schedule" ? "Schedule Staggered Campaign" : "Launch Staggered Campaign",
       message:
         sendMode === "schedule"
-          ? `Schedule "${subject.trim()}" for ${new Date(scheduledAt).toLocaleString("en-IN")} to ${activeSubscriberCount} active subscriber(s)?`
-          : `Send "${subject.trim()}" immediately to ${activeSubscriberCount} active subscriber(s)?`,
-      confirmLabel: sendMode === "schedule" ? "Schedule Broadcast" : "Send Broadcast",
+          ? `Schedule "${subject.trim()}" for ${new Date(scheduledAt).toLocaleString("en-IN")} to ${audienceLabel} in batches of ${batchSize} (every ${batchIntervalMinutes} min)?`
+          : `Queue "${subject.trim()}" to ${audienceLabel} in batches of ${batchSize} (every ${batchIntervalMinutes} min)? OTP & order emails remain unaffected.`,
+      confirmLabel: sendMode === "schedule" ? "Schedule Campaign" : "Launch Campaign",
       variant: "warning",
       onConfirm: async () => {
         try {
@@ -352,6 +486,16 @@ export function AdminNewsletter() {
             accentColor,
             heroImageUrl: heroImageUrl.trim(),
             promoCode: promoCode.trim(),
+            audienceType,
+            targetGroupIds: audienceType === "groups" ? targetGroupIds : [],
+            segmentRules: audienceType === "segment" ? segmentRules : undefined,
+            targetEmails,
+            batchSize,
+            batchIntervalMinutes,
+            cooldownHours,
+            sendWindowEnabled,
+            sendWindowStartHour,
+            sendWindowEndHour,
             ...(isoScheduledAt ? { scheduledAt: isoScheduledAt } : {}),
           });
           if (res.status === "scheduled") {
@@ -359,28 +503,56 @@ export function AdminNewsletter() {
             setScheduledAt("");
             setSendMode("now");
           } else {
-            toast.success(`Campaign sent! (${res.sentCount} delivered, ${res.failedCount} failed)`);
+            toast.success(`Campaign queued! (${res.recipientCount} recipients in batches of ${res.batchSize || batchSize})`);
           }
+          setAudiencePreview(null);
           setActiveTab("history");
-        } catch (err: any) {
-          toast.error(err?.response?.data?.error || err?.message || "Failed to process campaign");
+        } catch (err: unknown) {
+          toast.error(extractNewsletterError(err, "Failed to launch campaign. Please verify audience and batch settings."));
         }
       },
     });
   };
 
+  const handlePauseCampaign = async (id: string) => {
+    try {
+      await pauseCampaign.mutateAsync(id);
+      toast.success("Campaign paused");
+    } catch (err: unknown) {
+      toast.error(extractNewsletterError(err, "Failed to pause campaign."));
+    }
+  };
+
+  const handleResumeCampaign = async (id: string) => {
+    try {
+      await resumeCampaign.mutateAsync(id);
+      toast.success("Campaign resumed");
+    } catch (err: unknown) {
+      toast.error(extractNewsletterError(err, "Failed to resume campaign."));
+    }
+  };
+
+  const handleRetryFailedCampaign = async (id: string) => {
+    try {
+      const res = await retryFailedCampaign.mutateAsync(id);
+      toast.success(`Requeued ${res.requeuedCount || 0} failed email(s)`);
+    } catch (err: unknown) {
+      toast.error(extractNewsletterError(err, "Failed to retry failed emails."));
+    }
+  };
+
   const handleCancelScheduled = (id: string, campSubject: string) => {
     askConfirm({
-      title: "Cancel Scheduled Campaign",
-      message: `Cancel scheduled broadcast "${campSubject}"? It will not be sent.`,
+      title: "Cancel Campaign",
+      message: `Cancel broadcast "${campSubject}"? Any unsent emails in remaining batches will be skipped.`,
       confirmLabel: "Cancel Campaign",
       variant: "danger",
       onConfirm: async () => {
         try {
           await cancelCampaign.mutateAsync(id);
-          toast.success("Scheduled campaign cancelled");
-        } catch (err: any) {
-          toast.error(err?.response?.data?.error || "Failed to cancel campaign");
+          toast.success("Campaign cancelled");
+        } catch (err: unknown) {
+          toast.error(extractNewsletterError(err, "Failed to cancel campaign."));
         }
       },
     });
@@ -395,19 +567,100 @@ export function AdminNewsletter() {
             Newsletter &amp; Email Campaigns
           </h1>
           <p className="text-sm text-slate-500 mt-1">
-            Manage reusable templates, preview emails, and broadcast to {activeSubscriberCount} active subscriber(s).
+            Manage templates, groups, smart segments, and staggered batch delivery to {activeSubscriberCount} active subscriber(s).
           </p>
         </div>
-        <Button onClick={openNewTemplateModal} size="sm">
-          <Plus className="w-4 h-4 mr-1.5" />
-          New Template
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {queueStatus && (
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-semibold border ${
+                queueStatus.workerOnline
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : "bg-amber-50 text-amber-700 border-amber-200"
+              }`}
+              title="Dedicated newsletterQueue isolated from OTP, order, and shipping emails"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              {queueStatus.workerOnline
+                ? `Bulk Worker Online (${queueStatus.maxPerSec ?? 4}/s • ${queueStatus.waiting + queueStatus.active} queued)`
+                : "Bulk Worker Offline (campaigns queue safely)"}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowQuickGuide((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-brand" />
+            How to Use
+            {showQuickGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+          <Button onClick={openNewTemplateModal} size="sm">
+            <Plus className="w-4 h-4 mr-1.5" />
+            New Template
+          </Button>
+        </div>
       </div>
+
+      {/* Collapsible In-App Quick Guide for Admins */}
+      {showQuickGuide && (
+        <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-1.5">
+            <p className="font-bold text-slate-900">1. Send to All 11,000+ Safely</p>
+            <ol className="list-decimal list-inside space-y-1 text-slate-600 leading-snug">
+              <li>Pick a template in <strong>Compose &amp; Send</strong>.</li>
+              <li>Select <strong>Everyone</strong> under Step 1.</li>
+              <li>Pick batch size (e.g., <strong>500</strong> every <strong>15 min</strong>).</li>
+              <li>Click <strong>Check Count</strong> &rarr; <strong>Launch</strong>.</li>
+              <li>Track or <strong>Pause / Resume</strong> in <strong>Sent History</strong>.</li>
+            </ol>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-1.5">
+            <p className="font-bold text-slate-900">2. Target Recent Product Buyers</p>
+            <ol className="list-decimal list-inside space-y-1 text-slate-600 leading-snug">
+              <li>Select <strong>By Orders</strong> under Step 1.</li>
+              <li>Pick category (e.g., <strong>Helmets</strong>).</li>
+              <li>Set <strong>From</strong> <code>5</code> to <strong>To</strong> <code>15</code> days ago.</li>
+              <li>Click <strong>Check Count</strong> to preview matched buyers.</li>
+              <li>Use <strong>Groups &amp; Segments</strong> to save for reuse.</li>
+            </ol>
+          </div>
+          <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-1.5">
+            <p className="font-bold text-slate-900">3. Send to 1 Person or VIP List</p>
+            <ol className="list-decimal list-inside space-y-1 text-slate-600 leading-snug">
+              <li><strong>One-time:</strong> Choose <strong>1 Email / Few</strong> &amp; type email.</li>
+              <li><strong>Reusable list:</strong> Open <strong>Groups &amp; Segments</strong> &rarr; <strong>+ New List</strong>.</li>
+              <li>Choose <strong>Custom Email List</strong> &amp; paste emails.</li>
+              <li>Click <strong>Send to List</strong> anytime to email them.</li>
+            </ol>
+          </div>
+        </div>
+      )}
+
+      {/* Clear operational banner when bulk worker or Redis is offline */}
+      {queueStatus && (!queueStatus.redisReady || !queueStatus.workerOnline) && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <p className="font-bold">
+              {!queueStatus.redisReady
+                ? "Redis connection is not ready for the bulk newsletter queue."
+                : "Newsletter bulk worker is currently offline."}
+            </p>
+            <p className="text-amber-800 mt-0.5">
+              Campaigns will stay safely in <strong>queued</strong> status (no direct SES spike, no dropped emails) and start automatically once the worker restarts. OTP, order, invoice &amp; shipping emails are unaffected.
+            </p>
+          </div>
+          <span className="shrink-0 text-[10px] font-semibold bg-amber-100 border border-amber-300 px-2 py-1 rounded">
+            Cap: {queueStatus.maxPerSec ?? 4}/sec (NEWSLETTER_MAX_PER_SEC)
+          </span>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {[
           { id: "compose" as TabType, label: "Compose & Send", icon: Send },
+          { id: "groups" as TabType, label: `Groups & Segments (${groups.length})`, icon: Layers },
           { id: "templates" as TabType, label: `Templates (${templates.length})`, icon: FileText },
           { id: "subscribers" as TabType, label: `Subscribers (${activeSubscriberCount})`, icon: Users },
           { id: "history" as TabType, label: "Sent History", icon: History },
@@ -630,6 +883,49 @@ export function AdminNewsletter() {
               />
             </div>
 
+            <AdminNewsletterAudienceControls
+              audienceType={audienceType}
+              setAudienceType={(t) => {
+                setAudienceType(t);
+                setAudiencePreview(null);
+              }}
+              targetGroupIds={targetGroupIds}
+              setTargetGroupIds={(ids) => {
+                setTargetGroupIds(ids);
+                setAudiencePreview(null);
+              }}
+              segmentRules={segmentRules}
+              setSegmentRules={(r) => {
+                setSegmentRules(r);
+                setAudiencePreview(null);
+              }}
+              targetEmailsText={targetEmailsText}
+              setTargetEmailsText={(txt) => {
+                setTargetEmailsText(txt);
+                setAudiencePreview(null);
+              }}
+              batchSize={batchSize}
+              setBatchSize={setBatchSize}
+              batchIntervalMinutes={batchIntervalMinutes}
+              setBatchIntervalMinutes={setBatchIntervalMinutes}
+              cooldownHours={cooldownHours}
+              setCooldownHours={setCooldownHours}
+              sendWindowEnabled={sendWindowEnabled}
+              setSendWindowEnabled={setSendWindowEnabled}
+              sendWindowStartHour={sendWindowStartHour}
+              setSendWindowStartHour={setSendWindowStartHour}
+              sendWindowEndHour={sendWindowEndHour}
+              setSendWindowEndHour={setSendWindowEndHour}
+              groups={groups}
+              categories={visibleCategoryOptions}
+              segmentOptions={segmentOptions}
+              queueStatus={queueStatus}
+              preview={audiencePreview}
+              isPreviewLoading={previewAudience.isPending}
+              onPreview={handlePreviewAudience}
+              activeSubscriberCount={activeSubscriberCount}
+            />
+
             <div className="border-t border-slate-200 pt-4 space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -699,7 +995,7 @@ export function AdminNewsletter() {
                 type="button"
                 className="w-full"
                 onClick={handleBroadcast}
-                disabled={sendCampaign.isPending || activeSubscriberCount === 0}
+                disabled={sendCampaign.isPending || (audienceType === "all" && activeSubscriberCount === 0)}
               >
                 {sendMode === "schedule" ? (
                   <Clock className="w-4 h-4 mr-1.5" />
@@ -707,10 +1003,10 @@ export function AdminNewsletter() {
                   <Send className="w-4 h-4 mr-1.5" />
                 )}
                 {sendCampaign.isPending
-                  ? "Processing..."
+                  ? "Queueing..."
                   : sendMode === "schedule"
-                    ? `Schedule for ${activeSubscriberCount} Active Subscribers`
-                    : `Broadcast to ${activeSubscriberCount} Active Subscribers`}
+                    ? `Schedule Staggered Campaign (${batchSize}/batch)`
+                    : `Launch Staggered Campaign (${batchSize}/batch)`}
               </Button>
             </div>
           </div>
@@ -866,6 +1162,17 @@ export function AdminNewsletter() {
         </div>
       )}
 
+      {/* 1b. Groups & Saved Smart Segments Tab */}
+      {activeTab === "groups" && (
+        <AdminNewsletterGroupsPanel
+          groups={groups}
+          isLoading={groupsLoading}
+          categories={visibleCategoryOptions}
+          segmentOptions={segmentOptions}
+          onUseGroupInComposer={handleUseGroupInComposer}
+        />
+      )}
+
       {/* 2. Templates Tab */}
       {activeTab === "templates" && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
@@ -948,6 +1255,50 @@ export function AdminNewsletter() {
       {/* 3. Subscribers Tab */}
       {activeTab === "subscribers" && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="p-3 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={subSearch}
+              onChange={(e) => {
+                setSubSearch(e.target.value);
+                setSubPage(1);
+              }}
+              placeholder="Search by email or name..."
+              className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white focus:outline-none focus:ring-2 focus:ring-brand"
+            />
+            <select
+              value={subGroupFilter}
+              onChange={(e) => {
+                setSubGroupFilter(e.target.value);
+                setSubPage(1);
+              }}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+            >
+              <option value="">All Groups</option>
+              {groups
+                .filter((g) => g.type === "manual")
+                .map((g) => (
+                  <option key={String(g._id || g.id)} value={String(g._id || g.id)}>
+                    {g.name} ({g.memberCount ?? 0})
+                  </option>
+                ))}
+            </select>
+            <select
+              value={subSourceFilter}
+              onChange={(e) => {
+                setSubSourceFilter(e.target.value);
+                setSubPage(1);
+              }}
+              className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs bg-white"
+            >
+              <option value="">All Sources</option>
+              {(segmentOptions?.sources || []).map((src) => (
+                <option key={src} value={src}>
+                  {src}
+                </option>
+              ))}
+            </select>
+          </div>
           {subsLoading ? (
             <div className="py-10 flex justify-center">
               <div className="w-8 h-8 border-4 border-brand border-t-transparent rounded-full animate-spin" />
@@ -960,6 +1311,7 @@ export function AdminNewsletter() {
                     <tr>
                       <th className="px-4 py-3">Email</th>
                       <th className="px-4 py-3">Source</th>
+                      <th className="px-4 py-3">Groups</th>
                       <th className="px-4 py-3">Subscribed At</th>
                     </tr>
                   </thead>
@@ -968,6 +1320,25 @@ export function AdminNewsletter() {
                       <tr key={String(sub._id || sub.id || i)}>
                         <td className="px-4 py-3 font-medium text-slate-900">{sub.email}</td>
                         <td className="px-4 py-3 text-slate-600">{sub.source || "footer"}</td>
+                        <td className="px-4 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {(sub.groupIds || []).length === 0 ? (
+                              <span className="text-slate-300">-</span>
+                            ) : (
+                              (sub.groupIds || []).map((gid) => {
+                                const match = groups.find((g) => String(g._id || g.id) === gid);
+                                return (
+                                  <span
+                                    key={gid}
+                                    className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold"
+                                  >
+                                    {match?.name || gid.slice(-6)}
+                                  </span>
+                                );
+                              })
+                            )}
+                          </div>
+                        </td>
                         <td className="px-4 py-3 text-slate-500">
                           {sub.subscribedAt ? new Date(sub.subscribedAt).toLocaleDateString("en-IN") : "-"}
                         </td>
@@ -1020,68 +1391,162 @@ export function AdminNewsletter() {
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase">
                   <tr>
-                    <th className="px-4 py-3">Subject</th>
-                    <th className="px-4 py-3">Recipients</th>
-                    <th className="px-4 py-3">Sent / Failed</th>
+                    <th className="px-4 py-3">Subject &amp; Audience</th>
+                    <th className="px-4 py-3">Batch Progress</th>
+                    <th className="px-4 py-3">Sent / Failed / Skipped</th>
                     <th className="px-4 py-3">Status</th>
-                    <th className="px-4 py-3">Sent / Scheduled For</th>
-                    <th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-4 py-3">Schedule / Next Batch</th>
+                    <th className="px-4 py-3 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(campaignsData?.items || []).map((c, i) => {
                     const campId = String(c._id || c.id || i);
+                    const total = Math.max(0, c.recipientCount || 0);
+                    const done = (c.sentCount || 0) + (c.failedCount || 0) + (c.skippedCount || 0);
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    const canPause = c.status === "queued" || c.status === "sending";
+                    const canResume = c.status === "paused";
+                    const canCancel =
+                      c.status === "scheduled" ||
+                      c.status === "queued" ||
+                      c.status === "sending" ||
+                      c.status === "paused";
+                    const canRetry =
+                      (c.failedCount || 0) > 0 &&
+                      (c.status === "completed" || c.status === "failed" || c.status === "paused");
                     return (
                       <tr key={campId}>
-                        <td className="px-4 py-3 font-medium text-slate-900">{c.subject}</td>
-                        <td className="px-4 py-3 text-slate-600">{c.recipientCount}</td>
-                        <td className="px-4 py-3 text-slate-600">
-                          {c.status === "scheduled" || c.status === "cancelled"
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-slate-900">{c.subject}</p>
+                          <p className="text-[10px] text-slate-500 mt-0.5 uppercase tracking-wide">
+                            {c.audienceType || "all"} &bull; {c.batchSize || 500}/batch
+                            {c.batchIntervalMinutes !== undefined ? ` / ${c.batchIntervalMinutes}m` : ""}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 min-w-[150px]">
+                          <div className="flex items-center justify-between text-[10px] text-slate-600 mb-1">
+                            <span>{total} total</span>
+                            <span>
+                              {c.batchesTotal
+                                ? `Batch ${c.batchesDispatched || 0}/${c.batchesTotal}`
+                                : `${pct}%`}
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div
+                              className="h-full bg-brand transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
+                          {c.status === "scheduled"
                             ? "-"
-                            : `${c.sentCount} / ${c.failedCount}`}
+                            : `${c.sentCount || 0} / ${c.failedCount || 0} / ${c.skippedCount || 0}`}
                         </td>
                         <td className="px-4 py-3">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
                               c.status === "completed"
                                 ? "bg-emerald-50 text-emerald-700"
-                                : c.status === "scheduled"
+                                : c.status === "scheduled" || c.status === "queued"
                                   ? "bg-blue-50 text-blue-700"
-                                  : c.status === "cancelled"
-                                    ? "bg-slate-100 text-slate-600"
-                                    : c.status === "failed"
-                                      ? "bg-red-50 text-red-700"
-                                      : "bg-amber-50 text-amber-700"
+                                  : c.status === "paused"
+                                    ? "bg-orange-50 text-orange-700"
+                                    : c.status === "cancelled"
+                                      ? "bg-slate-100 text-slate-600"
+                                      : c.status === "failed"
+                                        ? "bg-red-50 text-red-700"
+                                        : "bg-amber-50 text-amber-700"
                             }`}
                           >
                             {c.status}
                           </span>
+                          {c.lastError && (
+                            <p className="text-[10px] text-red-600 mt-1 max-w-[180px] truncate" title={c.lastError}>
+                              {c.lastError}
+                            </p>
+                          )}
                         </td>
-                        <td className="px-4 py-3 text-slate-500">
+                        <td className="px-4 py-3 text-slate-500 whitespace-nowrap">
                           {c.status === "scheduled" && c.scheduledAt
                             ? `Scheduled: ${new Date(c.scheduledAt).toLocaleString("en-IN")}`
-                            : c.sentAt
-                              ? new Date(c.sentAt).toLocaleString("en-IN")
-                              : c.scheduledAt
-                                ? new Date(c.scheduledAt).toLocaleString("en-IN")
-                                : "-"}
+                            : (c.status === "sending" || c.status === "queued") && c.nextBatchAt
+                              ? `Next: ${new Date(c.nextBatchAt).toLocaleString("en-IN")}`
+                              : c.completedAt
+                                ? new Date(c.completedAt).toLocaleString("en-IN")
+                                : c.sentAt
+                                  ? new Date(c.sentAt).toLocaleString("en-IN")
+                                  : "-"}
                         </td>
                         <td className="px-4 py-3 text-right">
-                          {c.status === "scheduled" && (c._id || c.id) ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={cancelCampaign.isPending}
-                              onClick={() =>
-                                handleCancelScheduled(String(c._id || c.id), c.subject)
-                              }
-                            >
-                              Cancel
-                            </Button>
-                          ) : (
-                            <span className="text-slate-300">-</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {(c._id || c.id) && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setInspectCampaignId(String(c._id || c.id))}
+                                title="View delivery details & failed emails"
+                              >
+                                <Eye className="w-3 h-3" />
+                              </Button>
+                            )}
+                            {canPause && (c._id || c.id) && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={pauseCampaign.isPending}
+                                onClick={() => handlePauseCampaign(String(c._id || c.id))}
+                                title="Pause campaign"
+                              >
+                                <Pause className="w-3 h-3" />
+                              </Button>
+                            )}
+                            {canResume && (c._id || c.id) && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={resumeCampaign.isPending}
+                                onClick={() => handleResumeCampaign(String(c._id || c.id))}
+                                title="Resume campaign"
+                              >
+                                <Play className="w-3 h-3" />
+                              </Button>
+                            )}
+                            {canRetry && (c._id || c.id) && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={retryFailedCampaign.isPending}
+                                onClick={() => handleRetryFailedCampaign(String(c._id || c.id))}
+                                title="Retry failed emails"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                              </Button>
+                            )}
+                            {canCancel && (c._id || c.id) ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={cancelCampaign.isPending}
+                                onClick={() =>
+                                  handleCancelScheduled(String(c._id || c.id), c.subject)
+                                }
+                              >
+                                Cancel
+                              </Button>
+                            ) : (
+                              !canPause &&
+                              !canResume &&
+                              !canRetry && <span className="text-slate-300">-</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1214,6 +1679,88 @@ export function AdminNewsletter() {
             </Button>
           </div>
         </form>
+      </Modal>
+
+      {/* Campaign Delivery Details & Failed Emails Modal */}
+      <Modal
+        isOpen={Boolean(inspectCampaignId)}
+        onClose={() => setInspectCampaignId(null)}
+        title={`Campaign Details — ${inspectedCampaign?.subject || ""}`}
+      >
+        {inspectedLoading ? (
+          <div className="py-8 flex justify-center">
+            <div className="w-7 h-7 border-4 border-brand border-t-transparent rounded-full animate-spin" />
+          </div>
+        ) : inspectedCampaign ? (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-5 gap-2 text-center">
+              {[
+                { label: "Pending", val: inspectedCampaign.recipientCounts?.pending ?? 0, cls: "bg-slate-100 text-slate-700" },
+                { label: "Queued", val: inspectedCampaign.recipientCounts?.queued ?? 0, cls: "bg-blue-50 text-blue-700" },
+                { label: "Sent", val: inspectedCampaign.recipientCounts?.sent ?? 0, cls: "bg-emerald-50 text-emerald-700" },
+                { label: "Failed", val: inspectedCampaign.recipientCounts?.failed ?? 0, cls: "bg-red-50 text-red-700" },
+                { label: "Skipped", val: inspectedCampaign.recipientCounts?.skipped ?? 0, cls: "bg-amber-50 text-amber-700" },
+              ].map((s) => (
+                <div key={s.label} className={`rounded-lg p-2 ${s.cls}`}>
+                  <p className="text-[10px] font-bold uppercase">{s.label}</p>
+                  <p className="text-base font-extrabold mt-0.5">{s.val}</p>
+                </div>
+              ))}
+            </div>
+
+            {inspectedCampaign.lastError && (
+              <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 text-red-800">
+                <strong>Latest error:</strong> {inspectedCampaign.lastError}
+              </div>
+            )}
+
+            <div>
+              <p className="font-bold text-slate-800 mb-1.5">
+                Failed Recipients ({inspectedCampaign.failedRecipients?.length || 0} shown)
+              </p>
+              {(inspectedCampaign.failedRecipients || []).length === 0 ? (
+                <p className="text-slate-500 py-3 text-center bg-slate-50 rounded-lg border border-slate-200">
+                  No failed recipients.
+                </p>
+              ) : (
+                <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
+                  {inspectedCampaign.failedRecipients.map((fr) => (
+                    <div key={fr.email} className="p-2.5">
+                      <p className="font-semibold text-slate-900">{fr.email}</p>
+                      <p className="text-[11px] text-red-600 mt-0.5">
+                        {fr.error || "Delivery failed"}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              {(inspectedCampaign.recipientCounts?.failed ?? 0) > 0 &&
+                (inspectedCampaign.status === "completed" ||
+                  inspectedCampaign.status === "failed" ||
+                  inspectedCampaign.status === "paused") && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={async () => {
+                      await handleRetryFailedCampaign(String(inspectedCampaign._id || inspectedCampaign.id));
+                      setInspectCampaignId(null);
+                    }}
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                    Retry Failed
+                  </Button>
+                )}
+              <Button type="button" variant="outline" size="sm" onClick={() => setInspectCampaignId(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-xs text-slate-500 py-4 text-center">Could not load campaign details.</p>
+        )}
       </Modal>
 
       <ConfirmModal

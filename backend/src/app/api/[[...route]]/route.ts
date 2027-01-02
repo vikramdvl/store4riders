@@ -96,7 +96,10 @@ const handleRequest = async (
     // or mobile CGNAT never exhaust a shared IP bucket; unauthenticated traffic is keyed by real client IP.
     const ip = getClientIp(req);
     const isInternalLocal = isLoopbackIp(ip);
+    const isRfc8058Unsubscribe =
+      req.method === "POST" && routePath[0] === "newsletter" && routePath[1] === "unsubscribe";
     const isWebhookEndpoint =
+      isRfc8058Unsubscribe ||
       (routePath[0] === "orders" && routePath[1] === "webhook") ||
       (routePath[0] === "payments" && routePath[1] === "webhook") ||
       ((routePath[0] === "shipping" || routePath[0] === "shipments") && routePath[1] === "webhooks") ||

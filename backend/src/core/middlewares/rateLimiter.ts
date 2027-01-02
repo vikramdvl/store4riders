@@ -374,6 +374,13 @@ export const checkNewsletterRateLimit = async (key: string) => {
 };
 
 /**
+ * RFC 8058 One-Click Unsubscribe Limiter (shared mail-provider proxy safe)
+ */
+export const checkNewsletterUnsubscribeRateLimit = async (key: string) => {
+  await consumeRateLimit(RATE_LIMIT_CONFIG.NEWSLETTER_UNSUBSCRIBE, key);
+};
+
+/**
  * Coupon Validation Brute-Force Limiter
  */
 export const checkCouponValidateRateLimit = async (key: string) => {

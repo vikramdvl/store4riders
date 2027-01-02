@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import { Sliders, Plus, Trash2, Shield, Package, Wrench, Check, X, Sparkles } from "lucide-react";
 import {
   buildSpecificationsFromTemplate,
+  extractNormalizedGenders,
   normalizeMultiSelectPresets,
   parseMultiSelectSpecTokens,
   toggleMultiSelectSpecToken,
@@ -142,30 +143,35 @@ export function ProductSpecsTab() {
 
   const selectedGenders = useMemo(() => {
     if (!gender) return [];
-    return gender
-      .split(",")
-      .map((g) => g.trim())
-      .filter(Boolean);
+    return extractNormalizedGenders(gender);
   }, [gender]);
 
   const toggleGender = (val: string) => {
-    const exists = selectedGenders.some((g) => g.toLowerCase() === val.toLowerCase());
+    const normalizedVal = extractNormalizedGenders(val)[0] || val.trim();
+    if (!normalizedVal) return;
+    const exists = selectedGenders.some((g) => g.toLowerCase() === normalizedVal.toLowerCase());
     let updated: string[];
     if (exists) {
-      updated = selectedGenders.filter((g) => g.toLowerCase() !== val.toLowerCase());
+      updated = selectedGenders.filter((g) => g.toLowerCase() !== normalizedVal.toLowerCase());
     } else {
-      updated = [...selectedGenders, val];
+      updated = [...selectedGenders, normalizedVal];
     }
     setGender(updated.join(", "));
   };
 
   const handleAddCustomGender = () => {
-    const trimmed = customGenderInput.trim();
-    if (!trimmed) return;
-    if (!selectedGenders.some((g) => g.toLowerCase() === trimmed.toLowerCase())) {
-      const updated = [...selectedGenders, trimmed];
-      setGender(updated.join(", "));
+    const incoming = extractNormalizedGenders(customGenderInput);
+    if (incoming.length === 0) {
+      setCustomGenderInput("");
+      return;
     }
+    const updated = [...selectedGenders];
+    for (const token of incoming) {
+      if (!updated.some((g) => g.toLowerCase() === token.toLowerCase())) {
+        updated.push(token);
+      }
+    }
+    setGender(updated.join(", "));
     setCustomGenderInput("");
   };
 
