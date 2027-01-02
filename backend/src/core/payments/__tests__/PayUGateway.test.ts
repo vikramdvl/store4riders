@@ -703,5 +703,24 @@ describe('PayUGateway - Edge Cases & Security (Step 12)', () => {
       );
       expect(legacyVerify.success).toBe(true);
     });
+
+    it('uses customerEmail fallback and rejects missing/placeholder email instead of fabricating store4riders.com address', async () => {
+      const orderWithCustomerEmail: any = {
+        orderNumber: 'OD-S4R-EMAIL-1',
+        customerEmail: 'real.buyer@example.com',
+        guestEmail: 'customer@store4riders.com',
+        shippingAddress: { fullName: 'Rahul Verma', phone: '9876543210' },
+      };
+      const okRes = await gateway.createOrder(orderWithCustomerEmail, 1000);
+      expect(okRes.gatewayResponse.email).toBe('real.buyer@example.com');
+
+      const orderWithoutEmail: any = {
+        orderNumber: 'OD-S4R-EMAIL-2',
+        shippingAddress: { fullName: 'Rahul Verma', phone: '9876543210' },
+      };
+      await expect(gateway.createOrder(orderWithoutEmail, 1000)).rejects.toThrow(
+        /valid customer email address is required/i
+      );
+    });
   });
 });

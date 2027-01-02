@@ -42,6 +42,69 @@ export const validateIndianMobile = (phone: string): { isValid: boolean; error?:
   return { isValid: true };
 };
 
+const PLACEHOLDER_CUSTOMER_EMAILS = new Set([
+  "customer@store4riders.com",
+  "noreply@store4riders.com",
+  "no-reply@store4riders.com",
+]);
+
+const STRICT_CUSTOMER_EMAIL_REGEX =
+  /^[^\s@,;<>"'()\\]+@[^\s@,;<>"'()\\]+\.[^\s@,;<>"'()\\.]{2,}$/;
+
+/**
+ * Validates a single customer email address for courier dispatch and payments.
+ * Rejects blank values, placeholder addresses, commas/semicolons, whitespace,
+ * malformed domains, and addresses longer than RFC 5321's 254-character limit.
+ */
+export const validateCustomerEmail = (
+  email: unknown
+): { isValid: boolean; email: string; error?: string } => {
+  if (typeof email !== "string") {
+    return { isValid: false, email: "", error: "Please enter a valid email address" };
+  }
+  const trimmed = email.trim();
+  if (!trimmed) {
+    return { isValid: false, email: "", error: "Email address is required" };
+  }
+  if (trimmed.length > 254) {
+    return { isValid: false, email: "", error: "Email address is too long (max 254 characters)" };
+  }
+  if (PLACEHOLDER_CUSTOMER_EMAILS.has(trimmed.toLowerCase())) {
+    return {
+      isValid: false,
+      email: "",
+      error: `Placeholder email '${trimmed}' is not allowed. Please use the customer's real email address.`,
+    };
+  }
+  if (!STRICT_CUSTOMER_EMAIL_REGEX.test(trimmed)) {
+    return { isValid: false, email: "", error: "Please enter a valid email address" };
+  }
+  return { isValid: true, email: trimmed };
+};
+
+/**
+ * Extracts the first valid, non-placeholder customer email from an order object.
+ * Skips malformed or placeholder fields so fallback resolution continues cleanly.
+ */
+export const extractValidCustomerEmail = (order: any): string | undefined => {
+  const candidates = [
+    order?.guestEmail,
+    order?.customerEmail,
+    order?.shippingAddress?.email,
+    order?.userEmail,
+    order?.userId && typeof order.userId === "object" && !Array.isArray(order.userId)
+      ? order.userId.email
+      : undefined,
+  ];
+  for (const candidate of candidates) {
+    const check = validateCustomerEmail(candidate);
+    if (check.isValid) {
+      return check.email;
+    }
+  }
+  return undefined;
+};
+
 const ALLOWED_BIO_TAGS = new Set([
   "p",
   "br",

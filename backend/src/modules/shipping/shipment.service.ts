@@ -42,6 +42,8 @@ import {
   estimateOrderPackageDimensions,
   calculateVolumetricWeight,
   calculateChargeableWeight,
+  validateCustomerEmail,
+  extractValidCustomerEmail,
   type IPackageSpecInputItem,
   type IPackageBoxPreset,
 } from "@store4riders/shared-utils";
@@ -433,6 +435,7 @@ export class ShipmentService {
       height?: number;
       autoAssignAwb?: boolean;
       recipientPhone?: string;
+      recipientEmail?: string;
     },
     warehouseIdLegacy?: string
   ): Promise<any> {
@@ -480,6 +483,8 @@ export class ShipmentService {
         await OrderModel.findByIdAndUpdate(orderId, { "shippingAddress.phone": cleanPhone });
       }
     }
+
+    const recipientEmailOverride = await this.applyRecipientEmailOverride(order, orderId, opts.recipientEmail);
 
     // Check if an active forward shipment already exists for this order (ignore CANCELLED / FAILED)
     let existingShipment = await ShipmentModel.findOne(
@@ -588,6 +593,8 @@ export class ShipmentService {
     }
     const pickupLocation = targetWarehouse?.shiprocketLocationId || targetWarehouse?.pincode;
 
+    const customerEmail = recipientEmailOverride || (await this.resolveOrderEmailRecipient(order)) || "";
+
     const input: CreateShipmentInput = {
       orderId: String(order._id),
       orderNumber: shiprocketOrderNumber,
@@ -603,7 +610,7 @@ export class ShipmentService {
         pincode: order.shippingAddress.pincode,
         country: order.shippingAddress.country || "India",
       },
-      email: order.guestEmail || "customer@store4riders.com",
+      email: customerEmail,
       items: (shippableItems || []).map((i: any) => ({
         name: i.name,
         sku: i.sku,
@@ -738,8 +745,9 @@ export class ShipmentService {
     breadth?: number;
     height?: number;
     recipientPhone?: string;
+    recipientEmail?: string;
   }): Promise<any> {
-    const { orderId, provider, warehouseId, weightKg, recipientPhone } = params;
+    const { orderId, provider, warehouseId, weightKg, recipientPhone, recipientEmail } = params;
 
     const order = await OrderModel.findById(orderId);
     if (!order) {
@@ -773,6 +781,8 @@ export class ShipmentService {
       }
     }
 
+    const recipientEmailOverride = await this.applyRecipientEmailOverride(order, orderId, recipientEmail);
+
     const plainDirectOrderForDims =
       directScope.mode === "mixed"
         ? { ...(typeof order.toObject === "function" ? order.toObject() : order), items: directShippableItems }
@@ -804,6 +814,8 @@ export class ShipmentService {
       throw new NotFoundError("Warehouse");
     }
 
+    const customerEmail = recipientEmailOverride || (await this.resolveOrderEmailRecipient(order)) || "";
+
     const input: CreateShipmentInput = {
       warehouseId,
       orderId: String(order._id),
@@ -820,7 +832,7 @@ export class ShipmentService {
         pincode: order.shippingAddress.pincode,
         country: order.shippingAddress.country || "India",
       },
-      email: order.guestEmail || "customer@store4riders.com",
+      email: customerEmail,
       items: (directShippableItems || []).map((i: any) => ({
         name: i.name,
         sku: i.sku,
@@ -1708,6 +1720,8 @@ export class ShipmentService {
       0
     );
 
+    const customerEmail = (await this.resolveOrderEmailRecipient(order)) || "";
+
     const input: CreateShipmentInput = {
       orderId: String(order._id),
       orderNumber: reverseOrderRef,
@@ -1723,7 +1737,7 @@ export class ShipmentService {
         pincode: order.shippingAddress.pincode,
         country: order.shippingAddress.country || "India",
       },
-      email: order.guestEmail || order.customerEmail || "customer@store4riders.com",
+      email: customerEmail,
       items: scopedItems.map((i: any) => ({
         name: i.name,
         sku: i.sku,
@@ -1903,6 +1917,8 @@ export class ShipmentService {
       ? effectiveCodAmount
       : Math.max(1, scopedTotal || order.pricing?.total || 1);
 
+    const customerEmail = (await this.resolveOrderEmailRecipient(order)) || "";
+
     const input: CreateShipmentInput = {
       warehouseId: targetWarehouse ? String(targetWarehouse._id) : undefined,
       orderId: String(order._id),
@@ -1919,7 +1935,7 @@ export class ShipmentService {
         pincode: order.shippingAddress.pincode,
         country: order.shippingAddress.country || "India",
       },
-      email: order.guestEmail || order.customerEmail || "customer@store4riders.com",
+      email: customerEmail,
       items: shipmentItems,
       ...dims,
       autoAssignAwb: Boolean(autoAssignAwb),
@@ -2614,19 +2630,75 @@ export class ShipmentService {
     return d;
   }
 
-  private static async resolveOrderEmailRecipient(order: any): Promise<string | undefined> {
-    const direct =
-      order?.guestEmail ||
-      order?.customerEmail ||
-      order?.shippingAddress?.email;
-    if (direct && String(direct).trim()) {
-      return String(direct).trim();
+  private static extractOrderUserId(rawUserId: unknown): string | undefined {
+    if (!rawUserId) return undefined;
+    if (typeof rawUserId === "string") {
+      const trimmed = rawUserId.trim();
+      return trimmed || undefined;
     }
-    if (order?.userId) {
+    if (rawUserId instanceof mongoose.Types.ObjectId) {
+      return rawUserId.toHexString();
+    }
+    if (typeof rawUserId === "object") {
+      const obj = rawUserId as Record<string, unknown>;
+      if (obj._id instanceof mongoose.Types.ObjectId) {
+        return obj._id.toHexString();
+      }
+      if (typeof obj._id === "string" && obj._id.trim()) {
+        return obj._id.trim();
+      }
+      if (typeof obj.toHexString === "function") {
+        const hex = String(obj.toHexString()).trim();
+        return hex || undefined;
+      }
+    }
+    return undefined;
+  }
+
+  private static async applyRecipientEmailOverride(
+    order: any,
+    orderId: string,
+    rawRecipientEmail?: string
+  ): Promise<string | undefined> {
+    if (typeof rawRecipientEmail !== "string" || !rawRecipientEmail.trim()) {
+      return undefined;
+    }
+    const emailCheck = validateCustomerEmail(rawRecipientEmail);
+    if (!emailCheck.isValid) {
+      throw new AppError(emailCheck.error || "Please provide a valid customer email address.", 400);
+    }
+    const cleanEmail = emailCheck.email;
+    const emailUpdates: Record<string, string> = {
+      "shippingAddress.email": cleanEmail,
+    };
+    if (!order.shippingAddress) {
+      (order as any).shippingAddress = {};
+    }
+    order.shippingAddress.email = cleanEmail;
+    if (!order.customerEmail || !validateCustomerEmail(order.customerEmail).isValid) {
+      order.customerEmail = cleanEmail;
+      emailUpdates.customerEmail = cleanEmail;
+    }
+    if (!order.userId && (!order.guestEmail || !validateCustomerEmail(order.guestEmail).isValid)) {
+      order.guestEmail = cleanEmail;
+      emailUpdates.guestEmail = cleanEmail;
+    }
+    await OrderModel.findByIdAndUpdate(orderId, emailUpdates);
+    return cleanEmail;
+  }
+
+  private static async resolveOrderEmailRecipient(order: any): Promise<string | undefined> {
+    const direct = extractValidCustomerEmail(order);
+    if (direct) {
+      return direct;
+    }
+    const userIdStr = this.extractOrderUserId(order?.userId);
+    if (userIdStr) {
       try {
-        const user = await UserRepository.findById(String(order.userId));
-        if (user?.email && String(user.email).trim()) {
-          return String(user.email).trim();
+        const user = await UserRepository.findById(userIdStr);
+        const userEmailCheck = validateCustomerEmail(user?.email);
+        if (userEmailCheck.isValid) {
+          return userEmailCheck.email;
         }
       } catch {}
     }

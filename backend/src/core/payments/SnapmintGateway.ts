@@ -4,6 +4,7 @@ import { IOrder, IPayment } from "@store4riders/shared-types";
 import { ENV } from "../config/env";
 import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
+import { extractValidCustomerEmail } from "@store4riders/shared-utils";
 
 /**
  * Snapmint Cardless EMI — Server-to-Server Integration (Document Version 20250722)
@@ -77,7 +78,7 @@ export class SnapmintGateway implements PaymentGateway {
     const firstName = nameParts[0] || "Valued";
     const middleName = nameParts.length >= 3 ? nameParts.slice(1, -1).join(" ") : "";
     const lastName = nameParts.length >= 2 ? nameParts[nameParts.length - 1]! : "Customer";
-    const email = ((order as any).userEmail || order.guestEmail || "").trim();
+    const email = extractValidCustomerEmail(order) || "";
     const billing = (order as any).billingAddress || shipping;
     const addressLine1 = ((shipping as any)?.addressLine1 || shipping?.street || "").trim();
     const addressLine2 = ((shipping as any)?.addressLine2 || "").trim();

@@ -2448,5 +2448,237 @@ describe("ShipmentService - Deep Edge Case & Robustness Suite", () => {
       expect(ist?.toISOString()).toBe("2026-12-31T14:07:00.000Z");
     });
   });
+
+  describe("Customer email resolution for shipments", () => {
+    it("sends customerEmail for logged-in orders instead of customer@store4riders.com placeholder", async () => {
+      const mockOrder = {
+        _id: "ord_logged_in_sr",
+        orderNumber: "OD-S4R-2612100336",
+        userId: "user_123",
+        customerEmail: "maloy.kumar@example.com",
+        paymentMethod: "prepaid",
+        status: "confirmed",
+        pricing: { total: 3665, shipping: 225 },
+        shippingAddress: {
+          fullName: "Maloy Kumar",
+          phone: "7004862763",
+          addressLine1: "AT- PAWRAH, College Road",
+          city: "Ghatshila",
+          state: "Jharkhand",
+          pincode: "832303",
+          country: "India",
+        },
+        items: [{ productId: "p1", name: "Chain", sku: "CHN-1", quantity: 1, unitPrice: 3440 }],
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (ProductModel.find as any).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue([{ _id: "p1", weight: 1 }]),
+          }),
+        }),
+      });
+      (WarehouseRepository.findDefault as any).mockResolvedValue({
+        _id: "wh_1",
+        name: "Main Hub",
+        shiprocketLocationId: "Store4Riders-BLR",
+      });
+      const createShipmentSpy = vi.fn().mockResolvedValue({ success: true, shipmentId: "sr_123" });
+      (ShippingProviderFactory.create as any).mockReturnValue({ createShipment: createShipmentSpy });
+      (ShipmentModel as any).mockImplementation(() => ({ save: vi.fn().mockResolvedValue(true) }));
+
+      await ShipmentService.pushOrderToShiprocket("ord_logged_in_sr");
+
+      expect(createShipmentSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "maloy.kumar@example.com" })
+      );
+    });
+
+    it("falls back to UserRepository email when guestEmail, customerEmail, and shippingAddress.email are missing", async () => {
+      const { UserRepository } = await import("../../user/user.repository");
+      const userSpy = vi.spyOn(UserRepository, "findById").mockResolvedValue({
+        _id: "507f1f77bcf86cd799439011",
+        email: "legacy.rider@example.com",
+      } as any);
+
+      const mockOrder = {
+        _id: "ord_legacy_sr",
+        orderNumber: "OD-S4R-LEGACY",
+        userId: "507f1f77bcf86cd799439011",
+        paymentMethod: "prepaid",
+        status: "confirmed",
+        pricing: { total: 2000, shipping: 0 },
+        shippingAddress: {
+          fullName: "Legacy Rider",
+          phone: "9876543210",
+          addressLine1: "12 MG Road",
+          city: "Bengaluru",
+          state: "Karnataka",
+          pincode: "560001",
+          country: "India",
+        },
+        items: [{ productId: "p1", name: "Gloves", sku: "GLV-1", quantity: 1, unitPrice: 2000 }],
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (ProductModel.find as any).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue([{ _id: "p1", weight: 0.5 }]),
+          }),
+        }),
+      });
+      (WarehouseRepository.findById as any).mockResolvedValue({ _id: "wh_1", name: "Main Hub" });
+      const createShipmentSpy = vi.fn().mockResolvedValue({ success: true, shipmentId: "dlv_123" });
+      (ShippingProviderFactory.create as any).mockReturnValue({ createShipment: createShipmentSpy });
+      (ShipmentModel as any).mockImplementation(() => ({ save: vi.fn().mockResolvedValue(true) }));
+
+      try {
+        await ShipmentService.createDirectShipment({
+          orderId: "ord_legacy_sr",
+          provider: "delhivery",
+          warehouseId: "wh_1",
+        });
+
+        expect(userSpy).toHaveBeenCalledWith("507f1f77bcf86cd799439011");
+        expect(createShipmentSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ email: "legacy.rider@example.com" })
+        );
+      } finally {
+        userSpy.mockRestore();
+      }
+    });
+
+    it("skips malformed or placeholder guestEmail and resolves raw ObjectId userId safely", async () => {
+      const mongoose = (await import("mongoose")).default;
+      const { UserRepository } = await import("../../user/user.repository");
+      const rawUserId = new mongoose.Types.ObjectId("507f1f77bcf86cd799439022");
+      const userSpy = vi.spyOn(UserRepository, "findById").mockResolvedValue({
+        _id: rawUserId,
+        email: "real.rider@example.com",
+      } as any);
+
+      const mockOrder = {
+        _id: "ord_malformed_email",
+        orderNumber: "OD-S4R-MAL",
+        userId: rawUserId,
+        guestEmail: "customer@store4riders.com",
+        customerEmail: "N/A",
+        paymentMethod: "prepaid",
+        status: "confirmed",
+        pricing: { total: 2500, shipping: 0 },
+        shippingAddress: {
+          fullName: "Maloy Kumar",
+          phone: "7004862763",
+          addressLine1: "AT- PAWRAH, College Road",
+          city: "Ghatshila",
+          state: "Jharkhand",
+          pincode: "832303",
+          country: "India",
+        },
+        items: [{ productId: "p1", name: "Chain", sku: "CHN-1", quantity: 1, unitPrice: 2500 }],
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (ProductModel.find as any).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue([{ _id: "p1", weight: 0.5 }]),
+          }),
+        }),
+      });
+      (WarehouseRepository.findDefault as any).mockResolvedValue({
+        _id: "wh_1",
+        name: "Main Hub",
+        shiprocketLocationId: "Store4Riders-BLR",
+      });
+      const createShipmentSpy = vi.fn().mockResolvedValue({ success: true, shipmentId: "sr_objid" });
+      (ShippingProviderFactory.create as any).mockReturnValue({ createShipment: createShipmentSpy });
+      (ShipmentModel as any).mockImplementation(() => ({ save: vi.fn().mockResolvedValue(true) }));
+
+      try {
+        await ShipmentService.pushOrderToShiprocket("ord_malformed_email");
+        expect(userSpy).toHaveBeenCalledWith("507f1f77bcf86cd799439022");
+        expect(createShipmentSpy).toHaveBeenCalledWith(
+          expect.objectContaining({ email: "real.rider@example.com" })
+        );
+      } finally {
+        userSpy.mockRestore();
+      }
+    });
+
+    it("applies valid recipientEmail override without mutating logged-in guestEmail and rejects invalid override", async () => {
+      const mockOrder = {
+        _id: "ord_email_override",
+        orderNumber: "OD-S4R-OVR",
+        userId: "507f1f77bcf86cd799439033",
+        paymentMethod: "prepaid",
+        status: "confirmed",
+        pricing: { total: 1800, shipping: 0 },
+        shippingAddress: {
+          fullName: "Rider Override",
+          phone: "9876543210",
+          addressLine1: "12 MG Road",
+          city: "Bengaluru",
+          state: "Karnataka",
+          pincode: "560001",
+          country: "India",
+        },
+        items: [{ productId: "p1", name: "Gloves", sku: "GLV-1", quantity: 1, unitPrice: 1800 }],
+        notes: [],
+        save: vi.fn().mockResolvedValue(true),
+      };
+
+      (OrderModel.findById as any).mockResolvedValue(mockOrder);
+      (OrderModel.findByIdAndUpdate as any).mockResolvedValue(mockOrder);
+      (ShipmentModel.findOne as any).mockResolvedValue(null);
+      (ProductModel.find as any).mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          lean: vi.fn().mockReturnValue({
+            exec: vi.fn().mockResolvedValue([{ _id: "p1", weight: 0.5 }]),
+          }),
+        }),
+      });
+      (WarehouseRepository.findDefault as any).mockResolvedValue({
+        _id: "wh_1",
+        name: "Main Hub",
+        shiprocketLocationId: "Store4Riders-BLR",
+      });
+      const createShipmentSpy = vi.fn().mockResolvedValue({ success: true, shipmentId: "sr_ovr" });
+      (ShippingProviderFactory.create as any).mockReturnValue({ createShipment: createShipmentSpy });
+      (ShipmentModel as any).mockImplementation(() => ({ save: vi.fn().mockResolvedValue(true) }));
+
+      await expect(
+        ShipmentService.pushOrderToShiprocket({
+          orderId: "ord_email_override",
+          recipientEmail: "customer@store4riders.com",
+        })
+      ).rejects.toThrow(/placeholder email/i);
+      expect(createShipmentSpy).not.toHaveBeenCalled();
+
+      await ShipmentService.pushOrderToShiprocket({
+        orderId: "ord_email_override",
+        recipientEmail: "  fixed.rider@example.com  ",
+      });
+
+      expect(OrderModel.findByIdAndUpdate).toHaveBeenCalledWith("ord_email_override", {
+        "shippingAddress.email": "fixed.rider@example.com",
+        customerEmail: "fixed.rider@example.com",
+      });
+      expect(createShipmentSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "fixed.rider@example.com" })
+      );
+    });
+  });
 });
 

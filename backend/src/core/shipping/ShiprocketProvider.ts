@@ -20,6 +20,10 @@ import {
   timingSafeTokenCompare,
   verifyHmacSha256Signature,
 } from "../utils/webhookAuth";
+import { validateCustomerEmail } from "@store4riders/shared-utils";
+
+const formatIstOrderDate = (): string =>
+  new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 
 export class ShiprocketProvider implements ShippingProvider {
   private baseUrl = "https://apiv2.shiprocket.in/v1/external";
@@ -95,6 +99,15 @@ export class ShiprocketProvider implements ShippingProvider {
       throw new AppError("Customer shipping pincode must be a 6-digit postal code.", 400);
     }
 
+    const emailCheck = validateCustomerEmail(input.email);
+    if (!emailCheck.isValid) {
+      throw new AppError(
+        `${emailCheck.error || "A valid customer email address is required"} (Shiprocket courier dispatch).`,
+        400
+      );
+    }
+    const cleanEmail = emailCheck.email;
+
     const rawFullName = (input.shippingAddress.fullName || "Customer").trim();
     const nameParts = rawFullName.split(/\s+/);
     const firstName = nameParts[0] || "Customer";
@@ -110,7 +123,7 @@ export class ShiprocketProvider implements ShippingProvider {
     try {
       const payload = {
         order_id: input.orderNumber,
-        order_date: new Date().toISOString().split('T')[0],
+        order_date: formatIstOrderDate(),
         pickup_location: pickupLocation, // Shiprocket expects the nickname or pincode registered in their system
         billing_customer_name: firstName,
         billing_last_name: lastName,
@@ -120,7 +133,7 @@ export class ShiprocketProvider implements ShippingProvider {
         billing_pincode: cleanPincode,
         billing_state: input.shippingAddress.state,
         billing_country: input.shippingAddress.country || "India",
-        billing_email: input.email || "customer@store4riders.com",
+        billing_email: cleanEmail,
         billing_phone: cleanPhone,
         shipping_is_billing: true,
         order_items: input.items.map(item => ({
@@ -243,6 +256,15 @@ export class ShiprocketProvider implements ShippingProvider {
       throw new AppError("Customer pickup pincode must be a valid 6-digit postal code.", 400);
     }
 
+    const emailCheck = validateCustomerEmail(input.email);
+    if (!emailCheck.isValid) {
+      throw new AppError(
+        `${emailCheck.error || "A valid customer email address is required"} (Shiprocket reverse pickup).`,
+        400
+      );
+    }
+    const cleanCustomerEmail = emailCheck.email;
+
     const cleanWarehousePhone = (targetWarehouse.phone || "").replace(/\D/g, "").slice(-10);
     if (!cleanWarehousePhone || cleanWarehousePhone.length !== 10) {
       throw new AppError("Warehouse contact phone must be a valid 10-digit mobile number for Shiprocket reverse return.", 400);
@@ -268,7 +290,7 @@ export class ShiprocketProvider implements ShippingProvider {
     try {
       const payload = {
         order_id: input.orderNumber,
-        order_date: new Date().toISOString().split("T")[0],
+        order_date: formatIstOrderDate(),
         pickup_customer_name: pickupFirstName,
         pickup_last_name: pickupLastName,
         pickup_address: fullPickupAddress,
@@ -277,7 +299,7 @@ export class ShiprocketProvider implements ShippingProvider {
         pickup_state: input.shippingAddress.state,
         pickup_country: input.shippingAddress.country || "India",
         pickup_pincode: cleanCustomerPin,
-        pickup_email: input.email || "customer@store4riders.com",
+        pickup_email: cleanCustomerEmail,
         pickup_phone: cleanCustomerPhone,
         pickup_isd_code: "91",
         shipping_customer_name: shipFirstName,

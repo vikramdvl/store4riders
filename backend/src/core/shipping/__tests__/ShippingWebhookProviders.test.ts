@@ -169,11 +169,73 @@ describe("Shipping Webhook Auth, Aliases & Edge Cases", () => {
 
       expect(postSpy).toHaveBeenCalledTimes(1);
       const sentPayload = postSpy.mock.calls[0][1] as any;
+      expect(sentPayload.billing_email).toBe("rider@store4riders.com");
       expect(sentPayload.order_items).toEqual([
         { name: "Axor Helmet", sku: "AXOR-M", units: 1, selling_price: 5000, hsn: "65061090" },
         { name: "Keychain", sku: "KEY-1", units: 1, selling_price: 500 },
       ]);
       expect(sentPayload.order_items[1]).not.toHaveProperty("hsn");
+    });
+
+    it("rejects missing or invalid customer email in ShiprocketProvider.createShipment and createReverseShipment", async () => {
+      const provider = new ShiprocketProvider();
+      vi.spyOn(provider as any, "getAuthToken").mockResolvedValue("sr_tok");
+      vi.spyOn(WarehouseRepository, "findDefault").mockResolvedValue({
+        shiprocketLocationId: "Store4Riders-BLR",
+        addressLine1: "Warehouse Road 1",
+        city: "Bengaluru",
+        state: "Karnataka",
+        pincode: "560001",
+        phone: "9876543211",
+        email: "ops@store4riders.com",
+      } as any);
+      const postSpy = vi.spyOn(shippingApiClient, "shippingPost");
+
+      const baseInput = {
+        orderId: "ord_email_check",
+        orderNumber: "OD-1002",
+        paymentMethod: "prepaid" as const,
+        totalAmount: 1500,
+        length: 20,
+        breadth: 15,
+        height: 10,
+        weight: 0.5,
+        shippingAddress: {
+          fullName: "Maloy Kumar",
+          phone: "7004862763",
+          addressLine1: "AT- PAWRAH, College Road",
+          city: "Ghatshila",
+          state: "Jharkhand",
+          pincode: "832303",
+          country: "India",
+        },
+        items: [{ name: "Chain", sku: "CHN-1", quantity: 1, unitPrice: 1500 }],
+      };
+
+      await expect(provider.createShipment({ ...baseInput, email: "" })).rejects.toThrow(
+        /email address is required/i
+      );
+      await expect(provider.createShipment({ ...baseInput, email: "not-an-email" })).rejects.toThrow(
+        /valid email address/i
+      );
+      await expect(provider.createShipment({ ...baseInput, email: "customer@store4riders.com" })).rejects.toThrow(
+        /placeholder email/i
+      );
+      await expect(provider.createShipment({ ...baseInput, email: "a@b.com,c@d.com" })).rejects.toThrow(
+        /valid email address/i
+      );
+      await expect(provider.createShipment({ ...baseInput, email: `${"a".repeat(250)}@b.com` })).rejects.toThrow(
+        /too long/i
+      );
+      await expect(provider.createReverseShipment({ ...baseInput, email: "   " })).rejects.toThrow(
+        /email address is required/i
+      );
+      expect(postSpy).not.toHaveBeenCalled();
+
+      postSpy.mockResolvedValueOnce({ data: { shipment_id: 905, order_id: 906 } } as any);
+      await provider.createReverseShipment({ ...baseInput, email: "  maloy@example.com  " });
+      expect((postSpy.mock.calls[0][1] as any).pickup_email).toBe("maloy@example.com");
+      expect((postSpy.mock.calls[0][1] as any).order_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     });
   });
 

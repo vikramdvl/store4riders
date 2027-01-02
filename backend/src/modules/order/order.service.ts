@@ -46,7 +46,7 @@ import {
 } from "../../core/notifications/whatsapp";
 import { logger } from "../../core/utils/logger";
 import { ENV } from "../../core/config/env";
-import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, formatVariantDisplayLabel, resolveOrderItemVariantDisplay, resolveActiveSpecialPrice, formatIndianStateName } from "@store4riders/shared-utils";
+import { calculateTax, calculateInclusiveTax, getTaxRateFromClass, parseExchangeNote, findExchangeRequestNote, inferExchangeProgressFromNotes, getExchangeWindowStatus, getOrderItemExchangeEligibility, resolveOrderQuantityBounds, findMatchingEmbeddedVariant, formatVariantDisplayLabel, resolveOrderItemVariantDisplay, resolveActiveSpecialPrice, formatIndianStateName, extractValidCustomerEmail } from "@store4riders/shared-utils";
 import { normalizeIndianState } from "../../core/utils/invoiceGenerator";
 import { getCache, setCache, setCacheIfAbsent, deleteCache } from "../../core/cache/redis";
 import { withTransactionSafe } from "../../core/database/transaction";
@@ -2569,11 +2569,15 @@ export class OrderService {
 
             if (order.userId) {
               const user = await UserRepository.findById(order.userId);
-              if (user) {
-                postCommitEmails.push([user.email, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
+              const targetEmail = user?.email || extractValidCustomerEmail(order);
+              if (targetEmail) {
+                postCommitEmails.push([targetEmail, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
               }
-            } else if (order.guestEmail) {
-              postCommitEmails.push([order.guestEmail, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
+            } else {
+              const targetEmail = extractValidCustomerEmail(order);
+              if (targetEmail) {
+                postCommitEmails.push([targetEmail, "Refund Processed", `Your refund of INR ${effectiveRefundAmount} has been processed (Ref: ${refundRefId}).`]);
+              }
             }
           }
           logger.info(`Webhook processed ${isFullRefund ? "full" : "partial"} refund for order ${orderIdStr}`);
@@ -3761,7 +3765,7 @@ export class OrderService {
           }
         }
 
-        const emailTarget = (order as any)?.guestEmail || (order as any)?.customerEmail;
+        const emailTarget = extractValidCustomerEmail(order);
         if (emailTarget) {
           postCommitEmails.push([
             emailTarget,

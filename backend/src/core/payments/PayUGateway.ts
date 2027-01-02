@@ -5,6 +5,7 @@ import { ENV } from "../config/env";
 import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
 import { getNormalizedHeader } from "../utils/webhookAuth";
+import { extractValidCustomerEmail } from "@store4riders/shared-utils";
 
 function timingSafeCompare(a?: string, b?: string): boolean {
   if (!a || !b) return false;
@@ -134,7 +135,11 @@ export class PayUGateway implements PaymentGateway {
         0,
         firstNameMaxLen
       );
-    const email = ((order as any).userEmail || order.guestEmail || `${firstName.toLowerCase()}@store4riders.com`)
+    const resolvedEmail = extractValidCustomerEmail(order);
+    if (!resolvedEmail) {
+      throw new AppError("A valid customer email address is required to initiate PayU payment.", 400);
+    }
+    const email = resolvedEmail
       .replace(/\|/g, "")
       .trim()
       .slice(0, 50);

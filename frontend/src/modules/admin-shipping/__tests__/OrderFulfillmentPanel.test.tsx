@@ -323,4 +323,45 @@ describe("OrderFulfillmentPanel - End-to-End Weight & Dimensions Dispatch", () =
       `Amit Shah\nPhone: 9876543210\n${expectedStreet}\nMumbai, Maharashtra - 400066\nIndia`
     );
   });
+
+  it("pre-fills recipient email, blocks placeholder/invalid email, and forwards valid override to Shiprocket", async () => {
+    mockOrderData = {
+      _id: "ord_105",
+      orderNumber: "OD-S4R-2612100336",
+      customerEmail: "maloy.kumar@example.com",
+      paymentStatus: "paid",
+      paymentMethod: "prepaid",
+      createdAt: "2026-12-28T10:00:00.000Z",
+      shippingAddress: {
+        fullName: "Maloy Kumar",
+        phone: "7004862763",
+        addressLine1: "AT- PAWRAH, College Road",
+        city: "Ghatshila",
+        state: "Jharkhand",
+        pincode: "832303",
+        country: "India",
+      },
+      items: [{ productId: "prod_1", sku: "CHN-1", name: "Chain", quantity: 1, unitPrice: 3440 }],
+    };
+
+    render(<OrderFulfillmentPanel orderId="ord_105" onClose={vi.fn()} />);
+
+    const emailInput = screen.getByLabelText(/Recipient Email/i) as HTMLInputElement;
+    await waitFor(() => {
+      expect(emailInput.value).toBe("maloy.kumar@example.com");
+    });
+
+    fireEvent.change(emailInput, { target: { value: "customer@store4riders.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send Order to Shiprocket Dashboard/i }));
+    expect(mockPushMutate).not.toHaveBeenCalled();
+
+    fireEvent.change(emailInput, { target: { value: "  maloy.updated@example.com  " } });
+    fireEvent.click(screen.getByRole("button", { name: /Send Order to Shiprocket Dashboard/i }));
+
+    expect(mockPushMutate).toHaveBeenCalledTimes(1);
+    expect(mockPushMutate.mock.calls[0][0]).toMatchObject({
+      orderId: "ord_105",
+      recipientEmail: "maloy.updated@example.com",
+    });
+  });
 });

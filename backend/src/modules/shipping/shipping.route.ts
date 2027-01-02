@@ -37,6 +37,7 @@ import { getClientIp } from "../../core/utils/clientIp";
  *               height: { type: number }
  *               autoAssignAwb: { type: boolean }
  *               recipientPhone: { type: string }
+ *               recipientEmail: { type: string }
  *     responses:
  *       200:
  *         description: Shipment pushed to Shiprocket
@@ -80,6 +81,7 @@ import { getClientIp } from "../../core/utils/clientIp";
  *               breadth: { type: number }
  *               height: { type: number }
  *               recipientPhone: { type: string }
+ *               recipientEmail: { type: string }
  *     responses:
  *       201:
  *         description: Direct shipment created

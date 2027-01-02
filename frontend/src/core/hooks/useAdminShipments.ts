@@ -80,6 +80,7 @@ export interface PushToShiprocketPayload {
   height?: number;
   autoAssignAwb?: boolean;
   recipientPhone?: string;
+  recipientEmail?: string;
 }
 
 export function usePushToShiprocket() {
@@ -147,6 +148,7 @@ export function useCreateDirectShipment() {
       breadth?: number;
       height?: number;
       recipientPhone?: string;
+      recipientEmail?: string;
     }) => {
       const response = await apiClient.post(`/shipments/admin/direct`, data);
       return response.data.data as IShipment;

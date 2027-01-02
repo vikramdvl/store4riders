@@ -18,6 +18,7 @@ import {
   timingSafeTokenCompare,
   verifyHmacSha256Signature,
 } from "../utils/webhookAuth";
+import { validateCustomerEmail } from "@store4riders/shared-utils";
 
 export class XpressbeesProvider implements ShippingProvider {
   
@@ -129,6 +130,15 @@ export class XpressbeesProvider implements ShippingProvider {
       throw new AppError("Customer pickup pincode must be a valid 6-digit postal code for Xpressbees reverse pickup.", 400);
     }
 
+    const emailCheck = validateCustomerEmail(input.email);
+    if (!emailCheck.isValid) {
+      throw new AppError(
+        `${emailCheck.error || "A valid customer email address is required"} (Xpressbees reverse pickup).`,
+        400
+      );
+    }
+    const cleanCustomerEmail = emailCheck.email;
+
     const cleanWarehousePhone = (warehouse.phone || "").replace(/\D/g, "").slice(-10);
     if (!cleanWarehousePhone || cleanWarehousePhone.length !== 10) {
       throw new AppError("Warehouse phone number must contain a valid 10-digit mobile number for Xpressbees reverse pickup.", 400);
@@ -147,7 +157,7 @@ export class XpressbeesProvider implements ShippingProvider {
       pickup_state: input.shippingAddress.state,
       pickup_pincode: cleanCustomerPin,
       pickup_phone: cleanCustomerPhone,
-      pickup_email: input.email || "customer@store4riders.com",
+      pickup_email: cleanCustomerEmail,
       shipping_customer_name: warehouse.contactPerson || warehouse.name || "Store4Riders Warehouse",
       shipping_address: warehouse.addressLine1,
       shipping_address_2: warehouse.addressLine2 || "",

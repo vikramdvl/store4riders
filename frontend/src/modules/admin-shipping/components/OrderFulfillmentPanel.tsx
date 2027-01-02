@@ -29,6 +29,8 @@ import {
   estimateOrderPackageDimensions,
   calculateVolumetricWeight,
   calculateChargeableWeight,
+  validateCustomerEmail,
+  extractValidCustomerEmail,
   type IEstimatedPackageResult,
   type IPackageSpecInputItem,
 } from "@store4riders/shared-utils";
@@ -116,6 +118,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
   const [isWarehouseDropdownOpen, setIsWarehouseDropdownOpen] = useState<boolean>(false);
   const [warehouseSearchQuery, setWarehouseSearchQuery] = useState<string>("");
   const [recipientPhone, setRecipientPhone] = useState<string>("");
+  const [recipientEmail, setRecipientEmail] = useState<string>("");
   const [showLinkExistingSr, setShowLinkExistingSr] = useState<boolean>(false);
   const [linkSrAwbInput, setLinkSrAwbInput] = useState<string>("");
   const [linkSrOrderIdInput, setLinkSrOrderIdInput] = useState<string>("");
@@ -128,6 +131,14 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
       setRecipientPhone(cleaned);
     }
   }, [order?.shippingAddress?.phone]);
+
+  // Sync recipient email from order once loaded
+  useEffect(() => {
+    const orderEmail = extractValidCustomerEmail(order);
+    if (orderEmail && !recipientEmail) {
+      setRecipientEmail(orderEmail);
+    }
+  }, [order?.guestEmail, order?.customerEmail, order?.shippingAddress?.email, order?.userId]);
 
   // Close warehouse dropdown on outside click
   useEffect(() => {
@@ -239,6 +250,19 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
       return;
     }
 
+    const trimmedEmail = recipientEmail.trim();
+    let validatedEmail: string | undefined;
+    if (trimmedEmail) {
+      const emailCheck = validateCustomerEmail(trimmedEmail);
+      if (!emailCheck.isValid) {
+        const msg = emailCheck.error || "Please enter a valid customer email address.";
+        setErrorMessage(msg);
+        toast.error(msg);
+        return;
+      }
+      validatedEmail = emailCheck.email;
+    }
+
     pushToShiprocketMutation.mutate(
       {
         orderId,
@@ -249,6 +273,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
         height: numHeight,
         autoAssignAwb,
         recipientPhone: cleanPhone,
+        ...(validatedEmail ? { recipientEmail: validatedEmail } : {}),
       },
       {
         onSuccess: (data: any) => {
@@ -294,6 +319,18 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
     }
 
     const cleanPhone = (recipientPhone || order?.shippingAddress?.phone || "").replace(/\D/g, "").slice(-10);
+    const trimmedEmail = recipientEmail.trim();
+    let validatedEmail: string | undefined;
+    if (trimmedEmail) {
+      const emailCheck = validateCustomerEmail(trimmedEmail);
+      if (!emailCheck.isValid) {
+        const msg = emailCheck.error || "Please enter a valid customer email address.";
+        setErrorMessage(msg);
+        toast.error(msg);
+        return;
+      }
+      validatedEmail = emailCheck.email;
+    }
     directShipmentMutation.mutate(
       {
         orderId,
@@ -304,6 +341,7 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
         breadth: numBreadth,
         height: numHeight,
         recipientPhone: cleanPhone || undefined,
+        ...(validatedEmail ? { recipientEmail: validatedEmail } : {}),
       },
       {
         onSuccess: (data: any) => {
@@ -602,6 +640,45 @@ export const OrderFulfillmentPanel: React.FC<OrderFulfillmentPanelProps> = ({ or
                       {recipientPhone && !/^[6-9]\d{9}$/.test(recipientPhone) && (
                         <p className="text-[10px] text-amber-700 font-semibold mt-1">
                           ⚠️ Shiprocket requires a valid 10-digit Indian number starting with 6, 7, 8, or 9.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Recipient Email with inline editor so missing/legacy emails can be fixed before dispatch */}
+                    <div className="mt-2 pt-2 border-t border-slate-200/80">
+                      <div className="flex items-center justify-between mb-1">
+                        <label
+                          htmlFor="fulfillment-recipient-email"
+                          className="text-[10px] uppercase text-slate-500 font-bold block"
+                        >
+                          Recipient Email (Shiprocket Tracking)
+                        </label>
+                        {recipientEmail.trim() && !validateCustomerEmail(recipientEmail).isValid && (
+                          <span className="text-[10px] text-amber-700 font-bold bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                            Invalid Email
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        id="fulfillment-recipient-email"
+                        type="email"
+                        value={recipientEmail}
+                        onChange={(e) => setRecipientEmail(e.target.value)}
+                        placeholder="customer@example.com"
+                        className={`w-full px-3 py-1.5 bg-white border rounded-lg text-xs font-mono text-slate-900 focus:outline-none focus:ring-1 ${
+                          recipientEmail.trim() && !validateCustomerEmail(recipientEmail).isValid
+                            ? "border-amber-400 focus:border-amber-500 focus:ring-amber-500 bg-amber-50/30"
+                            : "border-slate-300 focus:border-brand focus:ring-brand"
+                        }`}
+                      />
+                      {recipientEmail.trim() && !validateCustomerEmail(recipientEmail).isValid && (
+                        <p className="text-[10px] text-amber-700 font-semibold mt-1">
+                          {validateCustomerEmail(recipientEmail).error}
+                        </p>
+                      )}
+                      {!recipientEmail.trim() && (
+                        <p className="text-[10px] text-slate-500 mt-1">
+                          If left blank, backend will resolve from the customer&apos;s account email.
                         </p>
                       )}
                     </div>

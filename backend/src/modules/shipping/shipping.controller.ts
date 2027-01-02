@@ -40,6 +40,7 @@ export class ShippingController {
         height: body.height !== undefined && body.height !== null ? Number(body.height) : undefined,
         autoAssignAwb: Boolean(body.autoAssignAwb),
         recipientPhone: body.recipientPhone || body.phone,
+        recipientEmail: body.recipientEmail || body.email,
       });
       const { AuditLogService } = await import("../audit-log/audit-log.service");
       await AuditLogService.record({
@@ -104,6 +105,7 @@ export class ShippingController {
         breadth: body.breadth !== undefined && body.breadth !== null ? Number(body.breadth) : undefined,
         height: body.height !== undefined && body.height !== null ? Number(body.height) : undefined,
         recipientPhone: body.recipientPhone || body.phone,
+        recipientEmail: body.recipientEmail || body.email,
       });
       const { AuditLogService } = await import("../audit-log/audit-log.service");
       await AuditLogService.record({

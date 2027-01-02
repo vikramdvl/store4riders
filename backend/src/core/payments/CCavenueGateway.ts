@@ -4,6 +4,7 @@ import { IOrder, IPayment } from "@store4riders/shared-types";
 import { ENV } from "../config/env";
 import { AppError } from "../errors/AppError";
 import { logger } from "../utils/logger";
+import { extractValidCustomerEmail } from "@store4riders/shared-utils";
 
 export class CCavenueGateway implements PaymentGateway {
   
@@ -84,7 +85,7 @@ export class CCavenueGateway implements PaymentGateway {
     const billingCountry = sanitizeText(shipping?.country || "India", 50);
     const rawPhone = (shipping?.phone || (order as any).phone || "").replace(/\D/g, "");
     const billingTel = rawPhone.slice(-10);
-    const billingEmail = String((order as any).userEmail || order.guestEmail || "")
+    const billingEmail = String(extractValidCustomerEmail(order) || "")
       .replace(/[&=#\s]/g, "")
       .trim()
       .slice(0, 60);
